@@ -21,10 +21,14 @@ So the order is now Google first, everything else after:
     correction and ask again);
   * the vision model then WRITES the listing — title, specifics, description,
     condition — about the item Google named (listing_prompt.google_block);
-  * the price comes from Google's range for that item's condition, at the
-    point of it the account's pricing strategy picks (`price_range`, `pick`);
-  * the photos-only guess, the grounded research pass and the eBay keyword
-    comps run only when this could not answer.
+  * Google's range for that item's condition, at the point of it the
+    account's pricing strategy picks (`price_range`, `pick`), is a FLOOR under
+    the draft's price: it raises a draft priced under it and never lowers
+    one. Its "used" range is wide and pulled low by worn and lesser versions,
+    so taking it as THE price sent drafts out cheap;
+  * the grounded research pass and the eBay keyword comps still run after
+    it, each only ever raising; the photos-only guess runs only when this
+    could not answer.
 
 Spoken over SerpApi's `google_ai_mode` engine, which takes the photo as an
 `image_url` beside the question — the same image-plus-question Google's own
