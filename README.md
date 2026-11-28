@@ -89,6 +89,14 @@ now run **only as fallbacks** when Google had no answer (or, for the comps, no
 price for that condition). Shop Mode asks Google inline, since it has no
 review step.
 
+The **art lookup is not a fallback**. Google matched the image, not this
+sheet's margin, so on a print Google named the lookup still runs — told what
+Google said and asked to read the piece rather than attribute it. Google's
+title and brand stand (the lookup's title becomes a suggestion); "Hand
+Signed", "Numbered 84/250", Framed/Matted and the mat's caution are written as
+on any print; a signature that reads another artist, or a name the roster
+spells differently ("Kincade" for "Kinkade"), is flagged and never rewritten.
+
 | Setting | Default | What it does |
 |---------|---------|--------------|
 | `SERPAPI_KEY` | — | The switch (same key as the Google Lens art lookup). Needs R2 too: Google fetches the photo from a bucket URL, and `/api/health` warns when R2 is missing |
@@ -964,7 +972,8 @@ Original/Licensed Reprint, Year Produced, Features) and the art lookup. One
 text, one home, so the passes cannot drift.
 
 The art lookup (`claude_ai.identify_artwork`, run by `_lookup_artwork` on any
-art draft whose title does not yet name its artist) is now handed the zoomed
+art draft whose title does not yet name its artist, and on one Google named
+under Google's name — see "The draft" above) is now handed the zoomed
 crops of those boxes beside its four whole frames — that is where the pencil
 is legible — plus the specifics the zoom pass already read off the margin, and
 it answers how the piece is signed and numbered as well as who made it. The
