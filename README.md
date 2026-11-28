@@ -1523,6 +1523,8 @@ backend/
                      edit / end, one sale per listing
     ebay_offers.py   Negotiation API: offers to the buyers already watching
     notifications.py the "your item sold" alerts behind the bell
+    notification_sync.py keeps those alerts and eBay's own sale messages
+                     read (or unread) together, both ways
     ebay_messages.py, messages.py buyer messages and the unified inbox
     errorlog.py      the production error feed (Admin -> Errors, /api/ops)
     tokens.py        the AI-token ledger and Stripe checkout
@@ -2548,6 +2550,33 @@ notification (the bell in the top bar, polled every minute); tapping it opens
 the listing. Notifications are deduplicated in the database (one per sale, no
 matter how many sync paths spot it), and backfilling an existing store's
 historical sales stays silent.
+
+**Cleared in one place, cleared in the other.** eBay also tells the seller
+about each sale, with a message of its own ("You made the sale for ...") in
+their eBay Messages. The bell keeps its alerts in step with those messages,
+both ways (`backend/services/notification_sync.py`):
+
+- **eBay → app.** Read eBay's message for a sale, or delete or archive it out
+  of the eBay inbox, and the bell's alert for that sale is marked read. The
+  check rides the bell's minute poll, runs in the background, and reads the
+  eBay inbox at most once every `NOTIFICATION_EBAY_SYNC_SECONDS` (default
+  300) per seller, and only while that seller has an unread alert it could
+  clear. A seller with nothing unread costs eBay no calls at all.
+- **app → eBay.** Tapping an alert, or **Mark all read**, marks eBay's message
+  for the same sale read. Read, never deleted: the eBay copy holds the buyer's
+  details and the ship-by date.
+
+It uses the Trading API (`GetMyMessages` / `ReviseMyMessages`) on the token the
+seller already granted, so it needs no new scope and does not depend on the
+limited-release Message API behind the inbox. An alert is paired with eBay's
+message by item id and time: a message eBay sent, in the inbox, whose subject
+reads as a sale notice (not a cancellation, return or feedback request), around
+the sale's time. The pair is stored on the alert, so it is guessed once. eBay
+does not document its subject wording, so the test is kept narrow on purpose:
+an alert that never pairs simply behaves as it did before, while a wrong pair
+would clear an alert over a message the seller never read. A message missing
+from the inbox counts as cleared only when the whole inbox was read, over a
+window that covers it, under the same eBay account the pair was made with.
 
 **There is no label buying or order shipping in the app.** Sellers ship from
 eBay Seller Hub, where eBay sells its own discounted labels. eBay's API for
