@@ -1,12 +1,14 @@
 """Listing photos: as shot, or with the background taken off — and upright.
 
-Per photo the pass does four things. It honours the camera's EXIF
+Per photo the pass does five things. It honours the camera's EXIF
 orientation. It turns the ITEM upright when it was photographed lying
 sideways or on its head — which EXIF knows nothing about, so a vision model
 is asked; see services/orient for how, and for why the last one was wrong
-about everything that was not a shirt. It takes the background off when the
-seller asked for that: one call to Photoroom (services/cutout_api) for the
-matte, the item composited on white under a soft contact shadow — except on
+about everything that was not a shirt. On an upload it applies auto levels
+— the studio's own tool, bounded, before any cutout (see auto_levels). It
+takes the background off when the seller asked for that: one call to
+Photoroom (services/cutout_api) for the matte, the item composited on white
+under a soft contact shadow — except on
 a close-up of PART of an item, a tag or a label or a stitch, where there is
 no background to take off and a cutout, asked anyway, deletes the item and
 keeps the label. And it sizes the result for eBay — the longest side to
@@ -24,7 +26,11 @@ themselves in the editor. So: the engine's own matte ships, the frame the
 seller composed is the frame that ships, and a wrong cutout is one tap of
 Revert. Orientation came back on its own and on its own terms — rebuilt for
 objects, applied only when two different looks agree, never in the way of
-an upload — and a wrong turn is one tap of the rotate button.
+an upload — and a wrong turn is one tap of the rotate button. Auto levels
+came back the same way, asked for by name: the studio's button, run on every
+upload, held to a bounded stretch so it cannot misstate an item, costing a
+histogram and a lookup table — and undone by Restore original for as long as
+the upload itself is still on the server.
 
 There is no background-removal model on this server any more. The in-house
 one (rembg) and every repair pass fitted to its failures are gone; a photo
@@ -572,6 +578,80 @@ def _to_srgb(img: Image.Image, icc: Optional[bytes]) -> Image.Image:
         return img
 
 
+# --- auto levels ---------------------------------------------------------------
+#
+# Every photo an upload brings in gets the studio's "Auto levels" on its way
+# through the pass (ImageEditor.jsx autoLevels): the darkest and lightest half
+# a percent of the photo's LUMINANCE are set aside, so one specular glint or
+# one black seam does not decide the whole photo, and the range between is
+# stretched across 0-255 -- by one curve, the same on all three channels, so
+# a dim photo brightens and a flat one gains contrast without a colour cast.
+#
+# One difference from the button, and it is deliberate. The studio's tool is
+# pressed by a seller looking at the result, who presses Undo if it is wrong;
+# this one runs unseen on every photo, and a listing photo that misstates the
+# item is a return. Unbounded, auto levels does exactly that to the two kinds
+# of photo resellers take most: a white shirt on a white sheet has no blacks
+# in it, so its grey folds would be pulled down to black; a close-up of grey
+# knit fills the frame with forty levels of texture and would be stretched to
+# a black-and-white pattern six times as harsh as the sweater. So neither end
+# moves more than AUTO_LEVELS_MAX_SHIFT levels: a photo that only needs a
+# nudge gets the full stretch, and one that "needs" a drastic one gets a
+# bounded share of it. The seller can still press the studio's button for
+# the rest, and Restore original goes back to the upload as it arrived while
+# the server still holds it (after that it falls back to the as-shot copy,
+# which is levelled, exactly as it already keeps the pass's turn).
+_LEVELS_CLIP = 0.005  # share of pixels set aside at EACH end, as the studio
+_LEVELS_SLACK = 2     # levels short of 0 / 255 that still count as "spans it"
+
+
+def _levels_max_shift() -> int:
+    try:
+        shift = int(os.getenv("AUTO_LEVELS_MAX_SHIFT", "48") or 48)
+    except ValueError:
+        shift = 48
+    return max(0, min(127, shift))
+
+
+def auto_levels_enabled() -> bool:
+    """Whether the upload pass applies auto_levels (AUTO_LEVELS, default on;
+    off/0/false/no turns it off). Read from the environment on every batch,
+    as orient's AUTO_ORIENT is, so a test can set it."""
+    flag = os.getenv("AUTO_LEVELS", "on").strip().lower()
+    return flag not in ("off", "0", "false", "no")
+
+
+def auto_levels(img: Image.Image) -> Image.Image:
+    """`img` (RGB) with its luminance range stretched across 0-255: the
+    studio's Auto levels, with neither end moving more than
+    AUTO_LEVELS_MAX_SHIFT levels (see above). A photo that already spans
+    the range comes back as it is -- the same object, not a copy."""
+    hist = img.convert("L").histogram()
+    clip = sum(hist) * _LEVELS_CLIP
+    lo, acc = 0, 0
+    for v in range(256):
+        acc += hist[v]
+        if acc > clip:
+            lo = v
+            break
+    hi, acc = 255, 0
+    for v in range(255, -1, -1):
+        acc += hist[v]
+        if acc > clip:
+            hi = v
+            break
+    shift = _levels_max_shift()
+    lo = min(lo, shift)
+    hi = max(hi, 255 - shift)
+    # Within a couple of levels of the full range already: a stretch of a
+    # percent or so that nobody could see, so the photo is left as it is.
+    if lo <= _LEVELS_SLACK and hi >= 255 - _LEVELS_SLACK:
+        return img
+    scale = 255 / (hi - lo)
+    lut = [max(0, min(255, round((v - lo) * scale))) for v in range(256)]
+    return img.point(lut * 3)
+
+
 # What a photo gets instead of a cutout when it is a close-up of part of an
 # item. Not an error and not a refusal — nothing was attempted, because there
 # was nothing for the cutout to do. It rides in `bg_error` so the seller is
@@ -804,7 +884,8 @@ def _merge_flags(file: Path, changes: dict) -> None:
 def optimize(src: Path, dst: Path, remove_bg: bool = False,
              rotate: int = 0, detail: bool = False, art: bool = False,
              device: bool = False,
-             background: tuple[int, int, int] = WHITE) -> dict:
+             background: tuple[int, int, int] = WHITE,
+             levels: bool = False) -> dict:
     """One photo: as shot, or cut out on white; sized for eBay; no EXIF.
     Returns what was done. A cutout that cannot be had — no key, an account
     out of images, an outage, nothing found — keeps the photo as shot and
@@ -852,12 +933,23 @@ def optimize(src: Path, dst: Path, remove_bg: bool = False,
     caller records what is pending; services/cutouts finishes it.
 
     `background` is the solid colour a cutout is composited onto: white
-    unless the seller chose another (prefs `cutout_background`)."""
+    unless the seller chose another (prefs `cutout_background`).
+
+    `levels` applies auto_levels to the photo, after the turn and BEFORE the
+    cutout: measured on the photo as shot, not on a composite whose white
+    field would read as the photo's highlights; and ahead of the as-shot copy
+    and the matte, so a cut photo put on another colour later, or a device
+    cut made from the as-shot copy, has the same tones as this one. Like the
+    turn, only the batch pass (optimize_batch, i.e. every upload) asks for
+    it; Restore original does not, so from the upload itself it gives the
+    photo back as it came."""
     img, shot = _load(src)
     turn = int(rotate or 0) % 360
     turn = turn if turn in CW_TRANSPOSE else 0
     if turn:
         img = img.transpose(CW_TRANSPOSE[turn])
+    if levels:
+        img = auto_levels(img)
     bg_removed, bg_error = False, None
     bg_engine = ""
     bg_pending = ""
@@ -1072,6 +1164,9 @@ def optimize_batch(jobs: list[tuple[Path, Path]], remove_bg: bool = False,
     # Best-effort and bounded: a photo the pass cannot answer for is left as
     # shot and cut out as usual.
     turns, details, art = _screen_for([src for src, _dst in jobs], should_stop)
+    # Every photo an upload brings in is auto-levelled; read once per batch,
+    # so one pile never comes back half levelled if the switch moves mid-way.
+    levels = auto_levels_enabled()
     for src, dst in jobs:
         if should_stop is not None and should_stop():
             raise Stopped()
@@ -1080,7 +1175,8 @@ def optimize_batch(jobs: list[tuple[Path, Path]], remove_bg: bool = False,
                               rotate=turns.get(src.name, 0),
                               detail=src.name in details,
                               art=src.name in art,
-                              device=device, background=background)
+                              device=device, background=background,
+                              levels=levels)
         except Exception as exc:  # noqa: BLE001 - keep going on a bad image
             result = {"file": src.name, "error": str(exc)}
         else:
