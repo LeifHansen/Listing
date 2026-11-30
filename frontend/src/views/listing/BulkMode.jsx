@@ -672,28 +672,25 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
             {/* Each card names its OWN blocking fields — this banner only
                 says how many are affected, so it can't contradict them. */}
             <span title="Each blocked card lists the fields eBay is refusing it over. Category, format and shipping are on the card itself; the rest are one tap away in Review & List.">
-              <strong>{blocked.length}</strong> of {drafts.length} draft{drafts.length === 1 ? "" : "s"}{" "}
-              can&apos;t reach {marketNames(effectiveTargets)} yet — see{" "}
-              <strong className="text-warning">Blocked</strong> below.
+              <strong>
+                {blocked.length} of {drafts.length} draft{drafts.length === 1 ? "" : "s"}{" "}
+                can&apos;t reach {marketNames(effectiveTargets)} yet
+              </strong>
             </span>
           </p>
         </Card>
       )}
 
       {/* The receipt. A card leaves the grid the moment its listing goes
-          live, and it carried the eBay item id out with it — so the ids
-          collect here instead. */}
+          live, so the count of what went collects here. Just the count:
+          the eBay item ids are on each listing under Active, and a dozen of
+          them strung out here buried the one thing worth reading. */}
       {published.length > 0 && (
         <Card className="py-3.5 border-success/30">
-          <p className="text-sm text-ink flex items-start gap-2">
-            <CheckCircle2 size={17} className="text-success shrink-0 mt-0.5" aria-hidden />
-            <span title="Live on eBay — find them under Active in your listings.">
-              <strong>{published.length} listing{published.length === 1 ? "" : "s"} published live</strong>
-              {published.some((it) => it.listing?.ebay_listing_id)
-                ? ` — ${published.filter((it) => it.listing?.ebay_listing_id)
-                    .map((it) => it.listing.ebay_listing_id).join(", ")}`
-                : ""}
-            </span>
+          <p className="text-sm text-ink flex items-center gap-2"
+            title="Live on eBay — find them under Active in your listings.">
+            <CheckCircle2 size={17} className="text-success shrink-0" aria-hidden />
+            <strong>{published.length} listing{published.length === 1 ? "" : "s"} published live</strong>
           </p>
         </Card>
       )}

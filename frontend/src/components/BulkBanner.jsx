@@ -39,8 +39,7 @@ export function BulkBanner({ done = false, awaiting = false, onReview, onDismiss
         <span className="flex-1 min-w-0">
           {done ? (
             <>
-              <strong className="font-semibold">Your bulk batch finished.</strong>{" "}
-              Saved to Drafts.
+              <strong className="font-semibold">Your bulk batch finished.</strong>
             </>
           ) : awaiting ? (
             <>
