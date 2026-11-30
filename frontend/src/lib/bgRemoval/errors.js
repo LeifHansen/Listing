@@ -34,8 +34,11 @@ export class LocalCutoutError extends Error {
 }
 
 /** Codes that are about the DEVICE, not the photo: no point trying the next
-    photo on it either. */
+    photo on it either. A model that is not on the device yet is one of them:
+    the queue stops and the photos WAIT for it, rather than each being given
+    up on in turn because the phone was off Wi-Fi when the pile came in. */
 export const DEVICE_CODES = new Set([
   "off", "unsupported", "os_version", "simulator", "play_services",
-  "model_download_failed", "no_webgpu", "low_memory", "too_slow",
+  "model_download_failed", "model_not_downloaded", "model_unavailable",
+  "no_webgpu", "low_memory", "too_slow",
 ]);

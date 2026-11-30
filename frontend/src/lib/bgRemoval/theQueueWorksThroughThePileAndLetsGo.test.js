@@ -100,6 +100,53 @@ describe("the device queue", () => {
     expect(q.getState()).toMatchObject({ done: 1, failed: 1 });
   });
 
+  it("waits for a model that is not on the device yet, giving up on nothing", async () => {
+    // The phone was off Wi-Fi when the pile came in. That is about the
+    // phone, not about any photo: the pile stays pending for the next time
+    // the app opens, by when the model has usually arrived.
+    cutPhoto.mockImplementation(async () => { throw new LocalCutoutError("model_not_downloaded"); });
+    const q = createCutoutQueue({ cloudAllowed: () => false });
+    q.add([photo("img_000.jpg"), photo("img_001.jpg"), photo("img_002.jpg")]);
+    await settle(q);
+    expect(cutPhoto).toHaveBeenCalledTimes(1);
+    expect(posts).toHaveLength(0);
+    expect(q.getState()).toMatchObject({ running: false, failed: 0 });
+    expect(q.getState().message).toMatch(/hasn't downloaded/);
+  });
+
+  it("gives up on nothing when the device could not try and the cloud is down", async () => {
+    // The seller allows the cloud, the cloud is out of images, and this
+    // phone's model has not arrived. It used to give up on every photo in
+    // the pile, one after another, though the phone could cut them all a
+    // few minutes later.
+    cutPhoto.mockImplementation(async () => {
+      throw Object.assign(new Error("Background removal is unavailable right now."),
+                          { status: 503, deviceCode: "model_not_downloaded" });
+    });
+    const q = createCutoutQueue({ cloudAllowed: () => true });
+    q.add([photo("img_000.jpg"), photo("img_001.jpg")]);
+    await settle(q);
+    expect(cutPhoto).toHaveBeenCalledTimes(1);
+    expect(posts).toHaveLength(0);
+    expect(q.getState()).toMatchObject({ running: false, failed: 0 });
+  });
+
+  it("still goes on past a photo the cloud itself refused, on a device that can't cut", async () => {
+    // An older iPhone, cloud allowed: a close-up the cloud will not cut is
+    // about that photo. The next one goes to the cloud as usual.
+    cutPhoto.mockImplementationOnce(async () => {
+      throw Object.assign(new Error("This is a close-up — it was kept as shot."),
+                          { status: 422, deviceCode: "os_version" });
+    });
+    const q = createCutoutQueue({ cloudAllowed: () => true });
+    q.add([photo("img_000.jpg"), photo("img_001.jpg")]);
+    await settle(q);
+    expect(cutPhoto).toHaveBeenCalledTimes(2);
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body).toMatchObject({ name: "img_000.jpg" });
+    expect(q.getState()).toMatchObject({ done: 1, failed: 1 });
+  });
+
   it("stops at a device that cannot cut at all, leaving the rest waiting", async () => {
     cutPhoto.mockImplementation(async () => { throw new LocalCutoutError("unsupported"); });
     const q = createCutoutQueue({ cloudAllowed: () => false });

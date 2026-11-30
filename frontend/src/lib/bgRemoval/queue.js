@@ -81,11 +81,21 @@ export function createCutoutQueue({ onPhotoDone, onFinished, cloudAllowed } = {}
       } catch (e) {
         if (gen !== generation) return;
         if (e?.status === 402) cloudOff = true;
-        const code = e instanceof LocalCutoutError ? e.code : "";
-        // The DEVICE cannot do this at all (unsupported, no Play services):
-        // every other photo would fail the same way, so the run ends here and
-        // the rest stay pending for a device that can.
-        if (code && DEVICE_CODES.has(code) && !cloudAllowed?.()) {
+        // What the device said -- directly, or carried on the cloud's error
+        // when the cloud was tried after it (see cutPhoto).
+        const local = e instanceof LocalCutoutError;
+        const code = local ? e.code : (e?.deviceCode || "");
+        // The DEVICE could not even try (unsupported, no Play services, its
+        // model not downloaded yet) and the cloud did not cut the photo
+        // either: every other photo would go the same way, so the run ends
+        // here and the rest stay pending -- for a device that can, or for
+        // this one once its model has arrived. The one exception is the
+        // cloud refusing THIS photo (a 422: a close-up, nothing found):
+        // that is about the photo, and the next one may well be cut.
+        // This used to ask only whether the seller ALLOWS the cloud, so with
+        // the cloud allowed but out of images, a phone still downloading its
+        // model gave up on every photo in the pile, one after another.
+        if (code && DEVICE_CODES.has(code) && (local || e?.status !== 422)) {
           pending.unshift(photo);
           handled.delete(key(photo));
           emit({ running: false, current: null, message: e.message });
