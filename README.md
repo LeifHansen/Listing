@@ -416,6 +416,20 @@ curl -s -H "x-admin-token: $ADMIN_TOKEN" \
   bill — reserved before the charge, given back for every photo that kept its
   background. With no database there are no accounts, and the key alone
   switches it on.
+- **Every upload is auto-levelled.** The photo pass applies the studio's
+  **Auto levels** to every photo an upload brings in — a single listing,
+  bulk, and Add photos — before any cutout: the darkest and lightest 0.5% of
+  the photo's luminance are set aside and the rest is stretched across the
+  range by one curve on all three channels, so there is no colour cast.
+  Neither end moves more than **`AUTO_LEVELS_MAX_SHIFT`** levels (default
+  48), so a white shirt on a white sheet or a frame-filling close-up of knit
+  is nudged rather than transformed. A photo of a **picture** (painting,
+  print, poster, drawing, photograph — the screen's `art` verdict, the same
+  one that keeps the cutout out of it) is never levelled: there the tones are
+  what is for sale. Restore original still gives back the
+  upload as it arrived (while the original is on the server), the studio's
+  button is still there for more, and **`AUTO_LEVELS=off`** turns the pass's
+  levelling off. See `auto_levels` in `backend/services/images.py`.
 - **`disk_free_mb`**, **`checks`** and **`object_storage`** on `/api/ready`
   cover the rest, with **`build`** on `/api/health`; `health-watch.yml` alerts
   on them every two hours. It reads `/api/ready`, not `/api/health` — pointing

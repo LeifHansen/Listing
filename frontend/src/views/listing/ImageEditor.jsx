@@ -504,6 +504,9 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
   // so a stray highlight or shadow doesn't skew the whole image, then maps the
   // remaining luminance range across the full 0-255 span on every channel (so
   // hues are preserved — it brightens and adds contrast without a color cast).
+  // Every upload already gets a bounded version of this on the server
+  // (services/images.auto_levels), so on most photos this finds the range
+  // already full and says so rather than committing an invisible step.
   const autoLevels = useCallback(() => {
     const layers = layersRef.current;
     if (!layers || aiBusy) return;
@@ -520,7 +523,8 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
     for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc > clip) { lo = v; break; } }
     acc = 0;
     for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc > clip) { hi = v; break; } }
-    if (hi - lo < 8) { toast("This photo already uses the full range.", { kind: "info" }); return; }
+    if (lo <= 2 && hi >= 253) { toast("This photo already uses the full range.", { kind: "info" }); return; }
+    if (hi - lo < 8) { toast("This photo is too flat to level.", { kind: "info" }); return; }
     const scale = 255 / (hi - lo);
     const lut = new Uint8ClampedArray(256);
     for (let v = 0; v < 256; v++) lut[v] = (v - lo) * scale;
