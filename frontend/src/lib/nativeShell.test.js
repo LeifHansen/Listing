@@ -21,7 +21,8 @@ async function fresh() {
   vi.resetModules();
   const nativeShell = await import("./nativeShell");
   const platform = await import("./platform");
-  return { ...nativeShell, ...platform };
+  const back = await import("./back");
+  return { ...nativeShell, ...platform, ...back };
 }
 
 // Whether the click was taken from the webview: read at the window, after

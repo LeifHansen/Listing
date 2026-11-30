@@ -11,6 +11,7 @@ import { DEFAULT_SORT, normalizeSort } from "@/lib/listingSort";
 import { DEFAULT_LIMITS, saleIndex } from "@/lib/saleEvents";
 import { isDraft } from "@/lib/listingsView";
 import { storeToken } from "@/lib/platform";
+import { useScreenHistory } from "@/lib/back";
 import { useToast } from "@/components/ui/Toaster";
 import { configureLocal } from "@/lib/bgRemoval/service";
 import { createCutoutQueue } from "@/lib/bgRemoval/queue";
@@ -233,6 +234,9 @@ export function AppProvider({ children }) {
 
   // ---------- navigation ----------
   const [view, setView] = useState("dashboard");
+  // Every screen is an entry in the browser's history, so Back goes to the
+  // previous screen rather than out of the app (see lib/back).
+  useScreenHistory(view, setView);
   // A deep link into Settings: which section to land on. Set by
   // openSettings("shipping") from wherever a screen says "fix this in
   // Settings", read once by the Settings screen (which scrolls there and
@@ -633,7 +637,8 @@ export function AppProvider({ children }) {
         const url = new URL(window.location.href);
         url.searchParams.delete("login");
         url.searchParams.delete("signup");
-        window.history.replaceState({}, "", url.toString());
+        // The entry's state stays: it is where the screen history lives (lib/back).
+        window.history.replaceState(window.history.state, "", url.toString());
       }
     }
   }, []);
@@ -2018,7 +2023,8 @@ export function AppProvider({ children }) {
     } else if (bad) {
       toast(`${label(bad)} connection failed. Please try again.`, { kind: "error" });
     }
-    if (e || ok || bad || pending) history.replaceState({}, "", window.location.pathname);
+    // The state stays: it is where the screen history lives (lib/back).
+    if (e || ok || bad || pending) history.replaceState(history.state, "", window.location.pathname);
   }, [toast, loadMarketplaces]);
 
   // ---------- token purchase redirect landing ----------
@@ -2029,7 +2035,7 @@ export function AppProvider({ children }) {
     const params = new URLSearchParams(window.location.search);
     const t = params.get("tokens");
     if (!t) return;
-    history.replaceState({}, "", window.location.pathname);
+    history.replaceState(history.state, "", window.location.pathname);
     if (t === "cancelled") { toast("Purchase cancelled — no charge was made."); return; }
     if (t !== "success") return;
     const sessionId = params.get("session_id") || "";

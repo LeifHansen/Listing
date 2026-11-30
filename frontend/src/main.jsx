@@ -4,6 +4,7 @@ import "@/styles/tokens.css";
 import App from "@/App";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { installClientErrorReporting } from "@/lib/clientErrors";
+import { installScreenHistory } from "@/lib/back";
 import { installNativeShell } from "@/lib/nativeShell";
 import { installStaleBuildReload } from "@/lib/staleBuild";
 
@@ -13,7 +14,10 @@ import { installStaleBuildReload } from "@/lib/staleBuild";
 // the built output at startup, and a second one there could not reach the
 // bundle's apiUrl anyway.
 installClientErrorReporting();
-// The shell's links and back button (a no-op on the web; see lib/nativeShell).
+// Back goes to the previous screen, not out of the app (lib/back).
+installScreenHistory();
+// The shell's links and Android's back button (a no-op on the web; see
+// lib/nativeShell).
 installNativeShell();
 // A screen loaded on first use whose file a deploy replaced (lib/staleBuild).
 installStaleBuildReload();

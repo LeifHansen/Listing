@@ -1,8 +1,8 @@
 /* What the app does differently inside the native shell — and only there.
  *
  * The web build runs in a browser, which already knows what a link in a new
- * tab is and what the back button means. The Capacitor shell is one webview
- * with neither, so this file supplies them. Every piece is a no-op on the web.
+ * tab is. The Capacitor shell is one webview with no such thing, so this
+ * file supplies it. Every piece is a no-op on the web.
  *
  * Links. A link that opens a new tab (target="_blank") or leaves for another
  * site, and any window.open from app code, goes to the in-app browser through
@@ -13,50 +13,14 @@
  * alone, and eBay's sign-in is a location change, not a link, so it still
  * runs in the webview as the OAuth flow needs.
  *
- * Back (Android). An open dialog closes first, through the same Escape path
- * as a keyboard — so a dialog that refuses to close mid-task refuses here
- * too. Then the screen's own back, newest and highest priority first (the
- * editor's "close this listing", which saves a draft or asks about a live
- * one). Then the app's: back to the dashboard. With nowhere left to go, the
- * app goes to the background, as Android apps do — never quit from the
- * middle of a screen.
+ * Back (Android). The hardware button arrives as a Capacitor event, not a
+ * popstate, so it is handed to the same chain the browser's Back runs (an
+ * open dialog, the screen's own back, the previous screen — see lib/back).
+ * With nowhere left to go, the app goes to the background, as Android apps
+ * do — never quit from the middle of a screen.
  */
-import { useEffect, useRef } from "react";
 import { isNative, nativePlatform, openExternal } from "@/lib/platform";
-
-const handlers = []; // { run, priority }
-
-/** Register a back-button handler: `run()` returns true when it handled the
- *  press. Higher priority runs first; among equals, the newest. Returns the
- *  function that unregisters it. */
-export function onBackButton(run, priority = 0) {
-  const entry = { run, priority };
-  handlers.push(entry);
-  return () => {
-    const i = handlers.indexOf(entry);
-    if (i >= 0) handlers.splice(i, 1);
-  };
-}
-
-/** onBackButton for a component's lifetime, always calling its latest
- *  `run` (so the handler can close over state without re-registering). */
-export function useNativeBack(run, priority = 0) {
-  const latest = useRef(run);
-  useEffect(() => { latest.current = run; });
-  useEffect(() => onBackButton(() => latest.current(), priority), [priority]);
-}
-
-/** One back press. True when something in the app took it. */
-export function handleBack(doc = document) {
-  if (doc.querySelector('[role="dialog"]')) {
-    doc.defaultView.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    return true;
-  }
-  const ordered = handlers
-    .map((h, i) => ({ ...h, i }))
-    .sort((a, b) => b.priority - a.priority || b.i - a.i);
-  return ordered.some((h) => h.run() === true);
-}
+import { handleBack } from "@/lib/back";
 
 /** The absolute http(s) URL a link leaves the app for, or null when the
  *  link stays inside it. */
