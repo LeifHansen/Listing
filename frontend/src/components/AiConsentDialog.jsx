@@ -14,7 +14,7 @@ import { useApp } from "@/store";
 export function aiRecipients(health) {
   const out = [];
   if (health?.google_ai_configured) {
-    out.push({ name: "Google", what: "the maker of the Gemini AI" });
+    out.push({ name: "Gemini", what: "a third-party AI service" });
   }
   // Anthropic unless the server says it has only Google: the Claude passes
   // (research, refine) run whenever its key is set, and a health read that

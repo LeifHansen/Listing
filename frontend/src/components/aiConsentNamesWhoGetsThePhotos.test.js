@@ -13,12 +13,12 @@ const names = (health) => aiRecipients(health).map((r) => r.name);
 describe("who the consent names", () => {
   it("names Google when the server identifies on Gemini", () => {
     expect(names({ google_ai_configured: true, anthropic_configured: false }))
-      .toEqual(["Google"]);
+      .toEqual(["Gemini"]);
   });
 
   it("names both when both are configured", () => {
     expect(names({ google_ai_configured: true, anthropic_configured: true }))
-      .toEqual(["Google", "Anthropic"]);
+      .toEqual(["Gemini", "Anthropic"]);
   });
 
   it("names Anthropic on a Claude-only server", () => {
