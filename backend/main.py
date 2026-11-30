@@ -4399,10 +4399,7 @@ def _price_from_google(listing: Listing, found: Optional[dict]) -> Optional[dict
     """
     if not google_lookup.usable(found):
         return None
-    brand = str(found.get("brand") or "").strip()
-    if brand and not (listing.brand or "").strip() \
-            and brand.lower() not in ("none", "unknown", "n/a", "unbranded"):
-        listing.brand = brand[:65]
+    _brand_from_google(listing, found)
     new = taxonomy.CONDITION_FAMILY.get(
         (listing.condition or "").strip().upper()) == "new"
     top = google_lookup.top_price(found, new=new)
@@ -4422,8 +4419,25 @@ def _price_from_google(listing: Listing, found: Optional[dict]) -> Optional[dict
     return {"price": floor}
 
 
+def _brand_from_google(listing: Listing, found: Optional[dict]) -> None:
+    """Fill an empty brand from Google's answer, in place."""
+    if not google_lookup.usable(found):
+        return
+    brand = str(found.get("brand") or "").strip()
+    if brand and not (listing.brand or "").strip() \
+            and brand.lower() not in ("none", "unknown", "n/a", "unbranded"):
+        listing.brand = brand[:65]
+
+
+# The most a price typed at the review step may be. A guard against a slip
+# of the keyboard ($4999 for $49.99 is still allowed; $49,999,999 is not),
+# not a judgement on what anything is worth.
+_SELLER_PRICE_MAX = 1_000_000.0
+
+
 def _price_draft(listing: Listing, found: Optional[dict], uid: Optional[str],
-                 prefs: Optional[dict] = None) -> None:
+                 prefs: Optional[dict] = None,
+                 seller_price: Optional[float] = None) -> None:
     """Price a fresh draft, in place. Every step here only RAISES the price
     the draft was written with — none of them lowers it:
 
@@ -4435,7 +4449,18 @@ def _price_draft(listing: Listing, found: Optional[dict], uid: Optional[str],
         Google range is exactly the case they exist to catch;
       * the retail-tag floor, capped by the highest market either of those
         found, so a fraction of a tag never prices an item above what it
-        actually sells for."""
+        actually sells for.
+
+    Unless the seller typed a price for the item on the review step
+    (`seller_price`): that is theirs, exactly, and none of these passes runs
+    over it — a price the seller types is the one thing in this app nothing
+    rewrites."""
+    if seller_price:
+        _brand_from_google(listing, found)
+        listing.price = round(float(seller_price), 2)
+        log.info("draft price: %.2f, typed by the seller at the review step",
+                 listing.price)
+        return
     google = _price_from_google(listing, found) or {}
     comps: dict = {}
     _price_against_comps(listing, uid, prefs, market_out=comps)
@@ -8792,6 +8817,20 @@ def _mirrored_item_notes(record: dict) -> dict:
     return out
 
 
+def _mirrored_item_prices(record: dict) -> dict:
+    """The prices typed at the review step off a mirror, back to integer keys
+    (see _mirrored_item_notes). None typed reads as every price left alone."""
+    out: dict[int, float] = {}
+    for key, value in (record.get("_item_prices") or {}).items():
+        try:
+            gi, price = int(key), float(value)
+        except (TypeError, ValueError):
+            continue
+        if price > 0:
+            out[gi] = price
+    return out
+
+
 def _drafting_plan(record: dict, staging: str) -> Optional[dict]:
     """What a batch interrupted while drafting needs to carry on, or None.
 
@@ -8977,6 +9016,7 @@ def _resume_interrupted_batches(records: list[dict]) -> set[str]:
                 # it here would finish the batch without the one thing they
                 # stopped it to say.
                 "_item_notes": record.get("_item_notes") or {},
+                "_item_prices": record.get("_item_prices") or {},
                 # ...and the Google answers they approved, for the same
                 # reason: the items still to draft are drafted from them.
                 "google": record.get("google") or {},
@@ -8985,6 +9025,7 @@ def _resume_interrupted_batches(records: list[dict]) -> set[str]:
                 target=_run_bulk_job, args=(job_id, staging, strip_bg, uid),
                 kwargs={"resumed": True, "resume_from": plan,
                         "item_notes": _mirrored_item_notes(record),
+                        **_prices_kwarg(_mirrored_item_prices(record)),
                         **_lookups_kwarg(_approved_lookups(
                             {**record, "_staging_id": staging,
                              "_names": plan["names"],
@@ -9087,6 +9128,9 @@ class _BulkContext:
     # is drafted, so the draft — and any later "Start over" — is written from
     # the answer the seller said yes to. See _approved_lookups.
     lookups: dict = field(default_factory=dict)
+    # {group index: the price the seller typed on that item's row at the
+    # review step}. Only the rows they changed; see _price_draft.
+    item_prices: dict = field(default_factory=dict)
     # The ad rate the account's auto-promote runs at, or None for eBay's
     # suggestion per listing. Read once with `auto_promote`, same as prefs.
     auto_promote_rate: Optional[float] = None
@@ -9221,6 +9265,7 @@ def _bulk_item_session(gi: int, ctx: _BulkContext) -> tuple[str, list[str], bool
         # is exactly what precharged means), so the item would otherwise be
         # finished without the one thing the seller stopped to type.
         storage.save_item_notes(sid, ctx.item_notes.get(gi, ""))
+        storage.save_item_price(sid, ctx.item_prices.get(gi))
         if gi in ctx.lookups:
             storage.save_lookup(sid, ctx.lookups[gi])
         # Same for the device queue's rows: the attempt that made this
@@ -9253,6 +9298,8 @@ def _bulk_item_session(gi: int, ctx: _BulkContext) -> tuple[str, list[str], bool
     # reason as the pile's -- a "Start over" months from now must not forget
     # the one thing the seller stopped the batch to say.
     storage.save_item_notes(sid, ctx.item_notes.get(gi, ""))
+    # ...and the price they typed on its row, if they typed one.
+    storage.save_item_price(sid, ctx.item_prices.get(gi))
     # ...and the Google answer the seller approved for it, which the draft is
     # written about (see _google_for_draft).
     if gi in ctx.lookups:
@@ -9353,8 +9400,10 @@ def _draft_one_bulk_item(job_id: str, gi: int, ctx: _BulkContext,
         # this draft its item specifics, and forty drafts the seller has to
         # finish one by one is forty times the reason not to leave them.
         _fill_what_is_left(listing, paths, uid=ctx.uid, tags=result.tags)
-        # Google's range, the eBay comps, then the tag — each only raising.
-        _price_draft(listing, google, ctx.uid, ctx.prefs)
+        # Google's range, the eBay comps, then the tag — each only raising —
+        # unless the seller typed this item's price on the review step.
+        _price_draft(listing, google, ctx.uid, ctx.prefs,
+                     seller_price=storage.load_item_price(sid))
         storage.save_listing(sid, listing)
         db.upsert_listing(sid, listing.model_dump(), status="draft",
                           user_id=ctx.uid)
@@ -9482,7 +9531,8 @@ def _run_bulk_job(job_id: str, staging_id: str, strip_bg: bool,
                   uid: Optional[str], resumed: bool = False,
                   resume_from: Optional[dict] = None,
                   item_notes: Optional[dict] = None,
-                  lookups: Optional[dict] = None) -> None:
+                  lookups: Optional[dict] = None,
+                  item_prices: Optional[dict] = None) -> None:
     """Background worker: optimize -> group -> ask -> per-item identify. Every
     item lands as a draft for review; publishing is always an explicit choice.
 
@@ -9694,6 +9744,7 @@ def _run_bulk_job(job_id: str, staging_id: str, strip_bg: bool,
                            notes=notes, names=names, groups=groups,
                            opt_dir=opt_dir, precharged=precharged,
                            item_notes=item_notes or {},
+                           item_prices=item_prices or {},
                            lookups=lookups or {},
                            staging_id=staging_id)
         _bulk_set(job_id, phase="identifying")
@@ -10112,6 +10163,12 @@ def _lookups_kwarg(lookups: dict) -> dict:
     return {"lookups": lookups} if lookups else {}
 
 
+def _prices_kwarg(prices: dict) -> dict:
+    """`item_prices=` for _run_bulk_job, only when the seller typed any — a
+    batch whose prices were all left alone starts exactly as it always has."""
+    return {"item_prices": prices} if prices else {}
+
+
 @app.post("/api/bulk/notes/{job_id}/google")
 def ask_google_again(job_id: str, req: PendingLookupRequest,
                      request: Request) -> dict:
@@ -10203,6 +10260,17 @@ def bulk_notes(job_id: str, req: ItemNotesRequest, request: Request) -> dict:
         text = listing_prompt.clean_item_notes(value)
         if text and 0 <= gi < total:
             cleaned[gi] = text
+    # The prices typed on the rows, the same way: an item this job has none
+    # for is dropped, and so is anything that is not a price — none, a
+    # negative, a slip of the keyboard past _SELLER_PRICE_MAX.
+    prices: dict[int, float] = {}
+    for key, value in (req.prices or {}).items():
+        try:
+            gi, price = int(key), round(float(value), 2)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= gi < total and 0 < price <= _SELLER_PRICE_MAX:
+            prices[gi] = price
     pipeline = seen.get("kind") == "pipeline"
 
     # Take the job out of the pause, and only then start anything. Read and
@@ -10221,7 +10289,8 @@ def bulk_notes(job_id: str, req: ItemNotesRequest, request: Request) -> dict:
            # Mirrored so a deploy between here and the last item still drafts
            # with what the seller typed; string keys, because JSON has no
            # other kind.
-           else {"_item_notes": {str(gi): t for gi, t in cleaned.items()}}))
+           else {"_item_notes": {str(gi): t for gi, t in cleaned.items()},
+                 "_item_prices": {str(gi): p for gi, p in prices.items()}}))
     if job is None:
         raise HTTPException(
             409, "This job isn't waiting for notes — it has already moved on. "
@@ -10240,6 +10309,7 @@ def bulk_notes(job_id: str, req: ItemNotesRequest, request: Request) -> dict:
                 "cleared while this waited for your notes. Please upload "
                 "them again.")
         storage.save_item_notes(session_id, cleaned.get(0, ""))
+        storage.save_item_price(session_id, prices.get(0))
         # The Google answer the seller just approved, beside the note, so the
         # chain drafts from it rather than asking Google again.
         approved = _approved_lookups(job)
@@ -10273,6 +10343,7 @@ def bulk_notes(job_id: str, req: ItemNotesRequest, request: Request) -> dict:
         # resumed: the background-removal tokens were taken by the run that
         # optimized the pile, and must not be taken again here.
         kwargs={"resumed": True, "resume_from": plan, "item_notes": cleaned,
+                **_prices_kwarg(prices),
                 **_lookups_kwarg(_approved_lookups(job))},
         daemon=True,
     ).start()
@@ -10939,8 +11010,10 @@ def _run_identify_job(job_id: str, session_id: str, uid: Optional[str],
         # filled and stood the fallback down over a draft with every required
         # specific still blank.
         result.specifics_autofilled = _specifics_were_filled(added)
-        # Google's range, the eBay comps, then the tag — each only raising.
-        _price_draft(result.listing, google, uid, prefs)
+        # Google's range, the eBay comps, then the tag — each only raising —
+        # unless the seller typed the price on the review step.
+        _price_draft(result.listing, google, uid, prefs,
+                     seller_price=storage.load_item_price(session_id))
         storage.save_listing(session_id, result.listing)
         db.upsert_listing(session_id, result.listing.model_dump(), status="draft", user_id=uid)
         _bulk_set(job_id, done=True, phase="done", result=result.model_dump())

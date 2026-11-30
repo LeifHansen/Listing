@@ -272,6 +272,36 @@ def load_item_notes(session_id: str) -> str:
         return ""
 
 
+ITEM_PRICE_FILE = "item_price.txt"
+
+
+def save_item_price(session_id: str, price: float | None) -> None:
+    """Remember the price the seller typed for THIS item at the review step.
+
+    Beside the item notes and for the same reason: it is an input to the draft
+    (the price it goes out at, exactly — see main._price_draft), so a re-run
+    of the identify chain after a deploy prices it as the seller said. None
+    clears it. Best-effort, like the notes.
+    """
+    try:
+        path = ensure_session(session_id) / ITEM_PRICE_FILE
+        if price and price > 0:
+            path.write_text(f"{float(price):.2f}")
+        else:
+            path.unlink(missing_ok=True)
+    except (OSError, InvalidSessionId) as exc:
+        log.warning(f"storage: could not save item price for {session_id}: {exc}")
+
+
+def load_item_price(session_id: str) -> float | None:
+    """The price the seller typed for this item, or None when they didn't."""
+    try:
+        value = float((session_dir(session_id) / ITEM_PRICE_FILE).read_text().strip())
+    except (OSError, ValueError, InvalidSessionId):
+        return None
+    return value if value > 0 else None
+
+
 LOOKUP_FILE = "google_lookup.json"
 
 

@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProvider } from "@/store";
 import { ToastProvider } from "@/components/ui/Toaster";
 import { readLocal, writeLocal } from "@/lib/localPrefs";
+import { tellTheAi } from "@/test/openRows";
 import { UploadPhase } from "./UploadPhase";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -112,16 +113,6 @@ function button(label) {
     .find((b) => b.textContent.includes(label));
 }
 
-/** Type into a box through React's own value setter. */
-async function type(box, text) {
-  const setter = Object.getOwnPropertyDescriptor(
-    window.HTMLTextAreaElement.prototype, "value").set;
-  await act(async () => {
-    setter.call(box, text);
-    box.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-}
-
 /** Wait, in real time, for `pred`: the poll between the sort and the answer
  *  sleeps 1.5s on the real timer. */
 async function until(pred, { ms = 5000 } = {}) {
@@ -146,15 +137,15 @@ afterEach(() => {
 });
 
 describe("sorting a single upload into items at the question", () => {
-  it("offers the way back from the bulk toggle, beside Approve", async () => {
+  it("offers the way back from the bulk toggle, beside Approve and Continue", async () => {
     await reachTheQuestion({ after: { pending_items: TWO } });
-    expect(button("Approve")).toBeTruthy();
+    expect(button("Approve and Continue")).toBeTruthy();
     expect(button("It's more than one item")).toBeTruthy();
   });
 
   it("sends what was typed as the sort's hint, and hands a sorted pile to the batch", async () => {
     const splits = await reachTheQuestion({ after: { pending_items: TWO, split_error: null } });
-    await type(host.querySelector("textarea"), "a blue polo, a champagne bottle");
+    await tellTheAi(0, "a blue polo, a champagne bottle");
 
     await act(async () => { button("It's more than one item").click(); });
     await settle(2);
@@ -174,18 +165,18 @@ describe("sorting a single upload into items at the question", () => {
     const splits = await reachTheQuestion({
       after: { pending_items: ONE, split_error: "The AI still sees one item in these photos." },
     });
-    await type(host.querySelector("textarea"), "a polo");
+    await tellTheAi(0, "a polo");
 
     await act(async () => { button("It's more than one item").click(); });
-    // Back with the line still in the box, so its button is Submit Changes.
-    await until(() => !!button("Submit Changes"));
+    // Back at the question, with what the seller said still there.
+    await until(() => !!button("Approve and Continue"));
 
     expect(splits).toHaveLength(1);
     // Said as a toast, which the provider draws outside the uploader.
     expect(document.body.textContent).toContain("The AI still sees one item in these photos.");
     // Nothing lost: the question is back, the typing with it, and the job is
     // still the uploader's own.
-    expect(host.querySelector("textarea").value).toBe("a polo");
+    expect(host.textContent).toContain("You told the AI: a polo");
     expect(readLocal("ask")).not.toBeNull();
     expect(readLocal("bulk")).toBeNull();
     expect(button("It's more than one item")).toBeTruthy();

@@ -13,7 +13,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AiNotesStep } from "./AiNotesStep";
-import { openRows } from "@/test/openRows";
+import { openRows, tellTheAi } from "@/test/openRows";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -77,30 +77,15 @@ async function mount({ refuse = false, hold } = {}) {
 
 const removers = () => [...host.querySelectorAll("button")]
   .filter((b) => (b.getAttribute("aria-label") || "").startsWith("Remove item"));
-// Each row's name, as the seller reads it down the column. One item left is
-// no longer a batch, and its card says what the AI thinks it is instead.
-const names = () => {
-  const rows = [...host.querySelectorAll('button[aria-controls*="-item-"]')]
-    .map((row) => row.querySelector(".sr-only + span").textContent);
-  if (rows.length) return rows;
-  return [...host.querySelectorAll("p")].map((p) => p.textContent)
-    .filter((t) => t.startsWith("the AI thinks: "))
-    .map((t) => t.slice("the AI thinks: ".length));
-};
+// Each line's name, as the seller reads it down the column (a single item
+// left is one line too, just not one that folds).
+const names = () => [...host.querySelectorAll(".sr-only + span")]
+  .map((title) => title.textContent);
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
 async function click(el) {
   await act(async () => { el.click(); });
   await settle();
-}
-
-async function type(textarea, value) {
-  const set = Object.getOwnPropertyDescriptor(
-    HTMLTextAreaElement.prototype, "value").set;
-  await act(async () => {
-    set.call(textarea, value);
-    textarea.dispatchEvent(new Event("input", { bubbles: true }));
-  });
 }
 
 afterEach(() => {
@@ -137,17 +122,16 @@ describe("removing an item at the guidance step", () => {
   it("keeps each item's notes with that item, across the renumbering",
     async () => {
       const { submitted } = await mount();
-      await type(host.querySelectorAll("textarea")[2], "Avon, 1970s");
+      await tellTheAi(2, "Avon, 1970s");
 
       await click(removers()[0]);
-      // The doll head cup is now the second card — and still has its note.
-      expect(host.querySelectorAll("textarea")[1].value).toBe("Avon, 1970s");
+      // The doll head cup is now the second line — and still has its note.
+      const told = [...host.querySelectorAll('[id*="-item-"]')]
+        .map((body) => body.textContent.includes("You told the AI: Avon, 1970s"));
+      expect(told).toEqual([false, true]);
 
       await click([...host.querySelectorAll("button")]
-        .find((b) => b.textContent.includes("Approve all")));
-      const write = [...host.querySelectorAll("button")]
-        .find((b) => b.textContent.includes("Write 2 listings"));
-      await click(write);
+        .find((b) => b.textContent.includes("Approve and Continue")));
 
       // Sent under the slot the server now keeps it in.
       expect(submitted).toEqual([{ 1: "Avon, 1970s" }]);

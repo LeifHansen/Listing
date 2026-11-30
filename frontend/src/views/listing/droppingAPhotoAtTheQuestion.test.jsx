@@ -238,7 +238,8 @@ describe("dropping a photo at the guidance step", () => {
     await click(bins()[0]);
 
     expect(deletes).toHaveLength(1);
-    expect(host.textContent).toContain("anything the photos don't show?");
-    expect(host.querySelectorAll("textarea").length).toBe(2);
+    expect(host.textContent).toContain("sorted into 2 items");
+    expect([...host.querySelectorAll("button")]
+      .filter((b) => b.textContent.includes("Approve and Continue"))).toHaveLength(1);
   });
 });

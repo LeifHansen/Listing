@@ -802,6 +802,10 @@ class ItemNotesRequest(BaseModel):
     """
 
     notes: dict[str, str] = Field(default_factory=dict)
+    # The price the seller typed on an item's row at the review step, keyed
+    # the same way. Only the rows they changed: an item missing here is
+    # priced the usual way. One they typed is theirs, exactly.
+    prices: dict[str, float] = Field(default_factory=dict)
 
 
 class PendingLookupRequest(BaseModel):

@@ -9,8 +9,9 @@
  * typing into it — which is exactly why uploadNotes.test.jsx exists for the
  * other box, and why this one reads the body that actually went out.
  *
- * So these mount the real uploader, let the real poll hit a paused job, type
- * into the real box, press the real button, and inspect the request.
+ * So these mount the real uploader, let the real poll hit a paused job, tell
+ * the AI through the real Add notes dialog, press the real Approve and
+ * Continue, and inspect the request.
  *
  * Two other claims are tested here. It cannot become a wall — a seller who
  * has nothing to add presses on and gets the drafts they got before the step
@@ -25,11 +26,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProvider } from "@/store";
 import { ToastProvider } from "@/components/ui/Toaster";
 import { writeLocal } from "@/lib/localPrefs";
+import { tellTheAi } from "@/test/openRows";
 import { UploadPhase } from "./UploadPhase";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const LINE = "men's L, bought in Tokyo 2019, small mark on the left cuff";
+// The step's heading for one item, which is how these tell it is on screen.
+const QUESTION = "Check your item before the listing is written";
 
 function ok(body) {
   return Promise.resolve({
@@ -120,16 +124,6 @@ async function press(label) {
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 }
 
-/** Type into a box through React's own value setter. */
-async function type(box, text) {
-  const setter = Object.getOwnPropertyDescriptor(
-    window.HTMLTextAreaElement.prototype, "value").set;
-  await act(async () => {
-    setter.call(box, text);
-    box.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-}
-
 /** Upload one photo and get as far as the question. */
 async function reachTheQuestion() {
   const sent = serverThatAsks();
@@ -166,44 +160,45 @@ describe("the guidance step", () => {
     // The drop zone is gone: the photos are on the server, and the only thing
     // left before the AI writes is what the seller knows.
     expect(host.textContent).not.toContain("Drag photos here");
-    expect(host.textContent).toContain("Anything the photos don't show?");
-    // The AI's own first guess, shown because it is what the box is there to
-    // correct — and the photo it guessed from, served from the session.
+    expect(host.textContent).toContain(QUESTION);
+    // The AI's own first guess, shown because it is what Add notes is there
+    // to correct — and the photo it guessed from, served from the session.
     expect(host.textContent).toContain("a blue polo");
     const img = host.querySelector("img");
     expect(img.getAttribute("src")).toContain("/media/s1/optimized/img_000.jpg");
-    expect(host.querySelectorAll("textarea")).toHaveLength(1);
+    expect(button("Add notes")).toBeTruthy();
+    expect(host.querySelector("textarea")).toBeNull();
   });
 
   it("sends what the seller typed, keyed to that item", async () => {
     const sent = await reachTheQuestion();
-    await type(host.querySelector("textarea"), LINE);
-
-    // Typed text turns Approve into Submit Changes; with no Google on this
-    // server to ask again, submitting it keeps the note and writes the item.
-    await press("Submit Changes");
+    // With no Google on this server to ask again, Add notes keeps the note
+    // for the AI, and Approve and Continue writes the item with it.
+    await tellTheAi(0, LINE);
+    await press("Approve and Continue");
 
     expect(sent).toHaveLength(1);
     expect(sent[0].url).toContain("/api/bulk/notes/j1");
-    expect(sent[0].body).toEqual({ notes: { 0: LINE } });
+    expect(sent[0].body).toEqual({ notes: { 0: LINE }, prices: {} });
   });
 
   it("is never a wall: pressing on with an empty box still drafts", async () => {
     const sent = await reachTheQuestion();
 
-    await press("Approve");
+    await press("Approve and Continue");
 
-    expect(sent[0].body).toEqual({ notes: {} });
+    expect(sent[0].body).toEqual({ notes: {}, prices: {} });
     // ...and the draft it produced is the one the editor opens, exactly as it
     // would be on a pass that never stopped to ask.
-    expect(host.textContent).not.toContain("Anything the photos don't show?");
+    expect(host.textContent).not.toContain(QUESTION);
   });
 
-  it("says the box is optional, and what approving does", async () => {
+  it("says what to do, and the one button that writes the listing", async () => {
     await reachTheQuestion();
 
-    expect(host.textContent).toContain("optional");
-    expect(host.textContent).toContain("Approving writes your listing.");
+    expect(host.textContent).toContain("Add notes");
+    expect(host.textContent).toContain("set a price if you already know it");
+    expect(button("Approve and Continue").disabled).toBe(false);
   });
 
   it("keeps the question up when the answer can't be sent", async () => {
@@ -231,14 +226,12 @@ describe("the guidance step", () => {
     }));
     await pickPhotos();
     await press("Identify with AI");
-    await type(host.querySelector("textarea"), LINE);
+    await tellTheAi(0, LINE);
 
-    // Typed text turns Approve into Submit Changes; with no Google on this
-    // server to ask again, submitting it keeps the note and writes the item.
-    await press("Submit Changes");
+    await press("Approve and Continue");
 
-    expect(host.textContent).toContain("Anything the photos don't show?");
-    expect(host.querySelector("textarea").value).toBe(LINE);
+    expect(host.textContent).toContain(QUESTION);
+    expect(host.textContent).toContain(`You told the AI: ${LINE}`);
   });
 });
 
@@ -257,13 +250,13 @@ describe("a question the seller walked away from", () => {
     host.remove();
     await mountUploader();
 
-    expect(host.textContent).toContain("Anything the photos don't show?");
-    expect(host.querySelectorAll("textarea")).toHaveLength(1);
+    expect(host.textContent).toContain(QUESTION);
+    expect(button("Add notes")).toBeTruthy();
     // ...and it is the SAME job, so answering it still drafts those photos.
-    await type(host.querySelector("textarea"), LINE);
-    await press("Submit Changes");
+    await tellTheAi(0, LINE);
+    await press("Approve and Continue");
     expect(sent[0].url).toContain("/api/bulk/notes/j1");
-    expect(sent[0].body).toEqual({ notes: { 0: LINE } });
+    expect(sent[0].body).toEqual({ notes: { 0: LINE }, prices: {} });
   });
 
   it("does not put back one the job has already moved past", async () => {
@@ -281,7 +274,7 @@ describe("a question the seller walked away from", () => {
 
     // The uploader is what's on screen instead — folded, the way it opens.
     expect(host.textContent).toContain("Add photos");
-    expect(host.textContent).not.toContain("Anything the photos don't show?");
+    expect(host.textContent).not.toContain(QUESTION);
     expect(host.querySelector("textarea")).toBeNull();
   });
 
@@ -333,11 +326,11 @@ describe("a question the server has already answered", () => {
     }));
     await pickPhotos();
     await press("Identify with AI");
-    expect(host.querySelectorAll("textarea")).toHaveLength(1);
+    expect(button("Approve and Continue")).toBeTruthy();
 
-    await press("Approve");
+    await press("Approve and Continue");
 
-    expect(host.textContent).not.toContain("Anything the photos don't show?");
+    expect(host.textContent).not.toContain(QUESTION);
     expect(host.textContent).toContain("Drag photos here");
     // Not the pile that was uploaded: its previews were let go of once the
     // photos were on the server, so they would be broken tiles -- over a

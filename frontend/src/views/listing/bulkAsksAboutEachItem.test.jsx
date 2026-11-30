@@ -2,8 +2,9 @@
  *
  * aiNotesStep.test.jsx covers the one-item upload. This is the case the
  * feature is really for, and the case with a way to go quietly wrong: a pile
- * split into several items, several boxes on screen, and an answer that has to
- * arrive keyed to the item the seller was looking at when they typed it. A
+ * split into several items, several lines on screen, and an answer — a note
+ * for the AI, a price — that has to arrive keyed to the item the seller was
+ * looking at when they typed it. A
  * line that reached the wrong item is worse than no box at all — the seller
  * described the blue polo and the AI put it on the green one — and nothing on
  * screen afterwards would show them that it had happened.
@@ -17,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProvider } from "@/store";
 import { ToastProvider } from "@/components/ui/Toaster";
 import { BulkQueue } from "@/views/listing/BulkMode";
-import { openRows } from "@/test/openRows";
+import { openRows, tellTheAi, typePrice } from "@/test/openRows";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -97,22 +98,15 @@ async function mount(sent = [], status = PAUSED) {
   return { root, text: () => document.body.textContent || "" };
 }
 
-function boxes() {
-  return [...document.body.querySelectorAll("textarea")];
+/** Each line's Add notes button (no Google on this server, so not Retry). */
+function noteButtons() {
+  return [...document.body.querySelectorAll("button")]
+    .filter((b) => (b.getAttribute("aria-label") || "").startsWith("Add notes for item"));
 }
 
 function button(label) {
   return [...document.body.querySelectorAll("button")]
     .find((b) => (b.textContent || "").includes(label));
-}
-
-async function type(box, text) {
-  const setter = Object.getOwnPropertyDescriptor(
-    window.HTMLTextAreaElement.prototype, "value").set;
-  await act(async () => {
-    setter.call(box, text);
-    box.dispatchEvent(new Event("input", { bubbles: true }));
-  });
 }
 
 async function press(label) {
@@ -127,7 +121,8 @@ describe("a batch waiting on the seller", () => {
   it("asks once per item, with that item's own photos", async () => {
     const { root } = await mount();
 
-    expect(boxes()).toHaveLength(2);
+    expect(noteButtons()).toHaveLength(2);
+    expect(document.body.querySelectorAll('input[inputmode="decimal"]')).toHaveLength(2);
     expect(document.body.textContent).toContain("sorted into 2 items");
     expect(document.body.textContent).toContain("a blue polo");
     expect(document.body.textContent).toContain("a lacoste polo");
@@ -155,18 +150,25 @@ describe("a batch waiting on the seller", () => {
   it("sends each line keyed to the item it was typed about", async () => {
     const sent = [];
     const { root } = await mount(sent);
-    const [blue, lacoste] = boxes();
 
-    await type(blue, BLUE);
-    await type(lacoste, LACOSTE);
-    // The review step: every card approved (the box's text goes with it —
-    // there is no Google on this server to send it to first), then written.
-    await press("Approve all");
-    await press("Write 2 listings");
+    await tellTheAi(0, BLUE);
+    await tellTheAi(1, LACOSTE);
+    await press("Approve and Continue");
 
     expect(sent).toHaveLength(1);
     expect(sent[0].path).toContain("/api/bulk/notes/job1");
-    expect(sent[0].body).toEqual({ notes: { 0: BLUE, 1: LACOSTE } });
+    expect(sent[0].body).toEqual({ notes: { 0: BLUE, 1: LACOSTE }, prices: {} });
+    await act(() => root.unmount());
+  });
+
+  it("sends a price typed on a line, keyed to that item", async () => {
+    const sent = [];
+    const { root } = await mount(sent);
+
+    await typePrice(1, "18");
+    await press("Approve and Continue");
+
+    expect(sent[0].body).toEqual({ notes: {}, prices: { 1: 18 } });
     await act(() => root.unmount());
   });
 
@@ -177,26 +179,20 @@ describe("a batch waiting on the seller", () => {
     const sent = [];
     const { root } = await mount(sent);
 
-    await type(boxes()[1], LACOSTE);
-    // The review step: every card approved (the box's text goes with it —
-    // there is no Google on this server to send it to first), then written.
-    await press("Approve all");
-    await press("Write 2 listings");
+    await tellTheAi(1, LACOSTE);
+    await press("Approve and Continue");
 
-    expect(sent[0].body).toEqual({ notes: { 1: LACOSTE } });
+    expect(sent[0].body).toEqual({ notes: { 1: LACOSTE }, prices: {} });
     await act(() => root.unmount());
   });
 
-  it("presses on with every box blank", async () => {
+  it("presses on with nothing said and every price left alone", async () => {
     const sent = [];
     const { root } = await mount(sent);
 
-    // The review step: every card approved (the box's text goes with it —
-    // there is no Google on this server to send it to first), then written.
-    await press("Approve all");
-    await press("Write 2 listings");
+    await press("Approve and Continue");
 
-    expect(sent[0].body).toEqual({ notes: {} });
+    expect(sent[0].body).toEqual({ notes: {}, prices: {} });
     await act(() => root.unmount());
   });
 
@@ -208,12 +204,10 @@ describe("a batch waiting on the seller", () => {
     // notes failed after they had just been accepted.
     const { root } = await mount([]);
 
-    // The review step: every card approved (the box's text goes with it —
-    // there is no Google on this server to send it to first), then written.
-    await press("Approve all");
-    await press("Write 2 listings");
+    await press("Approve and Continue");
 
-    expect(boxes()).toHaveLength(0);
+    expect(button("Approve and Continue")).toBeUndefined();
+    expect(noteButtons()).toHaveLength(0);
     await act(() => root.unmount());
   });
 });

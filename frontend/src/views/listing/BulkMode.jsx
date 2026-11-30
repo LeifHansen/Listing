@@ -157,10 +157,10 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
   // the answer is sent — see AiNotesStep: a failed submit has to come back to
   // forty boxes still full of what they wrote, not to forty empty ones.
   const [itemNotes, setItemNotes] = useState({});
-  // The approvals on the review cards, held here for the same reason.
-  // Scoped to the job they were given on: an approval belongs to one
-  // question, and must never show up on the next upload's card.
-  const [approvals, setApprovals] = useState({ jobId: null, map: {} });
+  // The prices typed on the review step's lines, held here for the same
+  // reason. Scoped to the job they were typed on: a price belongs to one
+  // question, and must never show up on the next upload's line.
+  const [itemPrices, setItemPrices] = useState({ jobId: null, map: {} });
   const stopped = useRef(false);
   const fails = useRef(0);
   // When the polls started failing. A deploy restarts the only server and
@@ -337,10 +337,10 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
   // to validate here. A failure leaves the question up: the batch is still
   // paused server-side and its photos are still on the volume, so pressing
   // again is the whole recovery.
-  const submitNotes = useCallback(async (notes) => {
+  const submitNotes = useCallback(async (notes, prices) => {
     setNotesBusy(true);
     try {
-      await postJson(`/api/bulk/notes/${jobId}`, { notes });
+      await postJson(`/api/bulk/notes/${jobId}`, { notes, prices: prices || {} });
     } catch (e) {
       setNotesBusy(false);
       toast(`Couldn't start the listings: ${e.message}`, { kind: "error" });
@@ -534,8 +534,13 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
             google={job.google}
             googleEnabled={!!job.google_enabled}
             onAskGoogle={askGoogle}
-            approved={approvals.jobId === jobId ? approvals.map : {}}
-            onApprovedChange={(map) => setApprovals({ jobId: jobId, map })}
+            prices={itemPrices.jobId === jobId ? itemPrices.map : {}}
+            onPriceChange={(key, text) => setItemPrices((cur) => {
+              const map = { ...(cur.jobId === jobId ? cur.map : {}) };
+              if (text === undefined) delete map[key];
+              else map[key] = text;
+              return { jobId, map };
+            })}
           />
           {/* Still the way off a batch the seller has changed their mind
               about. Nothing has been drafted at this point, so stopping here
