@@ -191,8 +191,8 @@ export function googlePrice(entry) {
   return fresh > 0 ? { price: charmPrice(fresh), ifNew: true } : null;
 }
 
-const NO_PRICE = "No price from Google — priced from similar eBay listings.";
-const IF_NEW = "Google only gave a new price. If it's used, it's priced from "
+const NO_PRICE = "No price found — priced from similar eBay listings.";
+const IF_NEW = "Only a new price was found. If it's used, it's priced from "
   + "similar eBay listings.";
 
 // Where a source link points, for its label when Google gave no name.
@@ -217,7 +217,7 @@ export function GooglePanel({ entry, compact = false }) {
         className="flex items-center gap-2.5 rounded-[12px] border border-line
           bg-bg-sunken px-3.5 py-3 text-[13px] text-ink-secondary">
         <Loader2 size={15} className="animate-spin text-blue shrink-0" aria-hidden />
-        {entry?.hint ? "Asking Google again…" : "Asking Google what this is…"}
+        {entry?.hint ? "Looking it up again…" : "Looking up what this is…"}
       </div>
     );
   }
@@ -228,7 +228,7 @@ export function GooglePanel({ entry, compact = false }) {
         <p className="flex items-start gap-2">
           <AlertTriangle size={15} className="text-warning shrink-0 mt-0.5" aria-hidden />
           <span>
-            {entry?.reason || "Google couldn't identify this."} You can still
+            {entry?.reason || "We couldn't identify this."} You can still
             continue, or press <strong>Retry</strong>.
           </span>
         </p>
@@ -249,7 +249,7 @@ export function GooglePanel({ entry, compact = false }) {
       aria-expanded={open}
       className="self-start inline-flex items-center gap-1 text-[12.5px]
         font-semibold text-blue cursor-pointer hover:underline">
-      {open ? "Hide details" : compact ? "What Google says" : "Details"}
+      {open ? "Hide details" : compact ? "What we found" : "Details"}
       <ChevronDown size={13} aria-hidden
         className={cn("transition-transform duration-150", open && "rotate-180")} />
     </button>
@@ -259,12 +259,12 @@ export function GooglePanel({ entry, compact = false }) {
     return <div className="flex flex-col gap-1.5">{noPrice}{ifNew}{toggle}</div>;
   }
   return (
-    <section aria-label="What Google says"
+    <section aria-label="What we found"
       className="flex flex-col gap-2 rounded-[12px] border border-blue/25
         bg-blue-soft/60 px-3.5 py-3">
       <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase
         tracking-wide text-blue">
-        <Search size={12} aria-hidden /> Google says
+        <Search size={12} aria-hidden /> What we found
       </p>
       {!compact && entry.identified && (
         <p className="text-[15px] font-bold text-ink leading-snug">{entry.identified}</p>
@@ -281,7 +281,7 @@ export function GooglePanel({ entry, compact = false }) {
       {entry.confidence === "low" && (
         <p className="flex items-center gap-1.5 text-[12.5px] text-ink">
           <AlertTriangle size={13} className="text-warning shrink-0" aria-hidden />
-          Google isn&apos;t sure — check this one.
+          We&apos;re not sure — check this one.
         </p>
       )}
       {toggle}
@@ -404,14 +404,14 @@ function ItemRow({ item, index, thumb, entry, googleOn, note, open, collapsible,
     line = (
       <span className="inline-flex items-center gap-1.5">
         <Loader2 size={13} className="animate-spin text-blue shrink-0" aria-hidden />
-        {entry?.hint ? "Asking Google again…" : "Asking Google what this is…"}
+        {entry?.hint ? "Looking it up again…" : "Looking up what this is…"}
       </span>
     );
   } else if (googleOn && !done) {
     line = (
       <span className="inline-flex items-center gap-1.5">
         <AlertTriangle size={13} className="text-warning shrink-0" aria-hidden />
-        Google couldn&apos;t identify this — press Retry
+        Couldn&apos;t identify this — press Retry
       </span>
     );
   } else if (done) {
@@ -419,7 +419,7 @@ function ItemRow({ item, index, thumb, entry, googleOn, note, open, collapsible,
       || (entry.brand || "").trim();
     line = unsure ? (
       <>
-        <span className="font-semibold text-warning">Google isn&apos;t sure. </span>
+        <span className="font-semibold text-warning">Not sure. </span>
         {about}
       </>
     ) : about;
@@ -493,7 +493,7 @@ function ItemRow({ item, index, thumb, entry, googleOn, note, open, collapsible,
           aria-label={googleOn ? `Retry item ${index + 1}`
             : `Add notes for item ${index + 1}`}
           title={googleOn
-            ? "Tell the AI what this is — Google is asked again with your words"
+            ? "Tell the AI what this is — it's looked up again with your words"
             : "Tell the AI anything the photos don't show"}>
           {googleOn ? <RotateCcw aria-hidden /> : <MessageSquareText aria-hidden />}
           {googleOn ? "Retry" : "Add notes"}
@@ -514,7 +514,7 @@ function RetryDialog({ open, title, googleOn, value, onChange, onCancel, onSend 
       <div className="flex flex-col gap-4">
         {title && (
           <p className="text-[13px] text-ink-secondary">
-            {googleOn ? "Google says: " : ""}
+            {googleOn ? "Identified as: " : ""}
             <strong className="text-ink">{title}</strong>
           </p>
         )}
@@ -1049,7 +1049,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
           <Button variant="primary" size="lg" onClick={submit}
             disabled={!canContinue}
             title={canContinue ? undefined
-              : waitingCount > 0 ? "Google is still looking — this is ready in a moment"
+              : waitingCount > 0 ? "Still looking — this is ready in a moment"
                 : badPrices > 0 ? "Fix the price that isn't a number first"
                   : undefined}>
             <Check aria-hidden />
@@ -1069,7 +1069,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
           {(waitingCount > 0 || badPrices > 0) && (
             <p className="text-[13px] text-ink-secondary min-w-0">
               {waitingCount > 0
-                && `Waiting on Google for ${waitingCount} ${waitingCount === 1 ? "item" : "items"}…`}
+                && `Still looking up ${waitingCount} ${waitingCount === 1 ? "item" : "items"}…`}
               {waitingCount > 0 && badPrices > 0 && " · "}
               {badPrices > 0
                 && `${badPrices} ${badPrices === 1 ? "price isn't" : "prices aren't"} a number`}

@@ -47,6 +47,23 @@ export function loadImage(src) {
   });
 }
 
+/** A `data:` URL's bytes as a Blob of its own type. Decoded by hand rather
+    than with fetch(): the web app's content policy (connect-src) does not
+    let fetch() read a data: URL. */
+export function blobFromDataUrl(dataUrl) {
+  const text = String(dataUrl || "");
+  const comma = text.indexOf(",");
+  const head = /^data:([^;,]*)((?:;[^;,]*)*)$/i.exec(comma < 0 ? "" : text.slice(0, comma));
+  if (!head) throw new Error("That isn't a data URL.");
+  const body = text.slice(comma + 1);
+  const type = head[1] || "application/octet-stream";
+  if (!/;base64$/i.test(head[2])) return new Blob([decodeURIComponent(body)], { type });
+  const bin = atob(body);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type });
+}
+
 /** An <img> of `blob`, decoded; the object URL is let go once it has. */
 export async function imageFromBlob(blob) {
   const url = URL.createObjectURL(blob);

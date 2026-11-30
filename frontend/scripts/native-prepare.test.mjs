@@ -8,14 +8,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  IOS_PLIST, addPrivacyManifestToProject, buildNumber, configureGradle,
-  configureProject, privacyManifest, setPlistValue,
+  IOS_PLIST, NOT_IN_THE_APP, addPrivacyManifestToProject, buildNumber,
+  configureGradle, configureProject, privacyManifest, pruneBundle, setPlistValue,
 } from "./native-prepare.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -138,4 +138,40 @@ test("the build number only goes up, and fits Android's versionCode", () => {
   const now = Date.UTC(2026, 10, 15);
   assert.ok(Number(buildNumber(now + 60000)) > Number(buildNumber(now)));
   assert.ok(Number(buildNumber(Date.UTC(2999, 0, 1))) < 2_100_000_000);
+});
+
+
+test("the app bundle leaves out what the app never loads, and nothing else", () => {
+  const dist = mkdtempSync(path.join(tmpdir(), "bundle-"));
+  mkdirSync(path.join(dist, "assets"));
+  writeFileSync(path.join(dist, "index.html"), "<html></html>");
+  writeFileSync(path.join(dist, "assets", "index.js"), "1");
+  writeFileSync(path.join(dist, "thryft-shop-logo-final.png"), Buffer.alloc(2048));
+  const outside = path.join(path.dirname(dist), `outside-${path.basename(dist)}.txt`);
+  writeFileSync(outside, "keep");
+
+  assert.equal(pruneBundle(dist, [...NOT_IN_THE_APP, `../${path.basename(outside)}`]), 2048);
+  assert.deepEqual(readdirSync(dist).sort(), ["assets", "index.html"]);
+  assert.ok(existsSync(outside), "a name must never reach outside the bundle");
+  // Run again on a bundle that no longer has the file: nothing to do, no error.
+  assert.equal(pruneBundle(dist), 0);
+});
+
+test("everything left out of the app is something the app does not reference", () => {
+  // A file added to NOT_IN_THE_APP while a screen still loads it would be a
+  // broken image in the app and nowhere else. Checked against the source,
+  // which is where a reference would be written.
+  const src = path.join(ROOT, "src");
+  const texts = [read(ROOT, "index.html")];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (/\.(jsx?|css|html)$/.test(entry.name)) texts.push(readFileSync(full, "utf8"));
+    }
+  };
+  walk(src);
+  for (const name of NOT_IN_THE_APP) {
+    assert.ok(!texts.some((t) => t.includes(name)), `${name} is still referenced by the app`);
+  }
 });

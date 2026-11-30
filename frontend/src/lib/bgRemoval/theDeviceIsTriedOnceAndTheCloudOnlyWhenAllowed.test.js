@@ -122,6 +122,19 @@ describe("the cloud only when allowed, and only once", () => {
     expect(hits("/api/cutout/cloud")[0].body.get("source_sha")).toBe(SHA);
   });
 
+  it("says what the device said when the cloud fails after it", async () => {
+    // The queue needs both halves: "the device could not even try" is
+    // handled differently from "neither could cut this photo".
+    plugin.segment.mockRejectedValue(Object.assign(new Error("x"), { code: "model_unavailable" }));
+    fetch.mockImplementation((url) => (String(url).includes("/api/cutout/cloud")
+      ? respond({ detail: "Background removal is unavailable right now." }, { status: 503 })
+      : respond({}, { headers: { "x-source-sha256": SHA, "x-photo-kind": "" } })));
+    const err = await cutPhoto({ sessionId: "s1", name: "img_000.jpg", allowCloud: true })
+      .catch((e) => e);
+    expect(err.status).toBe(503);
+    expect(err.deviceCode).toBe("model_unavailable");
+  });
+
   it("treats a matte the server refused as the device failing", async () => {
     applyStatus = [422];
     const out = await cutPhoto({ sessionId: "s1", name: "img_000.jpg", allowCloud: true });

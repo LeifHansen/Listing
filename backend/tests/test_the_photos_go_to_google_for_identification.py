@@ -246,8 +246,8 @@ def test_a_safety_block_is_said_as_what_it_is(posted):
 
 @pytest.mark.parametrize("status,expect_code,expect_word", [
     (429, 429, "rate-limited"),
-    (403, 400, "GOOGLE_API_KEY"),
-    (400, 502, "Google AI request failed"),
+    (403, 400, "Gemini credentials"),
+    (400, 502, "Gemini request failed"),
 ])
 def test_googles_limits_get_their_own_sentence(posted, status, expect_code,
                                                expect_word):

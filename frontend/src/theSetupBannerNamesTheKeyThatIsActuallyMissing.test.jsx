@@ -79,7 +79,7 @@ describe("the setup banner", () => {
     });
     expect(text()).not.toContain("photo identification won't work");
     // It still says the true thing: refine needs the other key.
-    expect(text()).toContain("running on Google");
+    expect(text()).toContain("running on Gemini");
     expect(text()).toContain("ANTHROPIC_API_KEY");
     await act(async () => { root.unmount(); });
   });

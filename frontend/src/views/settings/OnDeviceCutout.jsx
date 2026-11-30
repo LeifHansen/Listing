@@ -28,7 +28,7 @@ export function OnDeviceCutout() {
     line = "One-time download, then free and offline.";
     action = (
       <Button variant="secondary" loading={busy}
-        onClick={async () => { setBusy(true); try { await prepareLocal(); } finally { setBusy(false); } }}>
+        onClick={async () => { setBusy(true); try { await prepareLocal({ force: true }); } finally { setBusy(false); } }}>
         <Download aria-hidden /> Download it now
       </Button>
     );

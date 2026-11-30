@@ -6,7 +6,7 @@ import { useToast } from "@/components/ui/Toaster";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Segmented } from "@/components/ui/Segmented";
-import { exportListingsCsv } from "@/lib/listingExport";
+import { canSaveFiles, exportListingsCsv } from "@/lib/listingExport";
 import { openSaleEvents } from "@/lib/saleEvents";
 import { ListingsView } from "./ListingsView";
 import { SalesView } from "./sales/SalesView";
@@ -169,8 +169,11 @@ function ManageActions() {
       {/* Offered once there is something to put in the file. Keyed off the
           whole store rather than the open tab: the export ignores the tabs,
           so a seller on an empty Inactive tab must not be told there is
-          nothing to export when their store is full. */}
-      {listingsState.items.length > 0 && (
+          nothing to export when their store is full. Left out where a file
+          cannot leave the app at all (the Android app's WebView has no share
+          sheet to hand it to): the button would report an export that never
+          reached the phone. */}
+      {listingsState.items.length > 0 && canSaveFiles() && (
         <Button variant="ghost" size="iconSm" onClick={exportCsv} loading={exporting}
           aria-label="Export CSV"
           title="Download every listing on your account as a CSV spreadsheet">

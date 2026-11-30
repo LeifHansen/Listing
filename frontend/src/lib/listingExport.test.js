@@ -17,7 +17,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  EXPORT_PATH, defaultExportName, exportListingsCsv, filenameFrom, saveFile,
+  EXPORT_PATH, canSaveFiles, defaultExportName, exportListingsCsv, filenameFrom,
+  saveFile,
 } from "./listingExport.js";
 
 const { apiMock, nativeMock } = vi.hoisted(() => ({
@@ -173,6 +174,33 @@ describe("saving it", () => {
       expect(navigator.share).toHaveBeenCalled();
       expect(clicked).toEqual([]);
     });
+
+  it("shares a file as what it is, so a PNG is offered to the photo apps",
+    async () => {
+      // The studio's transparent PNG leaves through here too. Shared as
+      // text/csv it would be offered to a spreadsheet, not to Photos.
+      nativeMock.mockReturnValue(true);
+      navigator.canShare = vi.fn(() => true);
+      navigator.share = vi.fn(async () => {});
+      await saveFile(new Blob([new Uint8Array(4)], { type: "image/png" }), "item-cutout.png");
+      const [file] = navigator.share.mock.calls[0][0].files;
+      expect(file.type).toBe("image/png");
+      expect(file.name).toBe("item-cutout.png");
+      // And a blob that names no type is still the spreadsheet it always was.
+      await saveFile(new Blob(["a,b"]), "store.csv");
+      expect(navigator.share.mock.calls[1][0].files[0].type).toBe("text/csv");
+    });
+
+  it("knows where a file cannot leave the app at all", () => {
+    // The web can always download. The native shell can only share, and
+    // Android's WebView has no navigator.share: a save button there would do
+    // nothing, so the screens that offer one ask first.
+    expect(canSaveFiles()).toBe(true);
+    nativeMock.mockReturnValue(true);
+    expect(canSaveFiles()).toBe(false);
+    navigator.share = vi.fn(async () => {});
+    expect(canSaveFiles()).toBe(true);
+  });
 
   it("never puts a share dialog in front of a web download", async () => {
     // navigator.share exists in desktop Chrome. On the web the browser would

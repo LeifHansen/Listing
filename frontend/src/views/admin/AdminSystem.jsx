@@ -192,7 +192,7 @@ export function AdminSystem() {
         <SectionHeader icon={ServerCog} title="Integrations" />
         <ul className="grid sm:grid-cols-2 gap-x-6">
           <Ready label="Anthropic (refine, specifics)" ok={d.anthropic_configured} />
-          <Ready label="Google AI (Gemini)" ok={d.google_ai_configured} />
+          <Ready label="Gemini AI" ok={d.google_ai_configured} />
           {/* Which backend a bad draft actually came from. With two of them
               configured, "the AI is configured" stopped being one bit. */}
           <li className="flex items-center gap-2 py-1.5">

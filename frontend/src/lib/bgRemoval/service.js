@@ -46,6 +46,12 @@ import { AppleVisionProvider, GoogleMLKitProvider } from "./providers/native";
 import { PhotoroomProvider } from "./providers/photoroom";
 
 const DEFAULT_TIMEOUT_MS = 45000;
+// How long a model download may go with neither an answer nor any progress
+// before the wait is given up (the download itself is left running), and how
+// long after that before the device is asked to download again. See
+// prepareLocal.
+const PREPARE_STALL_MS = 60000;
+const PREPARE_RETRY_MS = 5 * 60000;
 // The coverage under which a matte "found nothing" -- the server's own
 // threshold (images._MIN_FG_COVERAGE), checked here only to skip a pointless
 // upload; the server checks it again and is the one that decides.
@@ -92,6 +98,7 @@ export function configureLocal(local) {
 export function resetLocal() {
   config = null;
   checking = null;
+  stalledAt = 0;
   cache.clear();
   inflight.clear();
   emit({ status: "off", provider: null, reason: "", progress: null });
@@ -151,22 +158,67 @@ export function checkLocal({ force = false } = {}) {
   return checking;
 }
 
-/** Make the device's engine ready -- download its model if it has one to
-    download -- reporting progress on the shared snapshot. */
-let preparing = null;
+/** `start(alive)`'s promise, unless `ms` pass with neither an answer nor a
+    call to `alive` -- then it rejects with a "timeout" LocalCutoutError and
+    whatever `start` began is left to finish on its own. */
+function untilItStalls(start, ms) {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    let timer = null;
+    const finish = (fn, v) => { if (!done) { done = true; clearTimeout(timer); fn(v); } };
+    const alive = () => {
+      if (done) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => finish(reject, new LocalCutoutError("timeout")), ms);
+    };
+    alive();
+    Promise.resolve().then(() => start(alive))
+      .then((v) => finish(resolve, v), (e) => finish(reject, e));
+  });
+}
 
-export async function prepareLocal() {
+/** Make the device's engine ready -- download its model if it has one to
+    download -- reporting progress on the shared snapshot.
+
+    The wait has a limit, and it is on SILENCE rather than on time: a big
+    model on a slow connection may take minutes and says so as it goes, but a
+    download that Play services has parked (no connection, waiting for Wi-Fi)
+    reports nothing and may never answer. Nothing used to time that out, and
+    every photo joins the one shared wait -- so the whole pile, and the
+    Settings button, hung for good. After PREPARE_STALL_MS of silence the
+    wait ends as "not downloaded yet"; the download carries on in the
+    background, the device is asked again from scratch next time, and for
+    PREPARE_RETRY_MS a photo is told at once rather than waiting out the
+    same silence again (`force`, the Settings button, skips that). */
+let preparing = null;
+let stalledAt = 0;
+
+export async function prepareLocal({ force = false } = {}) {
   const state = await checkLocal();
   if (state.status === "ready") return snapshot;
   // One download however many ask: a photo that arrives while the model is
   // coming down waits for it rather than being told it is unavailable.
   if (preparing) return preparing;
   if (state.status !== "needs-download") return snapshot;
+  if (!force && stalledAt && Date.now() - stalledAt < PREPARE_RETRY_MS) return snapshot;
   preparing = (async () => {
     const provider = await localProvider();
     if (!provider) return snapshot;
     emit({ status: "downloading", progress: 0 });
-    const r = await provider.initialize({ onProgress: (p) => emit({ progress: p }) });
+    let r;
+    try {
+      r = await untilItStalls((alive) => provider.initialize({
+        onProgress: (p) => { alive(); emit({ progress: p }); },
+      }), PREPARE_STALL_MS);
+    } catch (e) {
+      stalledAt = Date.now();
+      // Ask the device about itself again next time: the download may well
+      // have finished by then.
+      checking = null;
+      emit({ status: "needs-download", reason: "model_not_downloaded", progress: null });
+      return snapshot;
+    }
+    stalledAt = 0;
     emit({ status: r.ready ? "ready" : (r.supported ? "needs-download" : "unsupported"),
            reason: r.ready ? "" : (r.reason || "model_download_failed"), progress: null });
     return snapshot;
@@ -355,9 +407,17 @@ export async function cutPhoto({ sessionId, name, origin = "queue", allowCloud =
     }
   }
   if (allowCloud && localError?.code !== "cancelled") {
-    const r = await PhotoroomProvider.removeBackground(null, {
-      sessionId, name, sourceSha: lastSha, origin, intent: "save", signal });
-    return { ...r, provider: PhotoroomProvider.id };
+    try {
+      const r = await PhotoroomProvider.removeBackground(null, {
+        sessionId, name, sourceSha: lastSha, origin, intent: "save", signal });
+      return { ...r, provider: PhotoroomProvider.id };
+    } catch (e) {
+      // The cloud's reason is the last one, but what the DEVICE said goes
+      // with it: the queue treats "the device could not even try" (no model
+      // yet, unsupported) differently from "neither could cut this photo".
+      if (e && typeof e === "object" && localError?.code) e.deviceCode = localError.code;
+      throw e;
+    }
   }
   throw localError || new LocalCutoutError("inference_failed");
 }

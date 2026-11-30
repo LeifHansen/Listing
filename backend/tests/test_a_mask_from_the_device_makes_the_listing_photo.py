@@ -284,7 +284,6 @@ def test_a_cloud_cut_keeps_the_shot_and_the_matte(tmp_path, monkeypatch):
     assert out["background_removed"] is True
     assert images.current_mask(dst) is not None
     assert images.as_shot(dst) != dst
-    assert cutouts.parts(dst) is not None
 
 
 def test_write_cut_keeps_the_source_byte_for_byte_and_newer(tmp_path):
@@ -298,9 +297,8 @@ def test_write_cut_keeps_the_source_byte_for_byte_and_newer(tmp_path):
     kept = opt.parent / "as_shot" / "img_000.jpg"
     assert kept.read_bytes() == source
     assert images.as_shot(dst) == kept
-    assert images.current_mask(dst) is not None
-    rgb, alpha = cutouts.parts(dst)
-    assert alpha.size == rgb.size == (W, H)
+    with Image.open(images.current_mask(dst)) as kept_mask:
+        assert kept_mask.size == (W, H)
 
 
 def test_a_second_cut_starts_from_the_shot_not_the_composite(tmp_path):
@@ -326,7 +324,6 @@ def test_an_edit_after_the_cut_makes_the_kept_files_stale(tmp_path):
     os.utime(dst, (later, later))
     assert images.as_shot(dst) == dst
     assert images.current_mask(dst) is None
-    assert cutouts.parts(dst) is None
 
 
 def test_the_transparent_export_is_the_item_on_nothing(tmp_path):

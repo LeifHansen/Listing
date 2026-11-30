@@ -4316,18 +4316,18 @@ def _google_lookup_photo(session_id: str, path: Path, hint: str = "",
     """
     if not _google_on():
         return google_lookup.failed(
-            "Google image search isn't set up on this server.", hint)
+            "Image search isn't set up on this server.", hint)
     key, uploaded = "", False
     try:
         key = objstore.key_for(session_id, path.name)
         if not objstore.exists(key):
             if objstore.upload(path, key) is None:
-                return google_lookup.failed("Couldn't hand Google this photo.", hint)
+                return google_lookup.failed("Couldn't send this photo to image search.", hint)
             uploaded = True
         url = objstore.url_for(key) or ""
     except Exception as exc:  # noqa: BLE001 - the draft is worth more
         log.info("google lookup: no fetchable URL for %s: %s", path.name, exc)
-        return google_lookup.failed("Couldn't hand Google this photo.", hint)
+        return google_lookup.failed("Couldn't send this photo to image search.", hint)
     try:
         return google_lookup.lookup(url, hint)
     finally:
@@ -7039,30 +7039,6 @@ def cutout_skip(payload: dict, request: Request) -> dict:
         db.cutout_set(session_id, name, "failed", provider=provider,
                       platform=platform, error=reason)
     return {"ok": True}
-
-
-@app.get("/api/image/cutout/{session_id}/{name}")
-async def image_cutout_png(session_id: str, name: str,
-                           request: Request) -> Response:
-    """The cut-out item on nothing -- a transparent PNG -- for the seller to
-    download and use anywhere. Made from the photo as shot and the matte kept
-    behind the listing photo, so it costs no new cutout; once those are no
-    longer kept (an edit since, or reclaimed with age) it says so."""
-    await run_in_threadpool(deps.assert_session_owner, session_id, request)
-    path = _photo_path(session_id, name, create=False)
-    if path is None:
-        raise HTTPException(404, "Not found")
-    if not await run_in_threadpool(_ensure_local, session_id, name, path):
-        raise HTTPException(404, "That photo isn’t on the server anymore — re-upload it.")
-    parts = await run_in_threadpool(cutouts.parts, path)
-    if parts is None:
-        raise HTTPException(
-            409, "The cutout behind this photo isn't kept any more — remove "
-                 "the background again to download it.")
-    png = await run_in_threadpool(cutouts.transparent_png, *parts)
-    stem = Path(name).stem
-    return Response(png, media_type="image/png", headers={
-        "Content-Disposition": f'attachment; filename="{stem}-cutout.png"'})
 
 
 @app.post("/api/identify/{session_id}")
@@ -10056,8 +10032,8 @@ def _google_item_worker(job_id: str, key: str, photo: str, hint: str,
         log.warning("google lookup: job %s item %s failed: %s", job_id, key, exc)
         jobstore.annotate(
             job_id, "google", key,
-            {**google_lookup.failed("Couldn't reach Google — try again in a "
-                                    "moment.", hint),
+            {**google_lookup.failed("Couldn't reach image search — try again "
+                                    "in a moment.", hint),
              "photo": photo, "asks": asks, "ticket": ticket},
             expect_phase=_AWAITING_NOTES,
             when=lambda cur: (cur or {}).get("ticket") == ticket)
@@ -10195,7 +10171,7 @@ def ask_google_again(job_id: str, req: PendingLookupRequest,
                  "Reload to see where it got to.")
     if not _google_on():
         raise HTTPException(
-            400, "Google image search isn't set up on this server — approve "
+            400, "Image search isn't set up on this server — approve "
                  "the item and your note goes to the AI with the photos.")
     photo = (req.photo or "").strip()
     row = next((r for r in seen.get("pending_items") or []
@@ -10207,7 +10183,7 @@ def ask_google_again(job_id: str, req: PendingLookupRequest,
     asks = int(entry.get("asks") or 0)
     if asks >= GOOGLE_ASKS_PER_ITEM:
         raise HTTPException(
-            429, "That's as many times as Google can be asked about one item. "
+            429, "That's as many times as one item can be looked up. "
                  "Approve it, and fix anything left in the listing editor.")
     first = (row.get("photos") or [photo])[0]
     pending = _ask_google_for_item(

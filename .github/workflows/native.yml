@@ -12,9 +12,14 @@ name: Native builds
 # The signed bundle is the artifact to upload to the Play Console, so
 # nobody needs Android Studio to ship it.
 #
-# iOS: a simulator build with signing off. It proves the project compiles;
-# the signed store build is the iOS → TestFlight workflow (testflight.yml),
-# run on demand, or an archive made in Xcode on a Mac (MOBILE.md).
+# iOS: a DEVICE build with signing off. It proves the project compiles as it
+# ships; the signed store build is the iOS → TestFlight workflow
+# (testflight.yml), run on demand, or an archive made in Xcode on a Mac
+# (MOBILE.md). A device build rather than a simulator one because the app's
+# own plugin (frontend/native/thryft-cutout) compiles its Vision code only
+# for a real device -- the simulator gets a stub -- so a simulator build
+# never compiled the half that ships, and the first to try was the TestFlight
+# archive.
 #
 # macOS minutes are billed at ten times Linux ones on private repositories,
 # which is why this is path-filtered rather than run on every pull request.
@@ -120,13 +125,15 @@ jobs:
         working-directory: frontend/ios/App
         run: |
           xcodebuild -project App.xcodeproj -scheme App -configuration Release \
-            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build | tail -40
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build | tail -40
           status=${PIPESTATUS[0]}
           [ "$status" = 0 ] || exit "$status"
           # The manifest only counts if it is IN the app; on disk beside the
           # project it is nothing. The prepare script wires it into the target.
-          app="$RUNNER_TEMP/dd/Build/Products/Release-iphonesimulator/App.app"
+          app="$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/App.app"
           test -f "$app/PrivacyInfo.xcprivacy" \
             || { echo "::error::PrivacyInfo.xcprivacy is missing from App.app"; exit 1; }
           plutil -lint "$app/PrivacyInfo.xcprivacy" "$app/Info.plist"

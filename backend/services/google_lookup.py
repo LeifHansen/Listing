@@ -114,9 +114,9 @@ def lookup(image_url: str, hint: str = "") -> dict:
     """
     hint = " ".join(str(hint or "").split())[:HINT_MAX_CHARS]
     if not enabled():
-        return failed("Google image search isn't set up on this server.", hint)
+        return failed("Image search isn't set up on this server.", hint)
     if not image_url:
-        return failed("Couldn't hand Google this photo.", hint)
+        return failed("Couldn't send this photo to image search.", hint)
     started = time.monotonic()
     try:
         resp = httpx.get(SERPAPI_URL, params={
@@ -131,10 +131,10 @@ def lookup(image_url: str, hint: str = "") -> dict:
         status = getattr(getattr(exc, "response", None), "status_code", None)
         if status in (401, 403):
             imagesearch.refuse_key(status)
-            return failed("Google image search isn't available right now.", hint)
+            return failed("Image search isn't available right now.", hint)
         log.warning("google lookup: failed (%s%s)", type(exc).__name__,
                     f" {status}" if status else "")
-        return failed("Couldn't reach Google — try again in a moment.", hint)
+        return failed("Couldn't reach image search — try again in a moment.", hint)
     found = parse(data, hint)
     log.info("google lookup: %s in %.1fs -> %r (used %s-%s, new %s-%s, %s)",
              found["status"], time.monotonic() - started,
@@ -378,10 +378,10 @@ def parse(data, hint: str = "") -> dict:
     if isinstance(data, dict) and data.get("error") and not data.get("text_blocks") \
             and not data.get("reconstructed_markdown"):
         log.info("google lookup: no answer (%s)", str(data.get("error"))[:160])
-        return failed("Google didn't have an answer for this photo.", hint)
+        return failed("Image search didn't have an answer for this photo.", hint)
     text = _plain(answer_text(data))
     if not text.strip():
-        return failed("Google didn't have an answer for this photo.", hint)
+        return failed("Image search didn't have an answer for this photo.", hint)
     labelled = _labelled(text)
     identified = labelled.get("ITEM", "") or _first_sentence(text)
     used = price_span(labelled.get("USED PRICE", ""))

@@ -158,8 +158,14 @@ One-time, besides the setup above:
       | `IOS_DISTRIBUTION_KEY` | the whole `ios-distribution.pem` file |
 
 **Each build:** GitHub → **Actions → iOS → TestFlight → Run workflow** on
-`main`. The run's summary links to the build in TestFlight; carry on at
-[TestFlight](#testflight).
+`main`, with **Upload the build to TestFlight** ticked. The run's summary
+links to the build in TestFlight; carry on at [TestFlight](#testflight).
+
+The box starts **unticked**, and a run without it only builds: it makes the
+signed `.ipa`, keeps it as the run's `ios-app-store-ipa` artifact and sends
+nothing to Apple. That is the way to prove a build end to end before any
+tester sees it. (Signing still happens, so the first run of either kind makes
+the certificate and profile described below.)
 
 The first run also makes the signing assets, through the API: an **Apple
 Distribution certificate** for the distribution key (Apple emails the account
@@ -330,7 +336,11 @@ Run on both platforms before promoting a build.
       of shoes keeps both shoes. Kill the app mid-pile and reopen: the rest
       carry on. In the studio, **Remove BG**, then **Colour**, **PNG** and
       **Save**; reopen and **Remove BG** again — it cuts from the shot, not
-      the white composite.
+      the white composite. On iOS **PNG** opens the share sheet ("Save
+      Image", "Save to Files"). On Android there is no **PNG** tool and no
+      **Export CSV** button: the WebView has no share sheet, and a download
+      link does nothing inside the app, so both are left out rather than
+      shown doing nothing (the web app has both).
 - [ ] Background removal on a device that can't (an iPhone on iOS 16, an
       Android phone without Play services): Settings says why, and with cloud
       removal on, photos go to Photoroom instead

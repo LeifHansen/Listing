@@ -545,21 +545,6 @@ def test_the_preview_can_be_transparent_or_any_colour(client):
 
 # --- export and colour ---------------------------------------------------------------------------
 
-def test_a_cut_photo_can_be_downloaded_transparent(client):
-    _draft(client, "dev-png")
-    assert _apply(client, "dev-png", _source(client, "dev-png")).status_code == 200
-    res = client.get("/api/image/cutout/dev-png/img_000.jpg")
-    assert res.status_code == 200
-    assert res.headers["content-type"] == "image/png"
-    with Image.open(BytesIO(res.content)) as im:
-        assert im.mode == "RGBA" and im.getpixel((2, 2))[3] == 0
-
-
-def test_a_photo_that_was_never_cut_has_nothing_to_download(client):
-    _draft(client, "dev-png-none")
-    assert client.get("/api/image/cutout/dev-png-none/img_000.jpg").status_code == 409
-
-
 def test_the_sellers_colour_is_saved_checked_and_used(client):
     assert client.post("/api/prefs", json={"cutout_background": "not a colour",
                                            "quantity": 1}).status_code == 200

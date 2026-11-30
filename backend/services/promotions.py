@@ -56,7 +56,18 @@ class _EbayFailed(RuntimeError):
 
 class _NoCampaign(RuntimeError):
     """The account can hold only one campaign, and none of its campaigns can
-    take our ads. The message is what the seller reads."""
+    take our ads. The message is what the seller reads.
+
+    `known` says eBay was not even asked this time: the account's rule-based
+    campaign was learned on an earlier publish and is still being remembered
+    (_RULE_BASED). The first refusal is worth a WARNING; every publish after
+    it, for the next half hour, is the same fact again -- it was the top row
+    of the error feed (x416) for one seller's Easy boost campaign -- so those
+    are logged as information."""
+
+    def __init__(self, message: str, *, known: bool = False):
+        super().__init__(message)
+        self.known = known
 
 
 class _RuleBasedCampaign(RuntimeError):
@@ -162,7 +173,7 @@ def _ensure_campaign(client: httpx.Client, base: str, token: str, marketplace: s
         return _CAMPAIGN_CACHE[cache_key]
     known = _RULE_BASED.get(cache_key)
     if known and time.time() - known[0] < _RULE_BASED_TTL:
-        raise _NoCampaign(_rule_based_message(known[1]))
+        raise _NoCampaign(_rule_based_message(known[1]), known=True)
     # Reuse our campaign if it already exists on this account.
     r = client.get(f"{base}{_MARKETING}/ad_campaign", headers=_headers(token),
                    params={"campaign_name": CAMPAIGN_NAME})
@@ -397,7 +408,10 @@ def promote_listing(session_id: str, listing: Listing, creds: dict | None) -> di
                 "message": "Reconnect your eBay account to grant ad permissions, "
                            "then republish to start the promotion."}
     except _NoCampaign as exc:
-        log.warning("promote failed (session=%s): %s", session_id, exc)
+        if exc.known:
+            log.info("promote skipped (session=%s): %s", session_id, exc)
+        else:
+            log.warning("promote failed (session=%s): %s", session_id, exc)
         return {"promoted": False, "message": str(exc)}
     except _RuleBasedCampaign as exc:
         _remember_rule_based(_cache_key(marketplace, token), exc.name)
