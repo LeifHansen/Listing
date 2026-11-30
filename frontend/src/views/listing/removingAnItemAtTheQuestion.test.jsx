@@ -119,7 +119,7 @@ describe("removing an item at the guidance step", () => {
 
     expect(names()).toEqual(["a blue decanter",
                              "a doll head cup"]);
-    expect(host.textContent).toContain("sorted into 2 items");
+    expect(host.textContent).toContain("Sorted into 2 items");
     // Sent with one of its own photos, so the server can tell the slot still
     // holds the item that was tapped.
     expect(sent).toEqual([{ item: 0, photo: P(0) }]);

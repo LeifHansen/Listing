@@ -178,18 +178,18 @@ export function googlePrice(entry) {
   return top > 0 ? charmPrice(top) : null;
 }
 
-const NO_PRICE = "Google didn't give a price — it will be priced from "
-  + "comparable eBay listings instead.";
+const NO_PRICE = "No price from Google — priced from similar eBay listings.";
 
 // Where a source link points, for its label when Google gave no name.
 function hostOf(link) {
   try { return new URL(link).hostname.replace(/^www\./, ""); } catch { return ""; }
 }
 
-// What Google said about one item: the name, the price, the answer in
-// Google's own words and the pages it read. The seller is being asked to
-// approve a listing on the strength of this, so every part of it is shown —
-// the summary folded to a few lines, not cut.
+// What Google said about one item: the name and the price up front, and the
+// answer in Google's own words with the pages it read one tap away under
+// "Details". The name and the price are what the seller approves; the
+// paragraph behind them is there for the one that looks wrong, and shown
+// open on every card it buried them.
 //
 // `compact` is the opened row of a batch, whose header already carries the
 // name and the price: the panel under it is the rest of the answer.
@@ -202,9 +202,7 @@ export function GooglePanel({ entry, onRetry, retrying, compact = false }) {
         className="flex items-center gap-2.5 rounded-[12px] border border-line
           bg-bg-sunken px-3.5 py-3 text-[13px] text-ink-secondary">
         <Loader2 size={15} className="animate-spin text-blue shrink-0" aria-hidden />
-        {entry?.hint
-          ? "Asking Google again with your changes…"
-          : "Asking Google what this is and what it sells for…"}
+        {entry?.hint ? "Asking Google again with your changes…" : "Asking Google what this is…"}
       </div>
     );
   }
@@ -215,9 +213,7 @@ export function GooglePanel({ entry, onRetry, retrying, compact = false }) {
         <p className="flex items-start gap-2">
           <AlertTriangle size={15} className="text-warning shrink-0 mt-0.5" aria-hidden />
           <span>
-            {entry?.reason || "Google couldn't answer for this photo."}{" "}
-            You can still approve it — the AI works from the photos and
-            anything you write below.
+            {entry?.reason || "Google couldn't identify this."} You can still approve it.
           </span>
         </p>
         {onRetry && (
@@ -232,7 +228,6 @@ export function GooglePanel({ entry, onRetry, retrying, compact = false }) {
   }
   const price = googlePrice(entry);
   const summary = (entry.summary || "").trim();
-  const long = summary.length > 280 || summary.split("\n").length > 4;
   const sources = (entry.sources || []).filter((s) => /^https?:\/\//.test(s?.link || ""));
   return (
     <section aria-label="What Google says"
@@ -256,26 +251,25 @@ export function GooglePanel({ entry, onRetry, retrying, compact = false }) {
         <p className="text-[12.5px] text-ink-secondary">{NO_PRICE}</p>
       )}
       {entry.confidence === "low" && (
-        <p className="flex items-start gap-1.5 text-[12.5px] text-ink">
-          <AlertTriangle size={13} className="text-warning shrink-0 mt-0.5" aria-hidden />
-          Google isn&apos;t sure about this one. If it&apos;s wrong, say what it
-          is below and submit your changes.
+        <p className="flex items-center gap-1.5 text-[12.5px] text-ink">
+          <AlertTriangle size={13} className="text-warning shrink-0" aria-hidden />
+          Google isn&apos;t sure — check this one.
         </p>
       )}
-      {summary && (
-        <p className={cn("text-[13px] text-ink-secondary whitespace-pre-line",
-          long && !open && "line-clamp-4")}>
-          {summary}
-        </p>
-      )}
-      {long && (
+      {(summary || sources.length > 0) && (
         <button type="button" onClick={() => setOpen((v) => !v)}
-          className="self-start text-[12.5px] font-semibold text-blue cursor-pointer
-            hover:underline">
-          {open ? "Show less" : "Show more"}
+          aria-expanded={open}
+          className="self-start inline-flex items-center gap-1 text-[12.5px]
+            font-semibold text-blue cursor-pointer hover:underline">
+          {open ? "Hide details" : "Details"}
+          <ChevronDown size={13} aria-hidden
+            className={cn("transition-transform duration-150", open && "rotate-180")} />
         </button>
       )}
-      {sources.length > 0 && (
+      {open && summary && (
+        <p className="text-[13px] text-ink-secondary whitespace-pre-line">{summary}</p>
+      )}
+      {open && sources.length > 0 && (
         <p className="text-[12px] text-ink-faint">
           From:{" "}
           {sources.map((src, i) => (
@@ -294,12 +288,12 @@ export function GooglePanel({ entry, onRetry, retrying, compact = false }) {
   );
 }
 
-// One batch item, folded: a thumb, what it is, a line about it and the one
-// price it will not be listed under. A pile is read down this column and only
-// the rows that look wrong get opened — the photos, Google's whole answer, the
-// box and the buttons are all under the row, one tap away. The line about it
-// is only
-// shown folded; opened, the full answer is right underneath.
+// One batch item, folded: a thumb, what it is and the one price it will not
+// be listed under. A pile is read down this column and only the rows that
+// look wrong get opened — the photos, Google's whole answer, the box and the
+// buttons are all under the row, one tap away. The second line is only for
+// what is still to do (Google still looking, or unable to answer); an
+// answered row is its name and its price, nothing to read past.
 function ItemSummary({ item, index, thumb, entry, googleOn, note, open,
                        onToggle, approved, changed, bodyId }) {
   const status = entry?.status || "pending";
@@ -314,22 +308,18 @@ function ItemSummary({ item, index, thumb, entry, googleOn, note, open,
     line = (
       <span className="inline-flex items-center gap-1.5">
         <Loader2 size={13} className="animate-spin text-blue shrink-0" aria-hidden />
-        {entry?.hint ? "Asking Google again with your changes…"
-          : "Asking Google what this is…"}
+        {entry?.hint ? "Asking Google again…" : "Asking Google what this is…"}
       </span>
     );
   } else if (googleOn && !done) {
     line = (
       <span className="inline-flex items-center gap-1.5">
         <AlertTriangle size={13} className="text-warning shrink-0" aria-hidden />
-        Google couldn&apos;t answer for this one — open it to add a note.
+        Google couldn&apos;t identify this
       </span>
     );
-  } else if (done) {
-    line = (entry.summary || "").replace(/\s+/g, " ").trim()
-      || (entry.brand || "").trim();
-  } else {
-    line = note.trim() || "No notes — open it to tell the AI what it is.";
+  } else if (!done) {
+    line = note.trim();
   }
 
   return (
@@ -364,7 +354,7 @@ function ItemSummary({ item, index, thumb, entry, googleOn, note, open,
         </span>
         {!open && line && (
           <span className="mt-0.5 text-[12.5px] text-ink-secondary leading-snug
-            line-clamp-2">
+            line-clamp-1">
             {line}
           </span>
         )}
@@ -760,59 +750,16 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
           <div className="min-w-0">
             <h2 className="text-[15px] font-bold text-ink">
               {googleOn
-                ? (single
-                  ? "Check what Google says before the listing is written"
-                  : `Your photos are sorted into ${rows.length} items — check what Google says about each one`)
+                ? (single ? "Is this right?" : `Sorted into ${rows.length} items — check each one`)
                 : (single
                   ? "Anything the photos don't show?"
-                  : `Your photos are sorted into ${rows.length} items — anything the photos don't show?`)}
+                  : `Sorted into ${rows.length} items — anything the photos don't show?`)}
             </h2>
-            {googleOn ? (
-              single ? (
-                <p className="mt-1 text-[13px] text-ink-secondary">
-                  Google image search looked your item up and says what it is
-                  — the listing is written about that item, and priced at no
-                  less than the price shown: the top of what Google says it
-                  sells for. If it&apos;s right,
-                  press <strong>Approve</strong>. If it isn&apos;t, say what it
-                  is in the box and press <strong>Submit Changes</strong>:
-                  Google is asked again with your words.
-                </p>
-              ) : (
-                <p className="mt-1 text-[13px] text-ink-secondary">
-                  Each row is what Google image search says the item is, and its
-                  price — the top of what Google says it sells for. No listing
-                  goes out for less.
-                  If they look right, press <strong>Approve all</strong>. If one
-                  isn&apos;t, open it, say what it is in the box and press{" "}
-                  <strong>Submit Changes</strong>: Google is asked again with
-                  your words.
-                </p>
-              )
-            ) : (
-              <p className="mt-1 text-[13px] text-ink-secondary">
-                {single
-                  ? "Tell the AI what it's looking at before it writes the listing — "
-                  : "Tell the AI what each one is before it writes the listings — "}
-                the brand on a worn-off label, the size, the era, a flaw worth
-                mentioning. It reads this as the strongest hint it has about
-                {single ? " your item" : " that item"}, and it&apos;s what stops
-                you fixing the same field on every draft afterwards.
-              </p>
-            )}
+            {/* The one thing on this screen that can't be seen from it: the
+                "Same item" tick lives inside an opened row. */}
             {canMerge && (
-              <p className="mt-1.5 text-[13px] text-ink-secondary">
-                One thing split into two? Open each, tick{" "}
-                <strong>Same item</strong> and merge them — it becomes one
-                listing with all their photos.
-              </p>
-            )}
-            {canSplit && (
-              <p className="mt-1.5 text-[13px] text-ink-secondary">
-                More than one item in these photos? Press{" "}
-                <strong>It&apos;s more than one item</strong> below — the AI
-                sorts the photos into items and writes a listing for each.
-                Saying what they are in the box helps it get the split right.
+              <p className="mt-1 text-[13px] text-ink-secondary">
+                Same thing twice? Tick <strong>Same item</strong> on each to merge.
               </p>
             )}
           </div>
@@ -902,17 +849,8 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
               />
             )}
             <Field
-              label={googleOn ? "Is this right?" : "Notes for the AI"}
+              label={googleOn ? "Corrections" : "Notes for the AI"}
               hint="optional"
-              help={googleOn
-                ? "If Google got it wrong or missed something — the exact model, "
-                  + "size, edition or era, or a flaw worth disclosing — say so here "
-                  + "and press Submit Changes. Google is asked again with your "
-                  + "words, and the listing is written from what it says."
-                : "Anything you know that the photos don't show — brand, maker, "
-                  + "model, era, material, size, or a flaw worth disclosing. Write it "
-                  + "as a sentence; the AI treats it as a strong hint about this item "
-                  + "and won't invent details it doesn't cover."}
             >
               <Textarea
                 rows={2}
@@ -948,42 +886,21 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
                 Submit Changes the moment it does. */}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               {approvedHere ? (
-                <>
-                  <Button variant="ghost" size="sm" onClick={() => unapprove(item)}
-                    disabled={locked}>
-                    Undo approval
-                  </Button>
-                  <p className="text-[12.5px] text-ink-secondary">
-                    Edit the box to change it.
-                  </p>
-                </>
+                <Button variant="ghost" size="sm" onClick={() => unapprove(item)}
+                  disabled={locked}>
+                  Undo approval
+                </Button>
               ) : changedHere ? (
-                <>
-                  <Button variant="primary" onClick={() => submitChanges(item)}
-                    loading={askingHere} disabled={locked}>
-                    <Send aria-hidden /> Submit Changes
-                  </Button>
-                  <p className="text-[12.5px] text-ink-secondary min-w-0">
-                    {googleOn
-                      ? "Google is asked again with what you wrote."
-                      : single
-                        ? "Your note goes to the AI with the photos, and the listing is written."
-                        : "Your note goes to the AI with the photos."}
-                  </p>
-                </>
+                <Button variant="primary" onClick={() => submitChanges(item)}
+                  loading={askingHere} disabled={locked}>
+                  <Send aria-hidden /> Submit Changes
+                </Button>
               ) : (
-                <>
-                  <Button variant="success" onClick={() => approve(item)}
-                    disabled={locked || waitingHere}>
-                    <Check aria-hidden />
-                    {waitingHere ? "Waiting for Google…" : "Approve"}
-                  </Button>
-                  {single && !waitingHere && (
-                    <p className="text-[12.5px] text-ink-secondary min-w-0">
-                      Approving writes your listing.
-                    </p>
-                  )}
-                </>
+                <Button variant="success" onClick={() => approve(item)}
+                  disabled={locked || waitingHere}>
+                  <Check aria-hidden />
+                  {waitingHere ? "Waiting for Google…" : "Approve"}
+                </Button>
               )}
             </div>
           </>
@@ -1003,8 +920,9 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
                 )}
                 {/* The name the grouping pass gave it. Useful and not
                     authoritative — it is the AI's first guess, which is the
-                    very thing this box exists to correct. */}
-                {item.name && (
+                    very thing this box exists to correct. With Google on,
+                    Google's answer right under it names the item instead. */}
+                {item.name && !googleOn && (
                   <p className="text-[13px] text-ink-secondary min-w-[8rem] flex-1 truncate">
                     the AI thinks: {item.name}
                   </p>
@@ -1066,12 +984,12 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
             ) : null}
             {/* Its own line above the buttons on a phone, where beside them
                 it was squeezed to a word per line. */}
-            <p className="text-[13px] text-ink-secondary min-w-0 basis-full order-first
-              sm:basis-0 sm:flex-1 sm:order-none">
-              {pickedRows.length > 1
-                ? "They'll become one listing with all their photos — and anything you typed under them."
-                : "Now tick the other card (or cards) that's the same thing."}
-            </p>
+            {pickedRows.length === 1 && (
+              <p className="text-[13px] text-ink-secondary min-w-0 basis-full order-first
+                sm:basis-0 sm:flex-1 sm:order-none">
+                Now tick the other card that&apos;s the same thing.
+              </p>
+            )}
             <Button variant="ghost" size="sm" disabled={merging}
               onClick={() => setPicked(new Set())}>
               Cancel
@@ -1113,8 +1031,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
             <p className="text-[13px] text-ink-secondary min-w-0">
               {`${approvedCount} of ${rows.length} approved`}
               {waitingCount > 0 && ` · ${waitingCount} waiting on Google`}
-              {unsentCount > 0
-                && ` · ${unsentCount} with changes to submit`}
+              {unsentCount > 0 && ` · ${unsentCount} unsent`}
             </p>
           )}
         </div>

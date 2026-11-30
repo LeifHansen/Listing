@@ -3,8 +3,8 @@
  *
  * Every card shows Google image search's answer — the name, the ONE price it
  * lists at (the top of what Google says it sells for, new or used), Google's
- * own words and the pages it read — with the box underneath and one button.
- * In a batch each card is folded to a row — the name, a line about it, the
+ * own words and the pages it read (behind "Details") — with the box underneath
+ * and one button. In a batch each card is folded to a row — the name and the
  * price — and opened to reach the rest. The button is Approve while the box says nothing Google has
  * not already been asked with, and Submit Changes the moment it does, which
  * sends the seller's words back to Google with the photo. The listing is
@@ -114,12 +114,17 @@ describe("what Google says, on the card", () => {
     // One price — the top of Google's range, on a .99 — and no new/used pair.
     expect(host.textContent).toContain("Price $54.99");
     expect(host.textContent).not.toMatch(/Used \$|New \$|\$35/);
+    // Google's own words and its pages are one tap away, not a paragraph
+    // over every card.
+    expect(host.textContent).not.toContain("made 1957-1968");
+    expect(host.querySelectorAll("a")).toHaveLength(0);
+    await click(buttons("Details")[0]);
     expect(host.textContent).toContain("made 1957-1968");
     const links = [...host.querySelectorAll("a")];
     expect(links.map((a) => a.getAttribute("href"))).toEqual(["https://www.ebay.com/itm/1"]);
     expect(links[0].getAttribute("rel")).toContain("noopener");
-    // The box sits under the answer, asking whether it is right.
-    expect(host.textContent).toContain("Is this right?");
+    // The box sits under the answer, for anything Google got wrong.
+    expect(host.textContent).toContain("Corrections");
   });
 
   it("says Google is still looking, and will not approve what isn't there yet", async () => {
@@ -153,7 +158,6 @@ describe("Approve, or Submit Changes", () => {
     const onSubmit = vi.fn();
     await mount({ items: [BOWL], google: { 0: ANSWERED }, onSubmit });
 
-    expect(host.textContent).toContain("Approving writes your listing.");
     await click(buttons("Approve")[0]);
 
     expect(onSubmit).toHaveBeenCalledWith({});
@@ -238,7 +242,7 @@ describe("a batch", () => {
     await click(buttons("Approve all")[0]);
 
     expect(host.textContent).toContain("1 of 2 approved");
-    expect(host.textContent).toContain("1 with changes to submit");
+    expect(host.textContent).toContain("1 unsent");
     expect(buttons("Write 2 listings")[0].disabled).toBe(true);
   });
 
@@ -264,7 +268,7 @@ describe("a batch, folded", () => {
     summary: "A Carhartt Detroit jacket in brown duck canvas.",
   };
 
-  it("shows each item as its name, a line about it and one price", async () => {
+  it("shows each item as its name and one price", async () => {
     await mount({ items: [BOWL, JACKET],
                   google: { 0: ANSWERED, 1: JACKET_ANSWER }, onSubmit: vi.fn() });
 
@@ -272,15 +276,16 @@ describe("a batch, folded", () => {
     expect(rows().map((r) => r.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
     const [bowl, jacket] = rows().map((r) => r.textContent);
     expect(bowl).toContain("Pyrex Butterprint 403 Mixing Bowl");
-    expect(bowl).toContain("made 1957-1968");
     expect(bowl).toContain("$54.99");
+    // Google's paragraph stays inside the opened row.
+    expect(bowl).not.toContain("made 1957-1968");
     // The top of everything Google said, new or used — one number.
     expect(jacket).toContain("Carhartt Detroit Jacket J97");
     expect(jacket).toContain("$179.99");
     expect(host.textContent).not.toMatch(/Used \$|New \$/);
     // Nothing else until a row is opened.
     expect(host.querySelectorAll("textarea")).toHaveLength(0);
-    expect(host.textContent).not.toContain("Is this right?");
+    expect(host.textContent).not.toContain("Corrections");
   });
 
   it("opens a row to its photos, Google's answer and the box", async () => {
@@ -292,7 +297,8 @@ describe("a batch, folded", () => {
     expect(rows()[1].getAttribute("aria-expanded")).toBe("true");
     expect(rows()[0].getAttribute("aria-expanded")).toBe("false");
     expect(host.querySelectorAll("textarea")).toHaveLength(1);
-    expect(host.textContent).toContain("Is this right?");
+    expect(host.textContent).toContain("Corrections");
+    await click(buttons("Details")[0]);
     expect(host.querySelector('a[href="https://www.ebay.com/itm/1"]')).not.toBeNull();
     // The name and the price are on the row; the panel under it does not
     // say them twice.
