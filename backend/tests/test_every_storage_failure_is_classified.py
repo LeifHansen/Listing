@@ -342,6 +342,14 @@ WHY_A_BLANK_IS_SAFE = {
     "load_item_notes":
         "\"\" means 'the seller skipped the guidance step for this item', "
         "which is a prompt byte-identical to one without the step at all",
+    "save_item_price":
+        "an unsaved price costs the seller's number: the draft is priced the "
+        "usual way instead (Google's floor, the comps), which is what a seller "
+        "who left the price alone gets, and no screen reads the file back to "
+        "claim it was kept",
+    "load_item_price":
+        "None means 'the seller left this item's price alone', which prices "
+        "the draft exactly as a run without the price box would",
     "save_lookup":
         "an unsaved Google answer costs one more search: the draft chain "
         "finds none on disk and asks Google again (main._google_for_draft), "

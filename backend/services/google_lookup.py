@@ -21,9 +21,9 @@ So the order is now Google first, everything else after:
     correction and ask again);
   * the vision model then WRITES the listing — title, specifics, description,
     condition — about the item Google named (listing_prompt.google_block);
-  * ONE number, the top of everything Google said the item sells for, new
-    or used (`top_price`), is a FLOOR under the draft's price: the price the
-    seller saw and approved on the review card. It raises a draft priced
+  * ONE number is a FLOOR under the draft's price (`top_price`): the top of
+    the used range for a used item — the price the seller saw and approved on
+    the review card — and the top of everything Google said for a new one. It raises a draft priced
     under it and never lowers one. (It used to be a point inside the
     condition's range, and Google's "used" range is wide and pulled low by
     worn and lesser versions, so that point sent drafts out cheap);
@@ -410,19 +410,25 @@ def parse(data, hint: str = "") -> dict:
 
 # --- the price --------------------------------------------------------------
 
-def top_price(found: Optional[dict]) -> Optional[float]:
-    """The one price Google's answer lists the item at, or None.
+def top_price(found: Optional[dict], new: bool = False) -> Optional[float]:
+    """The one price Google's answer holds the item up to, or None.
 
-    The top of everything Google said it sells for — the high end of the used
-    range or of the new one, whichever is higher. The review card shows the
-    seller this single number (on a .99) rather than a used and a new range to
-    choose between, and the draft is priced at what they approved there. None
-    when Google gave no price at all, which is the eBay comps' cue.
+    A USED item takes the top of the used range, and only that: pricing a worn
+    thing off what it costs in a shop is the opposite mistake, so without a
+    used price there is no floor and the eBay comps have the say. A NEW item
+    takes the top of everything Google said, new or used — a new one is worth
+    at least what used ones sell for.
+
+    The review card shows the seller the used figure, before the draft is
+    graded (googlePrice in AiNotesStep.jsx), so a used listing goes out at no
+    less than what they approved, and a new one at no less again. None when
+    Google gave no price this item can take, which is the comps' cue.
     """
     if not found or found.get("status") != "done":
         return None
+    keys = ("used_low", "used_high") + (("new_low", "new_high") if new else ())
     top = 0.0
-    for key in ("used_low", "used_high", "new_low", "new_high"):
+    for key in keys:
         try:
             value = float(found.get(key) or 0)
         except (TypeError, ValueError):

@@ -276,23 +276,26 @@ ANSWER = {"status": "done", "identified": "x", "used_low": 40.0,
           "used_high": 60.0, "new_low": 90.0, "new_high": 110.0}
 
 
-def test_the_price_is_the_top_of_everything_google_said():
+def test_a_used_item_takes_the_top_of_the_used_range():
     # One number, not a used range and a new one to choose between: the top
-    # of the lot — what the seller is shown on the review card and approves.
-    assert google_lookup.top_price(ANSWER) == 110.0
+    # of the used range — what the seller is shown on the review card.
+    assert google_lookup.top_price(ANSWER) == 60.0
+    assert google_lookup.top_price(ANSWER, new=False) == 60.0
 
 
-def test_the_top_is_the_top_whichever_range_it_is_in():
-    # A collectable sells for more used than it ever cost new.
+def test_a_used_item_is_never_priced_off_a_shop_price():
+    found = {**ANSWER, "used_low": None, "used_high": None}
+    assert google_lookup.top_price(found, new=False) is None
+
+
+def test_a_new_item_takes_the_top_of_everything_google_said():
+    assert google_lookup.top_price(ANSWER, new=True) == 110.0
+    # A collectable sells for more used than it ever cost new, and a new one
+    # is worth at least what used ones sell for.
     found = {**ANSWER, "used_high": 2000.0, "new_high": 180.0}
-    assert google_lookup.top_price(found) == 2000.0
-
-
-def test_one_range_alone_is_priced_at_its_top():
+    assert google_lookup.top_price(found, new=True) == 2000.0
     assert google_lookup.top_price(
-        {**ANSWER, "new_low": None, "new_high": None}) == 60.0
-    assert google_lookup.top_price(
-        {**ANSWER, "used_low": None, "used_high": None}) == 110.0
+        {**ANSWER, "new_low": None, "new_high": None}, new=True) == 60.0
 
 
 def test_a_single_figure_is_its_own_top():

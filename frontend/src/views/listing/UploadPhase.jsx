@@ -173,10 +173,10 @@ export function UploadPhase({ defaultOpen = false }) {
   // see AiNotesStep: a failed submit has to come back to the words they
   // wrote, not to an empty box.
   const [itemNotes, setItemNotes] = useState({});
-  // The approval on the review card, held here for the same reason.
-  // Scoped to the job they were given on: an approval belongs to one
-  // question, and must never show up on the next upload's card.
-  const [approvals, setApprovals] = useState({ jobId: null, map: {} });
+  // The price typed on the review step's line, held here for the same
+  // reason. Scoped to the job it was typed on: a price belongs to one
+  // question, and must never show up on the next upload's line.
+  const [itemPrices, setItemPrices] = useState({ jobId: null, map: {} });
   // Answering it. Separate from `busy` because the two render differently:
   // `busy` is the wait before the question, this is the wait after it.
   const [notesBusy, setNotesBusy] = useState(false);
@@ -420,12 +420,13 @@ export function UploadPhase({ defaultOpen = false }) {
   // produced). `pending` is deliberately NOT cleared until the draft lands:
   // a failed submit has to come back to the question, not to a dead screen —
   // the photos are still on the server and the job is still paused.
-  const submitNotes = async (notes) => {
+  const submitNotes = async (notes, prices) => {
     if (!pending || notesBusy) return;
     setNotesBusy(true);
     setStage({ phase: "identifying" });
     try {
-      await postJson(`/api/bulk/notes/${pending.jobId}`, { notes });
+      await postJson(`/api/bulk/notes/${pending.jobId}`,
+                     { notes, prices: prices || {} });
       const result = await pollJob(pending.jobId, {
         onUpdate: (j) => setStage(j),
       });
@@ -664,8 +665,13 @@ export function UploadPhase({ defaultOpen = false }) {
           google={pending.google}
           googleEnabled={pending.googleEnabled}
           onAskGoogle={askGoogle}
-          approved={approvals.jobId === pending.jobId ? approvals.map : {}}
-          onApprovedChange={(map) => setApprovals({ jobId: pending.jobId, map })}
+          prices={itemPrices.jobId === pending.jobId ? itemPrices.map : {}}
+          onPriceChange={(key, text) => setItemPrices((cur) => {
+            const map = { ...(cur.jobId === pending.jobId ? cur.map : {}) };
+            if (text === undefined) delete map[key];
+            else map[key] = text;
+            return { jobId: pending.jobId, map };
+          })}
         />
       </div>
     );

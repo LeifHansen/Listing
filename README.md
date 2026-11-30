@@ -66,29 +66,34 @@ photo alone can do; drafts identified from the photos alone named lookalikes
 and priced them low. It runs through SerpApi's `google_ai_mode` engine with
 the photo passed as `image_url` (`backend/services/google_lookup.py`).
 
-**The review step.** When a batch (or a single upload) pauses before drafting,
-every item is looked up and its card shows Google's answer: the name, ONE
-price (the top of everything Google said it sells for, new or used, on a
-.99), Google's own summary and the pages it cited. In a batch each card is
-folded to a single row (thumb, name, a two-line description, the price, and
-whether it is approved or needs a look) and opened only to fix it. Opened,
-it shows the photos, Google's full answer, the text box and one button:
+**The review step.** When a batch (or a single upload) pauses before
+drafting, every item is looked up and shown as one line: a thumb, the name
+Google gave it, a two-line description, and ONE price in a box the seller can
+type over — the top of Google's *used* range, on a .99 (when Google only gave
+a new price, that number, marked "if new"). Tapping a line opens it to the
+photos (each deletable), Google's full answer and sources, and Same item /
+Remove item. There is no text box and no per-item approval:
 
-- **Approve** — the answer is right. One item is written straight away; a
-  batch is written once every card is approved (**Approve all** does every
-  ready card at once).
-- **Submit Changes** — shown instead of Approve as soon as the box has text
-  Google hasn't been asked with. The seller's words go back to Google *with
-  the photo* (`POST /api/bulk/notes/{job_id}/google`), the card shows the new
-  answer, and that is what they approve.
+- **Retry** (on every line) opens a dialog for the seller to say what the
+  item is. Their words go back to Google *with the photo*
+  (`POST /api/bulk/notes/{job_id}/google`), the line shows the new answer,
+  and the same words go to the AI that writes the listing. Without Google the
+  button reads **Add notes** and just keeps the note for the AI.
+- **Approve and Continue** (one, at the bottom) writes every listing once
+  Google has answered for all of them. Typed prices go with it
+  (`POST /api/bulk/notes/{job_id}` takes `prices` beside `notes`, keyed the
+  same way).
 
 **The draft.** The vision model (Gemini or Claude) still writes the listing —
 title, specifics, description, condition — but is told Google's
-identification is the answer. Google's one price — the top of its answer,
-new or used, on a .99 (`google_lookup.top_price`), the same number the review
-card showed — is a **floor**: it raises a draft priced under it and never
-lowers one priced above it, so the listing goes out at the approved price or
-higher. The account's pricing strategy does not move it. The grounded
+identification is the answer. Google's one price (`google_lookup.top_price`)
+is a **floor**: the top of the used range for a used item — the number the
+review line showed — and the top of everything Google said for a new one. A
+used item with only a new price from Google gets no Google floor. The floor
+raises a draft priced under it and never lowers one priced above it. The
+account's pricing strategy does not move it. A price the seller **typed** on
+the review line is the price, exactly: none of the pricing passes runs over
+it. The grounded
 research pass and the eBay keyword comps still run after it, each only ever
 raising (the pricing strategy still applies to the comps). Shop Mode asks
 Google inline, since it has no review step.

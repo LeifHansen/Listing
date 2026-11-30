@@ -14,7 +14,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AiNotesStep, joinItemNotes } from "./AiNotesStep";
-import { openRows } from "@/test/openRows";
+import { openRows, tellTheAi } from "@/test/openRows";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -90,16 +90,10 @@ async function mount({ refuse = false, hold, withMerge = true } = {}) {
 const ticks = () => [...host.querySelectorAll("input[type=checkbox]")];
 const buttons = () => [...host.querySelectorAll("button")];
 const button = (text) => buttons().find((b) => b.textContent.includes(text));
-// Each row's name, as the seller reads it down the column. One item left is
-// no longer a batch, and its card says what the AI thinks it is instead.
-const names = () => {
-  const rows = [...host.querySelectorAll('button[aria-controls*="-item-"]')]
-    .map((row) => row.querySelector(".sr-only + span").textContent);
-  if (rows.length) return rows;
-  return [...host.querySelectorAll("p")].map((p) => p.textContent)
-    .filter((t) => t.startsWith("the AI thinks: "))
-    .map((t) => t.slice("the AI thinks: ".length));
-};
+// Each line's name, as the seller reads it down the column (a single item
+// left is one line too, just not one that folds).
+const names = () => [...host.querySelectorAll(".sr-only + span")]
+  .map((title) => title.textContent);
 // The photos inside the opened rows (not the one thumb on each row itself).
 const thumbs = () => [...host.querySelectorAll('[id*="-item-"] img')].length;
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
@@ -107,15 +101,6 @@ const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)
 async function click(el) {
   await act(async () => { el.click(); });
   await settle();
-}
-
-async function type(textarea, value) {
-  const set = Object.getOwnPropertyDescriptor(
-    HTMLTextAreaElement.prototype, "value").set;
-  await act(async () => {
-    set.call(textarea, value);
-    textarea.dispatchEvent(new Event("input", { bubbles: true }));
-  });
 }
 
 afterEach(() => {
@@ -131,7 +116,7 @@ describe("merging items at the guidance step", () => {
       expect(button("Merge")).toBeUndefined();
 
       await click(ticks()[0]);
-      expect(host.textContent).toContain("Now tick the other card");
+      expect(host.textContent).toContain("Now tick the other line");
       expect(button("Merge")).toBeUndefined();
 
       await click(ticks()[1]);
@@ -153,7 +138,7 @@ describe("merging items at the guidance step", () => {
                              "a doll head cup"]);
     expect(thumbs()).toBe(6);
     expect(host.textContent).toContain("Sorted into 2 items");
-    expect(button("Write 2 listings")).toBeTruthy();
+    expect(button("Approve and Continue")).toBeTruthy();
     // Done with: nothing is left ticked.
     expect(ticks().every((t) => !t.checked)).toBe(true);
   });
@@ -169,7 +154,7 @@ describe("merging items at the guidance step", () => {
       await click(button("Merge 2 items into one"));
 
       expect(names()).toHaveLength(3);
-      const write = button("Write 3 listings");
+      const write = button("Approve and Continue");
       expect(write.disabled).toBe(true);
       await click(write);
       expect(submitted).toEqual([]);
@@ -182,23 +167,23 @@ describe("merging items at the guidance step", () => {
   it("carries what was typed under each card into the one they became",
     async () => {
       const { submitted } = await mount();
-      const boxes = host.querySelectorAll("textarea");
-      await type(boxes[0], "Cloisonne, Japanese");
-      await type(boxes[1], "small chip on the rim");
-      await type(boxes[2], "Avon, 1970s");
+      await tellTheAi(0, "Cloisonne, Japanese");
+      await tellTheAi(1, "small chip on the rim");
+      await tellTheAi(2, "Avon, 1970s");
       await click(ticks()[0]);
       await click(ticks()[1]);
 
       await click(button("Merge 2 items into one"));
 
-      const after = host.querySelectorAll("textarea");
-      expect(after).toHaveLength(2);
-      expect(after[0].value).toBe("Cloisonne, Japanese. small chip on the rim");
-      // The one that wasn't merged keeps its own.
-      expect(after[1].value).toBe("Avon, 1970s");
+      const told = [...host.querySelectorAll("p")].map((p) => p.textContent)
+        .filter((t) => t.startsWith("You told the AI: "));
+      expect(told).toEqual([
+        "You told the AI: Cloisonne, Japanese. small chip on the rim",
+        // The one that wasn't merged keeps its own.
+        "You told the AI: Avon, 1970s",
+      ]);
 
-      await click(button("Approve all"));
-      await click(button("Write 2 listings"));
+      await click(button("Approve and Continue"));
       expect(submitted).toEqual([{
         0: "Cloisonne, Japanese. small chip on the rim",
         1: "Avon, 1970s",
