@@ -212,6 +212,32 @@ def _metric_value(cell) -> int:
         return 0
 
 
+def _refusal(r) -> str:
+    """What eBay said about a refused report, short enough for a log line.
+
+    The first 160 characters of the body used to be logged, and eBay's error
+    envelope opens with errorId, domain and category -- so the second most
+    common row in the error feed (x317) read `{"errors":[{"errorId":50026,
+    "domain":"API_ANALYTICS","category":"REQUES` and stopped, one field short
+    of the sentence saying what was wrong with the request. The id and that
+    sentence are what the line is for; the raw head of the body is the
+    fallback when the answer is not the envelope."""
+    try:
+        err = (r.json().get("errors") or [None])[0]
+    except Exception:  # noqa: BLE001 - not JSON, or not shaped like eBay's
+        err = None
+    if not isinstance(err, dict):
+        return r.text[:160]
+    said = str(err.get("longMessage") or err.get("message") or "").strip()
+    if not said:
+        return r.text[:160]
+    named = ", ".join(
+        f"{p.get('name')}={str(p.get('value'))[:60]}"
+        for p in (err.get("parameters") or []) if isinstance(p, dict))
+    text = f"errorId {err.get('errorId')}: {said}"
+    return (f"{text} ({named})" if named else text)[:400]
+
+
 def _traffic_page(token: str, listing_ids: list[str], start, end) -> dict[str, dict]:
     """One getTrafficReport call, for at most _ID_CHUNK listing ids."""
     filters = [
@@ -230,7 +256,7 @@ def _traffic_page(token: str, listing_ids: list[str], start, end) -> dict[str, d
         timeout=30,
     )
     if r.status_code != 200:
-        raise TrafficUnavailable(f"traffic_report {r.status_code}: {r.text[:160]}",
+        raise TrafficUnavailable(f"traffic_report {r.status_code}: {_refusal(r)}",
                                  needs_reconnect=is_scope_error(r),
                                  quota=r.status_code == 429)
     data = r.json()

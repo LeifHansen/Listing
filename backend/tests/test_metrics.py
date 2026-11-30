@@ -270,6 +270,35 @@ def test_no_creds_is_quiet():
     assert metrics.listing_metrics({"access_token": "tok"}, []) == {}
 
 
+def test_a_refused_report_says_what_ebay_said(monkeypatch):
+    """The second most common row in the error feed (x317) was a refused
+    report logged as the first 160 characters of eBay's envelope -- errorId,
+    domain, category, and then cut off one field before the sentence that
+    says what was wrong with the request. The error now carries the id and
+    eBay's own words, and the parameter eBay named."""
+    import json
+    body = json.dumps({"errors": [{
+        "errorId": 50026, "domain": "API_ANALYTICS", "category": "REQUEST",
+        "message": "The request is not valid.",
+        "longMessage": "A listing in the filter cannot be reported on.",
+        "parameters": [{"name": "listing_ids", "value": "110001"}]}]})
+    _serve(monkeypatch, None, status=400, text=body)
+    with pytest.raises(metrics.TrafficUnavailable) as err:
+        metrics._traffic("tok", ["110001"])
+    said = str(err.value)
+    assert "errorId 50026" in said
+    assert "A listing in the filter cannot be reported on." in said
+    assert "listing_ids=110001" in said
+    assert "{" not in said
+
+
+def test_a_refusal_that_is_not_ebays_envelope_is_quoted_as_it_came(monkeypatch):
+    _serve(monkeypatch, None, status=502, text="<html>Bad gateway</html>")
+    with pytest.raises(metrics.TrafficUnavailable) as err:
+        metrics._traffic("tok", ["110001"])
+    assert "502" in str(err.value) and "Bad gateway" in str(err.value)
+
+
 def test_the_report_never_asks_for_a_date_ebay_calls_the_future(monkeypatch):
     """eBay rejected the whole report — "Neither the start date nor the end
     date can be in the future" — because the end date was UTC *today* while

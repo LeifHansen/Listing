@@ -124,6 +124,27 @@ def test_the_verdict_is_remembered_so_the_next_publish_does_not_ask_ebay(monkeyp
     assert _Client.calls == []
 
 
+def test_only_the_first_refusal_is_a_warning(monkeypatch, caplog):
+    """One seller's Easy boost campaign was the top row of the error feed,
+    x416: every promoted publish logged the same refusal as a WARNING, though
+    eBay had been asked once and the answer was being remembered. The first
+    is worth an operator's eye; the remembered ones are information."""
+    import logging
+    monkeypatch.setattr(promotions.httpx, "Client", _Client)
+    _Client.calls, _Client.campaigns = [], [EASY_BOOST]
+    with caplog.at_level(logging.INFO, logger=promotions.log.name):
+        _promote()
+        first = [r.levelno for r in caplog.records if "session=s1" in r.getMessage()]
+        caplog.clear()
+        again = _promote()
+        _promote()
+        later = [r.levelno for r in caplog.records if "session=s1" in r.getMessage()]
+    assert first == [logging.WARNING]
+    assert later == [logging.INFO, logging.INFO]
+    # The seller is still told, every time.
+    assert "Easy boost" in again["message"]
+
+
 def test_after_the_wait_the_account_is_looked_at_again(monkeypatch):
     monkeypatch.setattr(promotions.httpx, "Client", _Client)
     _Client.calls, _Client.campaigns = [], [EASY_BOOST]
