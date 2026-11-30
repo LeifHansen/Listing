@@ -749,27 +749,30 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
       transition={{ duration: 0.2 }}
       className="flex flex-col gap-4"
     >
-      <Card className="py-4 border-blue/30 bg-blue-soft">
-        <div className="flex items-start gap-2.5">
-          <MessageSquareText size={18} className="text-blue shrink-0 mt-0.5" aria-hidden />
-          <div className="min-w-0">
-            <h2 className="text-[15px] font-bold text-ink">
-              {googleOn
-                ? (single ? "Is this right?" : `Sorted into ${rows.length} items — check each one`)
-                : (single
-                  ? "Anything the photos don't show?"
-                  : `Sorted into ${rows.length} items — anything the photos don't show?`)}
-            </h2>
-            {/* The one thing on this screen that can't be seen from it: the
-                "Same item" tick lives inside an opened row. */}
-            {canMerge && (
-              <p className="mt-1 text-[13px] text-ink-secondary">
-                Same thing twice? Tick <strong>Same item</strong> on each to merge.
-              </p>
-            )}
+      {/* A batch gets a header for its count and the merge hint. One item
+          asks its question as its own card's title instead: a whole box
+          above it for three words was one more thing to read past. */}
+      {!single && (
+        <Card className="py-4 border-blue/30 bg-blue-soft">
+          <div className="flex items-start gap-2.5">
+            <MessageSquareText size={18} className="text-blue shrink-0 mt-0.5" aria-hidden />
+            <div className="min-w-0">
+              <h2 className="text-[15px] font-bold text-ink">
+                {googleOn
+                  ? `Sorted into ${rows.length} items — check each one`
+                  : `Sorted into ${rows.length} items — anything the photos don't show?`}
+              </h2>
+              {/* The one thing on this screen that can't be seen from it: the
+                  "Same item" tick lives inside an opened row. */}
+              {canMerge && (
+                <p className="mt-1 text-[13px] text-ink-secondary">
+                  Same thing twice? Tick <strong>Same item</strong> on each to merge.
+                </p>
+              )}
+            </div>
           </div>
-        </div>
-      </Card>
+        </Card>
+      )}
 
       {rows.map((item, i) => {
         const value = notes[idOf(item)] || "";
@@ -916,7 +919,9 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
           return (
             <Card key={idOf(item)} className={cn("flex flex-col gap-3.5", tone)}>
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1.5">
-                <p className="text-sm font-bold text-ink shrink-0">Your item</p>
+                <h2 className="text-[15px] font-bold text-ink shrink-0">
+                  {googleOn ? "Is this right?" : "Anything the photos don't show?"}
+                </h2>
                 {approvedHere && (
                   <span className="inline-flex items-center gap-1 text-[12.5px]
                     font-bold text-success shrink-0">
