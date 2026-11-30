@@ -75,6 +75,36 @@ def test_the_seller_reads_googles_words_not_its_markup():
     assert "• Used examples usually sell for $35 - $55 on eBay." in summary
 
 
+# Google's shopping card as it reached a seller's review screen: the name a
+# markdown link to Google's product viewer, its screen-reader label glued to
+# the end of the name, the parentheses escaped.
+SHOPPING_LINK = (
+    "[Ruth Bader Ginsburg \\(RBG\\) Real Life Action FigureGo to product viewer "
+    "dialog for this item.](https://www.google.com/search?ibp=oshop&prds=pvt:hg,"
+    "pvo:29,mid:576462655361834228,imageDocid:13666500422793078440)")
+
+
+def test_a_shopping_link_is_read_as_the_name_it_carries():
+    found = google_lookup.parse({"reconstructed_markdown": (
+        f"This is the {SHOPPING_LINK} by FCTRY, originally released in 2018.\n\n"
+        f"**ITEM:** {SHOPPING_LINK}\n**BRAND:** FCTRY\n"
+        "**USED PRICE:** $6\n**NEW PRICE:** $15\n**CONFIDENCE:** high")})
+
+    assert found["identified"] == "Ruth Bader Ginsburg (RBG) Real Life Action Figure"
+    assert found["summary"] == ("This is the Ruth Bader Ginsburg (RBG) Real Life "
+                                "Action Figure by FCTRY, originally released in 2018.")
+    for junk in ("http", "](", "\\(", "product viewer"):
+        assert junk not in found["identified"] + found["summary"]
+
+
+def test_a_name_cut_off_mid_link_is_still_just_the_name():
+    # The link with its closing parenthesis lost, as a truncated answer ends.
+    found = google_lookup.parse({"reconstructed_markdown":
+        "**ITEM:** " + SHOPPING_LINK[:-40] + "\n**USED PRICE:** $6"})
+
+    assert found["identified"] == "Ruth Bader Ginsburg (RBG) Real Life Action Figure"
+
+
 def test_labels_run_together_on_one_line_are_still_read():
     text = ("Looks like a Carhartt Detroit jacket. ITEM: Carhartt J97 Detroit "
             "Jacket | BRAND: Carhartt | USED PRICE: $1.2k to $2k | NEW PRICE: "

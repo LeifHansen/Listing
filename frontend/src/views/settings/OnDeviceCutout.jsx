@@ -10,29 +10,22 @@ import { useLocalCutout } from "@/lib/bgRemoval/useLocalCutout";
 // above the cloud switch, which is now the fallback rather than the feature.
 // Nothing at all where the server has not switched an engine on for this
 // platform -- the card then reads exactly as it always has.
-const ENGINE = {
-  "apple-vision": "Apple’s on-device Vision",
-  mlkit: "Google’s on-device ML Kit",
-  "birefnet-web": "a model that runs in this browser",
-};
-
 export function OnDeviceCutout() {
   const local = useLocalCutout();
   const [busy, setBusy] = useState(false);
   if (local.status === "off" || local.status === "unknown") return null;
 
-  const engine = ENGINE[local.provider] || "this device";
   let line;
   let action = null;
   if (local.status === "checking") {
     line = "Checking what this device can do…";
   } else if (local.status === "ready") {
-    line = `Ready. Backgrounds come off right here, using ${engine} — free, and your photos aren’t sent anywhere for it.`;
+    line = "Ready — free, and your photos aren’t sent anywhere.";
   } else if (local.status === "downloading") {
     const pct = local.progress != null ? ` ${Math.round(local.progress * 100)}%` : "";
     line = `Downloading the background remover…${pct}`;
   } else if (local.status === "needs-download") {
-    line = "The background remover downloads once to this device, then works offline and free.";
+    line = "One-time download, then free and offline.";
     action = (
       <Button variant="secondary" loading={busy}
         onClick={async () => { setBusy(true); try { await prepareLocal(); } finally { setBusy(false); } }}>

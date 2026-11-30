@@ -515,11 +515,8 @@ export function DetailsCard({ w }) {
                 // A listing eBay is already showing: the update goes through
                 // either way (a revise doesn't resend the category's aspect
                 // list), so claiming it is blocked is simply untrue.
-                ? " — your update still goes through; filling "
-                  + (missingRequired === 1 ? "it" : "them")
-                  + " puts the listing in more buyers' filters"
-                : " — eBay won't accept the listing until "
-                  + (missingRequired === 1 ? "it's filled in" : "they're filled in")}
+                ? " — your update still goes through"
+                : " — needed to publish"}
             </span>
           </div>
         )}
@@ -554,13 +551,12 @@ export function DetailsCard({ w }) {
             {/* What a ghost chip MEANS: the fill has already read these
                 photos against this whole list, so a chip still empty is one
                 the photos could not settle — and the only thing that can
-                fill it is the seller, who owns the item. */}
-            {recommendedFilled < recommendedAll.length ? (
+                fill it is the seller, who owns the item. Nothing to say once
+                every chip is filled: the count above already says so. */}
+            {recommendedFilled < recommendedAll.length && (
               <p className="text-[12px] text-ink-faint">
-                The AI filled what your photos showed; the blanks are ones only you can answer.
+                Blanks are details your photos didn&apos;t show.
               </p>
-            ) : (
-              <p className="text-[12px] text-ink-faint">Every detail is filled.</p>
             )}
             {openAspect && (
               <ChipEditor
@@ -578,11 +574,6 @@ export function DetailsCard({ w }) {
         {unlisted.length > 0 && (
           <SpecGroup title="eBay asked for these" count={unlisted.length}>
             <div className="flex flex-col gap-2.5">
-              <p className="text-[13px] text-ink-secondary">
-                {saidByEbay
-                  ? "eBay refused the listing over these and this category's field list doesn't carry them — eBay adds required specifics from time to time. Fill them in here."
-                  : "These were named for this listing but aren't in the category's field list. Fill them in here."}
-              </p>
               {unlisted.map((name) => (
                 <Field key={name} label={name}>
                   <Input

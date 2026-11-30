@@ -61,10 +61,7 @@ export function AdminAudit() {
     <div className="flex flex-col gap-4">
       {rows.length === 0 ? (
         <Card className="p-0">
-          <EmptyState
-            title="No admin actions yet"
-            message="Every console action — grants, sign-outs, disables, queue runs — is written here before it happens."
-          />
+          <EmptyState title="No admin actions yet" />
         </Card>
       ) : (
         <Card className="p-0 divide-y divide-line overflow-hidden">

@@ -50,13 +50,7 @@ export function ConflictBanner({ conflicts, sessionId, onResolved }) {
               ? "One field changed in two places"
               : `${items.length} fields changed in two places`}
           </strong>
-          {" — you edited "}
-          {items.length === 1 ? "it" : "them"}
-          {" here and "}
-          {items.length === 1 ? "it" : "they"}
-          {" also changed on eBay. We haven’t sent "}
-          {items.length === 1 ? "it" : "them"}
-          {" either way. Pick which version to keep."}
+          {" — here and on eBay. Pick which to keep."}
         </span>
       </p>
 

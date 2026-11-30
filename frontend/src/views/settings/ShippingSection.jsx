@@ -42,10 +42,7 @@ export function ShippingSection() {
   if (!ebay.connected) {
     return (
       <div className="flex flex-col gap-5">
-        <p className="text-sm text-ink-secondary">
-          Connect your eBay account first — your ship-from location and shipping
-          policy come from there.
-        </p>
+        <p className="text-sm text-ink-secondary">Connect eBay to set shipping.</p>
         <PrefsGate>
           <InternationalToggle />
         </PrefsGate>
@@ -78,7 +75,6 @@ export function ShippingSection() {
         options={fulfillment}
         value={selected.fulfillment_policy_id || ""}
         unavailable={policies.kind === "unavailable"}
-        note="Sets the carrier service for new listings; a listing can override it."
         onSave={savePolicy}
       />
 
@@ -108,7 +104,7 @@ function InternationalToggle() {
     <PrefToggle
       k="ebay_international_shipping"
       label="Use eBay International Shipping on new listings"
-      note="Every sale goes to eBay’s US shipping hub with a domestic label; eBay carries it abroad and the buyer pays that leg. You need to be enrolled in the program on eBay. Listings already live are left as they are."
+      note="Ships via eBay’s US shipping hub. Requires enrollment on eBay. Live listings unchanged."
     />
   );
 }
@@ -120,8 +116,8 @@ function ZipField({ initial, locationSet, locationText, onSave, enabled }) {
     <Field
       label="Ship-from ZIP code"
       note={locationSet
-        ? (locationText ? `Ships from ${locationText}.` : "Where eBay says your items ship from.")
-        : "Required to publish — we create the location on eBay for you."}
+        ? (locationText ? `Ships from ${locationText}.` : undefined)
+        : "Required to publish."}
     >
       <div className="flex flex-wrap items-center gap-3">
         <Input
@@ -174,7 +170,7 @@ function HandlingTime({ policy, onSave }) {
   return (
     <Field
       label="Handling time"
-      note="Applies to every listing under this policy. eBay rewards 1 business day in search."
+      note="Changes every listing on this policy."
     >
       <Select
         value={known ? String(policy.handling_days) : ""}

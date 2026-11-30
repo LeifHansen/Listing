@@ -63,8 +63,8 @@ function limitsExample(accept, decline) {
   const parts = [];
   if (accept) parts.push(`$${(50 * accept / 100).toFixed(2)} and up is accepted for you`);
   if (decline) parts.push(`under $${(50 * decline / 100).toFixed(2)} is declined for you`);
-  if (!parts.length) return "There’s no minimum — every offer reaches you to accept, counter or decline.";
-  return `On a $50 item: ${parts.join("; ")}; the rest come to you.`;
+  if (!parts.length) return "There’s no minimum — every offer comes to you.";
+  return `On a $50 item: ${parts.join("; ")}.`;
 }
 
 function BestOfferCard() {
@@ -88,7 +88,7 @@ function BestOfferCard() {
       <PrefToggle
         k="allow_offers"
         label="Allow offers on new listings"
-        note="Buyers can send an offer on every new fixed-price listing. Listings already live, and auctions, are left as they are."
+        note="Fixed-price only, not auctions. Live listings unchanged."
       />
       {on && (
         <div className="flex flex-col gap-4 pl-14">
@@ -112,7 +112,6 @@ function BestOfferCard() {
           </div>
           <p className={cn("text-xs leading-relaxed", problem ? "text-error font-medium" : "text-ink-secondary")}>
             {problem || limitsExample(a, d)}
-            {!problem && (a || d) ? " Set at publish from each listing’s price; a later price edit on eBay doesn’t move them." : ""}
           </p>
           <CardSave label="Save offer limits" onSave={save} disabled={Boolean(problem)} />
         </div>
@@ -136,13 +135,13 @@ function PromotedListingsCard() {
       <PrefToggle
         k="auto_promote"
         label="Auto-promote new listings"
-        note="Each new listing is promoted the moment it publishes. eBay charges the ad rate only when the item sells through the ad."
+        note="eBay charges the ad rate only when it sells via the ad."
       />
       {on && (
         <div className="flex flex-col gap-4 pl-14">
           <Field
             label="Ad rate" hint="% of sale price"
-            note="Blank uses eBay’s suggested rate for each listing; when eBay suggests none, the listing stays unpromoted rather than billed at a rate you never saw."
+            note="Blank uses eBay’s suggested rate."
           >
             <Input
               type="number" min="2" max="100" step="0.1" inputMode="decimal"
@@ -215,17 +214,13 @@ function ListingDefaultsFields() {
   const save = useCallback(() => savePrefs({ quantity: Number(quantity) || 0 }), [savePrefs, quantity]);
   return (
     <div className="flex flex-col gap-5 max-w-lg">
-      <PrefSelect
-        k="condition"
-        label="Condition"
-        note="Set one to always use it; otherwise the AI judges from the photos."
-      >
+      <PrefSelect k="condition" label="Condition">
         <option value="">Let the AI decide (from photos)</option>
         {CONDITIONS.map((c) => (
           <option key={c} value={c}>{conditionLabel(c)}</option>
         ))}
       </PrefSelect>
-      <Field label="Quantity" note="Only applied when listing more than one of an item. Package weight and size are set per listing on its Shipping card.">
+      <Field label="Quantity" note="Used only when listing more than one.">
         <div className="flex flex-wrap items-center gap-3">
           <Input
             type="number" min="1" step="1" inputMode="numeric" className="max-w-32"

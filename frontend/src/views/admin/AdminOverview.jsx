@@ -54,7 +54,7 @@ export function AdminOverview() {
       <Card>
         <EmptyState
           title="No database configured"
-          message="Accounts, listings and billing all live in the database — set DATABASE_URL and the platform numbers appear here."
+          message="Set DATABASE_URL to see platform numbers."
         />
       </Card>
     );

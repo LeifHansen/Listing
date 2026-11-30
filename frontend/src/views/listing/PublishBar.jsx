@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { useApp } from "@/store";
 import { useToast } from "@/components/ui/Toaster";
 import { blockerHeadline, marketNames } from "./blockers";
-import { MarketTargetChips, usePublishTargets } from "./publishShared";
+import { MarketTargetChips, outcomeUnknown, usePublishTargets } from "./publishShared";
 import { Button } from "@/components/ui/Button";
 import { endedGraceDays, keptWhenEnded } from "@/lib/listingsView";
 
@@ -24,15 +24,32 @@ const isBlocking = (it) => it.blocking !== false && it.level !== "warn";
 // is the same thing by another name: no section answers to it, so the button
 // scrolled nowhere and left the seller pressing "Fix this" at a page that
 // would not move.
+//
+// The explanation (`fix`) waits behind "How to fix": the title says what is
+// wrong and the button goes where it is, and two of eBay's refusals with
+// their paragraphs open were a wall of text over the listing.
 function IssueRow({ it, onFix }) {
+  const [open, setOpen] = useState(false);
+  const jumps = it.target && it.target !== "generic" && it.target !== "account";
   return (
     <li className="text-sm">
       <p className="font-semibold text-ink">{it.title}</p>
-      {it.fix && <p className="text-ink-secondary mt-0.5">{it.fix}</p>}
-      {it.target && it.target !== "generic" && it.target !== "account" && (
-        <Button variant="soft" size="sm" className="mt-2" onClick={() => onFix(it.target)}>
-          Fix this <ArrowRight aria-hidden />
-        </Button>
+      {open && it.fix && <p className="text-ink-secondary mt-0.5">{it.fix}</p>}
+      {(jumps || it.fix) && (
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          {jumps && (
+            <Button variant="soft" size="sm" onClick={() => onFix(it.target)}>
+              Fix this <ArrowRight aria-hidden />
+            </Button>
+          )}
+          {it.fix && (
+            <button type="button" onClick={() => setOpen((v) => !v)}
+              aria-expanded={open}
+              className="text-[12.5px] font-semibold text-blue cursor-pointer hover:underline">
+              {open ? "Hide" : "How to fix"}
+            </button>
+          )}
+        </div>
       )}
     </li>
   );
@@ -45,16 +62,21 @@ function IssueRow({ it, onFix }) {
    server sends as a warning) come after, under their own heading, and are
    hidden entirely while something is still blocking: a seller who can't
    publish should not have to read past advice to find the reason. */
-function IssueList({ issues, onFix }) {
+//
+// `bare` drops the "Blocking" heading where a headline above already says
+// the listing didn't go.
+function IssueList({ issues, onFix, bare = false }) {
   const blocking = issues.filter(isBlocking);
   const advice = issues.filter((it) => !isBlocking(it));
   return (
     <>
       {blocking.length > 0 && (
         <>
-          <p className="mt-3 text-[12px] font-bold uppercase tracking-wide text-warning">
-            {blocking.length === 1 ? "Blocking this listing" : `Blocking this listing (${blocking.length})`}
-          </p>
+          {!bare && (
+            <p className="mt-3 text-[12px] font-bold uppercase tracking-wide text-warning">
+              {blocking.length === 1 ? "Blocking this listing" : `Blocking this listing (${blocking.length})`}
+            </p>
+          )}
           <ul className="mt-2 flex flex-col gap-3">
             {blocking.map((it, i) => <IssueRow key={i} it={it} onFix={onFix} />)}
           </ul>
@@ -63,7 +85,7 @@ function IssueList({ issues, onFix }) {
       {advice.length > 0 && blocking.length === 0 && (
         <>
           <p className="mt-3 text-[12px] font-bold uppercase tracking-wide text-ink-faint">
-            Optional — eBay accepts the listing without these
+            Optional
           </p>
           <ul className="mt-2 flex flex-col gap-3">
             {advice.map((it, i) => <IssueRow key={i} it={it} onFix={onFix} />)}
@@ -190,7 +212,11 @@ function ResultPanel({ w, onFix }) {
   const multiOk = r.multi && Object.values(r.results || {}).every((res) => res.ok);
   const publishedOk = !r.error && !r.multi
     && (r.published || r.draft || r.ebay_draft || r.dry_run || r.preflight);
-  const tone = r.error && !multiOk ? "warn" : "ok";
+  // Neither done nor refused: above all a write whose answer never came back
+  // (outcome_unknown), where "we can't tell — check eBay first" is the whole
+  // message and the only thing standing between the seller and a duplicate.
+  const undecided = !r.multi && !r.error && !publishedOk;
+  const tone = (r.error && !multiOk) || undecided ? "warn" : "ok";
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -239,18 +265,31 @@ function ResultPanel({ w, onFix }) {
         </div>
       )}
 
+      {undecided && (
+        <p className="font-bold text-sm text-ink flex items-start gap-2">
+          <AlertTriangle size={17} className="text-warning shrink-0 mt-0.5" aria-hidden />
+          {r.message || (outcomeUnknown(r)
+            ? "We couldn't tell whether this went through — check eBay before trying again."
+            : "This didn't go live.")}
+        </p>
+      )}
+
       {r.error && !r.multi && (
         <div>
+          {/* With issues to list, the headline is just the outcome: eBay's
+              own message was a second, longer telling of what the issues
+              below already say (and it is under "eBay's exact message"). */}
           <p className="font-bold text-sm text-ink flex items-center gap-2">
-            <AlertTriangle size={17} className="text-warning" aria-hidden />
-            {r.message || "eBay couldn't publish this yet"}
+            <AlertTriangle size={17} className="text-warning shrink-0" aria-hidden />
+            {r.issues?.length
+              ? (w.isLive ? "eBay didn't take the update" : "eBay didn't take this listing")
+              : (r.message || "eBay couldn't publish this yet")}
           </p>
-          <IssueList
-            issues={r.issues?.length
-              ? r.issues
-              : [{ target: "generic", title: r.message || "eBay rejected the listing", fix: typeof r.detail === "string" ? r.detail : "" }]}
-            onFix={onFix}
-          />
+          {r.issues?.length > 0 && (
+            <div className="mt-3">
+              <IssueList issues={r.issues} onFix={onFix} bare />
+            </div>
+          )}
           {(r.issues || []).some((i) => i.target === "account") && (
             <AskEbayWhy w={w} />
           )}
@@ -423,18 +462,15 @@ export function PublishBar({ w }) {
   const status = w.isLive
     ? {
         head: ready ? "Live on eBay" : blockerHeadline(blockers, w.chipTargets),
-        sub: ready
-          ? "Your edits publish straight to the live listing."
-          : "Fix these before updating the live listing.",
+        // Only drawn when ready; a blocked bar shows the blocker chips.
+        sub: "Edits update the live listing.",
       }
     : {
         head: ready ? "Ready to publish"
           : `${many} ${n === 1 ? "is" : "are"} keeping this off ${names}`,
-        sub: ready
-          ? (canPublishLive
-            ? `List it live on ${names} — or press Done and come back to it later.`
-            : "Dry-run mode: no eBay connection yet, so Publish generates the exact API payload to inspect.")
-          : "That's the whole list — fix them and it goes live.",
+        // Nothing to add to "Ready to publish" when the button beside it
+        // does what it says; a dry run is the one case where it doesn't.
+        sub: canPublishLive ? "" : "Dry run — connect eBay to publish for real.",
       };
 
   const targetCount = (w.chipTargets || []).length;
@@ -484,9 +520,11 @@ export function PublishBar({ w }) {
               {status.head}
             </span>
             {ready ? (
-              <span className="block text-[13px] text-ink-secondary leading-snug mt-0.5">
-                {status.sub}
-              </span>
+              status.sub && (
+                <span className="block text-[13px] text-ink-secondary leading-snug mt-0.5">
+                  {status.sub}
+                </span>
+              )
             ) : (
               <span className="flex flex-wrap items-center gap-1.5 mt-1">
                 {blockers.map((b) => (
@@ -500,7 +538,6 @@ export function PublishBar({ w }) {
                     {b.label} <ArrowRight size={11} aria-hidden />
                   </button>
                 ))}
-                <span className="text-[12px] text-ink-faint">tap to jump — or press Done and come back</span>
               </span>
             )}
           </span>

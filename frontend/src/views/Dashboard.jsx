@@ -714,15 +714,12 @@ export function Dashboard() {
     // Every listing in the set is one the AI has never read — the leftover
     // notes it retires afterwards are free and ride along unannounced.
     const fills = plan.enrich
-      ? `The AI reads the photos on ${plan.enrich} listing${plan.enrich === 1 ? "" : "s"} `
-        + "it hasn't read yet, fills in eBay's recommended item specifics, and "
-        + "pushes them straight to the live listing. "
+      ? `The AI fills in item specifics on ${plan.enrich} listing${plan.enrich === 1 ? "" : "s"} `
+        + "and updates them live on eBay. "
       : "";
     if (!(await confirm({
       title: `Finish all ${plan.total} listing${plan.total === 1 ? "" : "s"}?`,
-      message: `${fills}Anything you've already written is left `
-        + "exactly as it is. This runs in the background — you can keep "
-        + `working while it does.${cost}`,
+      message: `${fills}Nothing you've written is changed.${cost}`,
       confirmLabel: "Finish them",
     }))) return;
     setBulkBusy(DETAILS);
@@ -1026,7 +1023,6 @@ export function Dashboard() {
               )}
               {needsReconnect && (
                 <span className="inline-flex flex-wrap items-center gap-1.5">
-                  eBay won’t share your views and impressions with this app yet.
                   <button
                     type="button"
                     onClick={() => openSettings("ebay-account")}
@@ -1166,8 +1162,6 @@ export function Dashboard() {
             <EmptyState
               illustration={ListingsIllustration}
               title="Everything's sold"
-              message={"Nothing is waiting on you right now — every listing you "
-                + "have is a finished sale, filed under Sold."}
               action={
                 <div className="flex flex-wrap gap-2 justify-center">
                   <Button variant="primary" size="lg" onClick={openUploader}>
@@ -1185,9 +1179,7 @@ export function Dashboard() {
             <EmptyState
               illustration={ListingsIllustration}
               title="No listings yet"
-              message={user
-                ? "Let's create your first eBay listing — snap a few photos and the AI writes the rest."
-                : "Log in to keep your listings, or jump straight in and create one."}
+              message={user ? undefined : "Log in to keep your listings."}
               action={
                 <Button variant="primary" size="lg" onClick={openUploader}>
                   <PlusCircle aria-hidden /> Create Listing

@@ -32,8 +32,7 @@ export function StoreCategorySelect({ value, onChange, name = "", ...rest }) {
   if (checked === false) {
     return (
       <p className="text-sm text-ink-secondary">
-        We couldn’t read your eBay Store categories just now — this listing
-        will go to the top level of your store.
+        Couldn’t load your eBay Store categories — it’ll go to the top level.
       </p>
     );
   }

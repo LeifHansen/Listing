@@ -142,7 +142,7 @@ function PublishedScreen({ w }) {
             {Object.entries(r.results)
               .filter(([, res]) => !res.ok)
               .map(([key]) => labelFor(key)).join(" and ")}{" "}
-            didn't make it — open the listing to see what to fix.
+            didn't make it — open the listing to fix.
           </p>
         )}
 
@@ -156,7 +156,7 @@ function PublishedScreen({ w }) {
               {promote.promoted
                 ? `📣 ${promote.message}`
                 : promote.needs_reconnect
-                  ? "Reconnect eBay in Settings to grant ad permissions, then republish to start the promotion."
+                  ? "Reconnect eBay in Settings to promote this listing."
                   : promote.message}
             </p>
           );
@@ -191,7 +191,7 @@ function PublishedScreen({ w }) {
         </div>
         {draftsLeft.length > 0 && (
           <p className="text-xs text-ink-faint">
-            {draftsLeft.length} draft{draftsLeft.length === 1 ? "" : "s"} still waiting in your queue.
+            {draftsLeft.length} draft{draftsLeft.length === 1 ? "" : "s"} left
           </p>
         )}
       </div>
@@ -229,8 +229,8 @@ export function Workflow() {
       if (!(await confirm({
         title: "Close this listing?",
         message: w.isLive
-          ? "Changes you made here since the last update are discarded — the live listing stays as it is on eBay."
-          : "It stays in your Drafts exactly as last saved — any unsaved edits here are discarded.",
+          ? "Changes since the last update are discarded. The live listing is unchanged."
+          : "Unsaved edits are discarded.",
         confirmLabel: "Close",
       }))) return;
       w.discardUnsaved();   // as the dialog just promised
@@ -243,7 +243,7 @@ export function Workflow() {
   const restart = async () => {
     if (await confirm({
       title: "Start a new listing?",
-      message: "Your current draft stays saved in Drafts — you can come back to it anytime.",
+      message: "This draft stays in Drafts.",
       confirmLabel: "Start new",
     })) {
       // "Stays saved" has to be true before the new one opens.
@@ -257,7 +257,7 @@ export function Workflow() {
   const remove = async () => {
     if (await confirm({
       title: "Delete this listing?",
-      message: "It's permanently removed, photos included. This can't be undone.",
+      message: "Photos included. This can't be undone.",
       confirmLabel: "Delete",
       danger: true,
     })) {
@@ -555,7 +555,6 @@ function ListHome({ search }) {
         <PageHeader
           icon={Camera}
           title="List an item"
-          subtitle="Start with photos — the AI writes the listing."
         />
         <UploadPhase defaultOpen />
       </motion.div>
@@ -564,7 +563,7 @@ function ListHome({ search }) {
           <DraftsStrip search={search} />
         ) : (
           <p className="text-sm text-ink-faint text-center py-6">
-            Drafts you start will collect here, ready to publish.
+            No drafts yet.
           </p>
         )}
       </motion.div>
@@ -607,9 +606,6 @@ export function NewListing({ search = "" }) {
       <div className="flex flex-col gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-ink">Bulk listing</h1>
-          <p className="text-sm text-ink-secondary mt-1">
-            One photo pile, many listings — review each item below.
-          </p>
         </div>
         <BulkQueue
           jobId={activeBulk.jobId}

@@ -76,9 +76,6 @@ export function MessagesView() {
     >
       <div className="flex items-center gap-3 flex-wrap">
         <h1 className="font-display font-bold text-[22px] text-ink">Messages</h1>
-        <span className="text-[12px] text-ink-secondary">
-          Questions from buyers — never eBay's own mail.
-        </span>
         <div className="ml-auto">
           <SourceTabs
             sources={messages.sources}

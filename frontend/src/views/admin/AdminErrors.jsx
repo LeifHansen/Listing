@@ -33,8 +33,7 @@ function SinkNote({ sink }) {
     <Card className="p-4">
       <p className="text-sm text-warning">
         {sink.dropped} report{sink.dropped === 1 ? "" : "s"} were dropped
-        because the queue was full — this list is incomplete. It usually means
-        something is failing far faster than it can be written down.
+        because the queue was full — this list is incomplete.
       </p>
     </Card>
   );
@@ -162,10 +161,7 @@ export function AdminErrors() {
 
       {rows.length === 0 ? (
         <Card className="p-0">
-          <EmptyState
-            title="Nothing has gone wrong"
-            message="Failures are recorded here as they happen — one entry per distinct problem, with a count of how often it has hit."
-          />
+          <EmptyState title="Nothing has gone wrong" />
         </Card>
       ) : (
         <Card className="p-0 divide-y divide-line overflow-hidden">
