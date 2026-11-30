@@ -67,9 +67,12 @@ and priced them low. It runs through SerpApi's `google_ai_mode` engine with
 the photo passed as `image_url` (`backend/services/google_lookup.py`).
 
 **The review step.** When a batch (or a single upload) pauses before drafting,
-every item is looked up and its card shows Google's answer: the name, the
-used/new price range, Google's own summary and the pages it cited. Under it
-is the text box and one button:
+every item is looked up and its card shows Google's answer: the name, ONE
+price (the top of everything Google said it sells for, new or used, on a
+.99), Google's own summary and the pages it cited. In a batch each card is
+folded to a single row (thumb, name, a two-line description, the price, and
+whether it is approved or needs a look) and opened only to fix it. Opened,
+it shows the photos, Google's full answer, the text box and one button:
 
 - **Approve** — the answer is right. One item is written straight away; a
   batch is written once every card is approved (**Approve all** does every
@@ -81,13 +84,22 @@ is the text box and one button:
 
 **The draft.** The vision model (Gemini or Claude) still writes the listing —
 title, specifics, description, condition — but is told Google's
-identification is the answer, and the price is taken from Google's range for
-the item's condition (used, or new when graded new) at the point the
-account's pricing strategy picks: low end for Quick Flip, middle for Median,
-high end for Long Sale. The grounded research pass and the eBay keyword comps
-now run **only as fallbacks** when Google had no answer (or, for the comps, no
-price for that condition). Shop Mode asks Google inline, since it has no
-review step.
+identification is the answer. Google's one price — the top of its answer,
+new or used, on a .99 (`google_lookup.top_price`), the same number the review
+card showed — is a **floor**: it raises a draft priced under it and never
+lowers one priced above it, so the listing goes out at the approved price or
+higher. The account's pricing strategy does not move it. The grounded
+research pass and the eBay keyword comps still run after it, each only ever
+raising (the pricing strategy still applies to the comps). Shop Mode asks
+Google inline, since it has no review step.
+
+The **art lookup is not a fallback**. Google matched the image, not this
+sheet's margin, so on a print Google named the lookup still runs — told what
+Google said and asked to read the piece rather than attribute it. Google's
+title and brand stand (the lookup's title becomes a suggestion); "Hand
+Signed", "Numbered 84/250", Framed/Matted and the mat's caution are written as
+on any print; a signature that reads another artist, or a name the roster
+spells differently ("Kincade" for "Kinkade"), is flagged and never rewritten.
 
 | Setting | Default | What it does |
 |---------|---------|--------------|
@@ -964,7 +976,8 @@ Original/Licensed Reprint, Year Produced, Features) and the art lookup. One
 text, one home, so the passes cannot drift.
 
 The art lookup (`claude_ai.identify_artwork`, run by `_lookup_artwork` on any
-art draft whose title does not yet name its artist) is now handed the zoomed
+art draft whose title does not yet name its artist, and on one Google named
+under Google's name — see "The draft" above) is now handed the zoomed
 crops of those boxes beside its four whole frames — that is where the pencil
 is legible — plus the specifics the zoom pass already read off the margin, and
 it answers how the piece is signed and numbered as well as who made it. The
@@ -1523,6 +1536,8 @@ backend/
                      edit / end, one sale per listing
     ebay_offers.py   Negotiation API: offers to the buyers already watching
     notifications.py the "your item sold" alerts behind the bell
+    notification_sync.py keeps those alerts and eBay's own sale messages
+                     read (or unread) together, both ways
     ebay_messages.py, messages.py buyer messages and the unified inbox
     errorlog.py      the production error feed (Admin -> Errors, /api/ops)
     tokens.py        the AI-token ledger and Stripe checkout
@@ -2548,6 +2563,33 @@ notification (the bell in the top bar, polled every minute); tapping it opens
 the listing. Notifications are deduplicated in the database (one per sale, no
 matter how many sync paths spot it), and backfilling an existing store's
 historical sales stays silent.
+
+**Cleared in one place, cleared in the other.** eBay also tells the seller
+about each sale, with a message of its own ("You made the sale for ...") in
+their eBay Messages. The bell keeps its alerts in step with those messages,
+both ways (`backend/services/notification_sync.py`):
+
+- **eBay → app.** Read eBay's message for a sale, or delete or archive it out
+  of the eBay inbox, and the bell's alert for that sale is marked read. The
+  check rides the bell's minute poll, runs in the background, and reads the
+  eBay inbox at most once every `NOTIFICATION_EBAY_SYNC_SECONDS` (default
+  300) per seller, and only while that seller has an unread alert it could
+  clear. A seller with nothing unread costs eBay no calls at all.
+- **app → eBay.** Tapping an alert, or **Mark all read**, marks eBay's message
+  for the same sale read. Read, never deleted: the eBay copy holds the buyer's
+  details and the ship-by date.
+
+It uses the Trading API (`GetMyMessages` / `ReviseMyMessages`) on the token the
+seller already granted, so it needs no new scope and does not depend on the
+limited-release Message API behind the inbox. An alert is paired with eBay's
+message by item id and time: a message eBay sent, in the inbox, whose subject
+reads as a sale notice (not a cancellation, return or feedback request), around
+the sale's time. The pair is stored on the alert, so it is guessed once. eBay
+does not document its subject wording, so the test is kept narrow on purpose:
+an alert that never pairs simply behaves as it did before, while a wrong pair
+would clear an alert over a message the seller never read. A message missing
+from the inbox counts as cleared only when the whole inbox was read, over a
+window that covers it, under the same eBay account the pair was made with.
 
 **There is no label buying or order shipping in the app.** Sellers ship from
 eBay Seller Hub, where eBay sells its own discounted labels. eBay's API for

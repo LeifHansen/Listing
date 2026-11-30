@@ -51,7 +51,11 @@ def notify_sold(user_id: Optional[str], record_id: str, listing: dict,
                   "Ship it from eBay Seller Hub."),
             listing_id=record_id,
             data={"price": price, "sold_quantity": qty,
-                  "ebay_listing_id": str(listing.get("ebay_listing_id") or "")},
+                  "ebay_listing_id": str(listing.get("ebay_listing_id") or ""),
+                  # When eBay says it sold, which can be well before a sync
+                  # noticed. It is what pairs this alert with eBay's own
+                  # message about the sale (services/notification_sync).
+                  "sold_at": str(listing.get("sold_at") or "")},
             # qty rides the key so unit 2 of a multi-quantity listing notifies
             # again; a plain re-sync reporting the same qty dedupes away.
             dedupe_key=f"sold:{record_id}:{qty or 1}",

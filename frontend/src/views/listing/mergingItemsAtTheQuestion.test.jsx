@@ -14,6 +14,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AiNotesStep, joinItemNotes } from "./AiNotesStep";
+import { openRows } from "@/test/openRows";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -81,15 +82,26 @@ async function mount({ refuse = false, hold, withMerge = true } = {}) {
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => { root.render(<Parent />); });
+  // Every row starts folded; the tick and the box are inside them.
+  await openRows(host);
   return { sent, submitted, onMergeItems };
 }
 
 const ticks = () => [...host.querySelectorAll("input[type=checkbox]")];
 const buttons = () => [...host.querySelectorAll("button")];
 const button = (text) => buttons().find((b) => b.textContent.includes(text));
-const names = () => [...host.querySelectorAll("p")]
-  .map((p) => p.textContent).filter((t) => t.startsWith("the AI thinks"));
-const thumbs = () => [...host.querySelectorAll("img")].length;
+// Each row's name, as the seller reads it down the column. One item left is
+// no longer a batch, and its card says what the AI thinks it is instead.
+const names = () => {
+  const rows = [...host.querySelectorAll('button[aria-controls*="-item-"]')]
+    .map((row) => row.querySelector(".sr-only + span").textContent);
+  if (rows.length) return rows;
+  return [...host.querySelectorAll("p")].map((p) => p.textContent)
+    .filter((t) => t.startsWith("the AI thinks: "))
+    .map((t) => t.slice("the AI thinks: ".length));
+};
+// The photos inside the opened rows (not the one thumb on each row itself).
+const thumbs = () => [...host.querySelectorAll('[id*="-item-"] img')].length;
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
 async function click(el) {
@@ -137,8 +149,8 @@ describe("merging items at the guidance step", () => {
     // slots still hold the items that were ticked.
     expect(sent).toEqual([{ merge: [{ gi: 0, photo: P(0) },
                                     { gi: 1, photo: P(2) }] }]);
-    expect(names()).toEqual(["the AI thinks: cloisonne bell",
-                             "the AI thinks: a doll head cup"]);
+    expect(names()).toEqual(["cloisonne bell",
+                             "a doll head cup"]);
     expect(thumbs()).toBe(6);
     expect(host.textContent).toContain("sorted into 2 items");
     expect(button("Write 2 listings")).toBeTruthy();
@@ -223,7 +235,7 @@ describe("merging items at the guidance step", () => {
         { remove: 0, photo: P(0) },
         { merge: [{ gi: 0, photo: P(2) }, { gi: 1, photo: P(4) }] },
       ]);
-      expect(names()).toEqual(["the AI thinks: cloisonne bell"]);
+      expect(names()).toEqual(["cloisonne bell"]);
     });
 
   it("is not offered once one item is left, or where merging isn't wired",
@@ -232,7 +244,7 @@ describe("merging items at the guidance step", () => {
       ticks().forEach((t) => { act(() => { t.click(); }); });
       await settle();
       await click(button("Merge 3 items into one"));
-      expect(names()).toEqual(["the AI thinks: cloisonne bell"]);
+      expect(names()).toEqual(["cloisonne bell"]);
       expect(ticks()).toHaveLength(0);
 
       act(() => root.unmount());

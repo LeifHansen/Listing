@@ -24,6 +24,7 @@ import { AppProvider } from "@/store";
 import { ToastProvider } from "@/components/ui/Toaster";
 import { writeLocal } from "@/lib/localPrefs";
 import { UploadPhase } from "./UploadPhase";
+import { openRows } from "@/test/openRows";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -113,13 +114,16 @@ async function reachTheQuestion(opts) {
     );
   });
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  // Every row of the batch starts folded; the photos are inside them.
+  await openRows(host);
   return deletes;
 }
 
 const bins = () => [...host.querySelectorAll("button")]
   .filter((b) => (b.getAttribute("aria-label") || "").includes("photo"));
 
-const shown = () => [...host.querySelectorAll("img")]
+// The photos in the opened rows — not the one thumb on each row itself.
+const shown = () => [...host.querySelectorAll('[id*="-item-"] img')]
   .map((i) => i.getAttribute("src"));
 
 async function click(el) {
