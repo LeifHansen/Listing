@@ -12,6 +12,8 @@ What is pinned here:
     stretched into a black-and-white pattern;
   * it runs BEFORE the cutout: the white field stays white, and the as-shot
     copy beside a cut photo carries the same tones as the cut;
+  * a photo of a PICTURE (the screen's `art` verdict) is never levelled --
+    on a painting or a print the tones are what is for sale;
   * a direct optimize() -- Restore original's -- does not level, and
     AUTO_LEVELS=off turns the pass's levelling off.
 
@@ -195,6 +197,36 @@ def test_the_levels_go_on_before_the_cutout(tmp_path, photoroom):
 
 
 # --- what does not level ---------------------------------------------------------
+
+def test_a_photo_of_a_picture_keeps_its_tones(tmp_path, monkeypatch):
+    """A dark, low-key painting is dark. Levelled, it would ship brighter
+    than the canvas the buyer receives. The screen's verdict reaches the
+    pass the way it does in production, through _screen_for."""
+    painting = _save(_gradient(20, 220), tmp_path / "original" / "src_000.jpg")
+    shirt = _save(_gradient(20, 220), tmp_path / "original" / "src_001.jpg")
+    monkeypatch.setattr(images, "_screen_for", lambda sources, should_stop=None: (
+        {}, frozenset(), frozenset({"src_000.jpg"})))
+    opt = tmp_path / "optimized"
+    opt.mkdir()
+    art, plain = images.optimize_batch(
+        [(painting, opt / "img_000.jpg"), (shirt, opt / "img_001.jpg")])
+    assert art.get("art") is True and "art" not in plain
+    lo, hi = _ends(opt / "img_000.jpg")
+    assert lo >= 17 and hi <= 223, f"the picture was levelled: {lo}-{hi}"
+    lo, hi = _ends(opt / "img_001.jpg")
+    assert lo <= 3 and hi >= 252, f"the photo beside it was not: {lo}-{hi}"
+
+
+def test_a_picture_is_spared_even_when_levels_are_asked_for(tmp_path):
+    """The exemption lives in optimize itself, so no caller -- a new upload
+    path, a resume -- can level a picture by passing levels=True."""
+    src = _save(_gradient(20, 220), tmp_path / "original" / "src_000.jpg")
+    (tmp_path / "optimized").mkdir()
+    images.optimize(src, tmp_path / "optimized" / "img_000.jpg",
+                    levels=True, art=True)
+    lo, hi = _ends(tmp_path / "optimized" / "img_000.jpg")
+    assert lo >= 17 and hi <= 223, (lo, hi)
+
 
 def test_a_direct_optimize_like_restore_originals_does_not_level(tmp_path):
     src = _save(_gradient(20, 220), tmp_path / "original" / "src_000.jpg")

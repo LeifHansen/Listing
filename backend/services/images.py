@@ -5,7 +5,8 @@ orientation. It turns the ITEM upright when it was photographed lying
 sideways or on its head — which EXIF knows nothing about, so a vision model
 is asked; see services/orient for how, and for why the last one was wrong
 about everything that was not a shirt. On an upload it applies auto levels
-— the studio's own tool, bounded, before any cutout (see auto_levels). It
+— the studio's own tool, bounded, before any cutout, and never to a photo of
+a picture (see auto_levels). It
 takes the background off when the seller asked for that: one call to
 Photoroom (services/cutout_api) for the matte, the item composited on white
 under a soft contact shadow — except on
@@ -28,7 +29,7 @@ Revert. Orientation came back on its own and on its own terms — rebuilt for
 objects, applied only when two different looks agree, never in the way of
 an upload — and a wrong turn is one tap of the rotate button. Auto levels
 came back the same way, asked for by name: the studio's button, run on every
-upload, held to a bounded stretch so it cannot misstate an item, costing a
+upload but a picture, held to a bounded stretch so it cannot misstate an item, costing a
 histogram and a lookup table — and undone by Restore original for as long as
 the upload itself is still on the server.
 
@@ -601,6 +602,15 @@ def _to_srgb(img: Image.Image, icc: Optional[bytes]) -> Image.Image:
 # the rest, and Restore original goes back to the upload as it arrived while
 # the server still holds it (after that it falls back to the as-shot copy,
 # which is levelled, exactly as it already keeps the pass's turn).
+#
+# A photo of a PICTURE -- a painting, print, poster, drawing or photograph,
+# as orient's screen decides (`art`, the same answer that keeps the cutout
+# out of it) -- is never levelled. On a shirt the stretch corrects the
+# camera; on a picture it rewrites the thing being sold: a dark, low-key
+# painting comes out brighter than it is, a faded print less faded, and the
+# buyer of a print is buying exactly those tones. A picture the screen never
+# got to see (the API off, over its budget) is not known to be one and is
+# levelled like any photo -- the same limit, for the same reason, as its cut.
 _LEVELS_CLIP = 0.005  # share of pixels set aside at EACH end, as the studio
 _LEVELS_SLACK = 2     # levels short of 0 / 255 that still count as "spans it"
 
@@ -625,7 +635,9 @@ def auto_levels(img: Image.Image) -> Image.Image:
     """`img` (RGB) with its luminance range stretched across 0-255: the
     studio's Auto levels, with neither end moving more than
     AUTO_LEVELS_MAX_SHIFT levels (see above). A photo that already spans
-    the range comes back as it is -- the same object, not a copy."""
+    the range comes back as it is -- the same object, not a copy. Asks
+    nothing about what is in the photo: keeping it off a picture is the
+    caller's job (optimize, by `art`)."""
     hist = img.convert("L").histogram()
     clip = sum(hist) * _LEVELS_CLIP
     lo, acc = 0, 0
@@ -942,13 +954,14 @@ def optimize(src: Path, dst: Path, remove_bg: bool = False,
     cut made from the as-shot copy, has the same tones as this one. Like the
     turn, only the batch pass (optimize_batch, i.e. every upload) asks for
     it; Restore original does not, so from the upload itself it gives the
-    photo back as it came."""
+    photo back as it came. Never on a photo of a PICTURE (`art`): there the
+    tones are what is for sale, so it ships as shot -- see auto_levels."""
     img, shot = _load(src)
     turn = int(rotate or 0) % 360
     turn = turn if turn in CW_TRANSPOSE else 0
     if turn:
         img = img.transpose(CW_TRANSPOSE[turn])
-    if levels:
+    if levels and not art:
         img = auto_levels(img)
     bg_removed, bg_error = False, None
     bg_engine = ""

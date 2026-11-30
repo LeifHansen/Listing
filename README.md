@@ -423,7 +423,10 @@ curl -s -H "x-admin-token: $ADMIN_TOKEN" \
   range by one curve on all three channels, so there is no colour cast.
   Neither end moves more than **`AUTO_LEVELS_MAX_SHIFT`** levels (default
   48), so a white shirt on a white sheet or a frame-filling close-up of knit
-  is nudged rather than transformed. Restore original still gives back the
+  is nudged rather than transformed. A photo of a **picture** (painting,
+  print, poster, drawing, photograph — the screen's `art` verdict, the same
+  one that keeps the cutout out of it) is never levelled: there the tones are
+  what is for sale. Restore original still gives back the
   upload as it arrived (while the original is on the server), the studio's
   button is still there for more, and **`AUTO_LEVELS=off`** turns the pass's
   levelling off. See `auto_levels` in `backend/services/images.py`.
