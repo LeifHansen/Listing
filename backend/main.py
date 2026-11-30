@@ -4375,9 +4375,11 @@ def _lookup_kwarg(found: Optional[dict]) -> dict:
 def _price_from_google(listing: Listing, found: Optional[dict]) -> Optional[dict]:
     """Hold a fresh draft's price up to Google's answer, in place.
 
-    The floor is ONE number: the top of everything Google said the item sells
-    for, new or used (google_lookup.top_price), on a .99 — exactly the price
-    the review card showed the seller and they approved. Also fills an empty
+    The floor is ONE number, on a .99 (google_lookup.top_price): for a used
+    item the top of Google's used range — exactly the price the review card
+    showed the seller and they approved — and for a new one the top of
+    everything Google said. A used item with no used price from Google has no
+    floor here; it is never priced off what it costs new. Also fills an empty
     brand from Google.
 
     It only ever RAISES, like every other pass that touches a draft's price
@@ -4401,7 +4403,9 @@ def _price_from_google(listing: Listing, found: Optional[dict]) -> Optional[dict
     if brand and not (listing.brand or "").strip() \
             and brand.lower() not in ("none", "unknown", "n/a", "unbranded"):
         listing.brand = brand[:65]
-    top = google_lookup.top_price(found)
+    new = taxonomy.CONDITION_FAMILY.get(
+        (listing.condition or "").strip().upper()) == "new"
+    top = google_lookup.top_price(found, new=new)
     if not top:
         return None
     floor = charm_price(top)
@@ -4411,9 +4415,10 @@ def _price_from_google(listing: Listing, found: Optional[dict]) -> Optional[dict
     under = was is None or float(was) < floor
     if under:
         listing.price = floor
-    log.info("draft price: google %s -> %.2f (top of google's answer $%.2f%s)",
+    log.info("draft price: google %s -> %.2f (%s top $%.2f%s)",
              "none" if was is None else f"{float(was):.2f}",
-             float(listing.price), top, "" if under else ", draft already above")
+             float(listing.price), "new" if new else "used", top,
+             "" if under else ", draft already above")
     return {"price": floor}
 
 
@@ -4422,8 +4427,9 @@ def _price_draft(listing: Listing, found: Optional[dict], uid: Optional[str],
     """Price a fresh draft, in place. Every step here only RAISES the price
     the draft was written with — none of them lowers it:
 
-      * Google's one price, the top of its answer — the price the seller
-        approved on the review card;
+      * Google's one price: the top of its used range for a used item (the
+        price the seller approved on the review card), the top of its whole
+        answer for a new one;
       * the eBay comps, which overrule a draft far under what comparable
         listings ask. They run whether or not Google answered, because a low
         Google range is exactly the case they exist to catch;

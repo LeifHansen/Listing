@@ -67,8 +67,8 @@ import { Field, Textarea } from "@/components/ui/fields";
  * words go back to Google with the photo, the card shows the new answer, and
  * that is what they approve. The draft is written about the item Google named
  * and never priced under the ONE price the card shows — the top of what Google
- * says it sells for, new or used (`googlePrice`) — so approving here is
- * approving the listing.
+ * says used ones sell for (`googlePrice`) — so approving here is approving the
+ * listing.
  *
  * One item: Approve writes it. Several: each card is folded to one row — what
  * it is, a line about it, its price — and opened only to fix it; each is
@@ -163,23 +163,39 @@ function dollars(value) {
     : `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-// The one price an item lists at: the top of everything Google said it sells
-// for, new or used, on a .99. Not a range and not a new/used pair — the seller
-// approves a number, and the draft never goes out under it: the server holds
-// the price up to the same number (google_lookup.top_price,
-// main._price_from_google), and only the market can take it higher. null when
-// Google gave no price, which the server answers with the eBay comps.
-export function googlePrice(entry) {
-  if (entry?.status !== "done") return null;
-  const top = ["used_low", "used_high", "new_low", "new_high"]
+// The highest of these figures in Google's answer, or 0.
+function topOf(entry, keys) {
+  return keys
     .map((k) => Number(entry[k]))
     .filter((n) => Number.isFinite(n) && n > 0)
     .reduce((a, b) => Math.max(a, b), 0);
-  return top > 0 ? charmPrice(top) : null;
+}
+
+// The one price an item is held up to, as { price, ifNew }, on a .99. Not a
+// range and not a new/used pair — the seller approves a number, and the draft
+// never goes out under it: the server holds the price up to the same number
+// (google_lookup.top_price, main._price_from_google), and only the market can
+// take it higher.
+//
+// The card is shown before the draft is graded, so it cannot know the
+// condition; it shows what a USED item is held to — the top of the used range
+// — because that is what most of these items are, and a new one is held to
+// no less (the top of everything Google said). When Google gave only a new
+// price, that is the number, marked `ifNew`: a used item is never priced off
+// what it costs in a shop, so used, the eBay comps have the say. null when
+// Google gave no price at all.
+export function googlePrice(entry) {
+  if (entry?.status !== "done") return null;
+  const used = topOf(entry, ["used_low", "used_high"]);
+  if (used > 0) return { price: charmPrice(used), ifNew: false };
+  const fresh = topOf(entry, ["new_low", "new_high"]);
+  return fresh > 0 ? { price: charmPrice(fresh), ifNew: true } : null;
 }
 
 const NO_PRICE = "Google didn't give a price — it will be priced from "
   + "comparable eBay listings instead.";
+const IF_NEW = "Google only gave a price for this new. If it's used, it will "
+  + "be priced from comparable eBay listings instead.";
 
 // Where a source link points, for its label when Google gave no name.
 function hostOf(link) {
@@ -230,7 +246,7 @@ export function GooglePanel({ entry, onRetry, retrying, compact = false }) {
       </div>
     );
   }
-  const price = googlePrice(entry);
+  const priced = googlePrice(entry);
   const summary = (entry.summary || "").trim();
   const long = summary.length > 280 || summary.split("\n").length > 4;
   const sources = (entry.sources || []).filter((s) => /^https?:\/\//.test(s?.link || ""));
@@ -245,15 +261,19 @@ export function GooglePanel({ entry, onRetry, retrying, compact = false }) {
       {!compact && entry.identified && (
         <p className="text-[15px] font-bold text-ink leading-snug">{entry.identified}</p>
       )}
-      {price ? (
+      {priced ? (
         !compact && (
           <p className="text-[13px] text-ink-secondary">
             Price{" "}
-            <span className="ml-0.5 text-[15px] font-bold text-ink">{dollars(price)}</span>
+            <span className="ml-0.5 text-[15px] font-bold text-ink">{dollars(priced.price)}</span>
+            {priced.ifNew && " if it's new"}
           </p>
         )
       ) : (
         <p className="text-[12.5px] text-ink-secondary">{NO_PRICE}</p>
+      )}
+      {priced?.ifNew && (
+        <p className="text-[12.5px] text-ink-secondary">{IF_NEW}</p>
       )}
       {entry.confidence === "low" && (
         <p className="flex items-start gap-1.5 text-[12.5px] text-ink">
@@ -306,7 +326,7 @@ function ItemSummary({ item, index, thumb, entry, googleOn, note, open,
   const done = googleOn && status === "done";
   const title = (done && (entry.identified || "").trim())
     || item.name || `Item ${index + 1}`;
-  const price = done ? googlePrice(entry) : null;
+  const priced = done ? googlePrice(entry) : null;
   const unsure = done && entry.confidence === "low";
 
   let line;
@@ -370,8 +390,13 @@ function ItemSummary({ item, index, thumb, entry, googleOn, note, open,
         )}
       </span>
       <span className="shrink-0 flex flex-col items-end gap-0.5 text-right">
-        {price ? (
-          <span className="text-[15px] font-bold text-ink">{dollars(price)}</span>
+        {priced ? (
+          <>
+            <span className="text-[15px] font-bold text-ink">{dollars(priced.price)}</span>
+            {priced.ifNew && (
+              <span className="text-[12px] text-ink-faint" title={IF_NEW}>if new</span>
+            )}
+          </>
         ) : done ? (
           <span className="text-[12px] text-ink-faint" title={NO_PRICE}>No price</span>
         ) : null}
@@ -772,8 +797,8 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
                 <p className="mt-1 text-[13px] text-ink-secondary">
                   Google image search looked your item up and says what it is
                   — the listing is written about that item, and priced at no
-                  less than the price shown: the top of what Google says it
-                  sells for. If it&apos;s right,
+                  less than the price shown: the top of what Google says used
+                  ones sell for. If it&apos;s right,
                   press <strong>Approve</strong>. If it isn&apos;t, say what it
                   is in the box and press <strong>Submit Changes</strong>:
                   Google is asked again with your words.
@@ -781,8 +806,8 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
               ) : (
                 <p className="mt-1 text-[13px] text-ink-secondary">
                   Each row is what Google image search says the item is, and its
-                  price — the top of what Google says it sells for. No listing
-                  goes out for less.
+                  price — the top of what Google says used ones sell for. No
+                  listing goes out for less.
                   If they look right, press <strong>Approve all</strong>. If one
                   isn&apos;t, open it, say what it is in the box and press{" "}
                   <strong>Submit Changes</strong>: Google is asked again with

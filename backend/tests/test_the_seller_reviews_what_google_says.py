@@ -395,7 +395,7 @@ def test_without_google_the_old_passes_still_run(monkeypatch, chain):
     assert saved["price"] == 12.0
 
 
-def test_the_draft_takes_the_top_of_googles_answer_new_or_used(chain):
+def test_a_used_draft_takes_the_top_of_googles_used_range(chain):
     session = storage.new_session_id()
     _photos(storage.optimized_dir(session), 1, prefix="img")
     storage.save_lookup(session, {"status": "done", "identified": "A bowl",
@@ -405,11 +405,11 @@ def test_the_draft_takes_the_top_of_googles_answer_new_or_used(chain):
 
     saved = _draft(session)
 
-    # One price, the high end of everything Google said — the number the
-    # seller approved on the card, whatever condition the draft is graded.
-    # The comps and research still get their look; each only ever raises.
+    # The top of the USED range — the number the seller approved on the card
+    # — not the new range above it: this draft is graded used. The comps and
+    # research still get their look; each only ever raises.
     assert chain["research"] == 1 and chain["comps"] == 1
-    assert saved["price"] == 109.99
+    assert saved["price"] == 59.99
 
 
 def test_google_with_no_price_leaves_the_price_to_the_comps(chain):

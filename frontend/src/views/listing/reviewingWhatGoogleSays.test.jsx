@@ -2,7 +2,7 @@
  * The review step: what Google says about each item, and the seller's yes.
  *
  * Every card shows Google image search's answer — the name, the ONE price it
- * lists at (the top of what Google says it sells for, new or used), Google's
+ * is held up to (the top of what Google says used ones sell for), Google's
  * own words and the pages it read — with the box underneath and one button.
  * In a batch each card is folded to a row — the name, a line about it, the
  * price — and opened to reach the rest. The button is Approve while the box says nothing Google has
@@ -274,9 +274,10 @@ describe("a batch, folded", () => {
     expect(bowl).toContain("Pyrex Butterprint 403 Mixing Bowl");
     expect(bowl).toContain("made 1957-1968");
     expect(bowl).toContain("$54.99");
-    // The top of everything Google said, new or used — one number.
+    // The top of the USED range — one number — not the new one above it.
     expect(jacket).toContain("Carhartt Detroit Jacket J97");
-    expect(jacket).toContain("$179.99");
+    expect(jacket).toContain("$119.99");
+    expect(jacket).not.toContain("$179.99");
     expect(host.textContent).not.toMatch(/Used \$|New \$/);
     // Nothing else until a row is opened.
     expect(host.querySelectorAll("textarea")).toHaveLength(0);
@@ -296,7 +297,7 @@ describe("a batch, folded", () => {
     expect(host.querySelector('a[href="https://www.ebay.com/itm/1"]')).not.toBeNull();
     // The name and the price are on the row; the panel under it does not
     // say them twice.
-    expect(host.textContent.match(/\$179\.99/g)).toHaveLength(1);
+    expect(host.textContent.match(/\$119\.99/g)).toHaveLength(1);
 
     await click(rows()[1]);
     expect(host.querySelectorAll("textarea")).toHaveLength(0);
@@ -329,6 +330,21 @@ describe("a batch, folded", () => {
     expect(rows()[0].textContent).toContain("Changes not sent");
   });
 
+  it("marks a price Google only gave for the item new", async () => {
+    await mount({ items: [BOWL, JACKET],
+                  google: { 0: { ...ANSWERED, used_low: null, used_high: null,
+                                 new_low: 90, new_high: 110 },
+                            1: JACKET_ANSWER },
+                  onSubmit: vi.fn() });
+
+    expect(rows()[0].textContent).toContain("$109.99");
+    expect(rows()[0].textContent).toContain("if new");
+    expect(rows()[1].textContent).not.toContain("if new");
+
+    await click(rows()[0]);
+    expect(host.textContent).toContain("If it's used, it will be priced from comparable eBay listings");
+  });
+
   it("says when Google gave no price, instead of showing one", async () => {
     await mount({ items: [BOWL, JACKET],
                   google: { 0: { ...ANSWERED, used_low: null, used_high: null },
@@ -340,16 +356,20 @@ describe("a batch, folded", () => {
   });
 });
 
-describe("one price, the top of what Google said", () => {
+describe("one price, the top of the used range", () => {
   it.each([
-    [{ used_low: 35, used_high: 55 }, 54.99],
-    [{ used_low: 40, used_high: 60, new_low: 90, new_high: 110 }, 109.99],
-    [{ used_low: 1200, used_high: 2000, new_low: 150, new_high: 180 }, 1999.99],
-    [{ used_low: 19.99, used_high: 19.99 }, 19.99],
-    [{ new_low: 12, new_high: null }, 11.99],
+    [{ used_low: 35, used_high: 55 }, { price: 54.99, ifNew: false }],
+    // Not the new range above it: these are used items.
+    [{ used_low: 40, used_high: 60, new_low: 90, new_high: 110 },
+      { price: 59.99, ifNew: false }],
+    [{ used_low: 1200, used_high: 2000, new_low: 150, new_high: 180 },
+      { price: 1999.99, ifNew: false }],
+    [{ used_low: 19.99, used_high: 19.99 }, { price: 19.99, ifNew: false }],
+    // Only a new price: that, marked as what a new one is held to.
+    [{ new_low: 12, new_high: null }, { price: 11.99, ifNew: true }],
     [{ used_low: null, used_high: null }, null],
-  ])("%o lists at %s", (prices, price) => {
-    expect(googlePrice({ status: "done", ...prices })).toBe(price);
+  ])("%o is %o", (prices, said) => {
+    expect(googlePrice({ status: "done", ...prices })).toEqual(said);
   });
 
   it("is no price at all until Google has answered", () => {

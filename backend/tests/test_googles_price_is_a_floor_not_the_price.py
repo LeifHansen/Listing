@@ -10,9 +10,10 @@ lands on its very bottom.
 Every other step that touches a draft's price only ever raises it. This pins
 Google to the same rule, and pins the comps to running after it:
 
-  * Google's floor is ONE number, the top of everything it said the item
-    sells for, new or used — the price the review card showed and the seller
-    approved — not a point the pricing strategy picks inside a range;
+  * Google's floor is ONE number — the top of the used range for a used
+    item, the price the review card showed and the seller approved, and the
+    top of everything Google said for a new one — not a point the pricing
+    strategy picks inside a range;
   * a draft already above it keeps its price;
   * a draft under it (or with none) is raised to it;
   * the eBay comps still run after Google, and still overrule a draft far
@@ -89,10 +90,24 @@ def test_a_draft_with_no_price_takes_googles_price():
     assert listing.price == 59.99
 
 
-def test_the_floor_is_the_top_of_googles_answer_new_or_used():
-    """One price, the high end of everything Google said: a used draft is held
-    up to the top of the new range when that is the higher number."""
+def test_a_used_draft_is_held_to_the_top_of_the_used_range_only():
+    """Not the new range above it: a worn thing is never priced off what it
+    costs in a shop."""
     listing = _bowl(price=12.0)
+    main._price_from_google(listing, _google(new_low=90.0, new_high=110.0))
+    assert listing.price == 59.99
+
+
+def test_a_used_draft_with_only_a_new_price_has_no_google_floor():
+    listing = _bowl(price=12.0)
+    got = main._price_from_google(
+        listing, _google(low=None, high=None, new_low=90.0, new_high=110.0))
+    assert got is None
+    assert listing.price == 12.0
+
+
+def test_a_new_draft_is_held_to_the_top_of_everything_google_said():
+    listing = _bowl(price=12.0, condition="NEW")
     main._price_from_google(listing, _google(new_low=90.0, new_high=110.0))
     assert listing.price == 109.99
 
