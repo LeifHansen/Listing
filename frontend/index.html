@@ -14,8 +14,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <!-- Fredoka (600-700) sets headings, stats & short labels; Nunito Sans
-       (400-700) carries navigation, buttons and body copy. -->
-  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Nunito+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+       (400-700) carries navigation, buttons and body copy. Their stylesheet
+       is added by the second script below, not linked here: see there. -->
   <script>
     // Apply the saved theme before first paint to avoid a light-mode flash.
     // This runs before the bundle exists, so it cannot call readLocal() -- it
@@ -33,6 +33,26 @@
       }
     } catch (e) {}
   </script>
+  <script>
+    // The font stylesheet, added from script so it can never hold up the
+    // first paint. As a plain <link rel="stylesheet"> it was render-blocking:
+    // nothing was drawn, not even the boot splash below, until Google's
+    // server had answered -- and on a phone with a weak signal, or none,
+    // that is seconds of blank screen at every launch (4.05s measured with
+    // the host answering in 4s; 0.07s like this). A link the parser did not
+    // create does not block. The fonts were already display=swap, so text
+    // was always drawn in the fallback first when they were slow; and the
+    // splash has no text, so by the time React draws any the sheet is
+    // normally in. Must stay the SECOND script: the theme script above has
+    // to be the first (src/theme-before-paint.test.js reads it by position).
+    (function () {
+      var sheet = document.createElement("link");
+      sheet.rel = "stylesheet";
+      sheet.href = "https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Nunito+Sans:wght@400;500;600;700&display=swap";
+      document.head.appendChild(sheet);
+    })();
+  </script>
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Nunito+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
 </head>
 <body>
   <div id="root">

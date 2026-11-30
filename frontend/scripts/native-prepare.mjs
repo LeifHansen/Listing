@@ -35,7 +35,7 @@
 //   "upload"), THRYFT_ANDROID_KEY_PASSWORD (default: the keystore password)
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -252,6 +252,27 @@ export function buildNumber(now = Date.now()) {
   return String(Math.floor(now / 60000));
 }
 
+// Files Vite copies out of public/ that the app itself never loads. They stay
+// on the web, where something outside this repo may link to them; inside an
+// app nothing can reach a file the bundle does not reference, so it is only
+// download size. The brand master (1254x1254, 574 KB) was more than a quarter
+// of the whole 2 MB bundle -- more than the app's own JavaScript.
+export const NOT_IN_THE_APP = ["thryft-shop-logo-final.png"];
+
+/** Remove NOT_IN_THE_APP from a built bundle; returns the bytes saved. A file
+    that is not there is not an error (it may have been deleted from public/). */
+export function pruneBundle(dist, names = NOT_IN_THE_APP) {
+  let saved = 0;
+  for (const name of names) {
+    const file = path.join(dist, name);
+    // Never outside the bundle, whatever a name in the list looks like.
+    if (path.relative(dist, file).startsWith("..") || !existsSync(file)) continue;
+    saved += statSync(file).size;
+    rmSync(file);
+  }
+  return saved;
+}
+
 function run(cmd, args, opts = {}) {
   console.log(`$ ${cmd} ${args.join(" ")}`);
   execFileSync(cmd, args, { cwd: ROOT, stdio: "inherit", ...opts });
@@ -364,6 +385,9 @@ function main(argv) {
     env: { ...process.env, VITE_API_BASE: apiBase, VITE_NATIVE: "1",
            VITE_BUILD_SHA: process.env.VITE_BUILD_SHA || gitSha() },
   });
+
+  const saved = pruneBundle(path.join(ROOT, "dist"));
+  if (saved) console.log(`==> Left ${Math.round(saved / 1024)} KB the app never loads out of the bundle`);
 
   if (!existsSync(path.join(ROOT, platform))) run("npx", ["cap", "add", platform]);
   run("npx", ["cap", "sync", platform]);
