@@ -31,7 +31,9 @@
  * applies the screen, rather than offering the press to the dialogs twice.
  *
  * Forward is the same stack read the other way: its popstate applies the
- * screen it names, and nothing is asked first.
+ * screen it names, and nothing is asked first. A reload keeps the entry's
+ * state, so the app opens on the screen that was showing, with the screens
+ * behind it still behind it.
  */
 import { useEffect, useRef } from "react";
 
@@ -93,13 +95,22 @@ let ownPop = false;   // a history.back() of goBackAScreen's is in flight
 
 const entryOf = (state) => (state && state[KEY]) || null;
 
+/** The screen the app should open on: the one this history entry names,
+ *  when the page is a reload of (or a return to) an entry the app tagged,
+ *  else null for a fresh arrival. A reload used to land on the dashboard
+ *  whatever was showing; the entry knew better all along. */
+export function screenOnArrival(win = window) {
+  return entryOf(win.history?.state)?.view || null;
+}
+
 /** The store's `view` is this now: make the history say so. The first call
  *  tags the entry the app loaded on; every change after that pushes one. */
 export function recordScreen(view, win = window) {
   if (!win.history?.pushState) return;
   if (here === null) {
     // Arrival — or a reload, which keeps the entry's state: the depth stays
-    // so Back still walks the screens that were behind it before the reload.
+    // so Back still walks the screens that were behind it before the reload
+    // (and the store opened on the entry's screen; see screenOnArrival).
     here = { view, depth: entryOf(win.history.state)?.depth || 0 };
     win.history.replaceState({ ...win.history.state, [KEY]: here }, "");
     return;

@@ -1,3 +1,5 @@
+import { beforeEach } from "vitest";
+
 /* A recording 2D context.
  *
  * jsdom has no canvas implementation, and pulling in node-canvas to get one
@@ -59,4 +61,19 @@ Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
     if (!this.__ctx) this.__ctx = new RecordingContext(this);
     return this.__ctx;
   },
+});
+
+/* Every test is its own page load — but jsdom's history is per FILE, and
+ * the app keeps the screen it is on in the history entry's state (lib/back),
+ * which is what lets a reload reopen on Manage rather than the dashboard.
+ * Left alone, a test that moved the app to Manage would hand that entry to
+ * the next test's mount, which would then "reload" onto Manage and look for
+ * a dashboard that is not there. Clear the entry's state, and only its
+ * state: the URL stays, since a file may set its query before mounting. */
+beforeEach(() => {
+  try {
+    window.history.replaceState(null, "", window.location.href);
+  } catch (e) {
+    // A file that replaced `history` with a stub: nothing to clear.
+  }
 });

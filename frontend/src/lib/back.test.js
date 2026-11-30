@@ -146,18 +146,28 @@ describe("the screens in the browser's history", () => {
     expect(s.shown).toEqual(["dashboard"]);
   });
 
-  it("a reload keeps the depth, so Back still walks the screens behind it", async () => {
+  it("a reload reopens the screen that was showing, with the screens behind it still behind", async () => {
     let back = await fresh();
     const s = await mountStore(back);
     s.go("manage");
     s.go("settings");
-    // A reload: new module state, the entry's own state intact, the store
-    // opening on the dashboard as it always does.
+    // A reload: new module state, the entry's own state intact. The store
+    // opens on what the entry names (its useState reads screenOnArrival).
     uninstall();
     back = await fresh();
-    await mountStore(back);
-    expect(history.state).toEqual({ screen: { view: "dashboard", depth: 2 } });
-    expect(back.goBackAScreen()).toBe(true);
+    expect(back.screenOnArrival()).toBe("settings");
+    const again = await mountStore(back, back.screenOnArrival());
+    expect(history.state).toEqual({ screen: { view: "settings", depth: 2 } });
+    history.back();
+    await settle();
+    expect(again.shown).toEqual(["manage"]);
+  });
+
+  it("a fresh arrival names no screen: the store opens where it always did", async () => {
+    const back = await fresh();
+    expect(back.screenOnArrival()).toBe(null);
+    history.replaceState({ theirs: 1 }, "");
+    expect(back.screenOnArrival()).toBe(null);
   });
 });
 
