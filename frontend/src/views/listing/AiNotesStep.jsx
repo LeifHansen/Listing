@@ -229,6 +229,23 @@ export function GooglePanel({ entry, onRetry, retrying, compact = false }) {
   const price = googlePrice(entry);
   const summary = (entry.summary || "").trim();
   const sources = (entry.sources || []).filter((s) => /^https?:\/\//.test(s?.link || ""));
+  const noPrice = !price && (
+    <p className="text-[12.5px] text-ink-secondary">{NO_PRICE}</p>
+  );
+  const toggle = (summary || sources.length > 0) && (
+    <button type="button" onClick={() => setOpen((v) => !v)}
+      aria-expanded={open}
+      className="self-start inline-flex items-center gap-1 text-[12.5px]
+        font-semibold text-blue cursor-pointer hover:underline">
+      {open ? "Hide details" : compact ? "What Google says" : "Details"}
+      <ChevronDown size={13} aria-hidden
+        className={cn("transition-transform duration-150", open && "rotate-180")} />
+    </button>
+  );
+  // An opened batch row already carries the name, the price and "Check
+  // this" in its header: until the seller asks for Google's words, the panel
+  // is just the way to them, not a box with nothing new in it.
+  if (compact && !open) return toggle || noPrice || null;
   return (
     <section aria-label="What Google says"
       className="flex flex-col gap-2 rounded-[12px] border border-blue/25
@@ -240,32 +257,20 @@ export function GooglePanel({ entry, onRetry, retrying, compact = false }) {
       {!compact && entry.identified && (
         <p className="text-[15px] font-bold text-ink leading-snug">{entry.identified}</p>
       )}
-      {price ? (
-        !compact && (
-          <p className="text-[13px] text-ink-secondary">
-            Price{" "}
-            <span className="ml-0.5 text-[15px] font-bold text-ink">{dollars(price)}</span>
-          </p>
-        )
-      ) : (
-        <p className="text-[12.5px] text-ink-secondary">{NO_PRICE}</p>
+      {price && !compact && (
+        <p className="text-[13px] text-ink-secondary">
+          Price{" "}
+          <span className="ml-0.5 text-[15px] font-bold text-ink">{dollars(price)}</span>
+        </p>
       )}
+      {noPrice}
       {entry.confidence === "low" && (
         <p className="flex items-center gap-1.5 text-[12.5px] text-ink">
           <AlertTriangle size={13} className="text-warning shrink-0" aria-hidden />
           Google isn&apos;t sure — check this one.
         </p>
       )}
-      {(summary || sources.length > 0) && (
-        <button type="button" onClick={() => setOpen((v) => !v)}
-          aria-expanded={open}
-          className="self-start inline-flex items-center gap-1 text-[12.5px]
-            font-semibold text-blue cursor-pointer hover:underline">
-          {open ? "Hide details" : "Details"}
-          <ChevronDown size={13} aria-hidden
-            className={cn("transition-transform duration-150", open && "rotate-180")} />
-        </button>
-      )}
+      {toggle}
       {open && summary && (
         <p className="text-[13px] text-ink-secondary whitespace-pre-line">{summary}</p>
       )}

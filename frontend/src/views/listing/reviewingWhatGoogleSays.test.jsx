@@ -298,7 +298,7 @@ describe("a batch, folded", () => {
     expect(rows()[0].getAttribute("aria-expanded")).toBe("false");
     expect(host.querySelectorAll("textarea")).toHaveLength(1);
     expect(host.textContent).toContain("Corrections");
-    await click(buttons("Details")[0]);
+    await click(buttons("What Google says")[0]);
     expect(host.querySelector('a[href="https://www.ebay.com/itm/1"]')).not.toBeNull();
     // The name and the price are on the row; the panel under it does not
     // say them twice.
