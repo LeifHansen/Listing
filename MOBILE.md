@@ -323,9 +323,11 @@ Run on both platforms before promoting a build.
 - [ ] Publish a test listing and end it — the full loop
 - [ ] Settings → **Delete account** shows the confirm dialog; the privacy
       policy and terms links open
-- [ ] **Android back button**: closes an open dialog first, then returns to
-      the dashboard, then puts the app in the background — never quits from
-      the middle of a screen
+- [ ] **Android back button**: closes an open dialog first, then an open
+      listing, then goes to the previous screen (the same chain as the
+      browser's Back on the web; `frontend/src/lib/back.js`), and on the
+      screen the app opened on puts the app in the background — never quits
+      from the middle of a screen
 - [ ] Airplane mode: launching shows *something*, not an endless spinner
 - [ ] **Background removal on the device** (with `BG_LOCAL_PROVIDERS`
       including the platform): Settings → Background removal says "Ready"

@@ -1,0 +1,126 @@
+/* The browser's Back button goes to the previous screen, not out of the app.
+ *
+ * Every screen is a piece of state behind one URL, so until lib/back the
+ * browser had a single history entry for the whole app: Back from three
+ * screens deep landed on whatever site came before. Now a tap on the nav is
+ * a history entry, and Back (a popstate, which jsdom fires a task after
+ * history.back(), like a browser) puts the screen before it up — down to the
+ * dashboard the app opened on, where the browser is left to leave.
+ */
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App from "@/App";
+import { installScreenHistory } from "@/lib/back";
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const BASE = {
+  "/api/auth/me": { user: { id: "u1", email: "seller@example.com" } },
+  "/api/health": { anthropic_configured: true, ebay_configured: false },
+  "/api/ebay/status": { connected: false },
+  "/api/notifications": { notifications: [], unread: 0, checked: true },
+  "/api/marketplaces": { marketplaces: [] },
+  "/api/tokens": { enabled: false, total: 0, packs: [], costs: {} },
+  "/api/insights": { recommendations: [] },
+  "/api/listings": {
+    authed: true, db: { configured: true, connected: true }, listings: [],
+  },
+};
+
+function json(body, status = 200) {
+  return Promise.resolve({
+    ok: status < 400,
+    status,
+    headers: { get: () => "application/json" },
+    json: () => Promise.resolve(body),
+    text: () => Promise.resolve(JSON.stringify(body)),
+  });
+}
+
+const server = (url) => {
+  const path = String(url);
+  const key = Object.keys(BASE).find((k) => path.startsWith(k));
+  return key ? json(BASE[key]) : json({ detail: "Not found" }, 404);
+};
+
+const tick = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+
+async function mount() {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () => { root.render(<App />); });
+  await tick();
+  return { root, host };
+}
+
+/** A sidebar/bottom-nav button by its label. */
+function navButton(host, label) {
+  return [...host.querySelectorAll("nav button")]
+    .find((b) => (b.textContent || "").trim().startsWith(label));
+}
+
+const tap = (el) => act(() => el.click());
+const onScreen = (host, text) => (host.textContent || "").includes(text);
+
+let root, host, uninstall;
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(server));
+  history.replaceState(null, "", "/");
+  uninstall = installScreenHistory();
+});
+
+afterEach(async () => {
+  if (root) await act(() => root.unmount());
+  root = null;
+  host?.remove();
+  uninstall();
+  vi.unstubAllGlobals();
+});
+
+describe("the browser's Back button", () => {
+  it("walks back through the screens that were opened, down to the dashboard", async () => {
+    ({ root, host } = await mount());
+    const home = navButton(host, "Home");
+    expect(home).toBeTruthy();
+
+    await tap(navButton(host, "Manage"));
+    expect(onScreen(host, "Active")).toBe(true);
+    await tap(navButton(host, "Settings"));
+    expect(onScreen(host, "Settings")).toBe(true);
+    expect(history.state).toEqual({ screen: { view: "settings", depth: 2 } });
+
+    history.back();
+    await tick();
+    // Manage, not the dashboard: Back is the previous screen, not Home.
+    expect(onScreen(host, "Active")).toBe(true);
+    expect(history.state).toEqual({ screen: { view: "manage", depth: 1 } });
+
+    history.back();
+    await tick();
+    expect(history.state).toEqual({ screen: { view: "dashboard", depth: 0 } });
+    // Home's own mark: the nav highlights it (aria-current).
+    expect(home.getAttribute("aria-current")).toBeTruthy();
+  });
+
+  it("closes an open dialog first and stays on the screen", async () => {
+    ({ root, host } = await mount());
+    await tap(navButton(host, "Settings"));
+    // Any dialog will do: a bare role=dialog is what the chain looks for.
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    document.body.appendChild(dialog);
+    const keys = [];
+    const onKey = (e) => keys.push(e.key);
+    window.addEventListener("keydown", onKey);
+    history.back();
+    await tick();
+    window.removeEventListener("keydown", onKey);
+    dialog.remove();
+    expect(keys).toEqual(["Escape"]);
+    expect(onScreen(host, "Settings")).toBe(true);
+    expect(history.state).toEqual({ screen: { view: "settings", depth: 1 } });
+  });
+});

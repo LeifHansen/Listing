@@ -5,7 +5,7 @@ import {
   ExternalLink, Trash2, ArrowLeft, Camera, Loader2, CloudOff, ListChecks, Save,
   Rocket, RefreshCw, Copy, Split,
 } from "lucide-react";
-import { useNativeBack } from "@/lib/nativeShell";
+import { useBackButton } from "@/lib/back";
 import { cn } from "@/lib/utils";
 import { isDraft } from "@/lib/listingsView";
 import { useApp } from "@/store";
@@ -272,9 +272,10 @@ export function Workflow() {
   // since the editor opens where you already are (see store.openListing).
   // A draft is saved on the way out (see `leave`); a live listing asks.
   const back = () => leave(() => setSession(null));
-  // Android's back button is this same Back, ahead of the app's own "go to
-  // the dashboard" (lib/nativeShell): the draft saves, a live listing asks.
-  useNativeBack(() => {
+  // The browser's Back (and Android's button) is this same Back, ahead of
+  // the app's own "previous screen" (lib/back): the draft saves, a live
+  // listing asks.
+  useBackButton(() => {
     back();
     return true;
   }, 10);
