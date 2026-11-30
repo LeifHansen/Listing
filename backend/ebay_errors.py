@@ -254,14 +254,8 @@ def explain(err: dict) -> dict:
             title=(f"eBay’s reason: {_clip(said)}" if explained
                    else "eBay refused this listing and wouldn't say why"),
             fix=(f"eBay's reason: “{said}”" if explained else
-                 "Usually the account: clear anything flagged in eBay → My "
-                 "eBay → Selling, then publish again."),
-            **({} if explained else {"why": (
-                "eBay sent error 240 without naming a cause. It's usually the "
-                "account — registration or payments setup unfinished, a "
-                "listing limit, a pending verification — and only sometimes "
-                "the words. If nothing is flagged, eBay Customer Service can "
-                "say what the hold is.")}))
+                 "Usually a hold on the account, not the listing. Clear "
+                 "anything flagged in My eBay → Selling, then publish again."))
         return issue
 
     # Codes whose wording would otherwise be captured by a text branch below.

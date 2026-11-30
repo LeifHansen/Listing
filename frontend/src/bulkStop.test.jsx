@@ -116,8 +116,8 @@ describe("stopping a running batch", () => {
       id: "job1", done: true, cancelled: true, phase: "stopped",
       current: 2, total_items: 6, items,
     });
-    expect(text()).toContain("You stopped this batch");
-    expect(text()).toContain("2 items it finished are saved in Drafts");
+    expect(text()).toContain("Batch stopped");
+    expect(text()).toContain("2 items saved in Drafts");
     // And the progress bar is gone — the batch is over.
     expect(byText("Stop batch")).toBeFalsy();
     await act(async () => { root.unmount(); });

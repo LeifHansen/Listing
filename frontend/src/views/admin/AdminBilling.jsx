@@ -96,8 +96,7 @@ export function AdminBilling() {
         <Card className="p-0">
           <EmptyState
             title="Nothing in the ledger"
-            message={kind ? "No entries of that kind yet."
-              : "Token movements appear here as accounts spend and buy."}
+            message={kind ? "No entries of that kind yet." : undefined}
           />
         </Card>
       )}

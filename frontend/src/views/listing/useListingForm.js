@@ -11,7 +11,7 @@ import {
   descriptorsFor, fitDescriptors, nearestCondition, sameDescriptors,
 } from "@/lib/conditions";
 import {
-  publishListing, usePublishTargets, blockedReason, fixTargetFor,
+  publishListing, usePublishTargets, fixTargetFor,
 } from "./publishShared";
 import { blockersFor, weightOz } from "./blockers";
 import {
@@ -979,26 +979,10 @@ export function useListingForm() {
           if (first) setFixTarget(first);
         }
       }
-      // A live publish that did NOT go live has to say so out loud. Without
-      // this the editor simply re-rendered itself: no screen change, no
-      // toast, no error text — indistinguishable from the click not
-      // registering. The result banner explains the details; this is the
-      // part you can't miss.
-      //
-      // Unless the result panel is already saying it. A refusal with issues
-      // opens that panel pinned over the bar — the toast repeated its first
-      // line, in a second box, on top of the bar the panel sits on. One
-      // place that says what to do beats two that say the same thing.
-      const panelSaysWhy = !result.multi && (result.issues || []).length > 0;
-      if (mode === "live" && !result.published && !panelSaysWhy) {
-        // blockedReason, not result.message: eBay's catch-all for an
-        // account-level hold blames the title, and this toast is the one piece
-        // of the outcome a seller cannot miss.
-        toast(blockedReason(result, isLive
-          ? "The update didn't reach eBay — check the publish card for what to fix."
-          : "That didn't go live — check the publish card for what to fix."),
-        { kind: "error" });
-      }
+      // A live publish that did NOT go live says so in the result panel set
+      // above, which rides pinned over the publish bar. It used to be a toast
+      // as well, from when the panel was the last card at the foot of the
+      // form; beside the panel it only said the same thing twice.
       // Reflect the outcome on the card immediately. loadListings is the
       // authority and lands a moment later, but a listing that just went
       // live must never still be sitting under Drafts while it does.
@@ -1039,7 +1023,7 @@ export function useListingForm() {
       setAiBusy(null);
     }
   })(), [collect, sessionId, setSession, loadListings, openListings, patchListing,
-      toast, chipTargets, isLive, activeBulk, rememberSaved, beginPublishing,
+      toast, chipTargets, activeBulk, rememberSaved, beginPublishing,
       endPublishing, set]);
 
   // End (withdraw) the live listing everywhere it's live. Once it is live

@@ -84,7 +84,7 @@ export function inboxEmptyCopy(messages) {
   }
   const live = (sources || []).filter((s) => s.available).length;
   return live
-    ? "No buyer messages yet. Questions from buyers land here — never eBay's own mail."
+    ? "No buyer messages yet."
     : "Connect eBay to see buyer messages here.";
 }
 

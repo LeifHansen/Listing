@@ -128,7 +128,7 @@ describe("a batch waiting on the seller", () => {
     const { root } = await mount();
 
     expect(boxes()).toHaveLength(2);
-    expect(document.body.textContent).toContain("sorted into 2 items");
+    expect(document.body.textContent).toContain("Sorted into 2 items");
     expect(document.body.textContent).toContain("a blue polo");
     expect(document.body.textContent).toContain("a lacoste polo");
     const srcs = [...document.body.querySelectorAll("img")]

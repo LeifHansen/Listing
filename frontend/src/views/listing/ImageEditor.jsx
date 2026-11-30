@@ -363,8 +363,7 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
     // item, and a cutout keeps the label and deletes the garment behind it.
     if (kindRef.current === "detail" && !(await confirm({
       title: "This looks like a close-up",
-      message: "There's no background to take off a close-up of a detail — "
-        + "removing it usually cuts into the item. Remove it anyway?",
+      message: "Removing the background usually cuts into the item.",
       confirmLabel: "Remove it anyway",
     }))) return;
     const startedOn = photoKey;
@@ -737,9 +736,7 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
     if (!name) return;
     if (!(await confirm({
       title: "Restore the original photo?",
-      message: "This puts back the photo exactly as you uploaded it, before "
-        + "the background removal and any edits. Anything you have changed "
-        + "here is discarded.",
+      message: "Undoes the background removal and every edit to this photo.",
       confirmLabel: "Restore it",
     }))) return;
     setRestoring(true);
@@ -865,10 +862,10 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
       </div>
       <p className="text-xs text-ink-secondary mb-3 px-0.5">
         {tool === "crop"
-          ? "Drag a box on the photo — it crops the moment you let go."
+          ? "Drag a box to crop."
           : brushMode === RESTORE
-            ? "Paint over anything the cutout removed by mistake — the original photo comes back underneath."
-            : "Paint the background out, or switch to Restore item to bring back anything the cutout took."}
+            ? "Paint to bring back the original."
+            : "Paint to erase the background."}
       </p>
 
       <div className="rounded-tile overflow-hidden border border-line bg-bg-sunken grid place-items-center max-h-[52vh] p-2">

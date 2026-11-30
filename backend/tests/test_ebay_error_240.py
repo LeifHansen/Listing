@@ -772,8 +772,7 @@ def test_the_account_verdict_now_means_everything_was_tried():
         verify=_refusing_unless(ok_without=None),
         payments=OK_PAYMENTS, privileges=HEALTHY_PRIV)
     assert "refusing every listing from this account" in issues[0]["title"]
-    # How we know is said under "Why?", not in front of the instruction.
-    assert "no business policies" in issues[0]["why"]
+    assert "no business policies" in issues[0]["fix"]
 
 
 def test_an_unfinished_walk_does_not_claim_the_account():
@@ -922,7 +921,7 @@ def test_policies_eBay_took_elsewhere_are_not_blamed():
         payments=OK_PAYMENTS, privileges=HEALTHY_PRIV, policies=POLICIES)
     assert issues[0]["target"] == "shipping"
     assert "re-pick" not in issues[0]["fix"].lower()
-    assert "other listings" in issues[0]["why"]
+    assert "other listings" in issues[0]["fix"]
     assert not issues[0].get("every_listing")
     # Not an account-wide fact, so not reused for the next draft.
     assert ebay_account._remembered_scope(uid) == ""
@@ -1017,6 +1016,7 @@ def test_the_shipping_policy_ebay_takes_is_offered_as_the_fix():
     assert first["target"] == "shipping"
     assert "Ground Advantage" in first["title"]      # the one it refused
     assert "Priority Mail" in first["fix"]           # the one it took
+    assert "Priority Mail" in first["action"]["label"]
     assert first["action"]["kind"] == "use_policy"
     assert first["action"]["field"] == "fulfillment_policy_id"
     assert first["action"]["value"] == "F3"
@@ -1068,13 +1068,12 @@ def test_unvouched_policies_get_a_working_one_offered_too():
     assert issues[0]["action"]["value"] == "F3"
 
 
-def test_every_verdict_is_one_short_instruction():
+def test_every_verdict_is_short():
     """The panel this renders in is pinned over the form. A paragraph per
     finding is how a seller ended up with a wall of text and no idea what to
-    press; the reasoning lives under "Why?"."""
+    press."""
     for scope in ("policies", "international", "policies_listing", "photos",
                   "specifics", "condition", "account_words", "account",
                   "title", "wording"):
         issue = ebay_account._scope_issue(scope)
-        assert len(issue["fix"]) <= 130, (scope, issue["fix"])
-        assert issue["why"]
+        assert len(issue["fix"]) <= 200, (scope, issue["fix"])

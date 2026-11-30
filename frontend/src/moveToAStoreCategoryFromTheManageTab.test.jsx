@@ -57,7 +57,7 @@ describe("Move to store category from the Manage tab", () => {
     await m.openMore();
     await m.click(m.menuItem("Move to store category"));
     await m.settle();
-    expect(m.text()).toContain("doesn’t have one");
+    expect(m.text()).toContain("no eBay Store categories");
     expect(m.button("Move 1").disabled).toBe(true);
   });
 });

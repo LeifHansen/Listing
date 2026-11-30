@@ -863,7 +863,8 @@ def _policy_swap_issue(swap: dict) -> dict:
         "target": "shipping", "level": "error",
         "title": (f"eBay won't take this on your {_quoted(cur)} shipping policy"
                   if cur else "eBay won't take this on its shipping policy"),
-        "fix": f"It goes through on {alt}.",
+        "fix": (f"We checked with eBay (nothing was listed): it takes this "
+                f"listing on {alt}."),
         "action": {
             "kind": "use_policy",
             "field": "fulfillment_policy_id",
@@ -871,120 +872,83 @@ def _policy_swap_issue(swap: dict) -> dict:
             "label": (f"Switch to {alt} and publish" if swap.get("name")
                       else "Switch shipping policy and publish"),
         },
-        "why": ("We checked this listing with eBay (nothing was listed) on "
-                "your other shipping policies. eBay refused the current one "
-                "and accepted this one. eBay doesn't say why — it's usually "
-                "the package weight or size not suiting a service in the "
-                "policy."),
     }
 
 
 def _scope_issue(scope: str) -> dict:
-    """The finding for one probe verdict.
-
-    `fix` is the one instruction — what to change, in a sentence. `why` is
-    how we know: what was asked of eBay and what it answered. It is kept for a
-    seller who wants it (and for one told something that contradicts eBay's
-    own wording), behind a toggle, never in front of the instruction.
-    """
+    """The finding for one probe verdict. The title says what eBay refuses;
+    `fix` says, in a sentence or two, how we know and what to change."""
     if scope == "policies":
         return {
             "target": "policies", "level": "error",
             "title": "eBay is refusing this listing's business policies",
-            "fix": ("Re-pick your shipping, payment and return policies in "
-                    "Settings, then publish again."),
-            "why": ("eBay took this same listing with no business policies "
-                    "attached and refused it with them. Usually a policy was "
-                    "deleted or renamed on eBay, or belongs to another eBay "
-                    "account."),
+            "fix": ("It went through without your business policies. Re-pick them "
+                    "in Settings → Shipping and Returns & payment."),
         }
     if scope == "international":
         return {
             "target": "shipping", "level": "error",
             "title": "eBay won't take this listing with International Shipping on",
-            "fix": ("Pick a domestic-only shipping policy, or turn off "
-                    "International Shipping in Settings → Shipping."),
-            "why": ("eBay accepted this same listing, on the same policies, "
-                    "without eBay International Shipping — and refused it "
-                    "with."),
+            "fix": ("eBay won't ship this item abroad. Pick a domestic-only "
+                    "shipping policy, or turn off International Shipping in "
+                    "Settings."),
         }
     if scope == "policies_listing":
         return {
             "target": "shipping", "level": "error",
-            "title": "eBay won't take this listing on its shipping policy",
-            "fix": ("Check the package weight and size, or pick a different "
-                    "shipping policy for this listing."),
-            "why": ("eBay accepted this same listing with no business "
-                    "policies and refused it with them. The same policies "
-                    "work on your other listings, so it's this item on them — "
-                    "usually a weight or box size a service in the policy "
-                    "can't carry."),
+            "title": "eBay won't take this listing on its shipping or return policy",
+            "fix": ("Your policies work on other listings, so it's this item with "
+                    "them — usually its package weight or size. Check the Shipping "
+                    "card."),
         }
     if scope == "photos":
         return {
             "target": "photos", "level": "error",
             "title": "eBay is refusing this listing's photos",
-            "fix": "Re-upload the photos (or remove the last one you added).",
-            "why": ("eBay took this same listing without the photos and "
-                    "refused it with them: it couldn't fetch one, or objects "
-                    "to one."),
+            "fix": ("It went through without the photos. Re-upload them, or drop "
+                    "the last one you added."),
         }
     if scope == "specifics":
         return {
             "target": "specifics", "level": "error",
             "title": "eBay is refusing this listing's item specifics",
-            "fix": ("Clear anything unusual in Item specifics — a brand or "
-                    "trademark, a claim, or a link."),
-            "why": ("eBay took this same listing without the item specifics "
-                    "and refused it with them."),
+            "fix": ("It went through without the item specifics. Clear any brand "
+                    "names, claims or links in them."),
         }
     if scope == "condition":
         return {
             "target": "condition", "level": "error",
             "title": "eBay is refusing this listing's condition note",
-            "fix": ("Reword the condition note — drop claims about "
-                    "authenticity or grading."),
-            "why": ("eBay took this same listing without the condition note "
-                    "and refused it with it."),
+            "fix": ("It went through without the condition note. Remove any "
+                    "authenticity, grading or guarantee claims."),
         }
     if scope == "account_words":
         return {
             "target": "account", "level": "error",
             "title": "eBay is refusing this listing, and not over its wording",
-            "fix": ("Rewording won't help. Press “Ask eBay why” to check "
-                    "again, or ask eBay Customer Service (quote error 240)."),
-            "why": ("eBay refused this listing with a plain title and "
-                    "description too, then stopped answering partway through "
-                    "the check — so it's either a hold on the account or the "
-                    "policies, photos or specifics."),
+            "fix": ("Rewording won't help. Press “Ask eBay why” to check again, or "
+                    "ask eBay Customer Service about error 240."),
         }
     if scope == "account":
         return {
             "target": "account", "level": "error", "every_listing": True,
             "title": "eBay is refusing every listing from this account",
-            "fix": ("Clear anything flagged in eBay → My eBay → Selling. If "
-                    "nothing is, call eBay Customer Service (quote error 240)."),
-            "why": ("eBay refused a plain version of this listing with no "
-                    "business policies, no photos, no item specifics and no "
-                    "condition note. Nothing in the listing is the cause."),
+            "fix": ("It was refused even with no business policies, photos or "
+                    "specifics — an account hold. Clear anything flagged in My eBay "
+                    "→ Selling, or ask eBay Customer Service about error 240."),
         }
     if scope == "title":
         return {
             "target": "title", "level": "error",
             "title": "eBay is refusing this listing's title",
-            "fix": ("Reword the title — drop brand names and words like "
-                    "“authentic”, “genuine” or “rare”."),
-            "why": ("eBay accepted this same listing with a plain title and "
-                    "refused it with this one."),
+            "fix": ("Brand names and claims like “authentic” or “rare” are the "
+                    "usual cause. Reword the title."),
         }
     return {
         "target": "description", "level": "error",
         "title": "eBay is refusing this listing's wording",
-        "fix": ("Remove trademark or authenticity claims, contact details or "
-                "links from the description and item specifics."),
-        "why": ("eBay accepted this same listing with a plain title and "
-                "description. The title alone is fine, so it's the rest of "
-                "the words."),
+        "fix": ("Not the title — check the description and item specifics for "
+                "brand claims, contact details or links."),
     }
 
 

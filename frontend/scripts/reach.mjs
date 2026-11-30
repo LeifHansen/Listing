@@ -7,7 +7,7 @@
  * lands on a button, the button is still there, still enabled, still passing
  * every unit test — and a tap on it does nothing at all.
  *
- * That is not a hypothetical. An eBay rejection raises an error toast, error
+ * That is not a hypothetical. An eBay rejection raised an error toast, error
  * toasts live 8 seconds, the toast is as wide as the screen, and eBay's own
  * rejection sentences run to three lines — 114px of pointer-catching panel
  * directly over "Publish Live". The seller taps publish, the tap dismisses the
@@ -17,7 +17,12 @@
  *
  * So this asserts the one thing no unit test can see: for every control in the
  * publish bar, the topmost element at that control's own coordinates IS that
- * control — before a publish, and while the toast from a failed one is up.
+ * control — before a publish, and while the report of a failed one is up.
+ *
+ * That report is the result panel pinned over the bar now, not a toast: the
+ * toast said the panel's first line again, in the corner, and was dropped.
+ * The panel is checked the same way the toast was — it appears, the bar is
+ * still tappable with it up, a second press still publishes, and it closes.
  *
  *     npm run build && npm run reach
  *
@@ -60,8 +65,8 @@ const LISTING = {
 };
 const RECORD = { id: "l1", status: "draft", updated_at: "2026-08-30T10:00:00Z",
                  listing: LISTING, conflicts: [] };
-// eBay's own words for a rejection it will not explain — the sentence the
-// editor puts in the toast, and the reason that toast is three lines tall.
+// eBay's own words for a rejection it will not explain — with no issues to
+// list, the sentence the result panel leads with, three lines of it.
 const REJECTION = {
   error: true, published: false, dry_run: false, mode: "live", issues: [],
   message: "The item cannot be listed or modified. The title and/or "
@@ -189,15 +194,16 @@ try {
   problems.push([`${name}: publish bar is tappable`, await unreachable()]);
 
   // Now the case a seller actually hits: publish, eBay refuses, the editor
-  // raises the error toast — and the seller reaches straight back for the
-  // same button to try again.
+  // reports it in the result panel — and the seller reaches straight back for
+  // the same button to try again.
+  const report = page.locator("[data-publish-result]");
   await page.getByRole("button", { name: "Publish Live", exact: true }).click();
   await page.waitForTimeout(1200);
   await applyHomeIndicatorInset(inset);
-  const toast = await page.locator('[role="alert"]').count();
-  problems.push([`${name}: a rejection raises the error toast`,
-    toast ? [] : ["no toast after a refused publish — the seller was told nothing"]]);
-  problems.push([`${name}: publish bar is still tappable under the toast`,
+  const shown = await report.filter({ visible: true }).count();
+  problems.push([`${name}: a rejection is reported`,
+    shown ? [] : ["no report after a refused publish — the seller was told nothing"]]);
+  problems.push([`${name}: publish bar is still tappable under the report`,
     await unreachable()]);
 
   // The bug as the seller met it: press publish again while the rejection is
@@ -207,20 +213,16 @@ try {
   await page.getByRole("button", { name: "Publish Live", exact: true })
     .click({ timeout: 5000 }).catch(() => {});
   await page.waitForTimeout(1500);
-  problems.push([`${name}: pressing publish again while the toast is up publishes again`,
+  problems.push([`${name}: pressing publish again while the report is up publishes again`,
     publishes > before ? [] : ["the tap did nothing — no publish was sent"]]);
 
-  // And the toast can still be got rid of deliberately — one fewer on screen,
-  // not none: the republish above raised its own rejection toast behind this
-  // one, which is exactly what a seller retrying would be looking at.
-  const standing = await page.locator('[role="alert"]').count();
-  await page.locator('[role="alert"] button[aria-label="Dismiss"]').first()
+  // And the report can still be got rid of deliberately, once read.
+  await page.getByRole("button", { name: "Close the publish result" })
     .click({ timeout: 5000 }).catch(() => {});
   await page.waitForTimeout(800);
-  const left = await page.locator('[role="alert"]').count();
-  problems.push([`${name}: the toast can be dismissed`,
-    left === standing - 1 ? []
-      : [`dismiss left ${left} toast(s) on screen, expected ${standing - 1}`]]);
+  const left = await report.count();
+  problems.push([`${name}: the report can be closed`,
+    left === 0 ? [] : [`closing left the report on screen`]]);
 } catch (e) {
   problems.push([`${name}: reachability run`, [e.message.slice(0, 300)]]);
 }

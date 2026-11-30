@@ -522,9 +522,7 @@ export function DraftsStrip({ search = "", only = null, publishAll = false }) {
     const name = item.listing?.title || item.title || "this draft";
     if (!(await confirm({
       title: "Start this listing over?",
-      message: `The AI will look at "${name}"'s photos again and rewrite the `
-        + "title, description, and item specifics. Your photos are kept; any "
-        + "edits you made to the text are replaced.",
+      message: `"${name}" is rewritten from its photos. Your text edits will be lost.`,
       confirmLabel: "Start over",
     }))) return;
     setStartingOver(item.id);

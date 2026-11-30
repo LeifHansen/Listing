@@ -123,8 +123,7 @@ describe("the Details section", () => {
     // three empty recommended fields has to know they are the AI's answer —
     // "your photos didn't show this" — and not a queue waiting on a press.
     const text = await mount(stub({ item_specifics: AFTER_GENERATION }));
-    expect(text()).toContain("The AI filled what your photos showed");
-    expect(text()).toContain("the blanks are ones only you can answer");
+    expect(text()).toContain("Blanks are details your photos didn't show");
   });
 
   it("drops that line once there is nothing left blank", async () => {
@@ -136,7 +135,6 @@ describe("the Details section", () => {
         })),
       ],
     }));
-    expect(text()).toContain("Every detail is filled");
-    expect(text()).not.toContain("the blanks are ones only you can answer");
+    expect(text()).not.toContain("Blanks are details your photos didn't show");
   });
 });

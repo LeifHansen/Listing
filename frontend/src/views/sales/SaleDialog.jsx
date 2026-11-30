@@ -159,7 +159,6 @@ export function SaleDialog({
           {percentOk(percent, limits) ? `${percent}% off` : "A discount"}
           {editing ? "" : howMany != null ? ` on ${howMany} listing${howMany === 1 ? "" : "s"}` : ""}
           {finish && begin && finish > begin ? ` · ${short(begin)} – ${short(finish)}` : ""}
-          {" · buyers see your price struck through, and it ends by itself."}
         </p>
 
         {problems.length > 0 && (

@@ -199,11 +199,10 @@ describe("the guidance step", () => {
     expect(host.textContent).not.toContain("Anything the photos don't show?");
   });
 
-  it("says the box is optional, and what approving does", async () => {
+  it("says the box is optional", async () => {
     await reachTheQuestion();
 
     expect(host.textContent).toContain("optional");
-    expect(host.textContent).toContain("Approving writes your listing.");
   });
 
   it("keeps the question up when the answer can't be sent", async () => {

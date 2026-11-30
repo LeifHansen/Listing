@@ -170,12 +170,7 @@ export function CrosspostWizard({ items, onClose }) {
     // ---- 1. which of the ticked listings can go ------------------------
     pick: (
       <>
-        <p className="text-sm text-ink-secondary">
-          What Etsy needs from each listing — its own category, who made it and
-          when, and your shop's shipping, return and processing profiles. A
-          listing already on Etsy, an auction, or one with variations is left out.
-        </p>
-        <ul className="mt-4 flex flex-col divide-y divide-line" aria-label="Listings to crosspost">
+        <ul className="flex flex-col divide-y divide-line" aria-label="Listings to crosspost">
           {picked.map(({ item, skip, blockers, ready }) => (
             <Row key={item.id}>
               <div className="min-w-0 flex-1">
@@ -206,14 +201,10 @@ export function CrosspostWizard({ items, onClose }) {
     defaults: (
       <div className="flex flex-col gap-5">
         <p className="text-sm text-ink-secondary">
-          Etsy asks three things eBay never did. Answer them once for these{" "}
-          {goable.length} listing{goable.length === 1 ? "" : "s"} — anything a
-          listing already says for itself wins, and an age written in its item
-          details (a decade or a year) is read from there.
+          {`For all ${goable.length} listing${goable.length === 1 ? "" : "s"}, unless one says otherwise.`}
         </p>
         <div className="grid sm:grid-cols-2 gap-4">
-          <Field label="Who made these?"
-            help={`Etsy takes handmade, vintage (${ETSY_VINTAGE_YEARS}+ years) and craft supplies.`}>
+          <Field label="Who made these?">
             <Select value={defaults.who_made}
               onChange={(e) => setDefault("who_made", e.target.value)}>
               {WHO_MADE_OPTIONS.map(([v, label]) => (
@@ -221,8 +212,7 @@ export function CrosspostWizard({ items, onClose }) {
               ))}
             </Select>
           </Field>
-          <Field label="When were they made?"
-            help="Used only where the listing itself doesn't say.">
+          <Field label="When were they made?">
             <Select value={defaults.when_made}
               onChange={(e) => setDefault("when_made", e.target.value)}>
               <option value="">— read it from each listing —</option>
@@ -239,7 +229,7 @@ export function CrosspostWizard({ items, onClose }) {
           These are craft supplies (not finished items)
         </label>
         <div className="grid sm:grid-cols-3 gap-4">
-          <Field label="Shipping profile" help="Leave blank to use your Settings default.">
+          <Field label="Shipping profile">
             <Select value={defaults.shipping_profile_id}
               onChange={(e) => setDefault("shipping_profile_id", e.target.value)}>
               <option value="">
@@ -273,10 +263,7 @@ export function CrosspostWizard({ items, onClose }) {
             </Select>
           </Field>
         </div>
-        <Field label="Publish as"
-          help={mode === "live"
-            ? `Etsy charges its listing fee for each one that goes live — that's ${goable.length} listing${goable.length === 1 ? "" : "s"}.`
-            : "Drafts cost nothing and sit in your Etsy shop until you publish them there."}>
+        <Field label="Publish as">
           <div className="flex flex-wrap items-center gap-2">
             {[["draft", "Etsy drafts"], ["live", "Live on Etsy"]].map(([value, label]) => (
               <button key={value} type="button" onClick={() => setMode(value)}
@@ -307,10 +294,6 @@ export function CrosspostWizard({ items, onClose }) {
     // ---- 3. what each listing will become ------------------------------
     review: (
       <div className="flex flex-col gap-3">
-        <p className="text-sm text-ink-secondary">
-          What Etsy will get. Edit a title or a category here and it is used for
-          this crosspost; everything else comes from the listing.
-        </p>
         <ul className="flex flex-col divide-y divide-line">
           {(rows || []).map((row) => (
             <Row key={row.id} className={row.skip ? "opacity-50" : undefined}>
@@ -399,8 +382,7 @@ export function CrosspostWizard({ items, onClose }) {
           })}
         </ul>
         <p className="text-[12px] text-ink-faint">
-          A sale on eBay takes the Etsy copy down automatically. A sale on Etsy
-          doesn't reach eBay yet — end it here when it sells there.
+          Sold on Etsy? End it here too — that doesn&apos;t sync yet.
         </p>
       </div>
     ),
@@ -429,7 +411,7 @@ export function CrosspostWizard({ items, onClose }) {
         <p className="text-[13px] text-ink-secondary">
           {mode === "live"
             ? `Etsy charges its listing fee for each one that goes live — that's ${goable.length} listing${goable.length === 1 ? "" : "s"}.`
-            : "They arrive as Etsy drafts — no listing fee until you publish them there."}
+            : "Etsy drafts — no fee until you publish them."}
         </p>
         <div className="flex items-center gap-2">
           <Button variant="secondary" onClick={() => setStep("pick")}>Back</Button>

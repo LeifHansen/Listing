@@ -31,13 +31,11 @@ export function DiscountPanel({ count, inOtherSales = 0, limits, busy, onSubmit,
         <PercentField value={percent} onChange={setPercent} limits={limits} disabled={busy} />
         <DurationField value={days} onChange={setDays} limits={limits} disabled={busy} />
         <p className="text-[12px] text-ink-secondary">
-          Buyers see your price struck through until {endLabel}, then it ends by
-          itself. Your asking prices don’t change.
+          Ends {endLabel}. Your asking prices don’t change.
         </p>
         {inOtherSales > 0 && (
           <Toggle checked={move} onChange={setMove}
-            label={`Move the ${inOtherSales} already in another sale`}
-            note="A listing can only be in one sale. Off, those are left where they are." />
+            label={`Move the ${inOtherSales} already in another sale`} />
         )}
         {!ok && percent !== "" && (
           <p className="text-[12px] font-semibold text-error">

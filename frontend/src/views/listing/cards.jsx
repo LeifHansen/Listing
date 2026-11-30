@@ -49,9 +49,7 @@ function EbayPhotos({ urls }) {
         ))}
       </div>
       <p className="text-[13px] text-ink-secondary">
-        These photos are still hosted by eBay — we couldn’t copy them for editing
-        just now. Close and reopen this listing to try again; everything else
-        here stays editable.
+        Still hosted by eBay — reopen the listing to edit them.
       </p>
     </div>
   );
@@ -494,10 +492,7 @@ function RiskyWordNotes({ text, field }) {
       ))}
       {/* Said once, under the flags, because the alternative is a seller
           deleting an accurate word they were entitled to keep. */}
-      <p className="text-[11.5px] text-ink-faint">
-        You can publish anyway — eBay doesn't publish its list, so this is a
-        warning, not a rule.
-      </p>
+      <p className="text-[11.5px] text-ink-faint">You can publish anyway.</p>
     </div>
   );
 }
@@ -541,7 +536,6 @@ export function TitleCard({ w }) {
           {culprit && (
             <p className="text-[13px] text-ink border-t border-error/25 pt-2.5">
               <strong className="font-bold">Most likely: </strong>{culprit}
-              {" "}See the note under the title for what to write instead.
             </p>
           )}
         </RefusalNotes>
@@ -1134,8 +1128,7 @@ export function PricingCard({ w }) {
                 ))}
                 {!p.suggestion?.sold_data && (
                   <p className="text-xs text-ink-secondary">
-                    These are asking prices (what sellers want), not sold prices — pricing a
-                    little under the median usually sells faster.
+                    Asking prices, not sold prices.
                   </p>
                 )}
                 <button
@@ -1277,9 +1270,8 @@ function ShippingLine({ w }) {
       {orphaned && (
         <p className="text-[13px] font-medium text-warning flex gap-1.5" role="alert">
           <AlertTriangle size={15} className="shrink-0 mt-0.5" aria-hidden />
-          This listing points at a shipping policy your connected eBay account
-          doesn’t have — usually one left over from a different account. Pick
-          one from the list, or choose Default.
+          This shipping policy isn’t on your eBay account — pick another, or
+          Default.
         </p>
       )}
       {capIssue && (
@@ -1425,7 +1417,7 @@ function PromoteOptions({ w }) {
         <div className="min-w-0">
           <p className="font-semibold text-ink text-[14px]">Promote this listing</p>
           <p className="text-[13px] text-ink-secondary mt-0.5">
-            eBay Promoted Listings Standard — higher in search, and you pay only if it sells through the promotion.
+            Higher in search. Fee only if it sells.
           </p>
         </div>
         <button
@@ -1495,7 +1487,7 @@ function PromoteOptions({ w }) {
           {!ebay.connected && (
             <p className="text-[13px] font-medium text-warning flex gap-1.5" role="note">
               <AlertTriangle size={15} className="shrink-0 mt-0.5" aria-hidden />
-              Connect eBay to run the promotion — we'll save this rate and apply it when you publish live.
+              Connect eBay to run the promotion.
             </p>
           )}
         </motion.div>
@@ -1622,7 +1614,6 @@ export function MoreOptions({ w }) {
         {f.category_id && (
           <p className="text-[12.5px] text-ink-faint" data-category-id>
             eBay category <span className="font-display font-semibold tabular-nums">#{f.category_id}</span>
-            {" "}— picked under Category above.
           </p>
         )}
       </div>

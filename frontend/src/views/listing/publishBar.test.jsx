@@ -156,6 +156,10 @@ describe("the result panel", () => {
     const panel = bar().querySelector("[data-publish-result]");
     expect(panel).toBeTruthy();
     expect(panel.textContent).toContain("Sleeve Length is required");
+    // The outcome, not eBay's sentence again; the explanation behind a tap.
+    expect(panel.textContent).toContain("eBay didn't take this listing");
+    expect(panel.textContent).not.toContain("Fill in “Sleeve Length”");
+    expect(panel.textContent).toContain("How to fix");
     expect(panel.textContent).toContain("eBay's exact message");
     // One Fix button: the generic issue has no section to jump to. It says
     // where it goes rather than "Fix this".
@@ -165,6 +169,17 @@ describe("the result panel", () => {
     await act(async () => { fixes[0].click(); });
     // Cleared then re-set, so a section already flagged scrolls again.
     expect(calls).toEqual([["fix", null], ["fix", "specifics"]]);
+  });
+
+  it("says so when eBay's answer never came back", async () => {
+    const LOST = "We lost contact with eBay while sending this, so we can't "
+      + "tell whether it went through. Check your eBay listings before trying again.";
+    await render(stub([], { publishResult: {
+      ok: false, published: false, outcome_unknown: true, message: LOST, issues: [],
+    } }));
+    const panel = bar().querySelector("[data-publish-result]");
+    expect(panel.textContent).toContain(LOST);
+    expect(panel.className).toContain("border-warning");
   });
 
   it("can be closed once read", async () => {
@@ -228,7 +243,7 @@ describe("a 240 the diagnosis explained", () => {
   it("leads with what happened, not eBay's boilerplate", async () => {
     await render(stub([], { publishResult: SWAP }));
     const lead = panel().querySelector("p");
-    expect(lead.textContent).toBe("eBay didn't publish this");
+    expect(lead.textContent).toBe("eBay didn't take this listing");
     // eBay's words are kept — folded, verbatim, for anyone who wants them.
     const exact = [...panel().querySelectorAll("details")]
       .find((d) => d.querySelector("summary").textContent === "eBay's exact message");
@@ -259,12 +274,14 @@ describe("a 240 the diagnosis explained", () => {
       ["publish", "live", { fulfillment_policy_id: "F3" }]);
   });
 
-  it("keeps the reasoning behind Why?", async () => {
+  it("keeps the reasoning behind Why?, since the button is the fix", async () => {
     await render(stub([], { publishResult: SWAP }));
-    const why = [...panel().querySelectorAll("details")]
-      .find((d) => d.querySelector("summary").textContent === "Why?");
+    expect(panel().textContent).not.toContain("It goes through on");
+    const why = [...panel().querySelectorAll("button")]
+      .find((b) => b.textContent === "Why?");
     expect(why).toBeTruthy();
-    expect(why.open).toBe(false);
+    await act(async () => { why.click(); });
+    expect(panel().textContent).toContain("It goes through on");
   });
 
   it("stops the bar saying Ready to publish over a refusal", async () => {
