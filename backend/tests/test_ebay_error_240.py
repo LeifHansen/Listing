@@ -920,7 +920,7 @@ def test_policies_eBay_took_elsewhere_are_not_blamed():
         verify=_refused_with_policies_unless(),
         payments=OK_PAYMENTS, privileges=HEALTHY_PRIV, policies=POLICIES)
     assert issues[0]["target"] == "shipping"
-    assert "re-pick" not in issues[0]["fix"]
+    assert "re-pick" not in issues[0]["fix"].lower()
     assert "other listings" in issues[0]["fix"]
     assert not issues[0].get("every_listing")
     # Not an account-wide fact, so not reused for the next draft.
@@ -964,3 +964,116 @@ def test_unvouched_policies_keep_the_policies_verdict():
         verify=_refused_with_policies_unless(),
         payments=OK_PAYMENTS, privileges=HEALTHY_PRIV, policies=POLICIES)
     assert issues[0]["target"] == "policies"
+
+
+# --- which of the seller's own shipping policies WOULD eBay take? ------------
+#
+# "It's this item on its shipping policy" left the seller to guess which policy
+# would do — they reported reading the paragraph and having "no idea what to
+# fix, how to fix it". eBay can answer it: the same listing, through the same
+# dry run, on each of the seller's other shipping policies. The first one it
+# takes is the fix, offered as one tap.
+
+CATALOG = {"fulfillment": [
+    {"id": "F1", "name": "Ground Advantage (Thryft Shop)"},
+    {"id": "F2", "name": "Standard Envelope", "international_shipping": True},
+    {"id": "F3", "name": "Priority Mail"},
+]}
+
+
+def _refused_except_on(ok_ids):
+    """eBay refusing this listing on every shipping policy but `ok_ids`, and
+    taking it with none attached (its own defaults)."""
+    asked = []
+
+    def verify(candidate, *, with_policies=True, with_photos=True,
+               with_international=True, use_policies=None):
+        if not with_policies:
+            return
+        if use_policies is not None:
+            asked.append((candidate.title, use_policies["fulfillment_policy_id"]))
+        sent = (use_policies or POLICIES)["fulfillment_policy_id"]
+        if sent in ok_ids:
+            return
+        raise ebay_trading.TradingError(E240, code="240")
+    verify.asked = asked
+    return verify
+
+
+def _diagnose(verify, *, uid="u-swap", catalog=lambda _t: CATALOG, vouched=True):
+    ebay_account.forget_verified(uid)
+    if vouched:
+        ebay_account.note_policies_accepted(uid, POLICIES)
+    return ebay_account.publish_block_issues(
+        _blocked(), {**CREDS, "_uid": uid}, listing=_FullDraft(),
+        verify=verify, payments=OK_PAYMENTS, privileges=HEALTHY_PRIV,
+        policies=POLICIES, catalog=catalog)
+
+
+def test_the_shipping_policy_ebay_takes_is_offered_as_the_fix():
+    issues = _diagnose(_refused_except_on({"F3"}))
+    first = issues[0]
+    assert first["target"] == "shipping"
+    assert "Ground Advantage" in first["title"]      # the one it refused
+    assert "Priority Mail" in first["fix"]           # the one it took
+    assert "Priority Mail" in first["action"]["label"]
+    assert first["action"]["kind"] == "use_policy"
+    assert first["action"]["field"] == "fulfillment_policy_id"
+    assert first["action"]["value"] == "F3"
+    assert "Priority Mail" in first["action"]["label"]
+
+
+def test_the_swap_is_asked_about_the_listing_as_it_stands():
+    """A plain-worded probe saying yes would offer a fix that then fails on
+    the real title. The swap goes to eBay with the listing's own words."""
+    verify = _refused_except_on({"F3"})
+    _diagnose(verify)
+    assert verify.asked
+    assert all(title != ebay_account.NEUTRAL_TITLE for title, _ in verify.asked)
+    # ...and never re-asks about the policy that was just refused.
+    assert all(pid != "F1" for _, pid in verify.asked)
+
+
+def test_domestic_policies_are_tried_first():
+    verify = _refused_except_on({"F2", "F3"})
+    issues = _diagnose(verify)
+    assert issues[0]["action"]["value"] == "F3"
+
+
+def test_no_policy_that_works_falls_back_to_the_verdict():
+    issues = _diagnose(_refused_except_on(set()))
+    assert issues[0]["target"] == "shipping"
+    assert "action" not in issues[0]
+
+
+def test_the_swap_asks_about_a_bounded_number_of_policies():
+    many = {"fulfillment": [{"id": f"X{i}", "name": f"Policy {i}"}
+                            for i in range(20)]}
+    verify = _refused_except_on(set())
+    _diagnose(verify, catalog=lambda _t: many)
+    assert len(verify.asked) == ebay_account.MAX_POLICY_SWAPS
+
+
+def test_an_unreadable_policy_list_still_gives_the_verdict():
+    def boom(_t):
+        raise RuntimeError("eBay is down")
+    issues = _diagnose(_refused_except_on({"F3"}), catalog=boom)
+    assert issues[0]["target"] == "shipping"
+    assert "action" not in issues[0]
+
+
+def test_unvouched_policies_get_a_working_one_offered_too():
+    issues = _diagnose(_refused_except_on({"F3"}), uid="u-unvouched",
+                       vouched=False)
+    assert issues[0]["action"]["value"] == "F3"
+
+
+def test_every_verdict_is_short():
+    """The panel this renders in is pinned over the form. A paragraph per
+    finding is how a seller ended up with a wall of text and no idea what to
+    press."""
+    for scope in ("policies", "international", "policies_listing", "photos",
+                  "specifics", "condition", "account_words", "account",
+                  "title", "wording"):
+        issue = ebay_account._scope_issue(scope)
+        assert len(issue["fix"]) <= 200, (scope, issue["fix"])

@@ -917,9 +917,17 @@ export function useListingForm() {
   // autosave refs through beginPublishing/endPublishing, and a closure over
   // those handed to once() during render is what React's refs rule (rightly)
   // refuses to see as safe. Same in-flight guard, same key.
-  const publish = useCallback((mode) => once("publish", async () => {
+  // `changes` are form fields to set AND publish with in the same press — a
+  // refusal's one-tap fix ("Switch to “Priority Mail” and publish"). Set on
+  // the form for what the seller sees afterwards, and merged into this
+  // publish directly: the form state above is the PREVIOUS render's, so
+  // collect() alone would send the very value eBay just refused.
+  const publish = useCallback((mode, changes) => once("publish", async () => {
     setFixTarget(null);
     setPublishResult(null);
+    if (changes) {
+      for (const [key, value] of Object.entries(changes)) set(key, value);
+    }
     const multi = chipTargets && chipTargets.length > 1;
     setAiBusy(mode === "live"
       ? [multi ? "Publishing to your marketplaces…" : "Publishing to eBay…",
@@ -927,7 +935,7 @@ export function useListingForm() {
       : ["Saving your draft…"]);
     try {
       await beginPublishing();
-      const listing = collect();
+      const listing = changes ? { ...collect(), ...changes } : collect();
       setSession((s) => ({ ...s, listing }));
       // Same recipe the drafts strip and bulk queue use — see publishListing.
       // The editor is not allowed its own publish path.
@@ -1016,7 +1024,7 @@ export function useListingForm() {
     }
   })(), [collect, sessionId, setSession, loadListings, openListings, patchListing,
       toast, chipTargets, activeBulk, rememberSaved, beginPublishing,
-      endPublishing]);
+      endPublishing, set]);
 
   // End (withdraw) the live listing everywhere it's live. Once it is live
   // nowhere the listing has ended, and the server settles the record: the

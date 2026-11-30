@@ -366,6 +366,7 @@ def publish_block_issues(exc: Exception, creds: Optional[dict], *,
                          payments: Optional[Callable[[str], dict]] = None,
                          privileges: Optional[Callable[[str], Optional[dict]]] = None,
                          policies: Optional[dict] = None,
+                         catalog: Optional[Callable[[str], dict]] = None,
                          ) -> list[dict]:
     """Issues for a failed publish, and for eBay error 240 a look at WHY.
 
@@ -432,22 +433,22 @@ def publish_block_issues(exc: Exception, creds: Optional[dict], *,
         found.append({
             "target": "account", "level": "error", "every_listing": True,
             "title": "This eBay account hasn't finished payments setup",
-            "fix": ("eBay reports the account as “" + status.replace("_", " ").lower()
-                    + "” for managed payments, and it won't accept new listings "
-                    "until that's done. Finish it on eBay under Seller Hub → "
-                    "Payments (bank details and identity verification), then "
-                    "publish again — the listing itself is fine."),
+            "fix": ("Finish it on eBay under Seller Hub → Payments, then "
+                    "publish again. The listing itself is fine."),
+            "why": ("eBay reports the account as “"
+                    + status.replace("_", " ").lower() + "” for managed "
+                    "payments, and takes no new listings until bank details "
+                    "and identity verification are done."),
         })
 
     if priv is not None and not priv.get("registration_complete"):
         found.append({
             "target": "account", "level": "error", "every_listing": True,
             "title": "eBay hasn't finished setting this account up to sell",
-            "fix": ("eBay reports this account's seller registration as "
-                    "incomplete, and it won't accept listings until that's "
-                    "done. Open eBay → My eBay → Selling; it usually wants "
-                    "identity or bank verification. The listing itself is "
-                    "fine."),
+            "fix": ("Finish it in eBay → My eBay → Selling (usually identity "
+                    "or bank verification). The listing itself is fine."),
+            "why": ("eBay reports this account's seller registration as "
+                    "incomplete, and takes no listings until it's done."),
         })
 
     limit = (priv or {}).get("selling_limit") or {}
@@ -455,10 +456,11 @@ def publish_block_issues(exc: Exception, creds: Optional[dict], *,
         found.append({
             "target": "account", "level": "error", "every_listing": True,
             "title": "This account is at its eBay selling limit",
-            "fix": ("eBay caps what a new account may list — this one is at "
+            "fix": ("Ask eBay to raise it in My eBay → Selling → Monthly "
+                    "limits, or wait for a listing to end."),
+            "why": ("eBay caps what a new account may list — this one is at "
                     + _limit_words(limit) + ". New listings are refused until "
-                    "the cap rises or current listings end. You can ask eBay "
-                    "to raise it from My eBay → Selling → Monthly limits."),
+                    "the cap rises or current listings end."),
         })
 
     if not found:
@@ -468,7 +470,18 @@ def publish_block_issues(exc: Exception, creds: Optional[dict], *,
         scope = probe_block_scope(listing, verify,
                                   uid=str(creds.get("_uid") or ""),
                                   policies=policies)
-        if scope:
+        swap = None
+        if scope in _POLICY_SCOPES:
+            # "It's the shipping policy" is only half an answer — the seller
+            # still has to guess which policy WOULD work. eBay will say: put
+            # the same listing to it on each of the seller's other shipping
+            # policies, and the first one it takes is the fix, one tap away.
+            swap = find_working_policy(
+                listing, verify, policies,
+                lambda: (catalog or ebay_auth.list_business_policies)(token))
+        if swap:
+            found.append(_policy_swap_issue(swap))
+        elif scope:
             found.append(_scope_issue(scope))
 
     # A named cause leads; eBay's unexplained placeholder falls in behind it.
@@ -773,10 +786,98 @@ def _refused(verify: Callable[..., None], candidate, **kwargs) -> Optional[bool]
     return False
 
 
+# The verdicts that name the business policies. Each sends the seller to change
+# a policy, so each is worth one more question to eBay: WHICH of the seller's
+# own shipping policies would it take this listing on? See find_working_policy.
+_POLICY_SCOPES = frozenset({"policies", "policies_listing"})
+
+# How many of the seller's other shipping policies get asked about. One dry
+# run each, on the failure path only; a seller with a dozen policies needs one
+# that works, not a survey of all twelve.
+MAX_POLICY_SWAPS = 5
+
+
+def find_working_policy(listing, verify: Optional[Callable[..., None]],
+                        policies: Optional[dict],
+                        load_catalog: Callable[[], dict]) -> Optional[dict]:
+    """The seller's own shipping policy eBay WOULD take this listing on.
+
+    {"id", "name", "current_name"}, or None when there is no other policy,
+    eBay refused every one asked about, or the question could not be put.
+
+    The listing goes to eBay's dry-run call exactly as the real publish sent
+    it — its own wording, photos and specifics — with only the shipping policy
+    id changed. So a yes here is not a guess: it is eBay saying this listing
+    goes live on that policy, which is what lets the app offer it as a single
+    "use this and publish" tap instead of a paragraph about package sizes.
+    """
+    if listing is None or verify is None:
+        return None
+    current = {k: v for k, v in (policies or {}).items()}
+    current_id = str(current.get("fulfillment_policy_id") or "").strip()
+    try:
+        catalog = load_catalog() or {}
+    except Exception as exc:  # noqa: BLE001 - a diagnosis, never a blocker
+        log.info("ebay: couldn't list shipping policies to try: %s", exc)
+        return None
+    shipping = [p for p in (catalog.get("fulfillment") or [])
+                if isinstance(p, dict) and str(p.get("id") or "").strip()]
+    names = {str(p["id"]).strip(): str(p.get("name") or "").strip()
+             for p in shipping}
+    # Domestic-only policies first: when the one that failed reaches abroad,
+    # the likeliest policy eBay takes is one that doesn't. Stable, so the
+    # seller's own order decides among the rest.
+    shipping.sort(key=lambda p: bool(p.get("international_shipping")))
+    tried = 0
+    for p in shipping:
+        pid = str(p["id"]).strip()
+        if pid == current_id:
+            continue
+        if tried >= MAX_POLICY_SWAPS:
+            break
+        tried += 1
+        swapped = {**current, "fulfillment_policy_id": pid}
+        if _refused(verify, listing, use_policies=swapped) is False:
+            log.warning("ebay: 240 — eBay takes this listing on shipping "
+                        "policy %s where it refused %s", pid, current_id or "?")
+            return {"id": pid, "name": names.get(pid) or "",
+                    "current_name": names.get(current_id) or ""}
+    if tried:
+        log.info("ebay: 240 — none of %d other shipping policies helped", tried)
+    return None
+
+
+def _quoted(name: str, limit: int = 40) -> str:
+    """A policy name, short enough for a button, in curly quotes."""
+    name = " ".join((name or "").split())
+    if len(name) > limit:
+        name = name[:limit].rstrip(" ,.-(") + "…"
+    return f"“{name}”"
+
+
+def _policy_swap_issue(swap: dict) -> dict:
+    """The finding when eBay named, by accepting it, a policy that works."""
+    alt = _quoted(swap.get("name") or "") if swap.get("name") else "another of your shipping policies"
+    cur = swap.get("current_name") or ""
+    return {
+        "target": "shipping", "level": "error",
+        "title": (f"eBay won't take this on your {_quoted(cur)} shipping policy"
+                  if cur else "eBay won't take this on its shipping policy"),
+        "fix": (f"We checked with eBay (nothing was listed): it takes this "
+                f"listing on {alt}."),
+        "action": {
+            "kind": "use_policy",
+            "field": "fulfillment_policy_id",
+            "value": swap["id"],
+            "label": (f"Switch to {alt} and publish" if swap.get("name")
+                      else "Switch shipping policy and publish"),
+        },
+    }
+
+
 def _scope_issue(scope: str) -> dict:
-    """The finding for one probe verdict. Each says what was asked and what
-    eBay answered — a seller told "it's your account" while eBay's own words
-    blame their title deserves to know why we contradict it."""
+    """The finding for one probe verdict. The title says what eBay refuses;
+    `fix` says, in a sentence or two, how we know and what to change."""
     if scope == "policies":
         return {
             "target": "policies", "level": "error",

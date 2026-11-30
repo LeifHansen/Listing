@@ -207,6 +207,17 @@ function allIssues(res) {
   ].filter(Boolean);
 }
 
+// The one-press fix a refusal offers, or null. The server only sends one
+// when eBay has already said yes to it — the same listing, on another of the
+// seller's own shipping policies, through eBay's dry run (see
+// ebay_account.find_working_policy) — so the batch card can offer exactly
+// what the editor does: switch to it and publish.
+export function refusalFix(res) {
+  const hit = allIssues(res).find((i) => i.level !== "warn"
+    && i.action?.kind === "use_policy" && i.action.field);
+  return hit ? hit.action : null;
+}
+
 // A refusal that decides every other publish the same way: the server marks
 // a finding `every_listing` only when it names the ACCOUNT as the cause
 // (payments or registration unfinished, a spent selling limit, or eBay

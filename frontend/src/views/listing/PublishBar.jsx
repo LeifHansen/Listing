@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
   Rocket, CheckCircle2, AlertTriangle, ArrowRight, Eye, ListChecks,
@@ -18,41 +18,78 @@ import { endedGraceDays, keptWhenEnded } from "@/lib/listingsView";
 // rejection carries neither, and every one of those stopped the publish.
 const isBlocking = (it) => it.blocking !== false && it.level !== "warn";
 
-// One issue: what's wrong, how to fix it, and a button that jumps to the
-// field. `generic` issues have no field to jump to (an account-wide problem,
-// an eBay outage) so they get no button — and neither does `account`, which
-// is the same thing by another name: no section answers to it, so the button
-// scrolled nowhere and left the seller pressing "Fix this" at a page that
-// would not move.
+// Where each "Fix" button goes, said on the button. "Fix this" made the
+// seller guess what would open; "Open Shipping" doesn't.
+const FIX_LABEL = {
+  shipping: "Open Shipping", weight: "Open Shipping", photos: "Open Photos",
+  title: "Edit title", description: "Edit description",
+  specifics: "Open Item specifics", condition: "Open Condition",
+  category: "Pick a category", price: "Edit price",
+  policies: "Open Settings", location: "Open Settings",
+};
+
+// One issue: what's wrong, and a button that does something about it.
 //
-// The explanation (`fix`) waits behind "How to fix": the title says what is
-// wrong and the button goes where it is, and two of eBay's refusals with
-// their paragraphs open were a wall of text over the listing.
-function IssueRow({ it, onFix }) {
+//  * `action` — a fix the server has already checked with eBay ("it takes
+//    this listing on “Priority Mail”"), done in one press: change the field
+//    and publish. It leads, because it is the answer.
+//  * a jump to the section the issue names, labelled with where it goes.
+//    `generic` and `account` issues get none — no section answers to them,
+//    and a button that scrolls nowhere is worse than no button.
+//  * the explanation (`fix`, and `why` where the server sent one) waits
+//    behind "How to fix" — "Why?" when the button already IS the fix. Two
+//    of eBay's refusals with their paragraphs open were a wall of text over
+//    the listing.
+function IssueRow({ it, onFix, onAction }) {
   const [open, setOpen] = useState(false);
   const jumps = it.target && it.target !== "generic" && it.target !== "account";
+  const action = onAction && it.action?.kind === "use_policy" && it.action.field
+    ? it.action : null;
+  const more = it.fix || it.why;
   return (
     <li className="text-sm">
       <p className="font-semibold text-ink">{it.title}</p>
       {open && it.fix && <p className="text-ink-secondary mt-0.5">{it.fix}</p>}
-      {(jumps || it.fix) && (
+      {open && it.why && <p className="text-xs text-ink-secondary mt-1">{it.why}</p>}
+      {(action || jumps || more) && (
         <div className="mt-2 flex flex-wrap items-center gap-3">
-          {jumps && (
-            <Button variant="soft" size="sm" onClick={() => onFix(it.target)}>
-              Fix this <ArrowRight aria-hidden />
+          {action && (
+            <Button variant="primary" size="sm" className="whitespace-normal text-left h-auto min-h-9 py-1.5"
+              onClick={() => onAction(action)}>
+              <Rocket aria-hidden /> {action.label}
             </Button>
           )}
-          {it.fix && (
+          {jumps && (
+            <Button variant={action ? "ghost" : "soft"} size="sm" onClick={() => onFix(it.target)}>
+              {action ? "Pick another" : (FIX_LABEL[it.target] || "Fix this")} <ArrowRight aria-hidden />
+            </Button>
+          )}
+          {more && (
             <button type="button" onClick={() => setOpen((v) => !v)}
               aria-expanded={open}
               className="text-[12.5px] font-semibold text-blue cursor-pointer hover:underline">
-              {open ? "Hide" : "How to fix"}
+              {open ? "Hide" : (action ? "Why?" : "How to fix")}
             </button>
           )}
         </div>
       )}
     </li>
   );
+}
+
+/* What the panel lists, out of what the server sent.
+
+   eBay's error 240 comes back as a PLACEHOLDER issue ("eBay refused this
+   listing and wouldn't say why") followed by whatever the diagnosis found.
+   Once the diagnosis has named the cause the placeholder is simply untrue —
+   we DO know why — and it was the second, longer half of a two-item list
+   telling the seller to go and check their eBay account over a listing eBay
+   had already said it would take on another shipping policy. It stays in
+   the data (the bulk run and the error feed read it); it leaves the screen. */
+export function visibleIssues(issues) {
+  const list = issues || [];
+  const named = list.some((i) => !i.placeholder && isBlocking(i));
+  return named ? list.filter((i) => !i.placeholder) : list;
 }
 
 /* The fix-it list, in two groups that must never be mixed.
@@ -65,9 +102,10 @@ function IssueRow({ it, onFix }) {
 //
 // `bare` drops the "Blocking" heading where a headline above already says
 // the listing didn't go.
-function IssueList({ issues, onFix, bare = false }) {
-  const blocking = issues.filter(isBlocking);
-  const advice = issues.filter((it) => !isBlocking(it));
+function IssueList({ issues, onFix, onAction, bare = false }) {
+  const shown = visibleIssues(issues);
+  const blocking = shown.filter(isBlocking);
+  const advice = shown.filter((it) => !isBlocking(it));
   return (
     <>
       {blocking.length > 0 && (
@@ -78,7 +116,7 @@ function IssueList({ issues, onFix, bare = false }) {
             </p>
           )}
           <ul className="mt-2 flex flex-col gap-3">
-            {blocking.map((it, i) => <IssueRow key={i} it={it} onFix={onFix} />)}
+            {blocking.map((it, i) => <IssueRow key={i} it={it} onFix={onFix} onAction={onAction} />)}
           </ul>
         </>
       )}
@@ -88,7 +126,7 @@ function IssueList({ issues, onFix, bare = false }) {
             Optional
           </p>
           <ul className="mt-2 flex flex-col gap-3">
-            {advice.map((it, i) => <IssueRow key={i} it={it} onFix={onFix} />)}
+            {advice.map((it, i) => <IssueRow key={i} it={it} onFix={onFix} onAction={onAction} />)}
           </ul>
         </>
       )}
@@ -206,8 +244,16 @@ function AskEbayWhy({ w }) {
  * scroll to find. The bar is pinned, so the answer to "why isn't this on
  * eBay?" is pinned with it now, with the Fix buttons that jump to the
  * section eBay named. Closable: once read, it is in the way. */
-function ResultPanel({ w, onFix }) {
+function ResultPanel({ w, onFix, onAction }) {
   const r = w.publishResult;
+  const dismiss = w.dismissPublishResult;
+  // Esc closes it, the way every other panel and dialog in the app closes.
+  useEffect(() => {
+    if (!r || !dismiss) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") dismiss(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [r, dismiss]);
   if (!r) return null;
   const multiOk = r.multi && Object.values(r.results || {}).every((res) => res.ok);
   const publishedOk = !r.error && !r.multi
@@ -230,13 +276,17 @@ function ResultPanel({ w, onFix }) {
         tone === "warn" ? "border-warning/50" : "border-success/45",
       )}
     >
+      {/* A real button, not a faint glyph: it was a 16px grey X in the
+          corner, and a seller looking straight at the panel asked how to
+          close it. Esc works too (above). */}
       <button
         type="button"
-        onClick={w.dismissPublishResult}
+        onClick={dismiss}
         aria-label="Close the publish result"
-        className="absolute top-3 right-3 grid place-items-center size-8 rounded-full cursor-pointer text-ink-faint hover:text-ink hover:bg-bg-sunken"
+        title="Close (Esc)"
+        className="absolute top-2.5 right-2.5 grid place-items-center size-9 rounded-full cursor-pointer border border-line bg-card text-ink-secondary shadow-card hover:text-ink hover:border-line-strong"
       >
-        <X size={16} aria-hidden />
+        <X size={18} aria-hidden />
       </button>
 
       {r.multi && <MultiResultPanel r={r} onFix={onFix} />}
@@ -274,37 +324,53 @@ function ResultPanel({ w, onFix }) {
         </p>
       )}
 
-      {r.error && !r.multi && (
-        <div>
-          {/* With issues to list, the headline is just the outcome: eBay's
-              own message was a second, longer telling of what the issues
-              below already say (and it is under "eBay's exact message"). */}
-          <p className="font-bold text-sm text-ink flex items-center gap-2">
-            <AlertTriangle size={17} className="text-warning shrink-0" aria-hidden />
-            {r.issues?.length
-              ? (w.isLive ? "eBay didn't take the update" : "eBay didn't take this listing")
-              : (r.message || "eBay couldn't publish this yet")}
-          </p>
-          {r.issues?.length > 0 && (
-            <div className="mt-3">
-              <IssueList issues={r.issues} onFix={onFix} bare />
-            </div>
-          )}
-          {(r.issues || []).some((i) => i.target === "account") && (
-            <AskEbayWhy w={w} />
-          )}
-          {r.detail && (
-            <details className="mt-3">
-              <summary className="cursor-pointer text-xs font-semibold text-ink-secondary">
-                eBay's exact message
-              </summary>
-              <pre className="mt-2 text-xs bg-bg-sunken rounded-[10px] p-3 overflow-x-auto max-h-60 whitespace-pre-wrap">
-                {typeof r.detail === "string" ? r.detail : JSON.stringify(r.detail, null, 2)}
-              </pre>
-            </details>
-          )}
-        </div>
-      )}
+      {r.error && !r.multi && (() => {
+        // With issues to list, the headline is just the outcome. eBay's own
+        // sentence for a refusal is its error 240 boilerplate — "the title
+        // and/or description may contain improper words, or the listing or
+        // seller may be in violation of eBay policy" — which blames the words
+        // on a listing it would take, words and all, on another shipping
+        // policy. It is kept, verbatim, under "eBay's exact message": the
+        // refusal's own `message` when the server sent no `detail`, which is
+        // every refusal from a create.
+        //
+        // A preflight is the app's own checklist, not eBay's answer, so it
+        // keeps its own message and its "Blocking" heading.
+        const refusal = !r.preflight && (r.issues || []).length > 0;
+        const headline = refusal
+          ? (w.isLive ? "eBay didn't take the update" : "eBay didn't take this listing")
+          : (r.message || "eBay couldn't publish this yet");
+        const exact = typeof r.detail === "string" ? r.detail
+          : r.detail ? JSON.stringify(r.detail, null, 2)
+            : refusal && r.message && r.message !== headline ? r.message : "";
+        const shown = visibleIssues(r.issues);
+        return (
+          <div>
+            <p className="font-bold text-sm text-ink flex items-center gap-2">
+              <AlertTriangle size={17} className="text-warning shrink-0" aria-hidden />
+              {headline}
+            </p>
+            {r.issues?.length > 0 && (
+              <div className={refusal ? "mt-3" : undefined}>
+                <IssueList issues={r.issues} onFix={onFix} onAction={onAction} bare={refusal} />
+              </div>
+            )}
+            {shown.some((i) => i.target === "account") && (
+              <AskEbayWhy w={w} />
+            )}
+            {exact && (
+              <details className="mt-3">
+                <summary className="cursor-pointer text-xs font-semibold text-ink-secondary w-fit">
+                  eBay's exact message
+                </summary>
+                <pre className="mt-2 text-xs bg-bg-sunken rounded-[10px] p-3 overflow-x-auto max-h-60 whitespace-pre-wrap">
+                  {exact}
+                </pre>
+              </details>
+            )}
+          </div>
+        );
+      })()}
     </motion.div>
   );
 }
@@ -397,6 +463,18 @@ export function PublishBar({ w }) {
     if (target === "policies") { openSettings("returns-payment"); return; }
     jumpTo(target);
   };
+  // A fix eBay has already said yes to — "it goes through on “Priority
+  // Mail”" — done in the one press: the field changes on the form AND the
+  // publish goes out with it, so there is nothing left to find or retype.
+  const onAction = (action) => {
+    if (action?.kind !== "use_policy" || !action.field) return;
+    w.publish("live", { [action.field]: action.value });
+  };
+  // The last press came back refused. "Ready to publish" under a panel
+  // saying eBay refused it was the bar and the panel contradicting each
+  // other on one screen — the bar checks the fields, eBay checked the rest.
+  const lastRefused = !!(w.publishResult?.error && !w.publishResult?.preflight
+    && !w.publishResult?.multi && (w.publishResult?.issues || []).length);
 
   // A draft is saved on the way out, not discarded: autosave has been
   // sending edits all along (useListingForm) and this sends the rest, so
@@ -466,11 +544,13 @@ export function PublishBar({ w }) {
         sub: "Edits update the live listing.",
       }
     : {
-        head: ready ? "Ready to publish"
+        head: ready ? (lastRefused ? `Not on ${names} yet` : "Ready to publish")
           : `${many} ${n === 1 ? "is" : "are"} keeping this off ${names}`,
         // Nothing to add to "Ready to publish" when the button beside it
-        // does what it says; a dry run is the one case where it doesn't.
-        sub: canPublishLive ? "" : "Dry run — connect eBay to publish for real.",
+        // does what it says; a dry run is the one case where it doesn't, and
+        // a refusal above is the other.
+        sub: ready && lastRefused ? "Fix what's above, then publish again."
+          : canPublishLive ? "" : "Dry run — connect eBay to publish for real.",
       };
 
   const targetCount = (w.chipTargets || []).length;
@@ -497,11 +577,11 @@ export function PublishBar({ w }) {
       data-publish-bar
       className="sticky bottom-[calc(6rem_+_env(safe-area-inset-bottom))] md:bottom-4 z-30 pt-1 flex flex-col gap-2"
     >
-      <ResultPanel w={w} onFix={onFix} />
+      <ResultPanel w={w} onFix={onFix} onAction={onAction} />
       <div className={cn(
         "rounded-card border-2 backdrop-blur shadow-float p-3.5 sm:p-4 bg-card/95",
         "flex flex-col gap-3",
-        ready ? "border-success/45" : "border-warning/50",
+        ready && !lastRefused ? "border-success/45" : "border-warning/50",
       )}>
         <MarketplaceChips w={w} />
         <AskAI w={w} open={askOpen} onClose={() => setAskOpen(false)} />
@@ -509,9 +589,9 @@ export function PublishBar({ w }) {
         <span className="flex items-center gap-3 min-w-0 flex-1">
           <span className={cn(
             "grid place-items-center size-10 rounded-full shrink-0",
-            ready ? "bg-success-soft text-success" : "bg-warning-soft text-warning",
+            ready && !lastRefused ? "bg-success-soft text-success" : "bg-warning-soft text-warning",
           )}>
-            {ready
+            {ready && !lastRefused
               ? <CheckCircle2 size={20} aria-hidden />
               : <AlertTriangle size={20} aria-hidden />}
           </span>

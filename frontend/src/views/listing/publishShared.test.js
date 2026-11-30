@@ -14,7 +14,7 @@
  * miss.
  */
 import { describe, expect, it } from "vitest";
-import { blockedReason, fixTargetFor } from "./publishShared";
+import { blockedReason, fixTargetFor, refusalFix } from "./publishShared";
 
 const E240 = "The item cannot be listed or modified. The title and/or "
   + "description may contain improper words or the listing or seller may be "
@@ -137,5 +137,31 @@ describe("fixTargetFor", () => {
   it("ignores warnings", () => {
     expect(fixTargetFor([{ target: "photos", level: "warn", title: "One photo" }]))
       .toBe(null);
+  });
+});
+
+
+// The batch card offers the same one-press fix the editor does, and only the
+// one the server checked with eBay: a use_policy action on a blocking issue.
+describe("refusalFix", () => {
+  const action = { kind: "use_policy", field: "fulfillment_policy_id",
+                   value: "F3", label: "Switch to “Priority Mail” and publish" };
+
+  it("finds the policy eBay said yes to", () => {
+    expect(refusalFix({ issues: [
+      { target: "shipping", title: "eBay won't take this…", action },
+      { target: "account", placeholder: true, title: "…wouldn't say why" },
+    ] })).toEqual(action);
+  });
+
+  it("reads a multi-marketplace result too", () => {
+    expect(refusalFix({ multi: true, results: { ebay: { issues: [
+      { target: "shipping", title: "x", action }] } } })).toEqual(action);
+  });
+
+  it("is null when there is nothing checked to offer", () => {
+    expect(refusalFix({ issues: [{ target: "title", title: "Bad title" }] })).toBeNull();
+    expect(refusalFix({ issues: [{ level: "warn", title: "x", action }] })).toBeNull();
+    expect(refusalFix(null)).toBeNull();
   });
 });
