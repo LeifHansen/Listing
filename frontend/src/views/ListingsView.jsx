@@ -73,7 +73,6 @@ export const TABS = [
     sub: "Everything currently live on eBay — created here or imported",
     empty: {
       illustration: ListingsIllustration, title: "Nothing live yet",
-      message: "Publish a draft (or create a listing from photos) and it shows up here the moment it's live.",
       action: { label: "Create Listing", icon: PlusCircle, go: "new" },
     },
   },
@@ -82,7 +81,7 @@ export const TABS = [
     sub: "Shop Mode finds waiting to become listings",
     empty: {
       illustration: ListingsIllustration, title: "No unlisted finds",
-      message: "Scan items in Shop Mode while you're out hunting — tap Buy and they land here to finish later.",
+      message: "Items you buy in Shop Mode land here.",
       action: { label: "Open Shop Mode", icon: Store, go: "shop" },
     },
   },
@@ -101,9 +100,7 @@ export const TABS = [
       + "leave it, we clear it out after a month",
     empty: {
       illustration: ListingsIllustration, title: "Nothing finished yet",
-      message: "What you sell collects here for good, with what each one went for. "
-        + "Listings you end stay for a month in case you want to relist, "
-        + "then they're removed on their own.",
+      message: "Sales stay here. Ended listings clear after a month.",
     },
   },
   {
@@ -116,7 +113,6 @@ export const TABS = [
       + "archive (finished listings sit at the end)",
     empty: {
       illustration: ListingsIllustration, title: "No listings yet",
-      message: "Let's create your first eBay listing — snap a few photos and the AI writes the rest.",
       action: { label: "Create Listing", icon: PlusCircle, go: "new" },
     },
   },
@@ -249,11 +245,8 @@ export function ListingsView({ search = "" }) {
     if (!(await confirm({
       title: "End this listing on eBay?",
       message: kept
-        ? `"${name}" comes off eBay immediately and moves to Inactive, where `
-          + `you can relist it. We clear it out after ${days} days.`
-        : `"${name}" comes off eBay immediately, and its card is removed from `
-          + "here — this one is a copy of your eBay listing, so there's "
-          + "nothing of yours in it to keep.",
+        ? `"${name}" comes off eBay now and moves to Inactive for ${days} days.`
+        : `"${name}" comes off eBay now and its card is removed.`,
       confirmLabel: kept ? "End listing" : "End & remove",
       danger: true,
     }))) return;
@@ -393,10 +386,8 @@ export function ListingsView({ search = "" }) {
     if (!(await confirm({
       title: n === 1 ? "End and relist this listing?" : `End and relist ${n} listings?`,
       message: (one ? `${one} comes` : "Each one comes")
-        + " off eBay and goes straight back up as a new listing, with a "
-        + "fresh AI-written title and description — same photos, price and "
-        + "details. A new listing starts over on views, watchers and "
-        + "sales history, and the old one moves to Inactive.",
+        + " off eBay and goes back up as a new listing with fresh AI copy. "
+        + "Views, watchers and sales history start over.",
       confirmLabel: n === 1 ? "End & relist" : `End & relist ${n}`,
       danger: true,
     }))) return;
@@ -588,7 +579,6 @@ export function ListingsView({ search = "" }) {
         <EmptyState
           illustration={tab.empty.illustration}
           title="Log in to see your listings"
-          message="Your listings, drafts, and Shop Mode finds are saved to your account."
           action={
             <Button variant="primary" size="lg" onClick={() => openAuth()}>
               <LogIn aria-hidden /> Log in

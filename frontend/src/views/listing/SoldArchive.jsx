@@ -67,8 +67,7 @@ function ArchivePhotos({ sessionId, listing }) {
   if (!shots.length) {
     return (
       <p className="text-[13px] text-ink-faint">
-        The photos were released when this sold — eBay still has them on the
-        original listing.
+        Photos released after the sale — eBay still has them.
       </p>
     );
   }
@@ -194,16 +193,11 @@ export function SoldArchive({ w }) {
           <h2 className="font-bold text-ink inline-flex items-center gap-2">
             <Tag size={16} className="text-blue" aria-hidden /> Sale figures
           </h2>
-          <p className="text-[13px] text-ink-secondary mt-0.5">
-            Keep the profit totals honest. eBay reports a sale amount for
-            recent transactions only — for anything older, this is the one
-            place the real number can live.
-          </p>
         </div>
         <div className="grid sm:grid-cols-2 gap-4">
           <Field
             label={`Sold for (${currency})`}
-            help="Per item, before shipping — what the buyer actually paid."
+            help="Per item, before shipping."
           >
             <Input
               type="number" step="0.01" min="0" inputMode="decimal"
@@ -214,7 +208,7 @@ export function SoldArchive({ w }) {
           </Field>
           <Field
             label={`You paid (${currency})`}
-            help="Per item — your cost basis for this sale."
+            help="Per item."
           >
             <Input
               type="number" step="0.01" min="0" inputMode="decimal"
@@ -271,10 +265,6 @@ export function SoldArchive({ w }) {
             <span className="min-w-0">
               <span className="block text-[15px] sm:text-base font-bold text-ink leading-tight">
                 This one's sold
-              </span>
-              <span className="block text-[13px] text-ink-secondary leading-snug mt-0.5">
-                It's archived under Sold. Got another? Start a fresh
-                listing from this one.
               </span>
             </span>
           </span>

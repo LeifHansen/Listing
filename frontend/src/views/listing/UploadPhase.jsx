@@ -642,7 +642,7 @@ export function UploadPhase({ defaultOpen = false }) {
       <div className="flex flex-col gap-5">
         <BrandPulse
           message={stageLine}
-          detail="Your photos are safe here — this can take a minute or two."
+          detail="This can take a minute or two."
         />
       </div>
     );
@@ -727,15 +727,7 @@ export function UploadPhase({ defaultOpen = false }) {
             <span className="grid place-items-center size-10 rounded-[13px] bg-blue-soft text-blue shrink-0">
               <ImagePlus size={19} strokeWidth={2} aria-hidden />
             </span>
-            <span className="flex-1 min-w-0">
-              <span className="block font-bold text-[16px] text-ink">Add photos</span>
-              {/* Wraps rather than truncates: on a phone this is the line
-                  that says the bar is still a drop target, and half of it
-                  followed by an ellipsis says nothing. */}
-              <span className="block text-[13px] text-ink-secondary">
-                Drop them here, or open it to browse and shoot.
-              </span>
-            </span>
+            <span className="flex-1 min-w-0 font-bold text-[16px] text-ink">Add photos</span>
             <ChevronDown
               size={19} aria-hidden
               className="shrink-0 text-ink-faint group-hover:text-ink transition-colors duration-150"
@@ -774,9 +766,6 @@ export function UploadPhase({ defaultOpen = false }) {
             <div className="flex flex-col items-center text-center gap-3 py-8">
               <PhotoUploadIllustration />
               <h2 className="text-xl font-bold text-ink">Drag photos here</h2>
-              <p className="text-sm text-ink-secondary">
-                or bring them in another way — the AI writes the listing from your shots.
-              </p>
               <div className="flex flex-wrap justify-center gap-2.5 mt-1">
                 <Button
                   variant="primary" size="lg"
@@ -923,10 +912,7 @@ export function UploadPhase({ defaultOpen = false }) {
                   </span>
                 )}
                 hint="optional"
-                help={"Anything you know that the photos don't show — brand, maker, era, "
-                  + "material, size, or how many separate items are in the pile. "
-                  + "Separate each one with a comma. The AI treats them as strong hints "
-                  + "and won't invent details they don't cover."}
+                help="Separate each hint with a comma."
               >
                 <Textarea
                   rows={3}
@@ -939,14 +925,15 @@ export function UploadPhase({ defaultOpen = false }) {
               </Field>
               {/* The hint count is the format teaching itself: type a comma,
                   watch it go from 1 to 2. The character count only shows up
-                  once it is close enough to the cap to matter. */}
-              <p className="-mt-3 text-xs text-ink-faint">
-                {notes.trim()
-                  ? `${countHints(notes)} hint${countHints(notes) === 1 ? "" : "s"} — the AI reads each one separately.`
-                  : "Skip it and the AI works from the photos alone."}
-                {notes.length > MAX_NOTES_CHARS - 100
-                  && ` ${MAX_NOTES_CHARS - notes.length} characters left.`}
-              </p>
+                  once it is close enough to the cap to matter. Nothing at all
+                  while the box is empty. */}
+              {notes.trim() && (
+                <p className="-mt-3 text-xs text-ink-faint">
+                  {`${countHints(notes)} hint${countHints(notes) === 1 ? "" : "s"}`}
+                  {notes.length > MAX_NOTES_CHARS - 100
+                    && ` · ${MAX_NOTES_CHARS - notes.length} characters left`}
+                </p>
+              )}
 
               {canCut ? (
                 <Toggle
@@ -957,15 +944,12 @@ export function UploadPhase({ defaultOpen = false }) {
                   // loud: on the device it is free and nothing is sent.
                   note={onDevice
                     ? (canCloudCut
-                      ? "Done on this device, free — Photoroom steps in for any photo it can't do."
-                      : "Done on this device — free, and your photos aren't sent anywhere for it.")
+                      ? "Done on this device, free — Photoroom steps in if needed."
+                      : "Done on this device, free and private.")
                     : undefined}
-                  help={onDevice ? undefined
-                    : "Cleaner, eBay-friendly product shots, cut out by Photoroom."}
                 />
               ) : bgRemoval?.available && (
                 <p className="text-sm text-ink-secondary">
-                  Want the backgrounds taken off?{" "}
                   <button
                     type="button"
                     className="text-blue font-semibold hover:underline cursor-pointer"
@@ -973,22 +957,19 @@ export function UploadPhase({ defaultOpen = false }) {
                   >
                     Turn on background removal
                   </button>{" "}
-                  in Settings first.
+                  in Settings
                 </p>
               )}
 
               {forceBulk ? (
                 <p className="text-sm text-ink-secondary">
-                  Bulk mode is on automatically — {files.length} photos is more
-                  than one listing holds (max {MAX_SINGLE_FILES}), so the AI
-                  will sort this pile into separate items.
+                  Bulk mode is on — one listing holds {MAX_SINGLE_FILES} photos max.
                 </p>
               ) : files.length >= 2 && (
                 <Toggle
                   checked={bulk}
                   onChange={setBulk}
                   label="Bulk mode — this pile has multiple items"
-                  help="The AI sorts the photos into items and drafts a listing for each one."
                 />
               )}
 
