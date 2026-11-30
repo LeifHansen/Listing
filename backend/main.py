@@ -4162,9 +4162,15 @@ def _artwork_named(listing: Listing) -> bool:
 #
 # So the order is Google first (services/google_lookup): it runs at the
 # guidance step, the seller approves its answer per item or corrects it, and
-# the draft is written ABOUT that answer and priced FROM it. The passes that
-# used to carry this — the grounded research pass, the eBay keyword comps —
-# run only when Google could not answer.
+# the draft is written ABOUT that answer, with Google's range as a floor
+# under its price. The grounded research pass and the eBay keyword comps still
+# run after it; like Google, each of them only ever raises (see _price_draft).
+#
+# The art lookup runs too. Google matched the IMAGE; it never saw
+# this sheet's margin, so it cannot say "hand signed, 84/250" or that a mat is
+# hiding the signature. That lookup runs on a print Google named, under
+# Google's name, and writes only what the piece itself says. See
+# _lookup_artwork.
 
 # How long an approved answer stands for a re-draft of the same item. "Start
 # over" a day later should write from what the seller approved; a month later
@@ -4246,17 +4252,27 @@ def _lookup_kwarg(found: Optional[dict]) -> dict:
 
 
 def _price_from_google(listing: Listing, found: Optional[dict]) -> Optional[dict]:
-    """Price a fresh draft from Google's answer, in place. The PRIMARY price.
+    """Hold a fresh draft's price up to Google's answer, in place.
 
-    One number: the top of everything Google said the item sells for, new or
-    used (google_lookup.top_price), on a .99 — exactly the price the review
-    card showed the seller and they approved. It replaces whatever the model
-    wrote, in either direction: the model's number is a guess from the photos,
-    and Google's is what the item it identified actually sells for. Also
-    fills an empty brand from Google.
+    The floor is ONE number: the top of everything Google said the item sells
+    for, new or used (google_lookup.top_price), on a .99 — exactly the price
+    the review card showed the seller and they approved. Also fills an empty
+    brand from Google.
 
-    Returns {"price"} when it priced, None when Google gave no price — the
-    eBay comps' cue.
+    It only ever RAISES, like every other pass that touches a draft's price
+    (_research_draft, _price_against_comps, _price_against_retail), so the
+    listing goes out at the approved price or above it, never under. It used
+    to replace the model's number in either direction, at a point inside the
+    condition's range that the account's strategy picked, and that is what
+    sent drafts out cheap across the board: Google AI Mode's "used" range is
+    wide and lumps in worn, incomplete and lesser versions, so its low end —
+    where Quick Flip landed — and even its middle sat far under what the item
+    sells for. An underpriced listing sells within the hour at a number nobody
+    can take back; a high one is the seller's to lower after it fails to sell.
+
+    Returns {"price"} (the floor) whenever Google gave a price, whether or not
+    it moved the draft, so the retail floor can be capped by it; None when it
+    gave none.
     """
     if not google_lookup.usable(found):
         return None
@@ -4267,30 +4283,46 @@ def _price_from_google(listing: Listing, found: Optional[dict]) -> Optional[dict
     top = google_lookup.top_price(found)
     if not top:
         return None
-    price = charm_price(top)
-    if price is None:
+    floor = charm_price(top)
+    if floor is None:
         return None
     was = listing.price
-    listing.price = price
-    log.info("draft price: google %s -> %.2f (top of google's answer $%.2f)",
-             "none" if was is None else f"{float(was):.2f}", price, top)
-    return {"price": price}
+    under = was is None or float(was) < floor
+    if under:
+        listing.price = floor
+    log.info("draft price: google %s -> %.2f (top of google's answer $%.2f%s)",
+             "none" if was is None else f"{float(was):.2f}",
+             float(listing.price), top, "" if under else ", draft already above")
+    return {"price": floor}
 
 
 def _price_draft(listing: Listing, found: Optional[dict], uid: Optional[str],
                  prefs: Optional[dict] = None) -> None:
-    """Price a fresh draft, in place: Google first, the eBay comps only when
-    Google had no price, and the retail-tag floor after either — capped by
-    whichever market answered, so a fraction of a tag never prices an item
-    above what it actually sells for."""
+    """Price a fresh draft, in place. Every step here only RAISES the price
+    the draft was written with — none of them lowers it:
+
+      * Google's one price, the top of its answer — the price the seller
+        approved on the review card;
+      * the eBay comps, which overrule a draft far under what comparable
+        listings ask. They run whether or not Google answered, because a low
+        Google range is exactly the case they exist to catch;
+      * the retail-tag floor, capped by the highest market either of those
+        found, so a fraction of a tag never prices an item above what it
+        actually sells for."""
+    google = _price_from_google(listing, found) or {}
+    comps: dict = {}
+    _price_against_comps(listing, uid, prefs, market_out=comps)
     market: dict = {}
-    priced = _price_from_google(listing, found)
-    if priced:
-        # Already the top of Google's answer, so it is also the ceiling: the
-        # retail floor below can never move the price the seller approved.
-        market = {"price": priced["price"]}
-    else:
-        _price_against_comps(listing, uid, prefs, market_out=market)
+    highs = []
+    for answer in (google, comps):
+        try:
+            top = float(answer.get("high") or answer.get("price") or 0)
+        except (TypeError, ValueError):
+            top = 0.0
+        if top > 0:
+            highs.append(top)
+    if highs:
+        market = {"high": max(highs)}
     _price_against_retail(listing, market)
 
 
@@ -4341,10 +4373,21 @@ def _expert_references(expert: str, uid: str = "") -> list:
 def _lookup_artwork(listing: Listing, image_paths: list, session_id: str = "",
                     observations: str = "",
                     tags: Optional[list] = None,
-                    uid: str = "") -> Optional[dict]:
+                    uid: str = "",
+                    google: Optional[dict] = None) -> Optional[dict]:
     """Name the artist and the work behind a drafted print, in place.
 
-    Runs when the draft is artwork and does not yet lead with its artist.
+    Runs when the draft is artwork and does not yet lead with its artist --
+    and ALSO when it does because Google named it (`google`, the answer the
+    draft was written from). Google's name stands then: the lookup is asked
+    to read the piece rather than attribute it, and _apply_artwork may not
+    replace the title or the brand. It still writes what only the photos
+    say -- "Hand Signed", "Numbered 84/250", Framed/Matted, the mat's
+    caution -- and flags a signature that reads another name or a spelling
+    the roster would correct. Google is no use for those: it matched the
+    image, not this sheet's margin. A draft that named its artist from the
+    photos alone, with no Google answer, is skipped as it always was.
+
     What it may do, at medium or high confidence: fill an empty brand and a
     blank Artist specific with the artist; at high confidence, replace a
     title that names neither the artist nor the work with one that leads
@@ -4360,8 +4403,15 @@ def _lookup_artwork(listing: Listing, image_paths: list, session_id: str = "",
     """
     if ART_LOOKUP == "off" or not config.anthropic_ready():
         return None
-    if not _is_artwork(listing, observations) or _artwork_named(listing):
+    if not _is_artwork(listing, observations):
         return None
+    keep_name = _artwork_named(listing)
+    if keep_name and not google_lookup.usable(google):
+        return None
+    known = ""
+    if keep_name:
+        known = str(google.get("identified") or "").strip() \
+            or f"a work by {_artist_on(listing)}"
     paths = [p for p in image_paths if p.is_file()]
     if not paths:
         return None
@@ -4371,25 +4421,33 @@ def _lookup_artwork(listing: Listing, image_paths: list, session_id: str = "",
     except Exception as exc:  # noqa: BLE001 - the whole frames still go
         log.info("art lookup: no crops: %s", exc)
         crops = []
-    log.info("art lookup: %r with %d reverse-image lead(s), %d crop(s)",
-             (listing.title or "")[:60], len(leads), len(crops))
+    log.info("art lookup: %r with %d reverse-image lead(s), %d crop(s)%s",
+             (listing.title or "")[:60], len(leads), len(crops),
+             " -- Google named it, reading the piece only" if keep_name else "")
+    # `known` only when there is one, so a lookup with no Google answer calls
+    # identify_artwork exactly as it always has.
+    extra = {"known": known} if known else {}
     try:
         found = claude_ai.identify_artwork(paths, listing, leads=leads,
                                           observations=observations,
                                           crops=crops,
-                                          references=_expert_references("art", uid))
+                                          references=_expert_references("art", uid),
+                                          **extra)
     except Exception as exc:  # noqa: BLE001 - a draft is worth more than a lookup
         log.info("art lookup failed: %s", exc)
         return None
     if not found:
         return None
-    return _apply_artwork(listing, found)
+    return _apply_artwork(listing, found, keep_name=keep_name)
 
 
 def _same_artist(a: str, b: str) -> bool:
     """Whether two spellings name one artist: "Hokusai" and "Katsushika
-    Hokusai" do; "Hokusai" and "Hiroshige" do not."""
-    a, b = a.strip().lower(), b.strip().lower()
+    Hokusai" do; "Hokusai" and "Hiroshige" do not. Accents and punctuation
+    are not a difference: Google writes "Salvador Dali" where the roster
+    writes "Salvador Dalí", and that is one man, not a question for the
+    seller."""
+    a, b = art_roster.normalise(a), art_roster.normalise(b)
     if not a or not b:
         return False
     return a == b or a in b or b in a or a.split()[-1] == b.split()[-1]
@@ -4698,14 +4756,29 @@ def _respell_artist(text: str, reading: str, canonical: str) -> str:
     return text
 
 
-def _apply_artwork(listing: Listing, found: dict) -> Optional[dict]:
+def _apply_artwork(listing: Listing, found: dict,
+                   keep_name: bool = False) -> Optional[dict]:
     """Fold a lookup's answer into the draft under _lookup_artwork's rules.
-    Returns `found` when anything was applied or noted, else None."""
+    Returns `found` when anything was applied or noted, else None.
+
+    With `keep_name` the draft's artist is the one Google named and the
+    seller approved, and it stands: the title and the brand are never
+    replaced (the lookup's title becomes a suggestion), a blank brand or
+    Artist specific is filled with the draft's own spelling, and a spelling
+    the roster would correct is flagged, not rewritten. What the lookup read
+    off the piece -- markers, presentation, what to verify -- is written
+    exactly as it is for any other print."""
     conf = str(found.get("confidence") or "low").strip().lower()
     artist = str(found.get("artist") or "").strip()[:65]
     work = str(found.get("work") or "").strip()[:80]
     notes: list[str] = []
     respelled = ""
+    # Notes about the LOOKUP's own reading of the name. Under keep_name they
+    # are dropped: the draft's name is not the reading's, so "the draft uses
+    # the catalogued spelling" would be untrue, and a reading that is not a
+    # name changes nothing about a name the draft already has. What matters
+    # then -- the reading naming someone else -- is the contested note below.
+    reading_notes: list[str] = []
     # The roster's four answers about that name. It may fix a spelling and it
     # may refuse a string that is not a name at all; it may NEVER be the
     # reason a name is dropped, because a thousand artists is a rounding error
@@ -4716,7 +4789,7 @@ def _apply_artwork(listing: Listing, found: dict) -> Optional[dict]:
         if outcome in (art_roster.CORRECTED, art_roster.KNOWN):
             if outcome == art_roster.CORRECTED:
                 log.info("art lookup: artist %r -> %r (roster)", artist, resolved)
-                notes.append(art_roster.correction_note(artist, resolved))
+                reading_notes.append(art_roster.correction_note(artist, resolved))
             # The catalogued spelling -- in the TITLE as well as the brand,
             # because the title is the field a search actually reads. Kept as
             # a local rather than written back into `found`: this function
@@ -4732,12 +4805,30 @@ def _apply_artwork(listing: Listing, found: dict) -> Optional[dict]:
             # what was read and where it probably belongs.
             log.info("art lookup: %r is not a name, not used as the artist",
                      artist)
-            notes.append(art_roster.unverifiable_note(artist))
+            reading_notes.append(art_roster.unverifiable_note(artist))
             artist = ""
+    if not keep_name:
+        notes.extend(reading_notes)
     applied = False
     known = _artist_on(listing)
     contested = bool(artist and conf in ("medium", "high") and known
                      and not _same_artist(known, artist))
+    if keep_name and not contested:
+        # The spelling check on the name the draft carries. A flag and never
+        # a rewrite: a near miss of a listed artist is usually a typo in a
+        # signature reading, but Google read a web page, and two letters from
+        # a listed name is as likely a different real artist. KNOWN counts
+        # too, because the roster files the common misspellings ("Thomas
+        # Kincade", "Picaso") as aliases. Only a different SURNAME is worth
+        # the seller's time: "Dali" -> "Salvador Dali" completes a name the
+        # buyer already finds.
+        outcome, resolved, _entry = art_roster.resolve(known)
+        if outcome in (art_roster.KNOWN, art_roster.CORRECTED) and \
+                art_roster.surname(known) != art_roster.surname(resolved):
+            notes.append(f"The draft names the artist “{known}”; the "
+                         f"catalogues spell it “{resolved}”, which is "
+                         "the spelling buyers search for. Check it against "
+                         "the signature before publishing.")
     if contested:
         # The draft names someone else. Two attributions on one listing is a
         # question for the seller, not a coin for this pass to flip.
@@ -4745,20 +4836,24 @@ def _apply_artwork(listing: Listing, found: dict) -> Optional[dict]:
                      + (f" ({work})" if work else "")
                      + f"; the draft says {known} -- check which is right.")
     elif artist and conf in ("medium", "high"):
+        # Under keep_name the lookup agrees with the draft (it is not
+        # contested), so what is written is the draft's spelling of the man
+        # -- Google's -- not the lookup's.
+        name = known if keep_name else artist
         if (listing.brand or "").strip().lower() in _GENERIC_MAKERS:
             # Blank, or a placeholder -- including the case where the zoom
             # pass already read the artist into the Artist specific and
             # nothing carried it to the brand the title and search use.
-            listing.brand = artist
+            listing.brand = name
             applied = True
         has_row = any(s.name.strip().lower() == "artist"
                       for s in listing.item_specifics)
         if (has_row or _artwork_category(listing)) and \
-                _set_artist_specific(listing, artist, conf):
+                _set_artist_specific(listing, name, conf):
             applied = True
         current = listing.title or ""
         lower = current.lower()
-        names_it = (artist.split()[-1].lower() in lower
+        names_it = (name.split()[-1].lower() in lower
                     and (not work or work.lower() in lower))
         hedged = any(h in lower for h in _RESEARCH_HEDGES)
         proposed = (respelled or str(found.get("title") or "")
@@ -4766,7 +4861,7 @@ def _apply_artwork(listing: Listing, found: dict) -> Optional[dict]:
         if not proposed and work:
             proposed = f"{artist} {work}"[:TITLE_MAX_CHARS]
         if proposed and (hedged or not names_it) and proposed.lower() != lower:
-            if conf == "high":
+            if conf == "high" and not keep_name:
                 log.info("art lookup: title %r -> %r", current, proposed)
                 listing.title = proposed
                 applied = True
@@ -4776,7 +4871,9 @@ def _apply_artwork(listing: Listing, found: dict) -> Optional[dict]:
             # The artist is settled; the nag to find one is answered.
             listing.missing_info = [m for m in listing.missing_info
                                     if "artist" not in m.lower()]
-    elif artist or work:
+    elif (artist or work) and not keep_name:
+        # Not under keep_name: an unsure second opinion on a name Google
+        # gave and the seller approved is noise on the draft, not a lead.
         reading = ", ".join(x for x in (artist, work) if x)
         notes.append(f"The lookup wasn't sure -- its best reading: {reading}")
     # The signature and the edition are read off the photos, and they are
@@ -6870,18 +6967,18 @@ def identify(session_id: str, request: Request) -> dict:
     barcodes.apply_to_listing(result.listing, result.identifiers)
     _resolve_category(result.listing)
     _assign_store_category(result.listing, deps.uid(request))
-    # The research pass is the FALLBACK identifier now: it runs only when
-    # Google had no answer. Before comps, because it can rewrite a hedged
-    # title into the real one and the comp search is only as good as the title.
-    if not google:
-        _research_draft(result.listing, paths, result.raw_observations,
-                        result.confidence)
+    # Research runs whether or not Google answered: it only fires on a draft
+    # that hedged or sits where attribution decides the price, and it only
+    # raises. Before comps, because it can rewrite a hedged title into the
+    # real one and the comp search is only as good as the title.
+    _research_draft(result.listing, paths, result.raw_observations,
+                    result.confidence)
     # Research may have replaced a hedged title with the real one; if the
     # first attempt left this draft without a category NUMBER, the better
     # title gets it one now.
     _resolve_category_after_research(result.listing)
-    # Google's price first; the eBay comps only when it had none; then the
-    # item's own tag, capped by whichever market answered. See _price_draft.
+    # Google's range, the eBay comps, then the item's own tag — each only
+    # ever raising. See _price_draft.
     _price_draft(result.listing, google, uid, prefs)
     storage.save_listing(session_id, result.listing)
     # A SCAN, not a draft. This route is Shop Mode's alone (the pipeline
@@ -9112,12 +9209,14 @@ def _draft_one_bulk_item(job_id: str, gi: int, ctx: _BulkContext,
         # draft carrying "size" beside a filled Size was suggested
         # for a fill that then found nothing to do.
         _drop_answered_missing_info(listing)
+        # Google's answer too: a print Google named still has its margin
+        # and its mount read, under Google's name. See _lookup_artwork.
         _lookup_artwork(listing, paths, sid, result.raw_observations,
-                        tags=result.tags, uid=ctx.uid or "")
-        # The fallback identifier: only when Google had no answer.
-        if not google:
-            _research_draft(listing, paths, result.raw_observations,
-                            result.confidence)
+                        tags=result.tags, uid=ctx.uid or "", google=google)
+        # Whether or not Google answered: gated to the drafts that need it,
+        # and it only raises.
+        _research_draft(listing, paths, result.raw_observations,
+                        result.confidence)
         # Research may have replaced a hedged title with the real one; if the
         # first attempt left this draft without a category NUMBER, the better
         # title gets it one now.
@@ -9127,7 +9226,7 @@ def _draft_one_bulk_item(job_id: str, gi: int, ctx: _BulkContext,
         # this draft its item specifics, and forty drafts the seller has to
         # finish one by one is forty times the reason not to leave them.
         _fill_what_is_left(listing, paths, uid=ctx.uid, tags=result.tags)
-        # Google's price first; the eBay comps only when it had none.
+        # Google's range, the eBay comps, then the tag — each only raising.
         _price_draft(listing, google, ctx.uid, ctx.prefs)
         storage.save_listing(sid, listing)
         db.upsert_listing(sid, listing.model_dump(), status="draft",
@@ -10683,12 +10782,12 @@ def _run_identify_job(job_id: str, session_id: str, uid: Optional[str],
         _beat("artwork")
         _lookup_artwork(result.listing, [opt_dir / n for n in names],
                         session_id, result.raw_observations, tags=result.tags,
-                        uid=uid or "")
-        if not google:
-            # The fallback identifier: only when Google had no answer.
-            _beat("research")
-            _research_draft(result.listing, [opt_dir / n for n in names],
-                            result.raw_observations, result.confidence)
+                        uid=uid or "", google=google)
+        # Whether or not Google answered: gated to the drafts that need it,
+        # and it only raises.
+        _beat("research")
+        _research_draft(result.listing, [opt_dir / n for n in names],
+                        result.raw_observations, result.confidence)
         # Research may have replaced a hedged title with the real one; if the
         # first attempt left this draft without a category NUMBER, the better
         # title gets it one now.
@@ -10713,7 +10812,7 @@ def _run_identify_job(job_id: str, session_id: str, uid: Optional[str],
         # filled and stood the fallback down over a draft with every required
         # specific still blank.
         result.specifics_autofilled = _specifics_were_filled(added)
-        # Google's price first; the eBay comps only when it had none.
+        # Google's range, the eBay comps, then the tag — each only raising.
         _price_draft(result.listing, google, uid, prefs)
         storage.save_listing(session_id, result.listing)
         db.upsert_listing(session_id, result.listing.model_dump(), status="draft", user_id=uid)

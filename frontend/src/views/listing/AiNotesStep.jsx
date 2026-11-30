@@ -66,8 +66,9 @@ import { Field, Textarea } from "@/components/ui/fields";
  * already been asked with, and SUBMIT CHANGES the moment it does: the seller's
  * words go back to Google with the photo, the card shows the new answer, and
  * that is what they approve. The draft is written about the item Google named
- * at the ONE price the card shows — the top of what Google says it sells for,
- * new or used (`googlePrice`) — so approving here is approving the listing.
+ * and never priced under the ONE price the card shows — the top of what Google
+ * says it sells for, new or used (`googlePrice`) — so approving here is
+ * approving the listing.
  *
  * One item: Approve writes it. Several: each card is folded to one row — what
  * it is, a line about it, its price — and opened only to fix it; each is
@@ -164,8 +165,9 @@ function dollars(value) {
 
 // The one price an item lists at: the top of everything Google said it sells
 // for, new or used, on a .99. Not a range and not a new/used pair — the seller
-// approves a number, and it is the number the draft gets: the server prices it
-// the same way (google_lookup.top_price, main._price_from_google). null when
+// approves a number, and the draft never goes out under it: the server holds
+// the price up to the same number (google_lookup.top_price,
+// main._price_from_google), and only the market can take it higher. null when
 // Google gave no price, which the server answers with the eBay comps.
 export function googlePrice(entry) {
   if (entry?.status !== "done") return null;
@@ -293,9 +295,10 @@ export function GooglePanel({ entry, onRetry, retrying, compact = false }) {
 }
 
 // One batch item, folded: a thumb, what it is, a line about it and the one
-// price it lists at. A pile is read down this column and only the rows that
-// look wrong get opened — the photos, Google's whole answer, the box and the
-// buttons are all under the row, one tap away. The line about it is only
+// price it will not be listed under. A pile is read down this column and only
+// the rows that look wrong get opened — the photos, Google's whole answer, the
+// box and the buttons are all under the row, one tap away. The line about it
+// is only
 // shown folded; opened, the full answer is right underneath.
 function ItemSummary({ item, index, thumb, entry, googleOn, note, open,
                        onToggle, approved, changed, bodyId }) {
@@ -768,16 +771,18 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
               single ? (
                 <p className="mt-1 text-[13px] text-ink-secondary">
                   Google image search looked your item up and says what it is
-                  — the listing is written about that item, at the price shown:
-                  the top of what Google says it sells for. If it&apos;s right,
+                  — the listing is written about that item, and priced at no
+                  less than the price shown: the top of what Google says it
+                  sells for. If it&apos;s right,
                   press <strong>Approve</strong>. If it isn&apos;t, say what it
                   is in the box and press <strong>Submit Changes</strong>:
                   Google is asked again with your words.
                 </p>
               ) : (
                 <p className="mt-1 text-[13px] text-ink-secondary">
-                  Each row is what Google image search says the item is, and the
-                  price it lists at — the top of what Google says it sells for.
+                  Each row is what Google image search says the item is, and its
+                  price — the top of what Google says it sells for. No listing
+                  goes out for less.
                   If they look right, press <strong>Approve all</strong>. If one
                   isn&apos;t, open it, say what it is in the box and press{" "}
                   <strong>Submit Changes</strong>: Google is asked again with

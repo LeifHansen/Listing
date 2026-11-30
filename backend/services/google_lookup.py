@@ -21,11 +21,15 @@ So the order is now Google first, everything else after:
     correction and ask again);
   * the vision model then WRITES the listing — title, specifics, description,
     condition — about the item Google named (listing_prompt.google_block);
-  * the price is ONE number: the top of everything Google said the item
-    sells for, new or used (`top_price`) — the same number the seller saw and
-    approved on the review card;
-  * the photos-only guess, the grounded research pass and the eBay keyword
-    comps run only when this could not answer.
+  * ONE number, the top of everything Google said the item sells for, new
+    or used (`top_price`), is a FLOOR under the draft's price: the price the
+    seller saw and approved on the review card. It raises a draft priced
+    under it and never lowers one. (It used to be a point inside the
+    condition's range, and Google's "used" range is wide and pulled low by
+    worn and lesser versions, so that point sent drafts out cheap);
+  * the grounded research pass and the eBay keyword comps still run after
+    it, each only ever raising; the photos-only guess runs only when this
+    could not answer.
 
 Spoken over SerpApi's `google_ai_mode` engine, which takes the photo as an
 `image_url` beside the question — the same image-plus-question Google's own

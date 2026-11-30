@@ -84,14 +84,22 @@ it shows the photos, Google's full answer, the text box and one button:
 
 **The draft.** The vision model (Gemini or Claude) still writes the listing —
 title, specifics, description, condition — but is told Google's
-identification is the answer, and the price is the one the review card
-showed: the top of Google's answer, new or used, on a .99
-(`google_lookup.top_price`). The account's pricing strategy does not move it,
-and neither does the retail-tag floor. The grounded research pass and the eBay
-keyword comps now run **only as fallbacks** when Google had no answer (or, for
-the comps, gave no price at all). The pricing strategy still applies to those
-comps. Shop Mode asks Google inline, since it has no
-review step.
+identification is the answer. Google's one price — the top of its answer,
+new or used, on a .99 (`google_lookup.top_price`), the same number the review
+card showed — is a **floor**: it raises a draft priced under it and never
+lowers one priced above it, so the listing goes out at the approved price or
+higher. The account's pricing strategy does not move it. The grounded
+research pass and the eBay keyword comps still run after it, each only ever
+raising (the pricing strategy still applies to the comps). Shop Mode asks
+Google inline, since it has no review step.
+
+The **art lookup is not a fallback**. Google matched the image, not this
+sheet's margin, so on a print Google named the lookup still runs — told what
+Google said and asked to read the piece rather than attribute it. Google's
+title and brand stand (the lookup's title becomes a suggestion); "Hand
+Signed", "Numbered 84/250", Framed/Matted and the mat's caution are written as
+on any print; a signature that reads another artist, or a name the roster
+spells differently ("Kincade" for "Kinkade"), is flagged and never rewritten.
 
 | Setting | Default | What it does |
 |---------|---------|--------------|
@@ -968,7 +976,8 @@ Original/Licensed Reprint, Year Produced, Features) and the art lookup. One
 text, one home, so the passes cannot drift.
 
 The art lookup (`claude_ai.identify_artwork`, run by `_lookup_artwork` on any
-art draft whose title does not yet name its artist) is now handed the zoomed
+art draft whose title does not yet name its artist, and on one Google named
+under Google's name — see "The draft" above) is now handed the zoomed
 crops of those boxes beside its four whole frames — that is where the pencil
 is legible — plus the specifics the zoom pass already read off the margin, and
 it answers how the piece is signed and numbered as well as who made it. The
