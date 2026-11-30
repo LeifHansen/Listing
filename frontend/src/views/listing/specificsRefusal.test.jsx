@@ -91,6 +91,11 @@ describe("the Details section after a refused publish", () => {
   it("repeats eBay's complaint where the fields are", async () => {
     const text = await mount(stub({ publishResult: REFUSAL }));
     expect(text()).toContain("Missing required item specific: Sleeve Length");
+    // The explanation is one tap away, not a paragraph over the section.
+    expect(text()).not.toContain("Fill in “Sleeve Length” under Item specifics.");
+    const how = [...host.querySelectorAll("button")]
+      .find((b) => b.textContent === "How to fix");
+    await act(async () => { how.click(); });
     expect(text()).toContain("Fill in “Sleeve Length” under Item specifics.");
   });
 

@@ -24,15 +24,32 @@ const isBlocking = (it) => it.blocking !== false && it.level !== "warn";
 // is the same thing by another name: no section answers to it, so the button
 // scrolled nowhere and left the seller pressing "Fix this" at a page that
 // would not move.
+//
+// The explanation (`fix`) waits behind "How to fix": the title says what is
+// wrong and the button goes where it is, and two of eBay's refusals with
+// their paragraphs open were a wall of text over the listing.
 function IssueRow({ it, onFix }) {
+  const [open, setOpen] = useState(false);
+  const jumps = it.target && it.target !== "generic" && it.target !== "account";
   return (
     <li className="text-sm">
       <p className="font-semibold text-ink">{it.title}</p>
-      {it.fix && <p className="text-ink-secondary mt-0.5">{it.fix}</p>}
-      {it.target && it.target !== "generic" && it.target !== "account" && (
-        <Button variant="soft" size="sm" className="mt-2" onClick={() => onFix(it.target)}>
-          Fix this <ArrowRight aria-hidden />
-        </Button>
+      {open && it.fix && <p className="text-ink-secondary mt-0.5">{it.fix}</p>}
+      {(jumps || it.fix) && (
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          {jumps && (
+            <Button variant="soft" size="sm" onClick={() => onFix(it.target)}>
+              Fix this <ArrowRight aria-hidden />
+            </Button>
+          )}
+          {it.fix && (
+            <button type="button" onClick={() => setOpen((v) => !v)}
+              aria-expanded={open}
+              className="text-[12.5px] font-semibold text-blue cursor-pointer hover:underline">
+              {open ? "Hide" : "How to fix"}
+            </button>
+          )}
+        </div>
       )}
     </li>
   );
@@ -45,16 +62,21 @@ function IssueRow({ it, onFix }) {
    server sends as a warning) come after, under their own heading, and are
    hidden entirely while something is still blocking: a seller who can't
    publish should not have to read past advice to find the reason. */
-function IssueList({ issues, onFix }) {
+//
+// `bare` drops the "Blocking" heading where a headline above already says
+// the listing didn't go.
+function IssueList({ issues, onFix, bare = false }) {
   const blocking = issues.filter(isBlocking);
   const advice = issues.filter((it) => !isBlocking(it));
   return (
     <>
       {blocking.length > 0 && (
         <>
-          <p className="mt-3 text-[12px] font-bold uppercase tracking-wide text-warning">
-            {blocking.length === 1 ? "Blocking this listing" : `Blocking this listing (${blocking.length})`}
-          </p>
+          {!bare && (
+            <p className="mt-3 text-[12px] font-bold uppercase tracking-wide text-warning">
+              {blocking.length === 1 ? "Blocking this listing" : `Blocking this listing (${blocking.length})`}
+            </p>
+          )}
           <ul className="mt-2 flex flex-col gap-3">
             {blocking.map((it, i) => <IssueRow key={i} it={it} onFix={onFix} />)}
           </ul>
@@ -241,16 +263,20 @@ function ResultPanel({ w, onFix }) {
 
       {r.error && !r.multi && (
         <div>
+          {/* With issues to list, the headline is just the outcome: eBay's
+              own message was a second, longer telling of what the issues
+              below already say (and it is under "eBay's exact message"). */}
           <p className="font-bold text-sm text-ink flex items-center gap-2">
-            <AlertTriangle size={17} className="text-warning" aria-hidden />
-            {r.message || "eBay couldn't publish this yet"}
+            <AlertTriangle size={17} className="text-warning shrink-0" aria-hidden />
+            {r.issues?.length
+              ? (w.isLive ? "eBay didn't take the update" : "eBay didn't take this listing")
+              : (r.message || "eBay couldn't publish this yet")}
           </p>
-          <IssueList
-            issues={r.issues?.length
-              ? r.issues
-              : [{ target: "generic", title: r.message || "eBay rejected the listing", fix: typeof r.detail === "string" ? r.detail : "" }]}
-            onFix={onFix}
-          />
+          {r.issues?.length > 0 && (
+            <div className="mt-3">
+              <IssueList issues={r.issues} onFix={onFix} bare />
+            </div>
+          )}
           {(r.issues || []).some((i) => i.target === "account") && (
             <AskEbayWhy w={w} />
           )}

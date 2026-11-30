@@ -156,6 +156,10 @@ describe("the result panel", () => {
     const panel = bar().querySelector("[data-publish-result]");
     expect(panel).toBeTruthy();
     expect(panel.textContent).toContain("Sleeve Length is required");
+    // The outcome, not eBay's sentence again; the explanation behind a tap.
+    expect(panel.textContent).toContain("eBay didn't take this listing");
+    expect(panel.textContent).not.toContain("Fill in “Sleeve Length”");
+    expect(panel.textContent).toContain("How to fix");
     expect(panel.textContent).toContain("eBay's exact message");
     // One Fix button: the generic issue has no section to jump to.
     const fixes = [...panel.querySelectorAll("button")]
