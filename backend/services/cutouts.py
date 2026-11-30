@@ -55,7 +55,6 @@ from typing import Optional
 
 from PIL import Image, ImageFilter
 
-from ..config import log
 from . import images
 
 MAX_SIDE = 4096
@@ -238,27 +237,6 @@ def write_cut(path: Path, source: bytes, cut: images.Cut) -> None:
         return
     _write_bytes_atomic(path.parent.parent / "as_shot" / path.name, source)
     images._keep_mask(path, cut.alpha)
-
-
-def parts(path: Path) -> Optional[tuple[Image.Image, Image.Image]]:
-    """(photo as shot, matte) behind the optimized photo `path` while BOTH
-    still speak for it, else None -- what re-colouring a cutout or handing
-    it over transparent needs."""
-    shot = images.as_shot(path)
-    mask = images.current_mask(path)
-    if shot == path or mask is None:
-        return None
-    try:
-        rgb = decode(shot.read_bytes())
-        with Image.open(mask) as m:
-            alpha = m.convert("L")
-            alpha.load()
-    except Exception as exc:  # noqa: BLE001 - a cache that won't read is no cache
-        log.info("cutout parts unreadable for %s (%s)", path.name, exc)
-        return None
-    if alpha.size != rgb.size:
-        alpha = alpha.resize(rgb.size, Image.BICUBIC)
-    return rgb, alpha
 
 
 def transparent_png(rgb: Image.Image, alpha: Image.Image) -> bytes:

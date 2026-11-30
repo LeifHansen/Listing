@@ -1225,7 +1225,6 @@ the value or leave it. Typing over a value clears the mark on its own.
 | `POST` | `/api/cutout/compose` | The studio's preview of a device mask, on any colour or `transparent`. Writes nothing |
 | `POST` | `/api/cutout/cloud` | Photoroom for one stored photo the device could not cut: consent, token and monthly count as every cloud cutout; never paid twice for an unchanged photo |
 | `GET`  | `/api/cutout/pending` · `POST /api/cutout/skip` | The device queue: photos waiting for this seller's device; give up on one with its reason |
-| `GET`  | `/api/image/cutout/{sid}/{name}` | A cut photo as a transparent PNG, from the kept shot and mask (409 once they are gone) |
 | `POST` | `/api/identify/{session_id}` | Vision → listing draft (synchronous; Shop Mode's alone). Which model looks at the photos is `config.identify_provider()`'s call — Gemini where `GOOGLE_API_KEY` is set, Claude otherwise. Records the result as `scanned`, not `draft` — see `db.SCANNED` |
 | `POST` | `/api/identify-async/{session_id}` | The same draft as a polled job → `job_id` |
 | `POST` | `/api/bulk/upload` | One photo pile → many drafts, as a job → `job_id`. Takes the same `notes=` hints, which tell the grouping pass how many separate items to expect |

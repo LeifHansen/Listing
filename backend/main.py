@@ -7041,30 +7041,6 @@ def cutout_skip(payload: dict, request: Request) -> dict:
     return {"ok": True}
 
 
-@app.get("/api/image/cutout/{session_id}/{name}")
-async def image_cutout_png(session_id: str, name: str,
-                           request: Request) -> Response:
-    """The cut-out item on nothing -- a transparent PNG -- for the seller to
-    download and use anywhere. Made from the photo as shot and the matte kept
-    behind the listing photo, so it costs no new cutout; once those are no
-    longer kept (an edit since, or reclaimed with age) it says so."""
-    await run_in_threadpool(deps.assert_session_owner, session_id, request)
-    path = _photo_path(session_id, name, create=False)
-    if path is None:
-        raise HTTPException(404, "Not found")
-    if not await run_in_threadpool(_ensure_local, session_id, name, path):
-        raise HTTPException(404, "That photo isn’t on the server anymore — re-upload it.")
-    parts = await run_in_threadpool(cutouts.parts, path)
-    if parts is None:
-        raise HTTPException(
-            409, "The cutout behind this photo isn't kept any more — remove "
-                 "the background again to download it.")
-    png = await run_in_threadpool(cutouts.transparent_png, *parts)
-    stem = Path(name).stem
-    return Response(png, media_type="image/png", headers={
-        "Content-Disposition": f'attachment; filename="{stem}-cutout.png"'})
-
-
 @app.post("/api/identify/{session_id}")
 def identify(session_id: str, request: Request) -> dict:
     """Run vision over the optimized images and draft a listing.
