@@ -167,6 +167,6 @@ describe("the store category picker", () => {
     serve({ store: false, checked: false, categories: [], error: "rate limited" });
     await render(stub([]));
     expect(picker()).toBeNull();
-    expect(host.textContent).toContain("couldn’t read your eBay Store categories");
+    expect(host.textContent).toContain("Couldn’t load your eBay Store categories");
   });
 });

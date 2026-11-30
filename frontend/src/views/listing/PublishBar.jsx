@@ -63,7 +63,7 @@ function IssueList({ issues, onFix }) {
       {advice.length > 0 && blocking.length === 0 && (
         <>
           <p className="mt-3 text-[12px] font-bold uppercase tracking-wide text-ink-faint">
-            Optional — eBay accepts the listing without these
+            Optional
           </p>
           <ul className="mt-2 flex flex-col gap-3">
             {advice.map((it, i) => <IssueRow key={i} it={it} onFix={onFix} />)}
@@ -423,18 +423,15 @@ export function PublishBar({ w }) {
   const status = w.isLive
     ? {
         head: ready ? "Live on eBay" : blockerHeadline(blockers, w.chipTargets),
-        sub: ready
-          ? "Your edits publish straight to the live listing."
-          : "Fix these before updating the live listing.",
+        // Only drawn when ready; a blocked bar shows the blocker chips.
+        sub: "Edits update the live listing.",
       }
     : {
         head: ready ? "Ready to publish"
           : `${many} ${n === 1 ? "is" : "are"} keeping this off ${names}`,
-        sub: ready
-          ? (canPublishLive
-            ? `List it live on ${names} — or press Done and come back to it later.`
-            : "Dry-run mode: no eBay connection yet, so Publish generates the exact API payload to inspect.")
-          : "That's the whole list — fix them and it goes live.",
+        // Nothing to add to "Ready to publish" when the button beside it
+        // does what it says; a dry run is the one case where it doesn't.
+        sub: canPublishLive ? "" : "Dry run — connect eBay to publish for real.",
       };
 
   const targetCount = (w.chipTargets || []).length;
@@ -484,9 +481,11 @@ export function PublishBar({ w }) {
               {status.head}
             </span>
             {ready ? (
-              <span className="block text-[13px] text-ink-secondary leading-snug mt-0.5">
-                {status.sub}
-              </span>
+              status.sub && (
+                <span className="block text-[13px] text-ink-secondary leading-snug mt-0.5">
+                  {status.sub}
+                </span>
+              )
             ) : (
               <span className="flex flex-wrap items-center gap-1.5 mt-1">
                 {blockers.map((b) => (
@@ -500,7 +499,6 @@ export function PublishBar({ w }) {
                     {b.label} <ArrowRight size={11} aria-hidden />
                   </button>
                 ))}
-                <span className="text-[12px] text-ink-faint">tap to jump — or press Done and come back</span>
               </span>
             )}
           </span>
