@@ -201,6 +201,10 @@ _WRITE_CALLS = frozenset({
     "AddItem", "AddFixedPriceItem", "ReviseItem", "ReviseFixedPriceItem",
     "ReviseInventoryStatus", "EndItem", "EndFixedPriceItem", "RelistItem",
     "RelistFixedPriceItem", "AddItems", "ReviseItems",
+    # Only flips a read flag in the seller's eBay Messages, but it is still a
+    # change on eBay's side, and this set is drawn on that line, not on how
+    # much the change matters.
+    "ReviseMyMessages",
 })
 
 # What the seller is told when a write's outcome is unknown. Deliberately does
@@ -2169,3 +2173,124 @@ def listing_status(token: str, item_id: str) -> tuple[Optional[str], int, int]:
     if item is None:
         return None, 0, 0
     return _state_of(item)
+
+
+# --- My Messages: eBay's own mail about a sale ------------------------------
+#
+# eBay sends a seller a message of its own for every sale ("You made the sale
+# for ..."), and that message has a read flag the seller clears in eBay's UI.
+# The bell's "Sold" alerts are the same event seen from this app, so
+# services/notification_sync keeps the two in step, both ways. These are the
+# only two calls it needs: headers for the matching, and the read flag.
+#
+# Trading, not the Message API: GetMyMessages works on the same user token as
+# everything else in this module, where commerce.message is limited release
+# and off unless eBay approved the keyset (see config.EBAY_MESSAGING_ENABLED).
+
+_MESSAGES_PAGE_SIZE = 100
+_MESSAGES_MAX_PAGES = 10
+# ReviseMyMessages takes at most ten MessageIDs per call.
+_REVISE_MESSAGES_BATCH = 10
+
+
+def _message_header(msg: ET.Element) -> dict:
+    """One <Message> header -> a plain dict. Never raises."""
+    return {
+        "message_id": _text(msg, "MessageID"),
+        "sender": _text(msg, "Sender"),
+        "subject": _text(msg, "Subject"),
+        "item_id": _text(msg, "ItemID"),
+        "read": _text(msg, "Read").lower() == "true",
+        # ISO-8601 UTC, the same shape as every other eBay timestamp here.
+        "received_at": _text(msg, "ReceiveDate"),
+        "folder_id": _text(msg, "Folder/FolderID"),
+    }
+
+
+def my_messages(token: str, start: str, end: str, *, folder_id: str = "0",
+                max_pages: int = _MESSAGES_MAX_PAGES) -> tuple[list[dict], bool]:
+    """Message headers in one My Messages folder (0 = Inbox) received between
+    `start` and `end`, and whether EVERY page was read.
+
+    The second half is what lets a caller treat a message's absence as news.
+    "Not in the first 1,000" is not "gone", so a walk cut short by
+    `max_pages` says so instead of passing a partial list off as the inbox.
+
+    Completeness is decided from eBay's PaginationResult when the response
+    carries one, else from a short page, and a page that adds nothing new
+    ends the walk either way, so an API that ignored Pagination and returned
+    the same messages each time cannot spin here.
+    """
+    seen: dict[str, dict] = {}
+    for page in range(1, max(1, max_pages) + 1):
+        root = _call(
+            "GetMyMessages", token,
+            "<DetailLevel>ReturnHeaders</DetailLevel>"
+            f"<FolderID>{_esc(folder_id)}</FolderID>"
+            f"<StartTime>{_esc(start)}</StartTime>"
+            f"<EndTime>{_esc(end)}</EndTime>"
+            f"<Pagination><EntriesPerPage>{_MESSAGES_PAGE_SIZE}</EntriesPerPage>"
+            f"<PageNumber>{page}</PageNumber></Pagination>")
+        msgs = _findall(root, "Messages/Message")
+        fresh = 0
+        for header in (_message_header(m) for m in msgs):
+            mid = header["message_id"]
+            if mid and mid not in seen:
+                seen[mid] = header
+                fresh += 1
+        total = _text(root, "PaginationResult/TotalNumberOfPages")
+        if total.isdigit():
+            if page >= max(1, int(total)):
+                return list(seen.values()), True
+        elif len(msgs) < _MESSAGES_PAGE_SIZE:
+            return list(seen.values()), True
+        if not fresh:
+            return list(seen.values()), True
+    return list(seen.values()), False
+
+
+def _revise_read(token: str, ids: list[str]) -> None:
+    _call("ReviseMyMessages", token,
+          "<MessageIDs>"
+          + "".join(f"<MessageID>{m}</MessageID>" for m in ids)
+          + "</MessageIDs><Read>true</Read>")
+
+
+def _not_about_the_ids(exc: TradingError) -> bool:
+    """A failure that retrying the ids one at a time cannot help: eBay never
+    saw the call, may have applied it, or is limiting calls -- in the last
+    case, ten more calls is the opposite of what it asked for."""
+    return exc.outcome_unknown or exc.unreachable or isinstance(exc, RateLimited)
+
+
+def mark_messages_read(token: str, message_ids) -> int:
+    """Mark messages read in the seller's eBay Messages. Returns how many eBay
+    accepted; raises TradingError when it could not be asked at all.
+
+    eBay's MessageIDs are numeric, so anything else is dropped here rather
+    than put in front of eBay. A batch eBay REFUSES is retried one id at a
+    time: one message deleted since it was seen would otherwise sink the
+    other nine with it.
+    """
+    ids = list(dict.fromkeys(
+        m for m in (str(i or "").strip() for i in message_ids) if m.isdigit()))
+    done = 0
+    for i in range(0, len(ids), _REVISE_MESSAGES_BATCH):
+        batch = ids[i:i + _REVISE_MESSAGES_BATCH]
+        try:
+            _revise_read(token, batch)
+            done += len(batch)
+            continue
+        except TradingError as exc:
+            if len(batch) == 1 or _not_about_the_ids(exc):
+                raise
+        for mid in batch:
+            try:
+                _revise_read(token, [mid])
+                done += 1
+            except TradingError as exc:
+                if _not_about_the_ids(exc):
+                    raise
+                log.info("trading: eBay wouldn't mark message %s read: %s",
+                         mid, exc)
+    return done

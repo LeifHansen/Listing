@@ -3512,6 +3512,35 @@ def mark_notifications_read(user_id: str,
         return 0
 
 
+def update_notification_data(user_id: str, notification_id: str,
+                             patch: dict) -> bool:
+    """Merge `patch` into one notification's `data`. Owner-scoped, so one
+    seller's id can never write another seller's row. True when a row
+    changed. Never raises.
+
+    A NEW dict is assigned rather than the stored one edited in place: the
+    JSON column does not track mutation, so an in-place edit is a write that
+    silently never reaches the database.
+    """
+    try:
+        eng = _get_engine()
+        if eng is None or not user_id or not notification_id or not patch:
+            return False
+        with Session(eng) as s:
+            row = s.execute(
+                select(Notification).where(Notification.id == notification_id,
+                                           Notification.user_id == user_id)
+            ).scalar_one_or_none()
+            if row is None:
+                return False
+            row.data = {**(row.data or {}), **patch}
+            s.commit()
+            return True
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: update_notification_data failed: {exc}")
+        return False
+
+
 # db_status() round-trips to the DB, and several hot paths call it per
 # request (login errors, /api/listings payloads) — a short TTL keeps the
 # probe honest about outages without paying a SELECT on every call.

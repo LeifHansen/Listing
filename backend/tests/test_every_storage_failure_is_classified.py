@@ -266,6 +266,8 @@ WHY_A_BLANK_IS_SAFE = {
         "None is also the normal deduplicated case, and no screen counts on it",
     "mark_notifications_read":
         "returns how many changed; unread is the safe direction to be wrong in",
+    "update_notification_data":
+        "only stores an eBay-message pairing; unstored, the next sync pairs again",
     "touch_listing":
         "only bumps a cache-busting timestamp, so a stale thumbnail is the cost",
     "stamp_ebay_account":

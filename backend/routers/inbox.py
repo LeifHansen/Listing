@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Request
 from .. import db, errors, ratelimit
 from ..config import log
 from ..services import messages as messages_service
+from ..services import notification_sync
 from . import deps
 
 router = APIRouter()
@@ -37,25 +38,45 @@ def notifications_list(request: Request, limit: int = 50,
     if not uid:
         return {"notifications": [], "unread": 0, "checked": True}
     try:
-        return {
-            "notifications": db.list_notifications(
-                uid, limit=max(1, min(limit, 200)), unread_only=unread_only),
-            "unread": db.unread_notification_count(uid),
-            "checked": True,
-        }
+        listed = db.list_notifications(
+            uid, limit=max(1, min(limit, 200)), unread_only=unread_only)
+        unread = db.unread_notification_count(uid)
     except errors.StorageUnavailable:
         return {"notifications": [], "unread": 0, "checked": False}
+    # A sale the seller has already read about on eBay comes off the badge
+    # here too. In the background and paced per seller, so this poll answers
+    # from the database exactly as before; the next one carries the result.
+    notification_sync.schedule_pull(uid, listed)
+    return {"notifications": listed, "unread": unread, "checked": True}
 
 
 @router.post("/api/notifications/read")
 def notifications_mark_read(request: Request, payload: dict) -> dict:
     """Mark notifications read: {"ids": [...]} for specific ones, or
-    {"all": true} for everything unread."""
+    {"all": true} for everything unread.
+
+    eBay's own message about each of those sales is marked read as well, in
+    the background, so the seller doesn't clear the same sale twice. Which
+    ones were unread is read FIRST: only an alert this call actually clears
+    is sent on to eBay, not one that was already read, and not one the pull
+    cleared because eBay had already been read.
+    """
     uid = deps.signed_in_uid(request)
+    try:
+        before = db.list_notifications(uid, limit=200, unread_only=True)
+    except errors.StorageUnavailable:
+        before = []
     if payload.get("all"):
-        return {"marked": db.mark_notifications_read(uid)}
-    ids = [str(i) for i in (payload.get("ids") or []) if i]
-    return {"marked": db.mark_notifications_read(uid, ids)}
+        marked = db.mark_notifications_read(uid)
+        cleared = before
+    else:
+        ids = [str(i) for i in (payload.get("ids") or []) if i]
+        marked = db.mark_notifications_read(uid, ids)
+        wanted = set(ids)
+        cleared = [n for n in before if n.get("id") in wanted]
+    if marked:
+        notification_sync.schedule_push(uid, cleared)
+    return {"marked": marked}
 
 
 # --- buyer messages (the unified P2P inbox) ---------------------------------
