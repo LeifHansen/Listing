@@ -1,7 +1,7 @@
 ---
 title: Privacy Policy
 description: What information Thryft Shop handles, how it is used, and how to delete it.
-updated: 2026-11-24
+updated: 2026-11-30
 ---
 
 Thryft Shop helps sellers create eBay listings from photos. This page explains what information the service handles and how it is
@@ -27,13 +27,13 @@ used.
 ## How we use it
 
 - Uploaded photos are sent to an AI service to identify the item and draft the
-  listing text: Anthropic's Claude, and Google's Gemini when we use it to
+  listing text: Anthropic's Claude, and the Gemini AI service when we use it to
   identify the item and research its price. Before your first upload the app
   asks for your permission and names the service it will use. Nothing is sent
   until you agree.
 - When an item looks like a print or a painting, we may run a reverse image
-  search to find the artist: a temporary link to the photo goes to SerpApi,
-  which asks Google Lens which web pages show the same image.
+  search to find the artist: a temporary link to the photo goes to SerpApi, an
+  image search service, which finds the web pages that show the same image.
 - Where your phone or browser can do it, background removal happens on your
   device: the background is worked out there, and only the outline of the item
   (a black-and-white mask) is sent to our server, which puts the item on a
@@ -59,7 +59,7 @@ used.
 ## What we don't do
 
 - We do not sell your data or share it with anyone beyond the service providers
-  named above (Anthropic, Google, SerpApi, Photoroom if you turn on cloud
+  named above (Anthropic, the Gemini AI service, SerpApi, Photoroom if you turn on cloud
   background removal, eBay if you connect your account, our payment processor
   Stripe, and our hosting/storage providers Fly.io, Neon, and Cloudflare).
 - We do not use your photos or listings for advertising.
