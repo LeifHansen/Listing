@@ -917,9 +917,17 @@ export function useListingForm() {
   // autosave refs through beginPublishing/endPublishing, and a closure over
   // those handed to once() during render is what React's refs rule (rightly)
   // refuses to see as safe. Same in-flight guard, same key.
-  const publish = useCallback((mode) => once("publish", async () => {
+  // `changes` are form fields to set AND publish with in the same press — a
+  // refusal's one-tap fix ("Switch to “Priority Mail” and publish"). Set on
+  // the form for what the seller sees afterwards, and merged into this
+  // publish directly: the form state above is the PREVIOUS render's, so
+  // collect() alone would send the very value eBay just refused.
+  const publish = useCallback((mode, changes) => once("publish", async () => {
     setFixTarget(null);
     setPublishResult(null);
+    if (changes) {
+      for (const [key, value] of Object.entries(changes)) set(key, value);
+    }
     const multi = chipTargets && chipTargets.length > 1;
     setAiBusy(mode === "live"
       ? [multi ? "Publishing to your marketplaces…" : "Publishing to eBay…",
@@ -927,7 +935,7 @@ export function useListingForm() {
       : ["Saving your draft…"]);
     try {
       await beginPublishing();
-      const listing = collect();
+      const listing = changes ? { ...collect(), ...changes } : collect();
       setSession((s) => ({ ...s, listing }));
       // Same recipe the drafts strip and bulk queue use — see publishListing.
       // The editor is not allowed its own publish path.
@@ -976,7 +984,13 @@ export function useListingForm() {
       // toast, no error text — indistinguishable from the click not
       // registering. The result banner explains the details; this is the
       // part you can't miss.
-      if (mode === "live" && !result.published) {
+      //
+      // Unless the result panel is already saying it. A refusal with issues
+      // opens that panel pinned over the bar — the toast repeated its first
+      // line, in a second box, on top of the bar the panel sits on. One
+      // place that says what to do beats two that say the same thing.
+      const panelSaysWhy = !result.multi && (result.issues || []).length > 0;
+      if (mode === "live" && !result.published && !panelSaysWhy) {
         // blockedReason, not result.message: eBay's catch-all for an
         // account-level hold blames the title, and this toast is the one piece
         // of the outcome a seller cannot miss.
@@ -1026,7 +1040,7 @@ export function useListingForm() {
     }
   })(), [collect, sessionId, setSession, loadListings, openListings, patchListing,
       toast, chipTargets, isLive, activeBulk, rememberSaved, beginPublishing,
-      endPublishing]);
+      endPublishing, set]);
 
   // End (withdraw) the live listing everywhere it's live. Once it is live
   // nowhere the listing has ended, and the server settles the record: the

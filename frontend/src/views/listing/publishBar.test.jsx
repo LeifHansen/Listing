@@ -157,9 +157,10 @@ describe("the result panel", () => {
     expect(panel).toBeTruthy();
     expect(panel.textContent).toContain("Sleeve Length is required");
     expect(panel.textContent).toContain("eBay's exact message");
-    // One Fix button: the generic issue has no section to jump to.
+    // One Fix button: the generic issue has no section to jump to. It says
+    // where it goes rather than "Fix this".
     const fixes = [...panel.querySelectorAll("button")]
-      .filter((b) => b.textContent.includes("Fix this"));
+      .filter((b) => b.textContent.includes("Open Item specifics"));
     expect(fixes).toHaveLength(1);
     await act(async () => { fixes[0].click(); });
     // Cleared then re-set, so a section already flagged scrolls again.
@@ -188,5 +189,93 @@ describe("the result panel", () => {
   it("draws nothing with nothing to report", async () => {
     await render(stub([]));
     expect(bar().querySelector("[data-publish-result]")).toBeNull();
+  });
+
+  it("closes on Esc", async () => {
+    const calls = [];
+    await render(stub(calls, { publishResult: REFUSED }));
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(calls).toContainEqual(["dismiss"]);
+  });
+});
+
+/* The refusal a seller sent a screenshot of: eBay's error 240 boilerplate as
+ * the headline, "BLOCKING THIS LISTING (2)", two paragraphs, and no way to
+ * tell what to press. The server now finds the shipping policy eBay WILL take
+ * and says so; this is the screen that has to make that one press. */
+describe("a 240 the diagnosis explained", () => {
+  const BOILERPLATE = "The item cannot be listed or modified. The title and/or "
+    + "description may contain improper words, or the listing or seller may "
+    + "be in violation of eBay policy.";
+  const SWAP = {
+    error: true, published: false, message: BOILERPLATE,
+    issues: [
+      { target: "shipping", level: "error",
+        title: "eBay won't take this on your “Ground Advantage” shipping policy",
+        fix: "It goes through on “Priority Mail”.",
+        why: "We checked this listing with eBay (nothing was listed)…",
+        action: { kind: "use_policy", field: "fulfillment_policy_id",
+                  value: "F3", label: "Switch to “Priority Mail” and publish" } },
+      { error_id: "240", target: "account", placeholder: true,
+        title: "eBay refused this listing and wouldn't say why",
+        fix: "Usually the account: clear anything flagged…" },
+    ],
+  };
+  const panel = () => bar().querySelector("[data-publish-result]");
+
+  it("leads with what happened, not eBay's boilerplate", async () => {
+    await render(stub([], { publishResult: SWAP }));
+    const lead = panel().querySelector("p");
+    expect(lead.textContent).toBe("eBay didn't publish this");
+    // eBay's words are kept — folded, verbatim, for anyone who wants them.
+    const exact = [...panel().querySelectorAll("details")]
+      .find((d) => d.querySelector("summary").textContent === "eBay's exact message");
+    expect(exact.textContent).toContain("eBay's exact message");
+    expect(exact.textContent).toContain("improper words");
+    expect(exact.open).toBe(false);
+  });
+
+  it("drops the 'wouldn't say why' row once we know why", async () => {
+    await render(stub([], { publishResult: SWAP }));
+    expect(panel().textContent).not.toContain("wouldn't say why");
+    expect(panel().textContent).not.toContain("Blocking this listing");
+    expect(panel().textContent).not.toContain("Ask eBay why");
+  });
+
+  it("switches the policy and publishes in one press", async () => {
+    const calls = [];
+    const w = stub(calls, {
+      publishResult: SWAP,
+      publish: (mode, changes) => calls.push(["publish", mode, changes]),
+    });
+    await render(w);
+    const go = [...panel().querySelectorAll("button")]
+      .find((b) => b.textContent.includes("Switch to “Priority Mail” and publish"));
+    expect(go).toBeTruthy();
+    await act(async () => { go.click(); });
+    expect(calls).toContainEqual(
+      ["publish", "live", { fulfillment_policy_id: "F3" }]);
+  });
+
+  it("keeps the reasoning behind Why?", async () => {
+    await render(stub([], { publishResult: SWAP }));
+    const why = [...panel().querySelectorAll("details")]
+      .find((d) => d.querySelector("summary").textContent === "Why?");
+    expect(why).toBeTruthy();
+    expect(why.open).toBe(false);
+  });
+
+  it("stops the bar saying Ready to publish over a refusal", async () => {
+    await render(stub([], { publishResult: SWAP }));
+    expect(bar().textContent).not.toContain("Ready to publish");
+    expect(bar().textContent).toContain("Not on eBay yet");
+  });
+
+  it("still shows the placeholder when it is all eBay said", async () => {
+    await render(stub([], { publishResult: { ...SWAP, issues: [SWAP.issues[1]] } }));
+    expect(panel().textContent).toContain("wouldn't say why");
+    expect(panel().textContent).toContain("Ask eBay why");
   });
 });

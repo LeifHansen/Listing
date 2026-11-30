@@ -19,7 +19,7 @@ import { DraftPriceEdit } from "./PriceQuickEdit";
 import { ShippingPolicySelect } from "./ShippingPolicySelect";
 import {
   MarketTargetChips, publishListing, usePublishTargets, publishTally,
-  UNCONFIRMED_PUBLISH, blocksEveryListing,
+  UNCONFIRMED_PUBLISH, blocksEveryListing, refusalFix,
 } from "./publishShared";
 import { blockerLabels, blockersFor, marketLabel, marketNames } from "./blockers";
 import {
@@ -138,6 +138,9 @@ export function DraftsStrip({ search = "", only = null, publishAll = false }) {
   // "needs info" would send the seller to edit and republish a listing that
   // may already be live.)
   const [refused, setRefused] = useState({});        // id -> reason
+  // ...and, beside the reason, the fix eBay already said yes to when the
+  // server found one (refusalFix). Same lifetime as `refused`.
+  const [fixes, setFixes] = useState({});            // id -> action
   const [startingOver, setStartingOver] = useState(null);
   // The send-off a card gets on its way live (see publishCelebration): a
   // burst of confetti, then it lifts off the grid. What is left when a batch
@@ -225,6 +228,7 @@ export function DraftsStrip({ search = "", only = null, publishAll = false }) {
     // Last run's verdict is not this run's. Cleared up front so a retry never
     // shows the old refusal beside the new attempt.
     setRefused((r) => (r[item.id] ? { ...r, [item.id]: undefined } : r));
+    setFixes((f) => (f[item.id] ? { ...f, [item.id]: undefined } : f));
     try {
       const res = await publishListing(item.id, item.listing || {}, effectiveTargets);
       // Move the card out of Drafts on the spot — the refresh below confirms
@@ -244,6 +248,8 @@ export function DraftsStrip({ search = "", only = null, publishAll = false }) {
       // Refused: mark the card so the reason outlives the toast.
       if (!tally.published && !tally.unconfirmed) {
         setRefused((r) => ({ ...r, [item.id]: tally.reason }));
+        const fix = refusalFix(res);
+        if (fix) setFixes((f) => ({ ...f, [item.id]: fix }));
       }
       return { published: tally.published, res, reason: tally.reason,
                unconfirmed: tally.unconfirmed,
@@ -299,6 +305,26 @@ export function DraftsStrip({ search = "", only = null, publishAll = false }) {
       // publishShared: eBay's catch-all for an account-level hold blames the
       // title. (An unanswered publish never reaches here; it left through the
       // `error` branch above with its own sentence.)
+      toast(reason, { kind: "warning" });
+    }
+    await loadListings({ quiet: true });
+    return published;
+  };
+
+  // The card's "Switch to “Priority Mail” and publish": the change rides in
+  // the listing publishListing saves on its way to publishing, so the field
+  // and the publish cannot disagree. No second "Publish live?" — the button
+  // already says, in so many words, that it publishes.
+  const publishWithFix = async (item, action) => {
+    const next = { ...item,
+      listing: { ...(item.listing || {}), [action.field]: action.value } };
+    const { published, res, error, reason, unconfirmed } = await publishItem(next);
+    if (error) {
+      toast(unconfirmed ? error : `Publish error: ${error}`,
+        { kind: unconfirmed ? "warning" : "error" });
+    } else if (published) {
+      toast(res.message || "Published! It's live now.", { kind: "success" });
+    } else {
       toast(reason, { kind: "warning" });
     }
     await loadListings({ quiet: true });
@@ -728,6 +754,15 @@ export function DraftsStrip({ search = "", only = null, publishAll = false }) {
                           : `Last publish refused: ${refusal}`}
                       </span>
                     </p>
+                  )}
+                  {!blockers.length && refusal && fixes[item.id] && (
+                    <Button variant="primary" size="sm"
+                      className={cn("whitespace-normal text-left h-auto min-h-9 py-1.5",
+                        list ? "order-last" : "mt-1.5 w-full")}
+                      loading={!!publishing[item.id]}
+                      onClick={() => publishWithFix(item, fixes[item.id])}>
+                      <Rocket aria-hidden /> {fixes[item.id].label}
+                    </Button>
                   )}
                   {/* Category and shipping stay reachable in both layouts —
                       a wrong category is the AI misfire that costs most, and

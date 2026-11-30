@@ -1572,7 +1572,8 @@ def verifier(token: str, image_urls: list[str],
 
     def verify(candidate: Listing, *, with_policies: bool = True,
                with_photos: bool = True,
-               with_international: bool = True) -> None:
+               with_international: bool = True,
+               use_policies: Optional[dict] = None) -> None:
         """Re-put `candidate` to eBay's validator, optionally without the two
         things that are not part of the listing's own content.
 
@@ -1581,11 +1582,22 @@ def verifier(token: str, image_urls: list[str],
         it by editing the draft — it has to be able to turn them off at the
         point they are added. Everything else the probe varies lives on the
         Listing and is varied there.
+
+        `use_policies` sends a DIFFERENT set of policy ids instead of the ones
+        this publish would carry: how the diagnosis asks "would eBay take it
+        on the seller's other shipping policy?" — the question whose yes is a
+        one-tap fix.
         """
+        if not with_policies:
+            sent = None
+        elif use_policies is not None:
+            sent = use_policies
+        else:
+            sent = publish_policies(candidate, c)
         ebay_trading.verify_listing(
             token, candidate,
             image_urls if with_photos else [],
-            policies=publish_policies(candidate, c) if with_policies else None,
+            policies=sent,
             postal_code=postal, best_offer=best_offer,
             best_offer_terms=best_offer_terms,
             international_shipping=international_shipping and with_international)

@@ -208,3 +208,30 @@ def test_the_probe_asks_about_the_publish_it_is_diagnosing(monkeypatch,
         creds={"ship_from_postal": "97201", "_uid": "u1"})
     verify(listing)
     assert seen[0]["best_offer"] is True
+
+
+def test_the_probe_can_ask_about_another_shipping_policy(monkeypatch, listing):
+    """The 240 diagnosis asks eBay whether the listing would go live on the
+    seller's OTHER shipping policies. The verifier has to send exactly the ids
+    it is handed — and still everything else the publish carries."""
+    seen = []
+
+    class _Trading:
+        def verify_listing(self, _token, _candidate, _urls, **kw):
+            seen.append(kw)
+
+    monkeypatch.setattr(listing_sync, "ebay_trading", _Trading())
+    monkeypatch.setattr(listing_sync.db, "get_prefs",
+                        lambda _uid: {"allow_offers": 1})
+    verify = listing_sync.verifier(
+        "tok", ["https://x/1.jpg"],
+        creds={"ship_from_postal": "97201", "_uid": "u1",
+               "fulfillment_policy_id": "F1", "payment_policy_id": "P1",
+               "return_policy_id": "R1"})
+    swapped = {"fulfillment_policy_id": "F9", "payment_policy_id": "P1",
+               "return_policy_id": "R1"}
+    verify(listing, use_policies=swapped)
+    verify(listing)
+    assert seen[0]["policies"] == swapped
+    assert seen[0]["best_offer"] is True
+    assert seen[1]["policies"]["fulfillment_policy_id"] == "F1"
