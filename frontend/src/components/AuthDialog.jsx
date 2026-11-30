@@ -116,7 +116,6 @@ export function AuthDialog() {
           {" and "}
           <SiteLink path="/privacy-policy"
             className="underline underline-offset-2 hover:text-ink">privacy policy</SiteLink>.
-          {mode === "signup" && " You can delete your account any time from Settings."}
         </p>
       </div>
     </Dialog>

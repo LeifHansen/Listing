@@ -164,8 +164,7 @@ export function TokensDialog() {
                   <span className="text-sm font-semibold text-ink-secondary">tokens</span>
                 </div>
                 <div className="text-[13px] text-ink-secondary">
-                  {free} free this month · {purchased} purchased.{" "}
-                  Free tokens reset on {tokens.resets_on || "the 1st"}; purchased ones never expire.
+                  {free} free (resets {tokens.resets_on || "the 1st"}) · {purchased} purchased (never expire)
                 </div>
               </>
             ) : (
@@ -173,7 +172,7 @@ export function TokensDialog() {
                 <button type="button" className="font-semibold text-blue cursor-pointer" onClick={() => { setTokensOpen(false); openAuth(); }}>
                   Log in
                 </button>{" "}
-                to see your balance — every account gets {tokens.free_quota ?? 50} free tokens a month.
+                to see your balance — {tokens.free_quota ?? 50} free a month.
               </div>
             )}
           </div>
@@ -194,9 +193,7 @@ export function TokensDialog() {
               </li>
             ))}
           </ul>
-          <p className="text-xs text-ink-faint mt-2">
-            Failed AI calls are refunded automatically — you only pay for AI that worked.
-          </p>
+          <p className="text-xs text-ink-faint mt-2">Failed AI calls are refunded.</p>
         </div>
 
         {/* Packs. Not on an Android build that may not sell them: see
@@ -204,7 +201,7 @@ export function TokensDialog() {
             which Google Play counts as the same link out. */}
         {!tokenPurchasesAllowed() ? (
           <p className="text-[13px] text-ink-secondary rounded-card border border-line p-3">
-            Tokens can't be bought in this app — your free monthly tokens still apply.
+            Tokens can't be bought in this app.
           </p>
         ) : tokens.stripe ? (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -241,8 +238,7 @@ export function TokensDialog() {
           </div>
         ) : (
           <p className="text-[13px] text-ink-secondary rounded-card border border-line p-3">
-            Purchases aren't set up on this server yet — your free monthly tokens
-            still apply.
+            Purchases aren't set up yet.
           </p>
         )}
 
@@ -270,9 +266,7 @@ export function TokensDialog() {
                   <p className="text-[13px] text-ink-secondary">{history.error}</p>
                 )}
                 {history?.entries?.length === 0 && (
-                  <p className="text-[13px] text-ink-faint">
-                    Nothing yet — your AI activity will show up here.
-                  </p>
+                  <p className="text-[13px] text-ink-faint">Nothing yet.</p>
                 )}
                 {history?.entries?.length > 0 && (
                   <ul className="text-[13px] divide-y divide-line max-h-56 overflow-y-auto">

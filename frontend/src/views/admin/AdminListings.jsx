@@ -110,8 +110,7 @@ export function AdminListings() {
         <Card className="p-0">
           <EmptyState
             title="No listings found"
-            message={q || status ? "Nothing matches those filters."
-              : "Listings appear here as sellers create them."}
+            message={q || status ? "Nothing matches those filters." : undefined}
           />
         </Card>
       )}

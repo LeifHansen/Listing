@@ -99,8 +99,7 @@ export function AdminUsers() {
         <Card className="p-0">
           <EmptyState
             title={q ? "No matching accounts" : "No accounts yet"}
-            message={q ? "Nothing matches that search." :
-              "Accounts appear here as people sign up."}
+            message={q ? "Nothing matches that search." : undefined}
           />
         </Card>
       )}

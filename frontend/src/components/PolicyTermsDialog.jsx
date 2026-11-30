@@ -64,8 +64,7 @@ export function PolicyTermsDialog({ open, onClose, onConfirm, options = {}, busy
   return (
     <Dialog open={open} onClose={onClose} wide title="What these policies will say">
       <p className="text-sm text-ink-secondary">
-        eBay shows these terms to buyers on every listing that uses the policy, and
-        holds you to them. Change any of it here before agreeing, or later in Seller Hub.
+        Buyers see these terms on every listing, and eBay holds you to them.
       </p>
 
       {shown && (
@@ -78,7 +77,7 @@ export function PolicyTermsDialog({ open, onClose, onConfirm, options = {}, busy
               ))}
             </Select>
           </Field>
-          <Field label="Dispatch time" note="A shipping policy you already have is reused as it is; change its handling time from Settings → Shipping.">
+          <Field label="Dispatch time" note="An existing shipping policy is kept as it is.">
             <Select value={String(picked.handling_days ?? "")}
               onChange={(e) => pick("handling_days", Number(e.target.value))}>
               {(shown.choices?.handling_days || []).map((d) => (
@@ -106,7 +105,7 @@ export function PolicyTermsDialog({ open, onClose, onConfirm, options = {}, busy
             checked={picked.immediate_pay !== false}
             onChange={(on) => pick("immediate_pay", on)}
             label="Require immediate payment on Buy It Now"
-            note="The item stays on sale until the buyer actually pays, so an unpaid commitment can’t hold it."
+            note="Keeps the item on sale until it’s paid for."
           />
         </div>
       )}

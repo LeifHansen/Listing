@@ -67,10 +67,8 @@ export function AiConsentDialog() {
               {i > 0 && " and "}
               <strong className="text-ink">{r.name}</strong> ({r.what})
             </span>
-          ))}{" "}
-          for analysis. They're used only to create your listing —
-          never for ads, and never shared beyond eBay when you choose to
-          publish there. Details are in our{" "}
+          ))}. They're used only to create your listing — never for ads, and
+          never shared beyond eBay when you publish there. See our{" "}
           <SiteLink path="/privacy-policy"
             className="text-blue underline">privacy policy</SiteLink>.
         </p>

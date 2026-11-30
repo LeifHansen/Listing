@@ -45,7 +45,7 @@ export function ProfileCard() {
       const p = await api("/api/profile/sync-ebay", { method: "POST" });
       setUser((u) => ({ ...u, display_name: p.user.display_name }));
       setName(p.user.display_name || "");
-      toast("Synced from eBay — username, policies, and location pulled in.", { kind: "success" });
+      toast("Synced from eBay.", { kind: "success" });
     } catch (e) {
       toast(`Sync failed: ${e.message}`, { kind: "error" });
     } finally {
@@ -55,7 +55,7 @@ export function ProfileCard() {
 
   return (
     <div className="flex flex-col gap-4 max-w-lg">
-      <Field label="Display name" note={`How Thryft Shop greets you. Signed in as ${user?.email || ""}.`}>
+      <Field label="Display name" note={`Signed in as ${user?.email || ""}.`}>
         <Input
           maxLength={80}
           placeholder="e.g. your shop name"

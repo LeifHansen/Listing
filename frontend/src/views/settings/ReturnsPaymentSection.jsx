@@ -77,8 +77,7 @@ export function ReturnsPaymentSection() {
   if (!ebay.connected) {
     return (
       <p className="text-sm text-ink-secondary">
-        Connect your eBay account first — your return and payment policies come
-        from there.
+        Connect eBay to set return and payment policies.
       </p>
     );
   }
@@ -101,7 +100,6 @@ export function ReturnsPaymentSection() {
         options={returns}
         value={selected.return_policy_id || ""}
         unavailable={policies.kind === "unavailable"}
-        note="30-day returns is what Top Rated Plus asks for."
         terms={returnTerms(returns.find((p) => p.id === selected.return_policy_id))}
         onSave={savePolicy}
       />
@@ -131,11 +129,9 @@ export function ReturnsPaymentSection() {
           <p className="text-ink flex gap-2">
             <AlertTriangle size={16} className="text-warning shrink-0 mt-0.5" aria-hidden />
             <span>
-              eBay requires shipping, payment &amp; return policies to publish, and your
-              account has no{" "}
+              eBay needs a{" "}
               {policies.missing.map((k) => kindLabel[k]).join(", ")}
-              . That usually means business policies are switched off for the account —
-              they’re an eBay seller program, not a default.
+              {" "}to publish.
             </span>
           </p>
           {/* Opting in is necessary and not sufficient: the account still
