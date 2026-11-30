@@ -4162,11 +4162,11 @@ def _artwork_named(listing: Listing) -> bool:
 #
 # So the order is Google first (services/google_lookup): it runs at the
 # guidance step, the seller approves its answer per item or corrects it, and
-# the draft is written ABOUT that answer and priced FROM it. The passes that
-# used to carry this — the grounded research pass, the eBay keyword comps —
-# run only when Google could not answer.
+# the draft is written ABOUT that answer, with Google's range as a floor
+# under its price. The grounded research pass and the eBay keyword comps still
+# run after it; like Google, each of them only ever raises (see _price_draft).
 #
-# The art lookup is not one of them. Google matched the IMAGE; it never saw
+# The art lookup runs too. Google matched the IMAGE; it never saw
 # this sheet's margin, so it cannot say "hand signed, 84/250" or that a mat is
 # hiding the signature. That lookup runs on a print Google named, under
 # Google's name, and writes only what the piece itself says. See
@@ -4253,17 +4253,25 @@ def _lookup_kwarg(found: Optional[dict]) -> dict:
 
 def _price_from_google(listing: Listing, found: Optional[dict],
                        strategy: str = "") -> Optional[dict]:
-    """Price a fresh draft from Google's range, in place. The PRIMARY price.
+    """Hold a fresh draft's price up to Google's range, in place.
 
     The range for the item's condition — used, or new when the draft is
     graded new (see google_lookup.price_range) — at the point of it the
-    account's strategy picks, on a .99. It replaces whatever the model wrote,
-    in either direction: the model's number is a guess from the photos, and
-    Google's is what the item it identified actually sells for, which the
-    seller has usually just reviewed. Also fills an empty brand from Google.
+    account's strategy picks, on a .99. Also fills an empty brand from Google.
 
-    Returns {"price", "low", "high"} when it priced, None when Google had no
-    price for this condition — the eBay comps' cue.
+    It only ever RAISES, like every other pass that touches a draft's price
+    (_research_draft, _price_against_comps, _price_against_retail). It used to
+    replace the model's number in either direction, and that is what sent
+    drafts out cheap across the board: Google AI Mode's "used" range is wide
+    and lumps in worn, incomplete and lesser versions, so its low end — where
+    Quick Flip lands — and even its middle sat far under what the item sells
+    for, and the draft's own higher number was thrown away for it. An
+    underpriced listing sells within the hour at a number nobody can take
+    back; a high one is the seller's to lower after it fails to sell.
+
+    Returns {"price", "low", "high"} whenever Google had a range for this
+    condition (whether or not it moved the price), so the retail floor can be
+    capped by it; None when it had none.
     """
     if not google_lookup.usable(found):
         return None
@@ -4277,29 +4285,46 @@ def _price_from_google(listing: Listing, found: Optional[dict],
     if not span:
         return None
     low, high = span
-    price = charm_price(google_lookup.pick(low, high, strategy))
-    if price is None:
+    floor = charm_price(google_lookup.pick(low, high, strategy))
+    if floor is None:
         return None
     was = listing.price
-    listing.price = price
-    log.info("draft price: google %s -> %.2f (%s $%.2f-$%.2f, strategy %s)",
-             "none" if was is None else f"{float(was):.2f}", price,
-             "new" if new else "used", low, high, strategy or "median")
-    return {"price": price, "low": low, "high": high}
+    under = was is None or float(was) < floor
+    if under:
+        listing.price = floor
+    log.info("draft price: google %s -> %.2f (%s $%.2f-$%.2f, strategy %s%s)",
+             "none" if was is None else f"{float(was):.2f}",
+             float(listing.price), "new" if new else "used", low, high,
+             strategy or "median", "" if under else ", draft already above")
+    return {"price": floor, "low": low, "high": high}
 
 
 def _price_draft(listing: Listing, found: Optional[dict], uid: Optional[str],
                  prefs: Optional[dict] = None) -> None:
-    """Price a fresh draft, in place: Google first, the eBay comps only when
-    Google had no price, and the retail-tag floor after either — capped by
-    whichever market answered, so a fraction of a tag never prices an item
-    above what it actually sells for."""
+    """Price a fresh draft, in place. Every step here only RAISES the price
+    the draft was written with — none of them lowers it:
+
+      * Google's range for the item's condition, at the account's strategy;
+      * the eBay comps, which overrule a draft far under what comparable
+        listings ask. They run whether or not Google answered, because a low
+        Google range is exactly the case they exist to catch;
+      * the retail-tag floor, capped by the highest market either of those
+        found, so a fraction of a tag never prices an item above what it
+        actually sells for."""
+    google = _price_from_google(listing, found, _pricing_strategy(uid, prefs)) or {}
+    comps: dict = {}
+    _price_against_comps(listing, uid, prefs, market_out=comps)
     market: dict = {}
-    priced = _price_from_google(listing, found, _pricing_strategy(uid, prefs))
-    if priced:
-        market = {"price": priced["price"], "high": priced["high"]}
-    else:
-        _price_against_comps(listing, uid, prefs, market_out=market)
+    highs = []
+    for answer in (google, comps):
+        try:
+            top = float(answer.get("high") or answer.get("price") or 0)
+        except (TypeError, ValueError):
+            top = 0.0
+        if top > 0:
+            highs.append(top)
+    if highs:
+        market = {"high": max(highs)}
     _price_against_retail(listing, market)
 
 
@@ -6944,18 +6969,18 @@ def identify(session_id: str, request: Request) -> dict:
     barcodes.apply_to_listing(result.listing, result.identifiers)
     _resolve_category(result.listing)
     _assign_store_category(result.listing, deps.uid(request))
-    # The research pass is the FALLBACK identifier now: it runs only when
-    # Google had no answer. Before comps, because it can rewrite a hedged
-    # title into the real one and the comp search is only as good as the title.
-    if not google:
-        _research_draft(result.listing, paths, result.raw_observations,
-                        result.confidence)
+    # Research runs whether or not Google answered: it only fires on a draft
+    # that hedged or sits where attribution decides the price, and it only
+    # raises. Before comps, because it can rewrite a hedged title into the
+    # real one and the comp search is only as good as the title.
+    _research_draft(result.listing, paths, result.raw_observations,
+                    result.confidence)
     # Research may have replaced a hedged title with the real one; if the
     # first attempt left this draft without a category NUMBER, the better
     # title gets it one now.
     _resolve_category_after_research(result.listing)
-    # Google's price first; the eBay comps only when it had none; then the
-    # item's own tag, capped by whichever market answered. See _price_draft.
+    # Google's range, the eBay comps, then the item's own tag — each only
+    # ever raising. See _price_draft.
     _price_draft(result.listing, google, uid, prefs)
     storage.save_listing(session_id, result.listing)
     # A SCAN, not a draft. This route is Shop Mode's alone (the pipeline
@@ -9190,10 +9215,10 @@ def _draft_one_bulk_item(job_id: str, gi: int, ctx: _BulkContext,
         # and its mount read, under Google's name. See _lookup_artwork.
         _lookup_artwork(listing, paths, sid, result.raw_observations,
                         tags=result.tags, uid=ctx.uid or "", google=google)
-        # The fallback identifier: only when Google had no answer.
-        if not google:
-            _research_draft(listing, paths, result.raw_observations,
-                            result.confidence)
+        # Whether or not Google answered: gated to the drafts that need it,
+        # and it only raises.
+        _research_draft(listing, paths, result.raw_observations,
+                        result.confidence)
         # Research may have replaced a hedged title with the real one; if the
         # first attempt left this draft without a category NUMBER, the better
         # title gets it one now.
@@ -9203,7 +9228,7 @@ def _draft_one_bulk_item(job_id: str, gi: int, ctx: _BulkContext,
         # this draft its item specifics, and forty drafts the seller has to
         # finish one by one is forty times the reason not to leave them.
         _fill_what_is_left(listing, paths, uid=ctx.uid, tags=result.tags)
-        # Google's price first; the eBay comps only when it had none.
+        # Google's range, the eBay comps, then the tag — each only raising.
         _price_draft(listing, google, ctx.uid, ctx.prefs)
         storage.save_listing(sid, listing)
         db.upsert_listing(sid, listing.model_dump(), status="draft",
@@ -10760,11 +10785,11 @@ def _run_identify_job(job_id: str, session_id: str, uid: Optional[str],
         _lookup_artwork(result.listing, [opt_dir / n for n in names],
                         session_id, result.raw_observations, tags=result.tags,
                         uid=uid or "", google=google)
-        if not google:
-            # The fallback identifier: only when Google had no answer.
-            _beat("research")
-            _research_draft(result.listing, [opt_dir / n for n in names],
-                            result.raw_observations, result.confidence)
+        # Whether or not Google answered: gated to the drafts that need it,
+        # and it only raises.
+        _beat("research")
+        _research_draft(result.listing, [opt_dir / n for n in names],
+                        result.raw_observations, result.confidence)
         # Research may have replaced a hedged title with the real one; if the
         # first attempt left this draft without a category NUMBER, the better
         # title gets it one now.
@@ -10789,7 +10814,7 @@ def _run_identify_job(job_id: str, session_id: str, uid: Optional[str],
         # filled and stood the fallback down over a draft with every required
         # specific still blank.
         result.specifics_autofilled = _specifics_were_filled(added)
-        # Google's price first; the eBay comps only when it had none.
+        # Google's range, the eBay comps, then the tag — each only raising.
         _price_draft(result.listing, google, uid, prefs)
         storage.save_listing(session_id, result.listing)
         db.upsert_listing(session_id, result.listing.model_dump(), status="draft", user_id=uid)

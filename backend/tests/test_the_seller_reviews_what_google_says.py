@@ -12,9 +12,9 @@ answer and priced from it. What is pinned here:
   * "Submit Changes" asks Google again with the seller's words, and an older
     answer can never land over a newer one;
   * the answers the seller approved are the ones the drafts are written from;
-  * a draft with Google's answer is priced from Google's range, and the old
-    identifier passes — the research lookup and the eBay comps — run only
-    when Google had no answer.
+  * a draft with Google's answer is held up to Google's range, never pulled
+    down to it, and the research lookup and the eBay comps still run after
+    it — each of them only ever raising the price.
 """
 from __future__ import annotations
 
@@ -304,7 +304,7 @@ def test_a_single_uploads_answer_is_saved_beside_its_note(monkeypatch, owner, go
     assert saved["identified"].startswith("Pyrex 403")
 
 
-# --- the draft: Google first, the old passes only without it ---------------------
+# --- the draft: Google's range is a floor, and the other passes still run --------
 
 @pytest.fixture
 def chain(monkeypatch):
@@ -359,8 +359,28 @@ def test_an_approved_answer_names_and_prices_the_draft(monkeypatch, chain):
     # alone suggested.
     assert saved["price"] == 49.99
     assert saved["brand"] == "Pyrex"
-    assert chain["research"] == 0 and chain["comps"] == 0, (
-        "the fallback identifier ran over an item Google had already named")
+    # Both still get their say: each only ever raises, and a low Google
+    # range is exactly what the comps are there to catch.
+    assert chain["research"] == 1 and chain["comps"] == 1
+
+
+def test_googles_range_never_pulls_a_draft_down(monkeypatch, chain):
+    """The bug this pins: Google's "used" range is wide and pulled low by worn
+    and lesser versions, and replacing the draft's number with a point in it
+    sent every draft out cheap. It is a floor, not the price."""
+    monkeypatch.setattr(main.claude_ai, "identify",
+                        lambda paths, names, **k: IdentifyResult(listing=Listing(
+                            title="A bowl", price=159.99,
+                            condition="USED_EXCELLENT", images=list(names))))
+    session = storage.new_session_id()
+    _photos(storage.optimized_dir(session), 1, prefix="img")
+    storage.save_lookup(session, {"status": "done", "identified": "A bowl",
+                                  "summary": "A bowl.", "used_low": 40.0,
+                                  "used_high": 60.0, "at": time.time()})
+
+    saved = _draft(session)
+
+    assert saved["price"] == 159.99
 
 
 def test_without_google_the_old_passes_still_run(monkeypatch, chain):
@@ -384,9 +404,9 @@ def test_google_with_no_price_for_this_condition_falls_back_to_the_comps(chain):
 
     saved = _draft(session)
 
-    # Named by Google, so no research pass; but a used item is never priced
-    # off what it costs new, so the price is the comps' to find.
-    assert chain["research"] == 0 and chain["comps"] == 1
+    # A used item is never priced off what it costs new, so Google's new
+    # range does not move it; the comps and research still get their look.
+    assert chain["research"] == 1 and chain["comps"] == 1
     assert saved["price"] == 12.0
 
 

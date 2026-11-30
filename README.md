@@ -81,13 +81,14 @@ is the text box and one button:
 
 **The draft.** The vision model (Gemini or Claude) still writes the listing —
 title, specifics, description, condition — but is told Google's
-identification is the answer, and the price is taken from Google's range for
-the item's condition (used, or new when graded new) at the point the
-account's pricing strategy picks: low end for Quick Flip, middle for Median,
-high end for Long Sale. The grounded research pass and the eBay keyword comps
-now run **only as fallbacks** when Google had no answer (or, for the comps, no
-price for that condition). Shop Mode asks Google inline, since it has no
-review step.
+identification is the answer. Google's range for the item's condition (used,
+or new when graded new), at the point the account's pricing strategy picks
+(low end for Quick Flip, middle for Median, high end for Long Sale), is a
+**floor**: it raises a draft priced under it and never lowers one priced
+above it. The grounded research pass and the eBay keyword comps still run
+after it, each only ever raising, so a Google range dragged low by worn or
+lesser versions cannot take the price down with it. Shop Mode asks Google
+inline, since it has no review step.
 
 The **art lookup is not a fallback**. Google matched the image, not this
 sheet's margin, so on a print Google named the lookup still runs — told what
