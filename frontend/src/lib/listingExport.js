@@ -56,6 +56,18 @@ export function filenameFrom(disposition, fallback = defaultExportName()) {
   return name;
 }
 
+/* Whether a file can leave the app from here at all.
+ *
+ * Always on the web. Inside the native shell only through the share sheet,
+ * and Android's WebView has no navigator.share -- there, a control that
+ * saves a file would be a button that does nothing, so the caller can leave
+ * it out instead.
+ */
+export function canSaveFiles() {
+  if (!isNative()) return true;
+  return typeof navigator !== "undefined" && typeof navigator.share === "function";
+}
+
 /* Hand the file to the platform, so the seller ends up with it somewhere.
  *
  * Returns "shared" or "downloaded" — the caller says something different for
@@ -69,7 +81,10 @@ export function filenameFrom(disposition, fallback = defaultExportName()) {
 export async function saveFile(blob, filename) {
   if (isNative() && typeof navigator !== "undefined" && navigator.share) {
     try {
-      const file = new File([blob], filename, { type: EXPORT_MIME });
+      // The blob's own type where it has one (the studio's PNG comes
+      // through here too); a file shared as the wrong type is offered to the
+      // wrong apps.
+      const file = new File([blob], filename, { type: blob.type || EXPORT_MIME });
       // canShare is the only reliable way to ask whether FILES are supported;
       // navigator.share exists on platforms that take text and nothing else,
       // and calling it with a file there rejects after the sheet has opened.

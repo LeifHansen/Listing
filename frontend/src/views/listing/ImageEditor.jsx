@@ -10,7 +10,8 @@ import { useToast } from "@/components/ui/Toaster";
 import { api, MODEL_TIMEOUT_MS } from "@/lib/api";
 import { useApp } from "@/store";
 import { cn } from "@/lib/utils";
-import { loadImage, loadPhoto } from "@/lib/photoFile";
+import { blobFromDataUrl, loadImage, loadPhoto } from "@/lib/photoFile";
+import { canSaveFiles, saveFile } from "@/lib/listingExport";
 import {
   LocalCutoutError, applyMask, composeMask, previewCut,
 } from "@/lib/bgRemoval/service";
@@ -486,12 +487,11 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
       const out = await composeMask({ sessionId, name, blob: c.blob, mask: c.mask,
                                       background: "transparent",
                                       provider: c.provider, platform: c.platform });
-      const a = document.createElement("a");
-      a.href = out.image;
-      a.download = `${String(name).replace(/\.[^.]+$/, "")}-cutout.png`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+      // Through saveFile, not an anchor of our own: inside the iPhone and
+      // Android apps a download link does nothing at all, and the share
+      // sheet ("Save Image", "Save to Files") is how a file leaves the app.
+      await saveFile(blobFromDataUrl(out.image),
+                     `${String(name).replace(/\.[^.]+$/, "")}-cutout.png`);
     } catch (e) {
       toast(`Couldn't make the PNG: ${e.message}`, { kind: "error" });
     } finally {
@@ -826,8 +826,10 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
                 value={lastCut.background || "#ffffff"}
                 onChange={(e) => recolour(e.target.value)} disabled={!!aiBusy} />
             </label>
-            <Tool icon={Download} label="PNG" onClick={downloadPng} disabled={!!aiBusy}
-              title="Download the item on a transparent background" />
+            {canSaveFiles() && (
+              <Tool icon={Download} label="PNG" onClick={downloadPng} disabled={!!aiBusy}
+                title="Download the item on a transparent background" />
+            )}
             {bgRemoval?.available && (
               <Tool icon={Cloud} label="Enhance" onClick={enhanceWithCloud}
                 disabled={!!aiBusy}

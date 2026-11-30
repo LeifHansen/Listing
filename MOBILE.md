@@ -330,7 +330,11 @@ Run on both platforms before promoting a build.
       of shoes keeps both shoes. Kill the app mid-pile and reopen: the rest
       carry on. In the studio, **Remove BG**, then **Colour**, **PNG** and
       **Save**; reopen and **Remove BG** again — it cuts from the shot, not
-      the white composite.
+      the white composite. On iOS **PNG** opens the share sheet ("Save
+      Image", "Save to Files"). On Android there is no **PNG** tool and no
+      **Export CSV** button: the WebView has no share sheet, and a download
+      link does nothing inside the app, so both are left out rather than
+      shown doing nothing (the web app has both).
 - [ ] Background removal on a device that can't (an iPhone on iOS 16, an
       Android phone without Play services): Settings says why, and with cloud
       removal on, photos go to Photoroom instead
