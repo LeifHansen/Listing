@@ -177,7 +177,7 @@ public class ThryftCutoutPlugin extends Plugin {
         }
         String problem = playServicesProblem();
         if (problem != null) {
-            call.reject("Background removal on this phone needs Google Play services.", "unsupported");
+            call.reject("This phone is missing the system service that removes backgrounds.", "unsupported");
             return;
         }
         executor.execute(() -> {

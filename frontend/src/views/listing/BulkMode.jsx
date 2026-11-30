@@ -370,7 +370,7 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
     try {
       return await postJson(`/api/bulk/notes/${jobId}/google`, { gi, photo, notes });
     } catch (e) {
-      toast(`Couldn't ask Google again: ${e.message}`, { kind: "error" });
+      toast(`Couldn't look it up again: ${e.message}`, { kind: "error" });
       throw e;
     }
   }, [jobId, toast]);

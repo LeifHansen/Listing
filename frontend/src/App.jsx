@@ -136,7 +136,7 @@ function Main() {
 
         {health._loaded && !health.anthropic_configured && health.google_ai_configured && (
           <SetupWarning>
-            Photo identification is running on Google, but ANTHROPIC_API_KEY
+            Photo identification is running on Gemini, but ANTHROPIC_API_KEY
             isn't set — refine and the item-specifics fills won't work until
             it is.
           </SetupWarning>

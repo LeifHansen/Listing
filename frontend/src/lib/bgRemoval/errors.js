@@ -6,7 +6,7 @@ export const REASONS = {
   unsupported: "This device can't remove backgrounds itself.",
   os_version: "Removing backgrounds on this device needs a newer system version.",
   simulator: "Background removal doesn't run in the simulator.",
-  play_services: "Removing backgrounds on this phone needs Google Play services.",
+  play_services: "This phone is missing the system service that removes backgrounds on the device.",
   model_unavailable: "The background remover is still downloading on this device.",
   model_not_downloaded: "The background remover hasn't downloaded on this device yet.",
   model_download_failed: "The background remover couldn't be downloaded on this device.",

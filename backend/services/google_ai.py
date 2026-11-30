@@ -113,18 +113,18 @@ def error_message(exc: Exception) -> Optional[tuple[int, str]]:
     status = exc.status_code
     body = str(exc).lower()
     if status == 429 or "rate limit" in body or "quota" in body:
-        return 429, ("Google's AI is rate-limited or over quota right now — "
+        return 429, ("Gemini is rate-limited or over quota right now — "
                      "wait a few seconds and try again.")
     if status in (401, 403) or "api key" in body or "permission" in body:
-        return 400, ("The Google AI credentials on the server are missing or "
-                     "invalid (check GOOGLE_API_KEY).")
+        return 400, ("The Gemini credentials on the server are missing or "
+                     "invalid.")
     if status in (500, 502, 503, 504) or "overloaded" in body or "unavailable" in body:
-        return 503, ("Google's AI is busy or unreachable — try again in a "
+        return 503, ("Gemini is busy or unreachable — try again in a "
                      "moment.")
     if "timed out" in body or "timeout" in body or "connect" in body:
-        return 503, ("Couldn't reach Google's AI — check the connection and "
+        return 503, ("Couldn't reach Gemini — check the connection and "
                      "try again in a moment.")
-    return 502, f"Google AI request failed: {str(exc)[:200]}"
+    return 502, f"Gemini request failed: {str(exc)[:200]}"
 
 
 # --- which model ------------------------------------------------------------
@@ -294,7 +294,7 @@ def _blocked(payload: dict) -> None:
                 break
     if reason:
         raise GoogleAIRefused(
-            "Google's AI declined to work on these photos. Make sure they "
+            "Gemini declined to work on these photos. Make sure they "
             "show only the item for sale, then try again.", 422)
 
 
@@ -387,7 +387,7 @@ def _generate(tag: str, parts: list[dict], system: str = "",
                               json=body, headers=headers,
                               timeout=_TIMEOUT_SECONDS)
         except httpx.HTTPError as exc:
-            last = GoogleAIError(f"could not reach Google AI: {exc}", 503)
+            last = GoogleAIError(f"could not reach Gemini: {exc}", 503)
             attempt += 1
             continue
         if resp.status_code < 400:
@@ -395,7 +395,7 @@ def _generate(tag: str, parts: list[dict], system: str = "",
                 payload = resp.json()
             except ValueError as exc:
                 raise GoogleAIError(
-                    f"Google AI returned a body that is not JSON: {exc}",
+                    f"Gemini returned a body that is not JSON: {exc}",
                     502) from exc
             _log_usage(tag, payload)
             _blocked(payload)
@@ -415,7 +415,7 @@ def _generate(tag: str, parts: list[dict], system: str = "",
         if resp.status_code not in (408, 429, 500, 502, 503, 504):
             raise last
         attempt += 1
-    raise last or GoogleAIError("Google AI request failed", 502)
+    raise last or GoogleAIError("Gemini request failed", 502)
 
 
 # --- identify ---------------------------------------------------------------

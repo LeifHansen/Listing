@@ -116,7 +116,7 @@ describe("one item", () => {
     expect(host.textContent).not.toMatch(/Used \$|New \$|\$35/);
     // ...and the rest of it, with the pages it read, one tap away.
     expect(host.querySelectorAll("a")).toHaveLength(0);
-    await click(buttons("What Google says")[0]);
+    await click(buttons("What we found")[0]);
     const links = [...host.querySelectorAll("a")];
     expect(links.map((a) => a.getAttribute("href"))).toEqual(["https://www.ebay.com/itm/1"]);
     expect(links[0].getAttribute("rel")).toContain("noopener");
@@ -139,7 +139,7 @@ describe("one item", () => {
     await mount({ items: [BOWL], google: { 0: { status: "pending", ticket: "t" } },
                   onSubmit });
 
-    expect(host.textContent).toContain("Asking Google what this is");
+    expect(host.textContent).toContain("Looking up what this is");
     const [go] = buttons("Approve and Continue");
     expect(go.disabled).toBe(true);
     await click(go);
@@ -150,10 +150,10 @@ describe("one item", () => {
     const onSubmit = vi.fn();
     await mount({ items: [BOWL],
                   google: { 0: { status: "failed", ticket: "t",
-                                 reason: "Couldn't reach Google — try again in a moment." } },
+                                 reason: "Couldn't reach image search — try again in a moment." } },
                   onSubmit });
 
-    expect(host.textContent).toContain("Couldn't reach Google");
+    expect(host.textContent).toContain("Couldn't reach image search");
     await click(buttons("Approve and Continue")[0]);
     expect(onSubmit).toHaveBeenCalledWith({}, {});
   });
@@ -172,7 +172,7 @@ describe("Retry", () => {
     expect(onSubmit).not.toHaveBeenCalled();
     // The line waits on the new answer rather than showing the old one, even
     // though the status it was handed still carries the old one.
-    expect(host.textContent).toContain("Asking Google again");
+    expect(host.textContent).toContain("Looking it up again");
     expect(buttons("Approve and Continue")[0].disabled).toBe(true);
   });
 
@@ -209,7 +209,7 @@ describe("Retry", () => {
     const onSubmit = vi.fn();
     await mount({ items: [BOWL], googleEnabled: false, onSubmit });
 
-    expect(host.textContent).not.toContain("Google says");
+    expect(host.textContent).not.toContain("What we found");
     expect(exactly("Retry")).toHaveLength(0);
     await tellTheAi(0, "men's L");
     await click(buttons("Approve and Continue")[0]);
@@ -325,7 +325,7 @@ describe("a batch", () => {
                                              1: { status: "pending", ticket: "t" } },
                                    onSubmit });
 
-    expect(host.textContent).toContain("Waiting on Google for 1 item");
+    expect(host.textContent).toContain("Still looking up 1 item");
     expect(buttons("Approve and Continue")[0].disabled).toBe(true);
 
     await rerender({ google: { 0: ANSWERED, 1: JACKET_ANSWER } });
@@ -340,12 +340,43 @@ describe("a batch", () => {
 
     expect(rows()[1].getAttribute("aria-expanded")).toBe("true");
     expect(rows()[0].getAttribute("aria-expanded")).toBe("false");
-    await click(buttons("What Google says")[0]);
+    await click(buttons("What we found")[0]);
     expect(host.querySelector('a[href="https://www.ebay.com/itm/1"]')).not.toBeNull();
     expect(host.querySelectorAll('[id*="-item-"] img')).toHaveLength(1);
 
     await click(rows()[1]);
     expect(host.querySelectorAll('[id*="-item-"] img')).toHaveLength(0);
+  });
+
+  it("never puts the search provider's name on the screen", async () => {
+    // The review says what was found, not who was asked: every state a line
+    // can be in -- answered, unsure, still looking, failed, new price only,
+    // no price -- in a batch and on its own, with the details open.
+    const states = {
+      0: { ...ANSWERED, confidence: "low" },
+      1: { status: "pending", ticket: "t" },
+    };
+    await mount({ items: [BOWL, JACKET], google: states, onSubmit: vi.fn() });
+    await click(rows()[0]);
+    for (const b of buttons("What we found")) await click(b);
+    expect(host.textContent).not.toMatch(/google/i);
+    for (const el of host.querySelectorAll("[aria-label], [title]")) {
+      expect(`${el.getAttribute("aria-label") || ""} ${el.getAttribute("title") || ""}`)
+        .not.toMatch(/google/i);
+    }
+    act(() => root.unmount());
+    host.remove();
+
+    await mount({ items: [BOWL], google: { 0: { status: "failed" } }, onSubmit: vi.fn() });
+    expect(host.textContent).not.toMatch(/google/i);
+    act(() => root.unmount());
+    host.remove();
+
+    await mount({ items: [BOWL],
+                  google: { 0: { ...ANSWERED, used_low: 0, used_high: 0,
+                                 new_low: 40, new_high: 60 } },
+                  onSubmit: vi.fn() });
+    expect(host.textContent).not.toMatch(/google/i);
   });
 
   it("says on the line what Google is unsure of, or still doing", async () => {
@@ -354,8 +385,8 @@ describe("a batch", () => {
                             1: { status: "pending", ticket: "t" } },
                   onSubmit: vi.fn() });
 
-    expect(rows()[0].textContent).toContain("Google isn't sure");
-    expect(rows()[1].textContent).toContain("Asking Google what this is");
+    expect(rows()[0].textContent).toContain("Not sure");
+    expect(rows()[1].textContent).toContain("Looking up what this is");
   });
 
   it("marks a price Google only gave for the item new", async () => {

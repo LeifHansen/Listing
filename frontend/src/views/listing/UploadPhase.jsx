@@ -530,7 +530,7 @@ export function UploadPhase({ defaultOpen = false }) {
       }
       return res;
     } catch (e) {
-      toast(`Couldn't ask Google again: ${e.message}`, { kind: "error" });
+      toast(`Couldn't look it up again: ${e.message}`, { kind: "error" });
       throw e;
     }
   };
@@ -620,7 +620,7 @@ export function UploadPhase({ defaultOpen = false }) {
       : stage.phase === "optimizing"
         ? `${cutMode === "cloud" ? "Cleaning up" : "Optimizing"} photo ${doneCount} of ${total}…`
         : stage.phase === "grouping" ? "Sorting your photos into items…"
-        : stage.phase === "google" ? "Looking it up on Google…"
+        : stage.phase === "google" ? "Looking it up…"
         : stage.phase === "identifying" ? "Writing your listing…"
           : stage.phase === "category" ? "Finding the right eBay category…"
             : stage.phase === "specifics" ? "Filling item specifics from your photos…"
