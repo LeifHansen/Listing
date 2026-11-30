@@ -238,7 +238,7 @@ describe("dropping a photo at the guidance step", () => {
     await click(bins()[0]);
 
     expect(deletes).toHaveLength(1);
-    expect(host.textContent).toContain("sorted into 2 items");
+    expect(host.textContent).toContain("Sorted into 2 items");
     expect([...host.querySelectorAll("button")]
       .filter((b) => b.textContent.includes("Approve and Continue"))).toHaveLength(1);
   });

@@ -314,6 +314,29 @@ def _prose_prices(text: str) -> tuple[Optional[tuple], Optional[tuple]]:
     return used, new
 
 
+# Google's shopping results come through the markdown as links whose text
+# still carries the screen-reader label of the card they were scraped from:
+#   [Ruth Bader Ginsburg \(RBG\) Real Life Action FigureGo to product viewer
+#   dialog for this item.](https://www.google.com/search?ibp=oshop&prds=...)
+# Printed as it came, that was the item's NAME on the review card — and the
+# name the draft is written about — URL, escapes and all.
+_LINK = re.compile(r"\[([^\]]*)\]\(\s*https?://[^)\s]*\)?")
+_VIEWER = re.compile(r"\s*Go to product viewer dialog for this item\.?", re.I)
+_BARE_URL = re.compile(r"\(?\s*https?://\S+")
+_ESCAPED = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|>~])")
+
+
+def _plain(text: str) -> str:
+    """Google's markdown as words: a link is its text, the scraped viewer
+    label and any bare URL are dropped, and markdown escapes ("\\(") are
+    the characters they escape. Newlines are kept for the summary."""
+    text = _LINK.sub(lambda m: m.group(1), text or "")
+    text = _VIEWER.sub("", text)
+    text = _BARE_URL.sub("", text)
+    text = _ESCAPED.sub(r"\1", text)
+    return re.sub(r"[ \t]{2,}", " ", text)
+
+
 def _first_sentence(text: str) -> str:
     for line in text.splitlines():
         line = re.sub(r"^[#>*\-•\s]+", "", line).replace("**", "").strip()
@@ -356,8 +379,8 @@ def parse(data, hint: str = "") -> dict:
             and not data.get("reconstructed_markdown"):
         log.info("google lookup: no answer (%s)", str(data.get("error"))[:160])
         return failed("Google didn't have an answer for this photo.", hint)
-    text = answer_text(data)
-    if not text:
+    text = _plain(answer_text(data))
+    if not text.strip():
         return failed("Google didn't have an answer for this photo.", hint)
     labelled = _labelled(text)
     identified = labelled.get("ITEM", "") or _first_sentence(text)

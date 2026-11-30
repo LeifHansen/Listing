@@ -109,7 +109,7 @@ describe("the editor header", () => {
       .find((b) => b.textContent.trim() === "Split into two listings");
     await act(async () => { item.click(); });
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-    expect(document.body.textContent).toContain("Tap the photos that belong to the other item");
+    expect(document.body.textContent).toContain("Tap the photos of the other item");
     expect(document.querySelectorAll('button[aria-label*=": this listing"]')).toHaveLength(2);
   });
 

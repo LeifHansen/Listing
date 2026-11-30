@@ -32,8 +32,9 @@ import { UploadPhase } from "./UploadPhase";
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const LINE = "men's L, bought in Tokyo 2019, small mark on the left cuff";
-// The step's heading for one item, which is how these tell it is on screen.
-const QUESTION = "Check your item before the listing is written";
+// The step's question for one item (no Google on this server), which is how
+// these tell it is on screen.
+const QUESTION = "Anything the photos don't show?";
 
 function ok(body) {
   return Promise.resolve({
@@ -196,8 +197,8 @@ describe("the guidance step", () => {
   it("says what to do, and the one button that writes the listing", async () => {
     await reachTheQuestion();
 
-    expect(host.textContent).toContain("Add notes");
-    expect(host.textContent).toContain("set a price if you already know it");
+    expect(button("Add notes")).toBeTruthy();
+    expect(host.querySelector('input[inputmode="decimal"]').placeholder).toBe("Auto");
     expect(button("Approve and Continue").disabled).toBe(false);
   });
 

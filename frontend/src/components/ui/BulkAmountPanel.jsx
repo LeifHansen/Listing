@@ -52,8 +52,7 @@ export function BulkAmountPanel({ amount, count, total = count, busy, onSubmit, 
         {note && <p className="mt-2 text-[12px] text-ink-secondary">{note}</p>}
         {count < total && (
           <p className="mt-1 text-[12px] text-ink-secondary">
-            One run covers {count} of them — the other {total - count}{" "}
-            {total - count === 1 ? "stays" : "stay"} on the list for a second run.
+            Covers {count} of {total} — run it again for the rest.
           </p>
         )}
         {!valid && (

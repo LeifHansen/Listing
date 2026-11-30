@@ -468,9 +468,7 @@ export function QuickEditPanel({ item, layout = "grid", onClose, className }) {
       )}
       {isLive(item) && l.has_variations && (
         <p className={cn(span.full, "text-[12px] leading-snug text-ink-secondary")}>
-          This listing has size or colour variations. Change its title, price
-          and stock in eBay Seller Hub — editing them here could remove a
-          variation.
+          Has variations — edit title, price and stock in eBay Seller Hub.
         </p>
       )}
 

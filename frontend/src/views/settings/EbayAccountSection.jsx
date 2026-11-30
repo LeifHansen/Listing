@@ -44,7 +44,7 @@ export function EbayAccountSection() {
   const disconnect = async () => {
     if (!(await confirm({
       title: "Disconnect this eBay account?",
-      message: "To connect a DIFFERENT account, first sign out of eBay in your browser (or use a private window) so eBay lets you choose — otherwise it may silently reconnect the same account.",
+      message: "To switch accounts, sign out of eBay in your browser first — or it may reconnect this one.",
       confirmLabel: "Disconnect",
       danger: true,
     }))) return;
@@ -52,7 +52,7 @@ export function EbayAccountSection() {
       await postJson("/api/ebay/disconnect", {});
       await loadEbayStatus();
       resetPolicies();
-      toast("Disconnected. Click 'Connect eBay' to link the account you want.", { kind: "success" });
+      toast("Disconnected.", { kind: "success" });
     } catch (e) {
       toast(`Couldn't disconnect: ${e.message}`, { kind: "error" });
     }
@@ -101,27 +101,21 @@ export function EbayAccountSection() {
               <p className="font-bold text-ink">“Sign in with eBay” isn’t set up on the server</p>
               {(ebay.oauth_missing || []).length > 0 ? (
                 <p className="text-ink-secondary mt-0.5">
-                  The server reports {ebay.oauth_missing.length === 1 ? "this variable is" : "these variables are"} missing
-                  or placeholder text:{" "}
+                  Missing on the server:{" "}
                   {ebay.oauth_missing.map((name, i) => (
                     <span key={name}>
                       {i > 0 && ", "}
                       <code className="text-ink font-semibold">{name}</code>
                     </span>
                   ))}
-                  . Set {ebay.oauth_missing.length === 1 ? "it" : "them"} on the deployment
-                  (e.g. <code className="text-ink font-semibold">fly secrets set …</code>) —
-                  values containing <code className="text-ink font-semibold">&lt;</code> are
-                  treated as unset. Until then, publishing stays in dry-run mode.
+                  . Publishing stays a dry run until set.
                 </p>
               ) : (
                 <p className="text-ink-secondary mt-0.5">
-                  The Connect button can’t do anything until these are set on the
-                  deployment: <code className="text-ink font-semibold">EBAY_CLIENT_ID</code>,{" "}
-                  <code className="text-ink font-semibold">EBAY_CLIENT_SECRET</code>, and{" "}
+                  Set <code className="text-ink font-semibold">EBAY_CLIENT_ID</code>,{" "}
+                  <code className="text-ink font-semibold">EBAY_CLIENT_SECRET</code> and{" "}
                   <code className="text-ink font-semibold">EBAY_RUNAME</code>{" "}
-                  (e.g. <code className="text-ink font-semibold">fly secrets set …</code>).
-                  Until then, publishing stays in dry-run mode.
+                  on the server. Publishing stays a dry run until then.
                 </p>
               )}
             </div>
@@ -154,8 +148,7 @@ export function EbayAccountSection() {
             </p>
           ) : (
             <p className="text-sm text-ink">
-              Connected, but this link was made before we could read the account name.
-              <strong> Disconnect and reconnect</strong> to confirm which account it is.
+              Connected — <strong>reconnect</strong> to confirm which account.
             </p>
           )}
           {/* The second line: the link out, and eBay's payout status beside
@@ -198,8 +191,7 @@ export function EbayAccountSection() {
                 <p className="text-ink flex gap-2">
                   <AlertTriangle size={15} className="text-warning shrink-0 mt-0.5" aria-hidden />
                   <span>
-                    eBay says this account’s seller registration isn’t finished.
-                    Publishing will fail until it is — finish it in Seller Hub.
+                    Finish your seller registration in Seller Hub — publishing fails until then.
                   </span>
                 </p>
               )}
@@ -212,16 +204,13 @@ export function EbayAccountSection() {
                   {privileges.selling_limit.amount
                     ? ` · ${privileges.selling_limit.amount} ${privileges.selling_limit.currency || ""}`.trimEnd()
                     : ""}
-                  . Publishing past it fails with “this listing would cause you to
-                  exceed the amount you can list”.
                 </p>
               )}
             </div>
           )}
           {programsKnown && !hasPolicyProgram && (
             <p className="text-[13px] text-ink-secondary">
-              Business policies are off for this account — turn them on under
-              Returns &amp; payment below before publishing.
+              Business policies are off — turn them on under Returns &amp; payment.
             </p>
           )}
         </>

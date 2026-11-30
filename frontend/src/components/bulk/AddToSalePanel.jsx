@@ -48,8 +48,7 @@ export function AddToSalePanel({ count, sales, inOtherSales = 0, busy, onSubmit,
         )}
         {inOtherSales > 0 && open.length > 0 && (
           <Toggle checked={move} onChange={setMove}
-            label={`Move the ${inOtherSales} already in another sale`}
-            note="A listing can only be in one sale. Off, those are left where they are." />
+            label={`Move the ${inOtherSales} already in another sale`} />
         )}
         <div className="flex flex-wrap items-center gap-2">
           {open.length > 0 && (

@@ -156,6 +156,10 @@ describe("the result panel", () => {
     const panel = bar().querySelector("[data-publish-result]");
     expect(panel).toBeTruthy();
     expect(panel.textContent).toContain("Sleeve Length is required");
+    // The outcome, not eBay's sentence again; the explanation behind a tap.
+    expect(panel.textContent).toContain("eBay didn't take this listing");
+    expect(panel.textContent).not.toContain("Fill in “Sleeve Length”");
+    expect(panel.textContent).toContain("How to fix");
     expect(panel.textContent).toContain("eBay's exact message");
     // One Fix button: the generic issue has no section to jump to.
     const fixes = [...panel.querySelectorAll("button")]
@@ -164,6 +168,17 @@ describe("the result panel", () => {
     await act(async () => { fixes[0].click(); });
     // Cleared then re-set, so a section already flagged scrolls again.
     expect(calls).toEqual([["fix", null], ["fix", "specifics"]]);
+  });
+
+  it("says so when eBay's answer never came back", async () => {
+    const LOST = "We lost contact with eBay while sending this, so we can't "
+      + "tell whether it went through. Check your eBay listings before trying again.";
+    await render(stub([], { publishResult: {
+      ok: false, published: false, outcome_unknown: true, message: LOST, issues: [],
+    } }));
+    const panel = bar().querySelector("[data-publish-result]");
+    expect(panel.textContent).toContain(LOST);
+    expect(panel.className).toContain("border-warning");
   });
 
   it("can be closed once read", async () => {

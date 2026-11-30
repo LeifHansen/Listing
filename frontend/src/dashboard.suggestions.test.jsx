@@ -304,8 +304,8 @@ describe("the group's button takes the whole list", () => {
   it("says what happens before it happens", async () => {
     const { root, text } = await mount([], PLAN);
     await click(byText("Enrich all"));
-    expect(text()).toContain("131 listings it hasn't read yet");
-    expect(text()).toContain("pushes them straight to the live listing");
+    expect(text()).toContain("item specifics on 131 listings");
+    expect(text()).toContain("updates them live on eBay");
     // No second promise about notes: there is no second half to explain, and
     // the leftovers it retires afterwards cost the seller nothing.
     expect(text()).not.toContain("On the other");

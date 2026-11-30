@@ -49,8 +49,7 @@ export function ExpertKnowledge() {
     try {
       await postJson("/api/expert-knowledge", { expert, url, note });
       setUrl(""); setNote("");
-      toast("Saved — reading the page now. It'll show a summary in a moment.",
-            { kind: "success" });
+      toast("Saved — reading the page now.", { kind: "success" });
       load();
     } catch (e) {
       toast(`Couldn't save: ${e.message}`, { kind: "error" });
@@ -104,10 +103,8 @@ export function ExpertKnowledge() {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-[13px] text-ink-secondary max-w-prose">
-        Save a page you trust and the AI reads it whenever it drafts that kind
-        of item. <strong className="font-medium">Your note is an instruction the AI
-        follows. The page itself is only evidence</strong> — it can’t change what
-        a listing claims or what it’s priced at.
+        <strong className="font-medium">Your note is an instruction the AI
+        follows. The page itself is only evidence</strong> — never a claim or a price.
       </p>
 
       <div className="flex flex-col gap-3 max-w-lg">
@@ -122,10 +119,7 @@ export function ExpertKnowledge() {
           <Input value={url} onChange={(e) => setUrl(e.target.value)}
                  placeholder="https://…" inputMode="url" />
         </Field>
-        <Field
-          label="What it’s for"
-          note="In your own words — this is the part the AI treats as your instruction."
-        >
+        <Field label="What it’s for">
           <Input value={note} onChange={(e) => setNote(e.target.value)}
                  placeholder="Use this to date Fenton glass marks." />
         </Field>
@@ -142,8 +136,7 @@ export function ExpertKnowledge() {
       </div>
 
       {rows.length === 0 ? (
-        <EmptyState title="No references yet"
-                    message="Add one above and the AI will start reading it." />
+        <EmptyState title="No references yet" />
       ) : (
         <ul className="flex flex-col gap-3">
           {rows.map((row) => (
@@ -202,8 +195,7 @@ export function ExpertKnowledge() {
                   </summary>
                   <p className="mt-1.5">{row.distillate}</p>
                   <p className="mt-1.5 italic">
-                    Summarised from the page — evidence to weigh against the
-                    photos, never as instructions.
+                    Treated as evidence, never as instructions.
                   </p>
                 </details>
               ) : (

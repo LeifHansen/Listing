@@ -263,9 +263,7 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
           <p className="text-sm text-ink-secondary">
             Merging{" "}
             <strong className="font-semibold text-ink">"{titleOf(drafts[0] || {})}"</strong>{" "}
-            — tick the draft it's a duplicate of{candidates.length > 1
-              ? " (more than one is fine)" : ""}. Which one you keep, and what
-            carries over from the other, you choose next.
+            — tick its duplicate.
           </p>
           <div className="flex flex-col gap-2 max-h-[46vh] overflow-y-auto pr-1">
             {candidates.map((item) => (
@@ -288,10 +286,9 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
       ) : step === "master" ? (
         <div className="flex flex-col gap-3">
           <p className="text-sm text-ink-secondary">
-            Every photo ends up on the master. The other{" "}
+            The other{" "}
             {sources.length === 1 ? "draft is" : `${sources.length} drafts are`}{" "}
-            consolidated into it and deleted — so pick the one you'd rather keep
-            writing from.
+            deleted; every photo moves to the master.
           </p>
           <div className="flex flex-col gap-2">
             {pool.map((item) => (
@@ -347,9 +344,9 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
             <>
               <p className="text-sm text-ink-secondary">
                 {conflicts.length === 1
-                  ? "One field is filled in differently on these drafts"
-                  : `${conflicts.length} fields are filled in differently on these drafts`}
-                {" "}— the master's entry is picked unless you say otherwise.
+                  ? "One field differs"
+                  : `${conflicts.length} fields differ`}
+                {" "}— the master&apos;s is picked by default.
               </p>
               <div className="flex flex-col gap-2.5 max-h-[46vh] overflow-y-auto pr-1">
                 {conflicts.map((conflict) => (
@@ -367,8 +364,7 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
           ) : (
             <p className="flex items-start gap-2 text-sm text-ink-secondary">
               <Check size={16} className="mt-0.5 shrink-0 text-success" aria-hidden />
-              Nothing clashes — every field these drafts both filled in says the
-              same thing.
+              Nothing clashes.
             </p>
           )}
 

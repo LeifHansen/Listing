@@ -66,10 +66,7 @@ export function DeleteAccountCard() {
   return (
     <>
       <div className="flex flex-col gap-4 max-w-lg">
-        <p className="text-sm text-ink-secondary">
-          Listings already on eBay stay live under your seller account; deleting
-          here removes Thryft Shop’s copy.
-        </p>
+        <p className="text-sm text-ink-secondary">Listings already on eBay stay live.</p>
         <div>
           <Button variant="danger" onClick={start}>
             <Trash2 aria-hidden /> Delete my account
@@ -99,23 +96,19 @@ export function DeleteAccountCard() {
             <p className="text-sm rounded-tile border border-warning/30 bg-warning-soft p-3 text-ink">
               <AlertTriangle size={15} className="inline mr-1.5 -mt-0.5" aria-hidden />
               {notice.warning.kind === "unknown" ? (
-                <>Any listing you already published stays live on eBay under your
-                  own seller account and keeps selling — deleting here only removes
-                  Thryft Shop&rsquo;s copy. End them in eBay first if you want them
-                  taken down.</>
+                <>Anything you published stays live on eBay and keeps selling. End
+                  it there first to take it down.</>
               ) : (
                 <>{notice.warning.count} of your listings
-                  {" "}{notice.warning.count === 1 ? "is" : "are"} live on eBay.
-                  {" "}{notice.warning.count === 1 ? "It stays" : "They stay"} up
-                  and {notice.warning.count === 1 ? "keeps" : "keep"} selling — deleting
-                  here only removes Thryft Shop&rsquo;s copy. End
-                  {" "}{notice.warning.count === 1 ? "it" : "them"} in eBay first if
-                  you want {notice.warning.count === 1 ? "it" : "them"} taken down.</>
+                  {" "}{notice.warning.count === 1 ? "is" : "are"} live on eBay and
+                  {" "}{notice.warning.count === 1 ? "keeps" : "keep"} selling. End
+                  {" "}{notice.warning.count === 1 ? "it" : "them"} there first to take
+                  {" "}{notice.warning.count === 1 ? "it" : "them"} down.</>
               )}
             </p>
           )}
 
-          <Field label="Confirm your password" help="So a stray tap or a borrowed phone can't do this.">
+          <Field label="Confirm your password">
             <Input
               type="password"
               autoComplete="current-password"

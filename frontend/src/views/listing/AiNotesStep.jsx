@@ -191,23 +191,23 @@ export function googlePrice(entry) {
   return fresh > 0 ? { price: charmPrice(fresh), ifNew: true } : null;
 }
 
-const NO_PRICE = "Google didn't give a price — it will be priced from "
-  + "comparable eBay listings instead.";
-const IF_NEW = "Google only gave a price for this new. If it's used, it will "
-  + "be priced from comparable eBay listings instead.";
+const NO_PRICE = "No price from Google — priced from similar eBay listings.";
+const IF_NEW = "Google only gave a new price. If it's used, it's priced from "
+  + "similar eBay listings.";
 
 // Where a source link points, for its label when Google gave no name.
 function hostOf(link) {
   try { return new URL(link).hostname.replace(/^www\./, ""); } catch { return ""; }
 }
 
-// What Google said about one item: the name, the price, the answer in
-// Google's own words and the pages it read. The seller is being asked to
-// approve a listing on the strength of this, so every part of it is shown —
-// the summary folded to a few lines, not cut.
+// What Google said about one item: the name and the price up front, and the
+// answer in Google's own words with the pages it read one tap away under
+// "Details". The name and the price are what the seller checks; the paragraph
+// behind them is there for the one that looks wrong.
 //
-// `compact` is the opened row of a batch, whose header already carries the
-// name and the price: the panel under it is the rest of the answer.
+// `compact` is a line's opened details, whose line already carries the name,
+// the price and a line of Google's answer: the panel there is the way to the
+// rest of it, and nothing more until the seller asks.
 export function GooglePanel({ entry, compact = false }) {
   const [open, setOpen] = useState(false);
   const status = entry?.status || "pending";
@@ -217,9 +217,7 @@ export function GooglePanel({ entry, compact = false }) {
         className="flex items-center gap-2.5 rounded-[12px] border border-line
           bg-bg-sunken px-3.5 py-3 text-[13px] text-ink-secondary">
         <Loader2 size={15} className="animate-spin text-blue shrink-0" aria-hidden />
-        {entry?.hint
-          ? "Asking Google again with what you said…"
-          : "Asking Google what this is and what it sells for…"}
+        {entry?.hint ? "Asking Google again…" : "Asking Google what this is…"}
       </div>
     );
   }
@@ -230,9 +228,8 @@ export function GooglePanel({ entry, compact = false }) {
         <p className="flex items-start gap-2">
           <AlertTriangle size={15} className="text-warning shrink-0 mt-0.5" aria-hidden />
           <span>
-            {entry?.reason || "Google couldn't answer for this photo."}{" "}
-            You can still continue — the AI works from the photos. Press{" "}
-            <strong>Retry</strong> to ask again, and to tell it what this is.
+            {entry?.reason || "Google couldn't identify this."} You can still
+            continue, or press <strong>Retry</strong>.
           </span>
         </p>
       </div>
@@ -240,8 +237,27 @@ export function GooglePanel({ entry, compact = false }) {
   }
   const priced = googlePrice(entry);
   const summary = (entry.summary || "").trim();
-  const long = summary.length > 280 || summary.split("\n").length > 4;
   const sources = (entry.sources || []).filter((s) => /^https?:\/\//.test(s?.link || ""));
+  const noPrice = !priced && (
+    <p className="text-[12.5px] text-ink-secondary">{NO_PRICE}</p>
+  );
+  const ifNew = priced?.ifNew && (
+    <p className="text-[12.5px] text-ink-secondary">{IF_NEW}</p>
+  );
+  const toggle = (summary || sources.length > 0) && (
+    <button type="button" onClick={() => setOpen((v) => !v)}
+      aria-expanded={open}
+      className="self-start inline-flex items-center gap-1 text-[12.5px]
+        font-semibold text-blue cursor-pointer hover:underline">
+      {open ? "Hide details" : compact ? "What Google says" : "Details"}
+      <ChevronDown size={13} aria-hidden
+        className={cn("transition-transform duration-150", open && "rotate-180")} />
+    </button>
+  );
+  if (compact && !open) {
+    if (!toggle && !noPrice && !ifNew) return null;
+    return <div className="flex flex-col gap-1.5">{noPrice}{ifNew}{toggle}</div>;
+  }
   return (
     <section aria-label="What Google says"
       className="flex flex-col gap-2 rounded-[12px] border border-blue/25
@@ -253,41 +269,26 @@ export function GooglePanel({ entry, compact = false }) {
       {!compact && entry.identified && (
         <p className="text-[15px] font-bold text-ink leading-snug">{entry.identified}</p>
       )}
-      {priced ? (
-        !compact && (
-          <p className="text-[13px] text-ink-secondary">
-            Price{" "}
-            <span className="ml-0.5 text-[15px] font-bold text-ink">{dollars(priced.price)}</span>
-            {priced.ifNew && " if it's new"}
-          </p>
-        )
-      ) : (
-        <p className="text-[12.5px] text-ink-secondary">{NO_PRICE}</p>
+      {priced && !compact && (
+        <p className="text-[13px] text-ink-secondary">
+          Price{" "}
+          <span className="ml-0.5 text-[15px] font-bold text-ink">{dollars(priced.price)}</span>
+          {priced.ifNew && " if it's new"}
+        </p>
       )}
-      {priced?.ifNew && (
-        <p className="text-[12.5px] text-ink-secondary">{IF_NEW}</p>
-      )}
+      {noPrice}
+      {ifNew}
       {entry.confidence === "low" && (
-        <p className="flex items-start gap-1.5 text-[12.5px] text-ink">
-          <AlertTriangle size={13} className="text-warning shrink-0 mt-0.5" aria-hidden />
-          Google isn&apos;t sure about this one. If it&apos;s wrong, press{" "}
-          <strong>Retry</strong> and say what it is.
+        <p className="flex items-center gap-1.5 text-[12.5px] text-ink">
+          <AlertTriangle size={13} className="text-warning shrink-0" aria-hidden />
+          Google isn&apos;t sure — check this one.
         </p>
       )}
-      {summary && (
-        <p className={cn("text-[13px] text-ink-secondary whitespace-pre-line",
-          long && !open && "line-clamp-4")}>
-          {summary}
-        </p>
+      {toggle}
+      {open && summary && (
+        <p className="text-[13px] text-ink-secondary whitespace-pre-line">{summary}</p>
       )}
-      {long && (
-        <button type="button" onClick={() => setOpen((v) => !v)}
-          className="self-start text-[12.5px] font-semibold text-blue cursor-pointer
-            hover:underline">
-          {open ? "Show less" : "Show more"}
-        </button>
-      )}
-      {sources.length > 0 && (
+      {open && sources.length > 0 && (
         <p className="text-[12px] text-ink-faint">
           From:{" "}
           {sources.map((src, i) => (
@@ -385,8 +386,8 @@ function PriceBox({ index, typed, auto, locked, onChange }) {
 // pressed right on the line. Everything else about the item — every photo,
 // Google's whole answer and its sources, merging it into another, leaving it
 // out — is under the line, one tap on it away (`collapsible`; a single item
-// shows it all the time). The line about it is only shown folded: opened,
-// Google's full answer is right underneath.
+// shows it all the time). Google's full answer is one more tap, under
+// "What Google says".
 function ItemRow({ item, index, thumb, entry, googleOn, note, open, collapsible,
                    onToggle, bodyId, typedPrice, onPrice, onRetry, retrying,
                    locked }) {
@@ -403,15 +404,14 @@ function ItemRow({ item, index, thumb, entry, googleOn, note, open, collapsible,
     line = (
       <span className="inline-flex items-center gap-1.5">
         <Loader2 size={13} className="animate-spin text-blue shrink-0" aria-hidden />
-        {entry?.hint ? "Asking Google again with what you said…"
-          : "Asking Google what this is…"}
+        {entry?.hint ? "Asking Google again…" : "Asking Google what this is…"}
       </span>
     );
   } else if (googleOn && !done) {
     line = (
       <span className="inline-flex items-center gap-1.5">
         <AlertTriangle size={13} className="text-warning shrink-0" aria-hidden />
-        Google couldn&apos;t answer for this one — press Retry to try again.
+        Google couldn&apos;t identify this — press Retry
       </span>
     );
   } else if (done) {
@@ -448,7 +448,7 @@ function ItemRow({ item, index, thumb, entry, googleOn, note, open, collapsible,
         <span className="text-sm font-bold text-ink leading-snug line-clamp-2">
           {title}
         </span>
-        {!open && line && (
+        {line && (
           <span className="mt-0.5 text-[12.5px] text-ink-secondary leading-snug
             line-clamp-2">
             {line}
@@ -518,19 +518,7 @@ function RetryDialog({ open, title, googleOn, value, onChange, onCancel, onSend 
             <strong className="text-ink">{title}</strong>
           </p>
         )}
-        <Field
-          label={googleOn ? "What should the AI know?" : "What should the AI know?"}
-          hint="optional"
-          help={googleOn
-            ? "Say what it actually is, or what Google got wrong — the exact "
-              + "model, size, edition or era, or a flaw worth disclosing. Google "
-              + "is asked again with your words, and the AI writes the listing "
-              + "from them."
-            : "Anything you know that the photos don't show — brand, maker, "
-              + "model, era, material, size, or a flaw worth disclosing. The AI "
-              + "treats it as a strong hint and won't invent details it doesn't "
-              + "cover."}
-        >
+        <Field label="What should the AI know?" hint="optional">
           <Textarea
             rows={4}
             value={value}
@@ -877,52 +865,30 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
       transition={{ duration: 0.2 }}
       className="flex flex-col gap-4"
     >
-      <Card className="py-4 border-blue/30 bg-blue-soft">
-        <div className="flex items-start gap-2.5">
-          <MessageSquareText size={18} className="text-blue shrink-0 mt-0.5" aria-hidden />
-          <div className="min-w-0">
-            <h2 className="text-[15px] font-bold text-ink">
-              {single
-                ? "Check your item before the listing is written"
-                : `Your photos are sorted into ${rows.length} items — check each one`}
-            </h2>
-            <p className="mt-1 text-[13px] text-ink-secondary">
-              {googleOn
-                ? (single
-                  ? "This is what Google image search says your item is, and its price — "
-                    + "the top of what Google says used ones sell for. "
-                  : "Each line is what Google image search says the item is, and its "
-                    + "price — the top of what Google says used ones sell for. ")
-                : (single
-                  ? "Tell the AI anything the photos don't show with Add notes, and set "
-                    + "a price if you already know it. "
-                  : "Tell the AI anything the photos don't show with Add notes on any "
-                    + "line, and set a price if you already know it. ")}
-              {googleOn && (single
-                ? "Change the price if you like. If it's wrong, press "
-                : "Change any price you like. If one is wrong, press ")}
-              {googleOn && <strong>Retry</strong>}
-              {googleOn && " and tell the AI what it is. "}
-              {single ? "When it looks right, press " : "When they all look right, press "}
-              <strong>Approve and Continue</strong>.
-            </p>
-            {canMerge && (
-              <p className="mt-1.5 text-[13px] text-ink-secondary">
-                One thing split into two? Open each, tick{" "}
-                <strong>Same item</strong> and merge them — it becomes one
-                listing with all their photos.
-              </p>
-            )}
-            {canSplit && (
-              <p className="mt-1.5 text-[13px] text-ink-secondary">
-                More than one item in these photos? Press{" "}
-                <strong>It&apos;s more than one item</strong> below — the AI
-                sorts the photos into items and writes a listing for each.
-              </p>
-            )}
+      {/* A batch gets a header for its count and the merge hint. One item
+          asks its question as its own card's title instead: a whole box
+          above it for three words was one more thing to read past. */}
+      {!single && (
+        <Card className="py-4 border-blue/30 bg-blue-soft">
+          <div className="flex items-start gap-2.5">
+            <MessageSquareText size={18} className="text-blue shrink-0 mt-0.5" aria-hidden />
+            <div className="min-w-0">
+              <h2 className="text-[15px] font-bold text-ink">
+                {googleOn
+                  ? `Sorted into ${rows.length} items — check each one`
+                  : `Sorted into ${rows.length} items — anything the photos don't show?`}
+              </h2>
+              {/* The one thing on this screen that can't be seen from it: the
+                  "Same item" tick lives inside an opened line. */}
+              {canMerge && (
+                <p className="mt-1 text-[13px] text-ink-secondary">
+                  Same thing twice? Open each and tick <strong>Same item</strong> to merge.
+                </p>
+              )}
+            </div>
           </div>
-        </div>
-      </Card>
+        </Card>
+      )}
 
       {rows.map((item, i) => {
         const key = idOf(item);
@@ -940,6 +906,11 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
         return (
           <Card key={key}
             className={cn("p-0", isPicked && "border-blue ring-2 ring-blue/25")}>
+            {single && (
+              <h2 className="px-4 pt-3.5 -mb-1 text-[15px] font-bold text-ink">
+                {googleOn ? "Is this right?" : "Anything the photos don't show?"}
+              </h2>
+            )}
             <ItemRow
               item={item}
               index={i}
@@ -1062,12 +1033,12 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
             ) : null}
             {/* Its own line above the buttons on a phone, where beside them
                 it was squeezed to a word per line. */}
-            <p className="text-[13px] text-ink-secondary min-w-0 basis-full order-first
-              sm:basis-0 sm:flex-1 sm:order-none">
-              {pickedRows.length > 1
-                ? "They'll become one listing with all their photos — and anything you told the AI about them."
-                : "Now tick the other line (or lines) that's the same thing."}
-            </p>
+            {pickedRows.length === 1 && (
+              <p className="text-[13px] text-ink-secondary min-w-0 basis-full order-first
+                sm:basis-0 sm:flex-1 sm:order-none">
+                Now tick the other line that&apos;s the same thing.
+              </p>
+            )}
             <Button variant="ghost" size="sm" disabled={merging}
               onClick={() => setPicked(new Set())}>
               Cancel

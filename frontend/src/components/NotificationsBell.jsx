@@ -91,9 +91,8 @@ export function NotificationsBell() {
               // parcel. A read that failed underneath a 200 must not make it.
               <p className="px-4 py-8 text-center text-[13px] text-ink-secondary">
                 {notifications.checked === false
-                  ? "We couldn’t load your notifications just now — this doesn’t "
-                    + "mean nothing has sold. We’ll try again in a moment."
-                  : "Nothing yet — when an item sells, it lands here so you can ship it fast."}
+                  ? "Couldn’t load notifications — trying again shortly."
+                  : "Nothing yet."}
               </p>
             ) : (
               <ul className="max-h-[24rem] overflow-y-auto divide-y divide-line">

@@ -60,7 +60,7 @@ function Tile({ sessionId, name, index, picked, onToggle }) {
   );
 }
 
-export function SplitListingDialog({ open, onClose, sessionId, images, title, onSplit }) {
+export function SplitListingDialog({ open, onClose, sessionId, images, onSplit }) {
   const all = images || [];
   const [picked, setPicked] = useState(() => new Set());
   const [redraft, setRedraft] = useState(true);
@@ -103,9 +103,8 @@ export function SplitListingDialog({ open, onClose, sessionId, images, title, on
     <Dialog open={open} onClose={onClose} title="Split into two listings" wide>
       <div className="flex flex-col gap-4">
         <p className="text-sm text-ink-secondary">
-          Tap the photos that belong to the <strong className="text-ink">other item</strong>.
-          They move to a new draft, and the AI writes that listing from them.
-          {title ? <> This listing (<em>{title}</em>) keeps the rest.</> : " This listing keeps the rest."}
+          Tap the photos of the <strong className="text-ink">other item</strong> — they
+          move to a new draft.
         </p>
 
         <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 gap-2">
@@ -117,16 +116,13 @@ export function SplitListingDialog({ open, onClose, sessionId, images, title, on
 
         <p className="text-[13px] text-ink-secondary tabular-nums" aria-live="polite">
           {moving.length === 0
-            ? "Nothing picked yet — tap the other item's photos."
+            ? "Nothing picked yet."
             : `${moving.length} photo${moving.length === 1 ? "" : "s"} move to the new draft · `
               + `${staying} stay${staying === 1 ? "s" : ""} here`}
           {moving.length > 0 && staying === 0 && " — leave at least one on this listing."}
         </p>
 
-        <Field label="What is the other item?" hint="optional"
-          help={"One line about the item that's moving — brand, what it is, size, a "
-            + "flaw. The AI reads it as the strongest hint it has, and won't invent "
-            + "details it doesn't cover."}>
+        <Field label="What is the other item?" hint="optional">
           <Textarea rows={2} value={notes} maxLength={MAX_NOTE_CHARS}
             disabled={busy}
             onChange={(e) => setNotes(e.target.value.slice(0, MAX_NOTE_CHARS))}
@@ -134,9 +130,7 @@ export function SplitListingDialog({ open, onClose, sessionId, images, title, on
         </Field>
 
         <Toggle checked={redraft} onChange={setRedraft} disabled={busy}
-          label="Rewrite this listing from the photos it keeps"
-          note={"Its title and description were written for both items. Off, the text "
-            + "stays exactly as it is and only the photos leave."} />
+          label="Rewrite this listing from the photos it keeps" />
 
         {redraft && (
           <Field label="And what does this listing keep?" hint="optional">

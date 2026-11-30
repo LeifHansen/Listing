@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { api, postJson, PUBLISH_TIMEOUT_MS } from "@/lib/api";
 import { readLocal, writeLocal } from "@/lib/localPrefs";
@@ -222,21 +222,38 @@ export function issuesFor(res, target) {
   return allIssues(res).filter((i) => i.target === target && i.level !== "warn");
 }
 
-// ...and how a card shows them: each refusal's title and fix, in one red box
-// at the top of the section. `children` follows the list, inside the box.
+// ...and how a card shows them: each refusal's title in one red box at the
+// top of the section, its explanation one tap away under "How to fix" (the
+// card under the box is already the place to fix it). `children` follows the
+// list, inside the box.
+function RefusalNote({ issue }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="flex items-start gap-2.5">
+      <AlertTriangle size={16} className="text-error shrink-0 mt-0.5" aria-hidden />
+      <span className="text-[13px] text-ink flex-1 min-w-0">
+        <strong className="font-bold">{issue.title}</strong>
+        {issue.fix && (
+          <>
+            {" "}
+            <button type="button" onClick={() => setOpen((v) => !v)}
+              aria-expanded={open}
+              className="font-semibold text-blue cursor-pointer hover:underline">
+              {open ? "Hide" : "How to fix"}
+            </button>
+            {open && <span className="block mt-0.5 text-ink-secondary">{issue.fix}</span>}
+          </>
+        )}
+      </span>
+    </div>
+  );
+}
+
 export function RefusalNotes({ issues, children }) {
   if (!issues.length) return null;
   return (
     <div className="flex flex-col gap-2.5 rounded-input border border-error/45 bg-error-soft px-3.5 py-3">
-      {issues.map((issue, i) => (
-        <div key={`${issue.title}-${i}`} className="flex items-start gap-2.5">
-          <AlertTriangle size={16} className="text-error shrink-0 mt-0.5" aria-hidden />
-          <span className="text-[13px] text-ink flex-1 min-w-0">
-            <strong className="font-bold">{issue.title}</strong>
-            {issue.fix && <span className="block mt-0.5 text-ink-secondary">{issue.fix}</span>}
-          </span>
-        </div>
-      ))}
+      {issues.map((issue, i) => <RefusalNote key={`${issue.title}-${i}`} issue={issue} />)}
       {children}
     </div>
   );

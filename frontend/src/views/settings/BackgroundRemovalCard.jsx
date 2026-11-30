@@ -38,16 +38,14 @@ export function BackgroundRemovalCard() {
 
   const cost = tokens?.costs?.image_ai;
   const costLine = tokens?.enabled && cost
-    ? ` Each photo costs ${cost} token${cost === 1 ? "" : "s"}, and a photo that can’t be cut out is refunded.`
+    ? ` ${cost} token${cost === 1 ? "" : "s"} per photo, refunded if it fails.`
     : "";
 
   const activate = async () => {
     if (!(await confirm({
       title: "Turn on background removal?",
-      message: "When you choose to remove a photo’s background, that photo is "
-        + "sent to Photoroom, our background-removal provider, which cuts the "
-        + "item out and sends it back. Only the photos you choose are sent, "
-        + "and nothing about your account is shared with Photoroom."
+      message: "Only the photos you choose are sent to Photoroom, our "
+        + "background-removal provider. Nothing about your account is shared."
         + costLine,
       confirmLabel: "Turn on",
     }))) return;
@@ -67,8 +65,7 @@ export function BackgroundRemovalCard() {
   const deactivate = async () => {
     if (!(await confirm({
       title: "Turn off background removal?",
-      message: "No more photos are sent to Photoroom. Photos already cut out "
-        + "stay as they are.",
+      message: "No more photos are sent to Photoroom.",
       confirmLabel: "Turn off",
       danger: true,
     }))) return;
@@ -132,10 +129,7 @@ export function BackgroundRemovalCard() {
         <p className="font-semibold text-ink -mb-2">In the cloud</p>
       )}
       <p className="text-sm text-ink-secondary">
-        Cut the background out of your photos and put the item on clean white —
-        the look eBay recommends. Turn it on once here; then tick “Remove
-        background” on any upload, or use Remove BG in the photo editor.
-        There’s no separate account to create.{costLine}
+        Puts your item on clean white — no separate account to create.{costLine}
       </p>
       <div>
         <Button variant="primary" onClick={activate} loading={busy}>

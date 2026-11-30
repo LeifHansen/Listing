@@ -198,9 +198,7 @@ export function ShopMode() {
             <Video size={26} aria-hidden />
           </span>
           <span className="font-bold text-ink">Scan a shelf</span>
-          <span className="text-[13px] text-ink-secondary">
-            Record a shelf or rack — we'll flag items worth a closer look
-          </span>
+          <span className="text-[13px] text-ink-secondary">Flags items worth a closer look</span>
         </motion.button>
       </div>
 
@@ -246,7 +244,7 @@ export function ShopMode() {
                 <p className="text-sm text-ink-secondary">
                   {result.priceChecked === false
                     ? priceView({ checked: false }).message
-                    : "No price estimate yet — you can set one later."}
+                    : "No price estimate yet"}
                 </p>
               )}
               {/* What you'd pay — auto-read from a visible price sticker when
@@ -293,8 +291,7 @@ export function ShopMode() {
           {shelf.items.length === 0 ? (
             <Card>
               <p className="text-sm text-ink-secondary">
-                Nothing jumped out as a clear resale win. Try a slower pan or better
-                light — or scan individual items.
+                Nothing stood out. Try a slower pan or better light.
               </p>
             </Card>
           ) : (
@@ -319,9 +316,6 @@ export function ShopMode() {
                   </li>
                 ))}
               </ul>
-              <p className="text-[13px] text-ink-secondary mt-4">
-                Point your camera at one and tap <strong>Scan an item</strong> for a full ID + price.
-              </p>
             </Card>
           )}
         </motion.div>
@@ -332,7 +326,6 @@ export function ShopMode() {
           <EmptyState
             illustration={ShopModeIllustration}
             title="Nothing scanned yet"
-            message="Point your camera at a thrift-store find and see what it's worth in seconds."
             action={
               <Button variant="primary" size="lg" onClick={() => itemRef.current?.click()}>
                 <Camera aria-hidden /> Scan an item

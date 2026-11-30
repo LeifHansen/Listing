@@ -137,7 +137,7 @@ describe("merging items at the guidance step", () => {
     expect(names()).toEqual(["cloisonne bell",
                              "a doll head cup"]);
     expect(thumbs()).toBe(6);
-    expect(host.textContent).toContain("sorted into 2 items");
+    expect(host.textContent).toContain("Sorted into 2 items");
     expect(button("Approve and Continue")).toBeTruthy();
     // Done with: nothing is left ticked.
     expect(ticks().every((t) => !t.checked)).toBe(true);

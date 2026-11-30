@@ -123,7 +123,7 @@ describe("a batch waiting on the seller", () => {
 
     expect(noteButtons()).toHaveLength(2);
     expect(document.body.querySelectorAll('input[inputmode="decimal"]')).toHaveLength(2);
-    expect(document.body.textContent).toContain("sorted into 2 items");
+    expect(document.body.textContent).toContain("Sorted into 2 items");
     expect(document.body.textContent).toContain("a blue polo");
     expect(document.body.textContent).toContain("a lacoste polo");
     const srcs = [...document.body.querySelectorAll("img")]

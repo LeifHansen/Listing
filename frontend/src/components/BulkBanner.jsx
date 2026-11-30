@@ -39,19 +39,15 @@ export function BulkBanner({ done = false, awaiting = false, onReview, onDismiss
         <span className="flex-1 min-w-0">
           {done ? (
             <>
-              <strong className="font-semibold">Your bulk batch finished.</strong>{" "}
-              Every item is saved to Drafts — tap to review the results.
+              <strong className="font-semibold">Your bulk batch finished.</strong>
             </>
           ) : awaiting ? (
             <>
-              <strong className="font-semibold">Your batch is waiting on you.</strong>{" "}
-              Tell the AI what each item is and it&apos;ll write the listings — nothing
-              has been drafted yet.
+              <strong className="font-semibold">Your batch is waiting on you.</strong>
             </>
           ) : (
             <>
-              <strong className="font-semibold">A bulk batch is processing.</strong>{" "}
-              Finished items save to Drafts automatically — tap to watch or review it.
+              <strong className="font-semibold">A bulk batch is processing.</strong>
             </>
           )}
         </span>

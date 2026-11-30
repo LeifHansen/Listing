@@ -42,7 +42,7 @@ export function MarketplaceConnections() {
     if (m.access_unverified && !(await confirm({
       title: `${m.label} may not let you connect yet`,
       message: m.access_unverified_note
-        || `${m.label} only lets certain accounts authorize this app, and we can't tell from here whether yours is one. You can try — if ${m.label} turns you away, it's their restriction, not a problem with your shop.`,
+        || `${m.label} only lets approved accounts connect. If it turns you away, that's their restriction, not your shop.`,
       confirmLabel: `Continue to ${m.label}`,
     }))) return;
     try {
@@ -85,8 +85,7 @@ export function MarketplaceConnections() {
               </p>
               {m.connected && m.needs_reconnect ? (
                 <p className="text-sm text-ink-secondary">
-                  Connected, but {m.label} didn’t tell us which shop — reconnect
-                  to finish linking it.
+                  Connected — reconnect to finish linking your shop.
                 </p>
               ) : m.connected ? (
                 <p className="text-sm text-ink-secondary">
@@ -96,18 +95,14 @@ export function MarketplaceConnections() {
                 </p>
               ) : m.access_pending ? (
                 <p className="text-sm text-ink-secondary">
-                  {m.access_pending_note
-                    || `${m.label} hasn’t opened this app up to your shop yet — cross-posting turns on as soon as they do.`}
+                  {m.access_pending_note || `Waiting on ${m.label} to approve your shop.`}
                 </p>
               ) : m.oauth_ready ? (
-                <p className="text-sm text-ink-secondary">
-                  Not connected yet — link your {m.label} account to cross-post listings.
-                </p>
+                <p className="text-sm text-ink-secondary">Not connected.</p>
               ) : m.coming_soon ? (
-                <p className="text-sm text-ink-secondary">
-                  {m.coming_soon_note
-                    || `${m.label} access is pending — cross-posting turns on as soon as it's approved.`}
-                </p>
+                m.coming_soon_note ? (
+                  <p className="text-sm text-ink-secondary">{m.coming_soon_note}</p>
+                ) : null
               ) : (
                 <p className="text-sm text-ink-secondary">
                   Not set up on the server yet.
@@ -153,16 +148,13 @@ export function MarketplaceConnections() {
                   “Sign in with {m.label}” isn’t set up on the server
                 </p>
                 <p className="text-ink-secondary mt-0.5">
-                  The Connect button can’t do anything until{" "}
-                  {(m.oauth_missing || []).length === 1 ? "this variable is" : "these variables are"} set
-                  on the deployment:{" "}
+                  Missing on the server:{" "}
                   {(m.oauth_missing || []).map((name, j) => (
                     <span key={name}>
                       {j > 0 && ", "}
                       <code className="text-ink font-semibold">{name}</code>
                     </span>
                   ))}
-                  {" "}(e.g. <code className="text-ink font-semibold">fly secrets set …</code>).
                 </p>
               </div>
             </div>
@@ -176,7 +168,7 @@ export function MarketplaceConnections() {
                 </p>
                 <p className="text-ink-secondary mt-0.5">
                   {m.access_unverified_note
-                    || `${m.label} only lets certain accounts authorize this app, and we can’t tell from here whether yours is one. Pressing Connect is how you find out — ${m.label} answers on its own page.`}
+                    || `${m.label} only lets approved accounts connect — press Connect to find out.`}
                 </p>
               </div>
             </div>
@@ -213,8 +205,7 @@ function EtsyDefaults() {
   if (data.error) {
     return (
       <p className="text-[13px] text-ink-secondary mt-3">
-        Couldn’t load your Etsy shipping, return and processing options — retry
-        from Settings after reconnecting Etsy.
+        Couldn’t load your Etsy shop options — try reconnecting Etsy.
       </p>
     );
   }
@@ -225,7 +216,7 @@ function EtsyDefaults() {
       await postJson("/api/etsy/settings-options", selected);
       await loadEtsyOptions();
       setEdits({});
-      toast("Etsy defaults saved — new Etsy listings will use them.", { kind: "success" });
+      toast("Etsy defaults saved.", { kind: "success" });
     } catch (e) {
       toast(`Couldn't save: ${e.message}`, { kind: "error" });
     } finally {
@@ -238,8 +229,8 @@ function EtsyDefaults() {
       <Field
         label="Shipping profile"
         note={(data.shipping_profiles || []).length
-          ? "Etsy requires a shipping profile on every physical listing."
-          : "No shipping profiles on your Etsy shop yet — create one on Etsy, then reopen Settings."}
+          ? undefined
+          : "None on your Etsy shop yet — create one on Etsy."}
       >
         <Select
           value={selected.shipping_profile_id || ""}
@@ -255,7 +246,7 @@ function EtsyDefaults() {
         label="Return policy"
         note={(data.return_policies || []).length
           ? undefined
-          : "No return policies on your Etsy shop yet — Etsy adds one the first time you set returns up in Shop Manager."}
+          : "None on your Etsy shop yet — set up returns on Etsy."}
       >
         <Select
           value={selected.return_policy_id || ""}
@@ -270,8 +261,8 @@ function EtsyDefaults() {
       <Field
         label="Processing time"
         note={(data.readiness_states || []).length
-          ? "Etsy requires a processing profile on every physical listing — how long an order takes you to ship."
-          : "No processing profiles on your Etsy shop yet — add one under Shop Manager → Settings → Shipping, then reopen Settings."}
+          ? undefined
+          : "None on your Etsy shop yet — add one on Etsy."}
       >
         <Select
           value={selected.readiness_state_id || ""}

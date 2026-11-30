@@ -31,13 +31,10 @@ export function ForeignListingsNotice() {
   const release = async () => {
     const ok = await confirm({
       title: `Unlink ${count} listing${count === 1 ? "" : "s"} from your old eBay account?`,
-      message: "They stay here with their photos and details, as drafts you can "
-        + "publish to the account you're connected to now. Nothing is deleted, "
-        + "and nothing changes on eBay."
+      message: "They stay here as drafts. Nothing is deleted or changed on eBay."
         + (unowned
-          ? ` ${unowned} of them ${unowned === 1 ? "was" : "were"} linked before `
-            + "the app tracked accounts — only unlink if those items aren't "
-            + "on the account you're connected to now."
+          ? ` ${unowned} of them ${unowned === 1 ? "predates" : "predate"} account `
+            + "tracking — only unlink if they aren't on your current account."
           : ""),
       confirmLabel: "Unlink them",
     });
@@ -71,11 +68,8 @@ export function ForeignListingsNotice() {
           to an eBay account that isn&apos;t the one connected
         </p>
         <p className="text-ink-secondary mt-0.5">
-          They were listed on an account you connected earlier. Thryft Shop
-          leaves them alone — it won’t sync, edit, or end them while
-          {ebay.username ? <strong className="text-ink"> {ebay.username} </strong> : " this account "}
-          is connected. Reconnect that account to manage them again, or unlink
-          them here to keep the drafts and drop the old eBay link.
+          They won’t sync, edit or end. Reconnect that account, or unlink to keep
+          them as drafts.
         </p>
         <Button variant="secondary" className="mt-2.5" onClick={release} loading={working}>
           <Unlink aria-hidden /> Unlink from the old account

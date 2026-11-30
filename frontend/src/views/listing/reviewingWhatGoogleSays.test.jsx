@@ -104,13 +104,19 @@ describe("one item", () => {
   it("shows the name, the price, Google's words and where they came from", async () => {
     await mount({ items: [BOWL], google: { 0: ANSWERED }, onSubmit: vi.fn() });
 
-    expect(host.textContent).toContain("Google says");
+    // One item asks its question as its own title; no batch header over it.
+    expect(host.querySelector("h2").textContent).toBe("Is this right?");
+    expect(host.textContent).not.toContain("Sorted into");
     expect(host.textContent).toContain("Pyrex Butterprint 403 Mixing Bowl");
+    // A line of Google's answer on the item's own line...
     expect(host.textContent).toContain("made 1957-1968");
     // One price — the top of Google's used range, on a .99 — in a box the
     // seller can type over, and no new/used pair.
     expect(host.querySelector('input[inputmode="decimal"]').value).toBe("54.99");
     expect(host.textContent).not.toMatch(/Used \$|New \$|\$35/);
+    // ...and the rest of it, with the pages it read, one tap away.
+    expect(host.querySelectorAll("a")).toHaveLength(0);
+    await click(buttons("What Google says")[0]);
     const links = [...host.querySelectorAll("a")];
     expect(links.map((a) => a.getAttribute("href"))).toEqual(["https://www.ebay.com/itm/1"]);
     expect(links[0].getAttribute("rel")).toContain("noopener");
@@ -166,7 +172,7 @@ describe("Retry", () => {
     expect(onSubmit).not.toHaveBeenCalled();
     // The line waits on the new answer rather than showing the old one, even
     // though the status it was handed still carries the old one.
-    expect(host.textContent).toContain("Asking Google again with what you said");
+    expect(host.textContent).toContain("Asking Google again");
     expect(buttons("Approve and Continue")[0].disabled).toBe(true);
   });
 
@@ -334,6 +340,7 @@ describe("a batch", () => {
 
     expect(rows()[1].getAttribute("aria-expanded")).toBe("true");
     expect(rows()[0].getAttribute("aria-expanded")).toBe("false");
+    await click(buttons("What Google says")[0]);
     expect(host.querySelector('a[href="https://www.ebay.com/itm/1"]')).not.toBeNull();
     expect(host.querySelectorAll('[id*="-item-"] img')).toHaveLength(1);
 
@@ -362,7 +369,7 @@ describe("a batch", () => {
     expect(host.textContent).toContain("if new");
 
     await click(rows()[0]);
-    expect(host.textContent).toContain("If it's used, it will be priced from comparable eBay listings");
+    expect(host.textContent).toContain("If it's used, it's priced from similar eBay listings");
   });
 
   it("leaves a price box empty when Google gave no price", async () => {

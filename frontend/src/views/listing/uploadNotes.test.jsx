@@ -184,13 +184,14 @@ describe("notes for the AI", () => {
   it("counts the hints as they are typed, so the commas teach themselves", async () => {
     await mountUploader();
     await pickPhotos();
-    expect(host.textContent).toContain("the AI works from the photos alone");
+    expect(host.textContent).not.toMatch(/\d hints?/);
 
     await typeNotes("one vintage polo");
-    expect(host.textContent).toContain("1 hint —");
+    expect(host.textContent).toContain("1 hint");
+    expect(host.textContent).not.toContain("1 hints");
 
     await typeNotes(HINTS);
-    expect(host.textContent).toContain("2 hints —");
+    expect(host.textContent).toContain("2 hints");
   });
 
   it("stops taking characters at the length the server keeps", async () => {

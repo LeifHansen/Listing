@@ -41,11 +41,7 @@ export function MoreSection({ openRow }) {
       {(bgRemoval?.available || onDevice) && (
         <Disclosure
           id="bg-removal" icon={Eraser} title="Background removal"
-          summary={local.ready
-            ? "On this device — free; tick “Remove background” when you upload"
-            : bgRemoval.active
-              ? "On — tick “Remove background” when you upload"
-              : "Off — turn it on to cut photos out onto white"}
+          summary={local.ready ? "On this device · free" : bgRemoval.active ? "On" : "Off"}
           defaultOpen={openRow === "bg-removal"} expand={openRow === "bg-removal"}
         >
           <BackgroundRemovalCard />
@@ -56,7 +52,7 @@ export function MoreSection({ openRow }) {
           id="marketplaces" icon={Link2} title="Cross-posting marketplaces"
           summary={connected.length
             ? `Connected: ${connected.join(", ")}`
-            : "Post a listing to several marketplaces at once"}
+            : "None connected"}
           defaultOpen={openRow === "marketplaces"} expand={openRow === "marketplaces"}
         >
           <MarketplaceConnections />
@@ -64,7 +60,7 @@ export function MoreSection({ openRow }) {
       )}
       <Disclosure
         id="teach-ai" icon={BookOpen} title="Teach the AI"
-        summary="Reference pages the AI reads when it drafts a listing"
+        summary="Reference pages for the AI"
         defaultOpen={openRow === "teach-ai"} expand={openRow === "teach-ai"}
       >
         <ExpertKnowledge />
@@ -96,7 +92,6 @@ function AppearanceRow() {
       checked={Boolean(dark)}
       onChange={() => toggleDark()}
       label="Dark mode"
-      note="Remembered on this device."
     />
   );
 }
@@ -117,18 +112,12 @@ function AccountRow() {
           borrowed phone, a machine left signed in, or a token out of a
           backup keeps working. This is the control that ends them. */}
       <div className="pt-4 border-t border-line">
-        <p className="text-sm text-ink-secondary">
-          Signed in somewhere you shouldn’t be — a shared computer, a phone you
-          no longer have? This ends every signed-in device, including this one.
-        </p>
         <Button
-          variant="secondary" className="mt-2.5" loading={signingOutAll}
+          variant="secondary" loading={signingOutAll}
           onClick={async () => {
             if (!(await confirm({
               title: "Sign out everywhere?",
-              message: "Every device signed in to this account is signed out, "
-                + "including this one. Nothing else changes — your listings, "
-                + "photos and eBay connection stay exactly as they are.",
+              message: "Signs out every device, including this one. Nothing else changes.",
               confirmLabel: "Sign out everywhere",
             }))) return;
             setSigningOutAll(true);
