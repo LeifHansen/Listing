@@ -1,12 +1,14 @@
 /**
  * The review step: what Google says about each item, and the seller's yes.
  *
- * Every card shows Google image search's answer — the name, the used and new
- * price, Google's own words and the pages it read — with the box underneath
- * and one button. The button is Approve while the box says nothing Google has
+ * Every card shows Google image search's answer — the name, the ONE price it
+ * lists at (the top of what Google says it sells for, new or used), Google's
+ * own words and the pages it read — with the box underneath and one button.
+ * In a batch each card is folded to a row — the name, a line about it, the
+ * price — and opened to reach the rest. The button is Approve while the box says nothing Google has
  * not already been asked with, and Submit Changes the moment it does, which
  * sends the seller's words back to Google with the photo. The listing is
- * written about the item Google named and priced from its range, so approving
+ * written about the item Google named at that price, so approving
  * the card is approving the listing; these pin that the button only ever
  * approves an answer the seller has actually seen.
  */
@@ -14,7 +16,8 @@ import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AiNotesStep, priceSpan } from "./AiNotesStep";
+import { AiNotesStep, googlePrice } from "./AiNotesStep";
+import { openRows } from "@/test/openRows";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -72,6 +75,17 @@ function buttons(label) {
     .filter((b) => b.textContent.includes(label));
 }
 
+/** Buttons that say exactly this — "Approve", not a row reading "Approved". */
+function exactly(label) {
+  return [...host.querySelectorAll("button")]
+    .filter((b) => b.textContent.trim() === label);
+}
+
+/** A batch's rows: the folded header of each item. */
+function rows() {
+  return [...host.querySelectorAll('button[aria-controls*="-item-"]')];
+}
+
 async function click(el) {
   await act(async () => { el.click(); });
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
@@ -97,7 +111,9 @@ describe("what Google says, on the card", () => {
 
     expect(host.textContent).toContain("Google says");
     expect(host.textContent).toContain("Pyrex Butterprint 403 Mixing Bowl");
-    expect(host.textContent).toContain("Used $35–$55");
+    // One price — the top of Google's range, on a .99 — and no new/used pair.
+    expect(host.textContent).toContain("Price $54.99");
+    expect(host.textContent).not.toMatch(/Used \$|New \$|\$35/);
     expect(host.textContent).toContain("made 1957-1968");
     const links = [...host.querySelectorAll("a")];
     expect(links.map((a) => a.getAttribute("href"))).toEqual(["https://www.ebay.com/itm/1"]);
@@ -196,16 +212,17 @@ describe("a batch", () => {
                   google: { 0: ANSWERED, 1: { ...ANSWERED, ticket: "t-jacket",
                                               identified: "Carhartt Detroit Jacket" } },
                   onSubmit });
+    await openRows(host);
     const [write] = buttons("Write 2 listings");
     expect(write.disabled).toBe(true);
     expect(host.textContent).toContain("0 of 2 approved");
 
-    await click(buttons("Approve")[0]);
+    await click(exactly("Approve")[0]);
     expect(host.textContent).toContain("1 of 2 approved");
     expect(buttons("Write 2 listings")[0].disabled).toBe(true);
     expect(onSubmit).not.toHaveBeenCalled();
 
-    await click(buttons("Approve")[0]);
+    await click(exactly("Approve")[0]);
     expect(host.textContent).toContain("2 of 2 approved");
     await click(buttons("Write 2 listings")[0]);
     expect(onSubmit).toHaveBeenCalledWith({});
@@ -215,6 +232,7 @@ describe("a batch", () => {
     await mount({ items: [BOWL, JACKET],
                   google: { 0: ANSWERED, 1: { ...ANSWERED, ticket: "t-jacket" } },
                   onSubmit: vi.fn(), onAskGoogle: vi.fn(async () => ({})) });
+    await openRows(host);
     await type(host.querySelectorAll("textarea")[1], "it's the J97");
 
     await click(buttons("Approve all")[0]);
@@ -239,14 +257,104 @@ describe("a batch", () => {
   });
 });
 
-describe("a price range, said the way a seller says it", () => {
+describe("a batch, folded", () => {
+  const JACKET_ANSWER = {
+    ...ANSWERED, ticket: "t-jacket", identified: "Carhartt Detroit Jacket J97",
+    used_low: 60, used_high: 120, new_low: 150, new_high: 180,
+    summary: "A Carhartt Detroit jacket in brown duck canvas.",
+  };
+
+  it("shows each item as its name, a line about it and one price", async () => {
+    await mount({ items: [BOWL, JACKET],
+                  google: { 0: ANSWERED, 1: JACKET_ANSWER }, onSubmit: vi.fn() });
+
+    expect(rows()).toHaveLength(2);
+    expect(rows().map((r) => r.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
+    const [bowl, jacket] = rows().map((r) => r.textContent);
+    expect(bowl).toContain("Pyrex Butterprint 403 Mixing Bowl");
+    expect(bowl).toContain("made 1957-1968");
+    expect(bowl).toContain("$54.99");
+    // The top of everything Google said, new or used — one number.
+    expect(jacket).toContain("Carhartt Detroit Jacket J97");
+    expect(jacket).toContain("$179.99");
+    expect(host.textContent).not.toMatch(/Used \$|New \$/);
+    // Nothing else until a row is opened.
+    expect(host.querySelectorAll("textarea")).toHaveLength(0);
+    expect(host.textContent).not.toContain("Is this right?");
+  });
+
+  it("opens a row to its photos, Google's answer and the box", async () => {
+    await mount({ items: [BOWL, JACKET],
+                  google: { 0: ANSWERED, 1: JACKET_ANSWER }, onSubmit: vi.fn() });
+
+    await click(rows()[1]);
+
+    expect(rows()[1].getAttribute("aria-expanded")).toBe("true");
+    expect(rows()[0].getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelectorAll("textarea")).toHaveLength(1);
+    expect(host.textContent).toContain("Is this right?");
+    expect(host.querySelector('a[href="https://www.ebay.com/itm/1"]')).not.toBeNull();
+    // The name and the price are on the row; the panel under it does not
+    // say them twice.
+    expect(host.textContent.match(/\$179\.99/g)).toHaveLength(1);
+
+    await click(rows()[1]);
+    expect(host.querySelectorAll("textarea")).toHaveLength(0);
+  });
+
+  it("folds a row back up once it is approved, and says so on the row", async () => {
+    await mount({ items: [BOWL, JACKET],
+                  google: { 0: ANSWERED, 1: JACKET_ANSWER }, onSubmit: vi.fn() });
+    await click(rows()[0]);
+
+    await click(exactly("Approve")[0]);
+
+    expect(rows()[0].getAttribute("aria-expanded")).toBe("false");
+    expect(rows()[0].textContent).toContain("Approved");
+    expect(host.textContent).toContain("1 of 2 approved");
+  });
+
+  it("says on the folded row what is still to do", async () => {
+    await mount({ items: [BOWL, JACKET],
+                  google: { 0: { ...ANSWERED, confidence: "low" },
+                            1: { status: "pending", ticket: "t" } },
+                  onSubmit: vi.fn(), onAskGoogle: vi.fn(async () => ({})) });
+
+    expect(rows()[0].textContent).toContain("Check this");
+    expect(rows()[1].textContent).toContain("Asking Google what this is");
+
+    await click(rows()[0]);
+    await type(host.querySelector("textarea"), "it's the 404");
+    await click(rows()[0]);
+    expect(rows()[0].textContent).toContain("Changes not sent");
+  });
+
+  it("says when Google gave no price, instead of showing one", async () => {
+    await mount({ items: [BOWL, JACKET],
+                  google: { 0: { ...ANSWERED, used_low: null, used_high: null },
+                            1: JACKET_ANSWER },
+                  onSubmit: vi.fn() });
+
+    expect(rows()[0].textContent).toContain("No price");
+    expect(rows()[0].textContent).not.toContain("$");
+  });
+});
+
+describe("one price, the top of what Google said", () => {
   it.each([
-    [35, 55, "$35–$55"],
-    [1200, 1500, "$1,200–$1,500"],
-    [19.99, 19.99, "$19.99"],
-    [12, null, "$12"],
-    [null, null, ""],
-  ])("%s to %s is %s", (low, high, said) => {
-    expect(priceSpan(low, high)).toBe(said);
+    [{ used_low: 35, used_high: 55 }, 54.99],
+    [{ used_low: 40, used_high: 60, new_low: 90, new_high: 110 }, 109.99],
+    [{ used_low: 1200, used_high: 2000, new_low: 150, new_high: 180 }, 1999.99],
+    [{ used_low: 19.99, used_high: 19.99 }, 19.99],
+    [{ new_low: 12, new_high: null }, 11.99],
+    [{ used_low: null, used_high: null }, null],
+  ])("%o lists at %s", (prices, price) => {
+    expect(googlePrice({ status: "done", ...prices })).toBe(price);
+  });
+
+  it("is no price at all until Google has answered", () => {
+    expect(googlePrice({ status: "pending", used_low: 35, used_high: 55 })).toBe(null);
+    expect(googlePrice({ status: "failed", used_low: 35, used_high: 55 })).toBe(null);
+    expect(googlePrice(undefined)).toBe(null);
   });
 });

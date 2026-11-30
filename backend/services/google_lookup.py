@@ -21,11 +21,12 @@ So the order is now Google first, everything else after:
     correction and ask again);
   * the vision model then WRITES the listing — title, specifics, description,
     condition — about the item Google named (listing_prompt.google_block);
-  * Google's range for that item's condition, at the point of it the
-    account's pricing strategy picks (`price_range`, `pick`), is a FLOOR under
-    the draft's price: it raises a draft priced under it and never lowers
-    one. Its "used" range is wide and pulled low by worn and lesser versions,
-    so taking it as THE price sent drafts out cheap;
+  * ONE number, the top of everything Google said the item sells for, new
+    or used (`top_price`), is a FLOOR under the draft's price: the price the
+    seller saw and approved on the review card. It raises a draft priced
+    under it and never lowers one. (It used to be a point inside the
+    condition's range, and Google's "used" range is wide and pulled low by
+    worn and lesser versions, so that point sent drafts out cheap);
   * the grounded research pass and the eBay keyword comps still run after
     it, each only ever raising; the photos-only guess runs only when this
     could not answer.
@@ -386,43 +387,26 @@ def parse(data, hint: str = "") -> dict:
 
 # --- the price --------------------------------------------------------------
 
-def price_range(found: Optional[dict], new: bool) -> Optional[tuple[float, float]]:
-    """Google's range for an item in this condition, or None.
+def top_price(found: Optional[dict]) -> Optional[float]:
+    """The one price Google's answer lists the item at, or None.
 
-    A NEW item takes the new range, and the used one when Google gave no new
-    price (a new one is worth at least what used ones sell for). A USED item
-    takes the used range only: pricing a worn thing off what it costs in a
-    shop is the opposite mistake, so without a used range the price is left to
-    the fallbacks.
+    The top of everything Google said it sells for — the high end of the used
+    range or of the new one, whichever is higher. The review card shows the
+    seller this single number (on a .99) rather than a used and a new range to
+    choose between, and the draft is priced at what they approved there. None
+    when Google gave no price at all, which is the eBay comps' cue.
     """
     if not found or found.get("status") != "done":
         return None
-
-    def span(lo_key: str, hi_key: str) -> Optional[tuple[float, float]]:
+    top = 0.0
+    for key in ("used_low", "used_high", "new_low", "new_high"):
         try:
-            low = float(found.get(lo_key) or 0)
-            high = float(found.get(hi_key) or 0) or low
+            value = float(found.get(key) or 0)
         except (TypeError, ValueError):
-            return None
-        if low <= 0:
-            return None
-        return (min(low, high), max(low, high))
-
-    used = span("used_low", "used_high")
-    if new:
-        return span("new_low", "new_high") or used
-    return used
-
-
-def pick(low: float, high: float, strategy: str = "") -> float:
-    """Where in Google's range the listing price lands, by the account's
-    pricing strategy: the low end for a quick flip, the high end for a
-    patient sale, the middle otherwise."""
-    if strategy == "quick_flip":
-        return low
-    if strategy == "long_sale":
-        return high
-    return (low + high) / 2
+            continue
+        if value > top:
+            top = value
+    return top or None
 
 
 def usable(found: Optional[dict]) -> bool:

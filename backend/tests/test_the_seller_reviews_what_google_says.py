@@ -355,9 +355,9 @@ def test_an_approved_answer_names_and_prices_the_draft(monkeypatch, chain):
     saved = _draft(session)
 
     assert chain["lookup"] == [answer], "the draft was not written from Google's answer"
-    # The middle of Google's used range, on a .99 — not the $12 the photos
-    # alone suggested.
-    assert saved["price"] == 49.99
+    # The top of Google's answer, on a .99 — the one price the review card
+    # showed — not the $12 the photos alone suggested.
+    assert saved["price"] == 59.99
     assert saved["brand"] == "Pyrex"
     # Both still get their say: each only ever raises, and a low Google
     # range is exactly what the comps are there to catch.
@@ -395,17 +395,33 @@ def test_without_google_the_old_passes_still_run(monkeypatch, chain):
     assert saved["price"] == 12.0
 
 
-def test_google_with_no_price_for_this_condition_falls_back_to_the_comps(chain):
+def test_the_draft_takes_the_top_of_googles_answer_new_or_used(chain):
     session = storage.new_session_id()
     _photos(storage.optimized_dir(session), 1, prefix="img")
     storage.save_lookup(session, {"status": "done", "identified": "A bowl",
-                                  "summary": "A bowl.", "new_low": 90.0,
+                                  "summary": "A bowl.", "used_low": 40.0,
+                                  "used_high": 60.0, "new_low": 90.0,
                                   "new_high": 110.0, "at": time.time()})
 
     saved = _draft(session)
 
-    # A used item is never priced off what it costs new, so Google's new
-    # range does not move it; the comps and research still get their look.
+    # One price, the high end of everything Google said — the number the
+    # seller approved on the card, whatever condition the draft is graded.
+    # The comps and research still get their look; each only ever raises.
+    assert chain["research"] == 1 and chain["comps"] == 1
+    assert saved["price"] == 109.99
+
+
+def test_google_with_no_price_leaves_the_price_to_the_comps(chain):
+    session = storage.new_session_id()
+    _photos(storage.optimized_dir(session), 1, prefix="img")
+    storage.save_lookup(session, {"status": "done", "identified": "A bowl",
+                                  "summary": "A bowl.", "at": time.time()})
+
+    saved = _draft(session)
+
+    # Named by Google but not priced by it: nothing holds the draft up but
+    # the comps and research, which run as they always do now.
     assert chain["research"] == 1 and chain["comps"] == 1
     assert saved["price"] == 12.0
 

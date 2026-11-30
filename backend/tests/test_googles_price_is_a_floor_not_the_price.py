@@ -10,7 +10,10 @@ lands on its very bottom.
 Every other step that touches a draft's price only ever raises it. This pins
 Google to the same rule, and pins the comps to running after it:
 
-  * a draft already above Google's point keeps its price;
+  * Google's floor is ONE number, the top of everything it said the item
+    sells for, new or used — the price the review card showed and the seller
+    approved — not a point the pricing strategy picks inside a range;
+  * a draft already above it keeps its price;
   * a draft under it (or with none) is raised to it;
   * the eBay comps still run after Google, and still overrule a draft far
     under the market, which is what catches a low Google range;
@@ -65,33 +68,40 @@ def comps(monkeypatch):
 
 # --- Google alone -----------------------------------------------------------
 
-def test_a_draft_above_googles_point_keeps_its_price():
+def test_a_draft_above_googles_price_keeps_its_price():
     listing = _bowl(price=159.99)
-    got = main._price_from_google(listing, _google(), "")
+    got = main._price_from_google(listing, _google())
     assert listing.price == 159.99
     # Still reported, so the retail floor can be capped by it.
-    assert got == {"price": 49.99, "low": 40.0, "high": 60.0}
+    assert got == {"price": 59.99}
 
 
-def test_a_draft_under_googles_point_is_raised_to_it():
+def test_a_draft_under_googles_price_is_raised_to_it():
     listing = _bowl(price=12.0)
-    main._price_from_google(listing, _google(), "")
-    assert listing.price == 49.99
-
-
-def test_a_draft_with_no_price_takes_googles_point():
-    listing = _bowl(price=None)
-    main._price_from_google(listing, _google(), "long_sale")
+    main._price_from_google(listing, _google())
+    # The top of $40-$60, on a .99: what the review card showed.
     assert listing.price == 59.99
 
 
-def test_quick_flip_is_a_low_floor_not_a_low_price():
-    """Quick Flip lands on the bottom of Google's range, which is the case
-    that went out cheapest. It may raise a draft to $40; it may not take a
-    $90 draft down to it."""
-    listing = _bowl(price=89.99)
-    main._price_from_google(listing, _google(), "quick_flip")
-    assert listing.price == 89.99
+def test_a_draft_with_no_price_takes_googles_price():
+    listing = _bowl(price=None)
+    main._price_from_google(listing, _google())
+    assert listing.price == 59.99
+
+
+def test_the_floor_is_the_top_of_googles_answer_new_or_used():
+    """One price, the high end of everything Google said: a used draft is held
+    up to the top of the new range when that is the higher number."""
+    listing = _bowl(price=12.0)
+    main._price_from_google(listing, _google(new_low=90.0, new_high=110.0))
+    assert listing.price == 109.99
+
+
+def test_no_price_from_google_is_no_floor():
+    listing = _bowl(price=12.0)
+    got = main._price_from_google(listing, _google(low=None, high=None))
+    assert got is None
+    assert listing.price == 12.0
 
 
 # --- the whole chain --------------------------------------------------------
@@ -122,7 +132,7 @@ def test_the_comps_leave_a_fair_draft_alone(comps):
 def test_without_comps_googles_floor_still_applies(comps):
     listing = _bowl(price=12.0)
     main._price_draft(listing, _google(), uid=None)
-    assert listing.price == 49.99
+    assert listing.price == 59.99
 
 
 def test_the_tag_floor_is_capped_by_the_higher_market(comps):
@@ -135,7 +145,7 @@ def test_the_tag_floor_is_capped_by_the_higher_market(comps):
 
     main._price_draft(listing, found, uid=None)
 
-    # 45% of $300 is $135, capped at the comps' $120 high -- not Google's $30.
+    # 45% of $300 is $135, capped at the comps' $120 high -- not Google's $60.
     assert listing.price == main.charm_price(120.0)
 
 

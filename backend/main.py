@@ -4251,27 +4251,28 @@ def _lookup_kwarg(found: Optional[dict]) -> dict:
     return {"lookup": found} if found else {}
 
 
-def _price_from_google(listing: Listing, found: Optional[dict],
-                       strategy: str = "") -> Optional[dict]:
-    """Hold a fresh draft's price up to Google's range, in place.
+def _price_from_google(listing: Listing, found: Optional[dict]) -> Optional[dict]:
+    """Hold a fresh draft's price up to Google's answer, in place.
 
-    The range for the item's condition — used, or new when the draft is
-    graded new (see google_lookup.price_range) — at the point of it the
-    account's strategy picks, on a .99. Also fills an empty brand from Google.
+    The floor is ONE number: the top of everything Google said the item sells
+    for, new or used (google_lookup.top_price), on a .99 — exactly the price
+    the review card showed the seller and they approved. Also fills an empty
+    brand from Google.
 
     It only ever RAISES, like every other pass that touches a draft's price
-    (_research_draft, _price_against_comps, _price_against_retail). It used to
-    replace the model's number in either direction, and that is what sent
-    drafts out cheap across the board: Google AI Mode's "used" range is wide
-    and lumps in worn, incomplete and lesser versions, so its low end — where
-    Quick Flip lands — and even its middle sat far under what the item sells
-    for, and the draft's own higher number was thrown away for it. An
-    underpriced listing sells within the hour at a number nobody can take
-    back; a high one is the seller's to lower after it fails to sell.
+    (_research_draft, _price_against_comps, _price_against_retail), so the
+    listing goes out at the approved price or above it, never under. It used
+    to replace the model's number in either direction, at a point inside the
+    condition's range that the account's strategy picked, and that is what
+    sent drafts out cheap across the board: Google AI Mode's "used" range is
+    wide and lumps in worn, incomplete and lesser versions, so its low end —
+    where Quick Flip landed — and even its middle sat far under what the item
+    sells for. An underpriced listing sells within the hour at a number nobody
+    can take back; a high one is the seller's to lower after it fails to sell.
 
-    Returns {"price", "low", "high"} whenever Google had a range for this
-    condition (whether or not it moved the price), so the retail floor can be
-    capped by it; None when it had none.
+    Returns {"price"} (the floor) whenever Google gave a price, whether or not
+    it moved the draft, so the retail floor can be capped by it; None when it
+    gave none.
     """
     if not google_lookup.usable(found):
         return None
@@ -4279,24 +4280,20 @@ def _price_from_google(listing: Listing, found: Optional[dict],
     if brand and not (listing.brand or "").strip() \
             and brand.lower() not in ("none", "unknown", "n/a", "unbranded"):
         listing.brand = brand[:65]
-    new = taxonomy.CONDITION_FAMILY.get(
-        (listing.condition or "").strip().upper()) == "new"
-    span = google_lookup.price_range(found, new=new)
-    if not span:
+    top = google_lookup.top_price(found)
+    if not top:
         return None
-    low, high = span
-    floor = charm_price(google_lookup.pick(low, high, strategy))
+    floor = charm_price(top)
     if floor is None:
         return None
     was = listing.price
     under = was is None or float(was) < floor
     if under:
         listing.price = floor
-    log.info("draft price: google %s -> %.2f (%s $%.2f-$%.2f, strategy %s%s)",
+    log.info("draft price: google %s -> %.2f (top of google's answer $%.2f%s)",
              "none" if was is None else f"{float(was):.2f}",
-             float(listing.price), "new" if new else "used", low, high,
-             strategy or "median", "" if under else ", draft already above")
-    return {"price": floor, "low": low, "high": high}
+             float(listing.price), top, "" if under else ", draft already above")
+    return {"price": floor}
 
 
 def _price_draft(listing: Listing, found: Optional[dict], uid: Optional[str],
@@ -4304,14 +4301,15 @@ def _price_draft(listing: Listing, found: Optional[dict], uid: Optional[str],
     """Price a fresh draft, in place. Every step here only RAISES the price
     the draft was written with — none of them lowers it:
 
-      * Google's range for the item's condition, at the account's strategy;
+      * Google's one price, the top of its answer — the price the seller
+        approved on the review card;
       * the eBay comps, which overrule a draft far under what comparable
         listings ask. They run whether or not Google answered, because a low
         Google range is exactly the case they exist to catch;
       * the retail-tag floor, capped by the highest market either of those
         found, so a fraction of a tag never prices an item above what it
         actually sells for."""
-    google = _price_from_google(listing, found, _pricing_strategy(uid, prefs)) or {}
+    google = _price_from_google(listing, found) or {}
     comps: dict = {}
     _price_against_comps(listing, uid, prefs, market_out=comps)
     market: dict = {}

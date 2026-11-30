@@ -13,6 +13,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AiNotesStep } from "./AiNotesStep";
+import { openRows } from "@/test/openRows";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -69,13 +70,23 @@ async function mount({ refuse = false, hold } = {}) {
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => { root.render(<Parent />); });
+  // Every row starts folded; Remove item is inside them.
+  await openRows(host);
   return { sent, submitted };
 }
 
 const removers = () => [...host.querySelectorAll("button")]
   .filter((b) => (b.getAttribute("aria-label") || "").startsWith("Remove item"));
-const names = () => [...host.querySelectorAll("p")]
-  .map((p) => p.textContent).filter((t) => t.startsWith("the AI thinks"));
+// Each row's name, as the seller reads it down the column. One item left is
+// no longer a batch, and its card says what the AI thinks it is instead.
+const names = () => {
+  const rows = [...host.querySelectorAll('button[aria-controls*="-item-"]')]
+    .map((row) => row.querySelector(".sr-only + span").textContent);
+  if (rows.length) return rows;
+  return [...host.querySelectorAll("p")].map((p) => p.textContent)
+    .filter((t) => t.startsWith("the AI thinks: "))
+    .map((t) => t.slice("the AI thinks: ".length));
+};
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
 async function click(el) {
@@ -106,8 +117,8 @@ describe("removing an item at the guidance step", () => {
 
     await click(removers()[0]);
 
-    expect(names()).toEqual(["the AI thinks: a blue decanter",
-                             "the AI thinks: a doll head cup"]);
+    expect(names()).toEqual(["a blue decanter",
+                             "a doll head cup"]);
     expect(host.textContent).toContain("sorted into 2 items");
     // Sent with one of its own photos, so the server can tell the slot still
     // holds the item that was tapped.
@@ -165,7 +176,7 @@ describe("removing an item at the guidance step", () => {
     await click(removers()[0]);
     await click(removers()[0]);
 
-    expect(names()).toEqual(["the AI thinks: a doll head cup"]);
+    expect(names()).toEqual(["a doll head cup"]);
     expect(removers()).toHaveLength(0);
   });
 });
