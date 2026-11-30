@@ -246,33 +246,35 @@ ANSWER = {"status": "done", "identified": "x", "used_low": 40.0,
           "used_high": 60.0, "new_low": 90.0, "new_high": 110.0}
 
 
-def test_a_used_item_is_priced_from_what_used_ones_sell_for():
-    assert google_lookup.price_range(ANSWER, new=False) == (40.0, 60.0)
+def test_the_price_is_the_top_of_everything_google_said():
+    # One number, not a used range and a new one to choose between: the top
+    # of the lot — what the seller is shown on the review card and approves.
+    assert google_lookup.top_price(ANSWER) == 110.0
 
 
-def test_a_new_item_is_priced_from_what_new_ones_sell_for():
-    assert google_lookup.price_range(ANSWER, new=True) == (90.0, 110.0)
+def test_the_top_is_the_top_whichever_range_it_is_in():
+    # A collectable sells for more used than it ever cost new.
+    found = {**ANSWER, "used_high": 2000.0, "new_high": 180.0}
+    assert google_lookup.top_price(found) == 2000.0
 
 
-def test_a_new_item_without_a_new_price_takes_the_used_range():
-    found = {**ANSWER, "new_low": None, "new_high": None}
-    assert google_lookup.price_range(found, new=True) == (40.0, 60.0)
+def test_one_range_alone_is_priced_at_its_top():
+    assert google_lookup.top_price(
+        {**ANSWER, "new_low": None, "new_high": None}) == 60.0
+    assert google_lookup.top_price(
+        {**ANSWER, "used_low": None, "used_high": None}) == 110.0
 
 
-def test_a_used_item_is_never_priced_off_a_shop_price():
-    found = {**ANSWER, "used_low": None, "used_high": None}
-    assert google_lookup.price_range(found, new=False) is None
+def test_a_single_figure_is_its_own_top():
+    assert google_lookup.top_price(
+        {"status": "done", "used_low": 45.0, "used_high": None}) == 45.0
 
 
 def test_no_answer_is_no_price():
-    assert google_lookup.price_range(None, new=False) is None
-    assert google_lookup.price_range({"status": "failed"}, new=False) is None
-
-
-@pytest.mark.parametrize("strategy, price", [
-    ("quick_flip", 40.0), ("median", 50.0), ("", 50.0), ("long_sale", 60.0)])
-def test_the_accounts_strategy_picks_the_point_in_googles_range(strategy, price):
-    assert google_lookup.pick(40.0, 60.0, strategy) == price
+    assert google_lookup.top_price(None) is None
+    assert google_lookup.top_price({"status": "failed", "used_high": 60.0}) is None
+    assert google_lookup.top_price(
+        {"status": "done", "used_low": None, "used_high": "n/a"}) is None
 
 
 # --- the prompt ---------------------------------------------------------------

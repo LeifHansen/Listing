@@ -4245,19 +4245,18 @@ def _lookup_kwarg(found: Optional[dict]) -> dict:
     return {"lookup": found} if found else {}
 
 
-def _price_from_google(listing: Listing, found: Optional[dict],
-                       strategy: str = "") -> Optional[dict]:
-    """Price a fresh draft from Google's range, in place. The PRIMARY price.
+def _price_from_google(listing: Listing, found: Optional[dict]) -> Optional[dict]:
+    """Price a fresh draft from Google's answer, in place. The PRIMARY price.
 
-    The range for the item's condition — used, or new when the draft is
-    graded new (see google_lookup.price_range) — at the point of it the
-    account's strategy picks, on a .99. It replaces whatever the model wrote,
-    in either direction: the model's number is a guess from the photos, and
-    Google's is what the item it identified actually sells for, which the
-    seller has usually just reviewed. Also fills an empty brand from Google.
+    One number: the top of everything Google said the item sells for, new or
+    used (google_lookup.top_price), on a .99 — exactly the price the review
+    card showed the seller and they approved. It replaces whatever the model
+    wrote, in either direction: the model's number is a guess from the photos,
+    and Google's is what the item it identified actually sells for. Also
+    fills an empty brand from Google.
 
-    Returns {"price", "low", "high"} when it priced, None when Google had no
-    price for this condition — the eBay comps' cue.
+    Returns {"price"} when it priced, None when Google gave no price — the
+    eBay comps' cue.
     """
     if not google_lookup.usable(found):
         return None
@@ -4265,21 +4264,17 @@ def _price_from_google(listing: Listing, found: Optional[dict],
     if brand and not (listing.brand or "").strip() \
             and brand.lower() not in ("none", "unknown", "n/a", "unbranded"):
         listing.brand = brand[:65]
-    new = taxonomy.CONDITION_FAMILY.get(
-        (listing.condition or "").strip().upper()) == "new"
-    span = google_lookup.price_range(found, new=new)
-    if not span:
+    top = google_lookup.top_price(found)
+    if not top:
         return None
-    low, high = span
-    price = charm_price(google_lookup.pick(low, high, strategy))
+    price = charm_price(top)
     if price is None:
         return None
     was = listing.price
     listing.price = price
-    log.info("draft price: google %s -> %.2f (%s $%.2f-$%.2f, strategy %s)",
-             "none" if was is None else f"{float(was):.2f}", price,
-             "new" if new else "used", low, high, strategy or "median")
-    return {"price": price, "low": low, "high": high}
+    log.info("draft price: google %s -> %.2f (top of google's answer $%.2f)",
+             "none" if was is None else f"{float(was):.2f}", price, top)
+    return {"price": price}
 
 
 def _price_draft(listing: Listing, found: Optional[dict], uid: Optional[str],
@@ -4289,9 +4284,11 @@ def _price_draft(listing: Listing, found: Optional[dict], uid: Optional[str],
     whichever market answered, so a fraction of a tag never prices an item
     above what it actually sells for."""
     market: dict = {}
-    priced = _price_from_google(listing, found, _pricing_strategy(uid, prefs))
+    priced = _price_from_google(listing, found)
     if priced:
-        market = {"price": priced["price"], "high": priced["high"]}
+        # Already the top of Google's answer, so it is also the ceiling: the
+        # retail floor below can never move the price the seller approved.
+        market = {"price": priced["price"]}
     else:
         _price_against_comps(listing, uid, prefs, market_out=market)
     _price_against_retail(listing, market)

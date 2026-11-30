@@ -1,11 +1,12 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
-  AlertTriangle, Check, CheckCircle2, Combine, Loader2, MessageSquareText,
-  Search, Send, Sparkles, Split, Trash2,
+  AlertTriangle, Check, CheckCircle2, ChevronDown, Combine, Loader2,
+  MessageSquareText, Search, Send, Sparkles, Split, Trash2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/platform";
+import { charmPrice } from "@/lib/charmPrice";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Field, Textarea } from "@/components/ui/fields";
@@ -65,10 +66,13 @@ import { Field, Textarea } from "@/components/ui/fields";
  * already been asked with, and SUBMIT CHANGES the moment it does: the seller's
  * words go back to Google with the photo, the card shows the new answer, and
  * that is what they approve. The draft is written about the item Google named
- * and priced from Google's range, so approving here is approving the listing.
+ * at the ONE price the card shows — the top of what Google says it sells for,
+ * new or used (`googlePrice`) — so approving here is approving the listing.
  *
- * One item: Approve writes it. Several: each is approved on its own card (or
- * all at once), and the batch is written when every one of them is.
+ * One item: Approve writes it. Several: each card is folded to one row — what
+ * it is, a line about it, its price — and opened only to fix it; each is
+ * approved on its own (or all at once), and the batch is written when every
+ * one of them is.
  *
  * Without Google on the server (`googleEnabled` false) the card has no answer
  * to show, and the same two buttons keep their meaning: Submit Changes keeps
@@ -149,7 +153,7 @@ function PhotoRow({ item, onDelete, deleted }) {
   );
 }
 
-// A dollar range the way a seller says it: "$35–$55", "$1,200", "" for none.
+// A price the way a seller says it: "$54.99", "$1,200", "" for none.
 function dollars(value) {
   const n = Number(value);
   if (!Number.isFinite(n) || n <= 0) return "";
@@ -158,23 +162,36 @@ function dollars(value) {
     : `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-export function priceSpan(low, high) {
-  const lo = dollars(low);
-  const hi = dollars(high);
-  if (!lo) return "";
-  return !hi || hi === lo ? lo : `${lo}–${hi}`;
+// The one price an item lists at: the top of everything Google said it sells
+// for, new or used, on a .99. Not a range and not a new/used pair — the seller
+// approves a number, and it is the number the draft gets: the server prices it
+// the same way (google_lookup.top_price, main._price_from_google). null when
+// Google gave no price, which the server answers with the eBay comps.
+export function googlePrice(entry) {
+  if (entry?.status !== "done") return null;
+  const top = ["used_low", "used_high", "new_low", "new_high"]
+    .map((k) => Number(entry[k]))
+    .filter((n) => Number.isFinite(n) && n > 0)
+    .reduce((a, b) => Math.max(a, b), 0);
+  return top > 0 ? charmPrice(top) : null;
 }
+
+const NO_PRICE = "Google didn't give a price — it will be priced from "
+  + "comparable eBay listings instead.";
 
 // Where a source link points, for its label when Google gave no name.
 function hostOf(link) {
   try { return new URL(link).hostname.replace(/^www\./, ""); } catch { return ""; }
 }
 
-// What Google said about one item: the name, the price range, the answer in
+// What Google said about one item: the name, the price, the answer in
 // Google's own words and the pages it read. The seller is being asked to
 // approve a listing on the strength of this, so every part of it is shown —
 // the summary folded to a few lines, not cut.
-export function GooglePanel({ entry, onRetry, retrying }) {
+//
+// `compact` is the opened row of a batch, whose header already carries the
+// name and the price: the panel under it is the rest of the answer.
+export function GooglePanel({ entry, onRetry, retrying, compact = false }) {
   const [open, setOpen] = useState(false);
   const status = entry?.status || "pending";
   if (status === "pending") {
@@ -211,8 +228,7 @@ export function GooglePanel({ entry, onRetry, retrying }) {
       </div>
     );
   }
-  const used = priceSpan(entry.used_low, entry.used_high);
-  const fresh = priceSpan(entry.new_low, entry.new_high);
+  const price = googlePrice(entry);
   const summary = (entry.summary || "").trim();
   const long = summary.length > 280 || summary.split("\n").length > 4;
   const sources = (entry.sources || []).filter((s) => /^https?:\/\//.test(s?.link || ""));
@@ -224,29 +240,18 @@ export function GooglePanel({ entry, onRetry, retrying }) {
         tracking-wide text-blue">
         <Search size={12} aria-hidden /> Google says
       </p>
-      {entry.identified && (
+      {!compact && entry.identified && (
         <p className="text-[15px] font-bold text-ink leading-snug">{entry.identified}</p>
       )}
-      {used || fresh ? (
-        <div className="flex flex-wrap gap-1.5">
-          {used && (
-            <span className="rounded-full bg-card border border-line px-2.5 py-0.5
-              text-[12.5px] font-semibold text-ink">
-              Used {used}
-            </span>
-          )}
-          {fresh && (
-            <span className="rounded-full bg-card border border-line px-2.5 py-0.5
-              text-[12.5px] font-semibold text-ink">
-              New {fresh}
-            </span>
-          )}
-        </div>
+      {price ? (
+        !compact && (
+          <p className="text-[13px] text-ink-secondary">
+            Price{" "}
+            <span className="ml-0.5 text-[15px] font-bold text-ink">{dollars(price)}</span>
+          </p>
+        )
       ) : (
-        <p className="text-[12.5px] text-ink-secondary">
-          Google didn&apos;t give a price — it will be priced from comparable
-          eBay listings instead.
-        </p>
+        <p className="text-[12.5px] text-ink-secondary">{NO_PRICE}</p>
       )}
       {entry.confidence === "low" && (
         <p className="flex items-start gap-1.5 text-[12.5px] text-ink">
@@ -287,6 +292,108 @@ export function GooglePanel({ entry, onRetry, retrying }) {
   );
 }
 
+// One batch item, folded: a thumb, what it is, a line about it and the one
+// price it lists at. A pile is read down this column and only the rows that
+// look wrong get opened — the photos, Google's whole answer, the box and the
+// buttons are all under the row, one tap away. The line about it is only
+// shown folded; opened, the full answer is right underneath.
+function ItemSummary({ item, index, thumb, entry, googleOn, note, open,
+                       onToggle, approved, changed, bodyId }) {
+  const status = entry?.status || "pending";
+  const done = googleOn && status === "done";
+  const title = (done && (entry.identified || "").trim())
+    || item.name || `Item ${index + 1}`;
+  const price = done ? googlePrice(entry) : null;
+  const unsure = done && entry.confidence === "low";
+
+  let line;
+  if (googleOn && status === "pending") {
+    line = (
+      <span className="inline-flex items-center gap-1.5">
+        <Loader2 size={13} className="animate-spin text-blue shrink-0" aria-hidden />
+        {entry?.hint ? "Asking Google again with your changes…"
+          : "Asking Google what this is…"}
+      </span>
+    );
+  } else if (googleOn && !done) {
+    line = (
+      <span className="inline-flex items-center gap-1.5">
+        <AlertTriangle size={13} className="text-warning shrink-0" aria-hidden />
+        Google couldn&apos;t answer for this one — open it to add a note.
+      </span>
+    );
+  } else if (done) {
+    line = (entry.summary || "").replace(/\s+/g, " ").trim()
+      || (entry.brand || "").trim();
+  } else {
+    line = note.trim() || "No notes — open it to tell the AI what it is.";
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={open}
+      aria-controls={bodyId}
+      className="w-full flex items-center gap-3 px-4 py-3 text-left cursor-pointer
+        rounded-card transition-colors duration-150 hover:bg-bg-sunken/60
+        focus-visible:outline-2 focus-visible:outline-blue"
+    >
+      {thumb ? (
+        <img
+          src={apiUrl(`${thumb}?v=1`)}
+          alt=""
+          loading="lazy"
+          className="size-12 shrink-0 rounded-[10px] object-cover border border-line"
+          onError={(e) => { e.currentTarget.style.visibility = "hidden"; }}
+        />
+      ) : (
+        <span className="size-12 shrink-0 rounded-[10px] border border-line bg-bg-sunken" />
+      )}
+      <span className="min-w-0 flex-1">
+        <span className="sr-only">{`Item ${index + 1}: `}</span>
+        {/* Two lines each, not one: on a phone the price beside them leaves
+            a title room for three words, and "Pyrex Butterprint 403…" is not
+            enough to check an identification by. (line-clamp is its own
+            display; a `block` here would switch the clamp off.) */}
+        <span className="text-sm font-bold text-ink leading-snug line-clamp-2">
+          {title}
+        </span>
+        {!open && line && (
+          <span className="mt-0.5 text-[12.5px] text-ink-secondary leading-snug
+            line-clamp-2">
+            {line}
+          </span>
+        )}
+      </span>
+      <span className="shrink-0 flex flex-col items-end gap-0.5 text-right">
+        {price ? (
+          <span className="text-[15px] font-bold text-ink">{dollars(price)}</span>
+        ) : done ? (
+          <span className="text-[12px] text-ink-faint" title={NO_PRICE}>No price</span>
+        ) : null}
+        {approved ? (
+          <span className="inline-flex items-center gap-1 text-[12px] font-bold text-success">
+            <CheckCircle2 size={13} aria-hidden /> Approved
+          </span>
+        ) : changed ? (
+          <span className="text-[12px] font-semibold text-warning">Changes not sent</span>
+        ) : unsure ? (
+          <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-warning">
+            <AlertTriangle size={12} aria-hidden /> Check this
+          </span>
+        ) : null}
+      </span>
+      <ChevronDown
+        size={18}
+        aria-hidden
+        className={cn("shrink-0 text-ink-faint transition-transform duration-150",
+          open && "rotate-180")}
+      />
+    </button>
+  );
+}
+
 // An item's identity, as opposed to its slot. `gi` is where the server will
 // look an answer up, and it is renumbered when an item above it is removed;
 // `key` never is. Notes are held against the key so a removal cannot slide
@@ -320,6 +427,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
                               approved: approvedProp, onApprovedChange }) {
   const notes = values || {};
   const googleOn = !!googleEnabled;
+  const baseId = useId();
   // Approvals, by item identity. Controlled when the caller holds them —
   // for the same reason it holds the notes: a failed submit remounts this
   // step, and forty approvals are not something to ask for twice — and
@@ -362,6 +470,15 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
   // Photo URLs this seller has dropped, by the exact string the status gave
   // them. Optimistic: see the note above the component.
   const [deleted, setDeleted] = useState(() => new Set());
+  // A batch's rows the seller has opened, by identity. Every row starts
+  // folded: the pile is checked by reading it, and opened only to fix one.
+  const [opened, setOpened] = useState(() => new Set());
+  const toggleOpen = (key) => setOpened((cur) => {
+    const next = new Set(cur);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+  });
   // Deletes go out one at a time. Each one rewrites the item's whole photo
   // list server-side, so two in flight together would be two rewrites of the
   // same list and the server refuses the second (it is written against the
@@ -523,6 +640,15 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
     setApprovals((cur) => ({ ...cur, [idOf(item)]: stamp }));
     // One item: approving it IS writing the listing.
     if (single) submit();
+    // A batch row folds back up once it is approved: it was opened to be
+    // fixed, and it now reads "Approved" from the column like the rest.
+    else {
+      setOpened((cur) => {
+        const next = new Set(cur);
+        next.delete(idOf(item));
+        return next;
+      });
+    }
   };
 
   const unapprove = (item) => setApprovals((cur) => {
@@ -639,14 +765,25 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
                   : `Your photos are sorted into ${rows.length} items — anything the photos don't show?`)}
             </h2>
             {googleOn ? (
-              <p className="mt-1 text-[13px] text-ink-secondary">
-                Google image search looked {single ? "your item" : "each item"} up
-                and says what it is and what it sells for — the listing is
-                written about that item and priced from that range. If it&apos;s
-                right, press <strong>Approve</strong>. If it isn&apos;t, say what
-                it is in the box and press <strong>Submit Changes</strong>:
-                Google is asked again with your words.
-              </p>
+              single ? (
+                <p className="mt-1 text-[13px] text-ink-secondary">
+                  Google image search looked your item up and says what it is
+                  — the listing is written about that item, at the price shown:
+                  the top of what Google says it sells for. If it&apos;s right,
+                  press <strong>Approve</strong>. If it isn&apos;t, say what it
+                  is in the box and press <strong>Submit Changes</strong>:
+                  Google is asked again with your words.
+                </p>
+              ) : (
+                <p className="mt-1 text-[13px] text-ink-secondary">
+                  Each row is what Google image search says the item is, and the
+                  price it lists at — the top of what Google says it sells for.
+                  If they look right, press <strong>Approve all</strong>. If one
+                  isn&apos;t, open it, say what it is in the box and press{" "}
+                  <strong>Submit Changes</strong>: Google is asked again with
+                  your words.
+                </p>
+              )
             ) : (
               <p className="mt-1 text-[13px] text-ink-secondary">
                 {single
@@ -660,9 +797,9 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
             )}
             {canMerge && (
               <p className="mt-1.5 text-[13px] text-ink-secondary">
-                One thing split into two? Tick <strong>Same item</strong> on
-                each and merge them — it becomes one listing with all their
-                photos.
+                One thing split into two? Open each, tick{" "}
+                <strong>Same item</strong> and merge them — it becomes one
+                listing with all their photos.
               </p>
             )}
             {canSplit && (
@@ -688,80 +825,62 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
         // Locked while the merge it is part of is out: the line in it is
         // about to be carried into another card (see mergePicked).
         const locked = merging && isPicked;
-        return (
-          <Card key={idOf(item)}
-            className={cn("flex flex-col gap-3.5",
-              approvedHere && !isPicked && "border-success/50",
-              isPicked && "border-blue ring-2 ring-blue/25")}>
-            {/* Wraps rather than squeezes: on a phone the two controls
-                drop under the name, which is how the seller tells two
-                look-alike cards apart and must not shrink to "the…". */}
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1.5">
-              <p className="text-sm font-bold text-ink shrink-0">
-                {single ? "Your item" : `Item ${i + 1}`}
-              </p>
-              {approvedHere && (
-                <span className="inline-flex items-center gap-1 text-[12.5px]
-                  font-bold text-success shrink-0">
-                  <CheckCircle2 size={14} aria-hidden /> Approved
-                </span>
-              )}
-              {/* The name the grouping pass gave it. Useful and not
-                  authoritative — it is the AI's first guess, which is the
-                  very thing this box exists to correct. */}
-              {item.name && (
-                <p className="text-[13px] text-ink-secondary min-w-[8rem] flex-1 truncate">
-                  the AI thinks: {item.name}
-                </p>
-              )}
-              <div className="ml-auto self-center shrink-0 flex items-center gap-1.5">
-                {/* A tick rather than a button: the usual split is one
-                    thing in three, and three ticks and one merge is one
-                    step, where pairwise is two. */}
-                {canMerge && item.photos?.length > 0 && (
-                  <label
-                    title="Tick every card that's the same thing, then merge them into one listing"
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1",
-                      "text-xs font-semibold border transition-colors duration-150",
-                      merging ? "cursor-default opacity-60" : "cursor-pointer",
-                      isPicked
-                        ? "text-blue border-blue/50 bg-blue-soft"
-                        : "text-ink-faint border-line hover:text-ink hover:border-line-strong",
-                    )}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={isPicked}
-                      disabled={merging}
-                      onChange={() => togglePick(idOf(item))}
-                      aria-label={`Item ${i + 1} is the same item as another — merge it`}
-                      className="size-3.5 accent-blue"
-                    />
-                    Same item
-                  </label>
+        // What acts on the whole item: merging it into another, leaving it
+        // out. Both need a second item, so they only ever show in a batch —
+        // inside the opened row.
+        const canPick = canMerge && item.photos?.length > 0;
+        const canDrop = !!onDeleteItem && rows.length > 1 && item.photos?.length > 0;
+        const controls = (canPick || canDrop) && (
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            {/* A tick rather than a button: the usual split is one thing in
+                three, and three ticks and one merge is one step, where
+                pairwise is two. */}
+            {canPick && (
+              <label
+                title="Tick every card that's the same thing, then merge them into one listing"
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1",
+                  "text-xs font-semibold border transition-colors duration-150",
+                  merging ? "cursor-default opacity-60" : "cursor-pointer",
+                  isPicked
+                    ? "text-blue border-blue/50 bg-blue-soft"
+                    : "text-ink-faint border-line hover:text-ink hover:border-line-strong",
                 )}
-                {/* Not on the last one: an empty batch is a stopped batch,
-                    and the screen already has a button for that. */}
-                {onDeleteItem && rows.length > 1 && item.photos?.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => dropItem(idOf(item))}
-                    disabled={merging && isPicked}
-                    aria-label={`Remove item ${i + 1}`}
-                    title="Leave this one out — nothing is drafted or charged for it"
-                    className="shrink-0 inline-flex items-center gap-1
-                      rounded-full px-2.5 py-1 text-xs font-semibold text-ink-faint
-                      border border-line cursor-pointer transition-colors duration-150
-                      hover:text-error hover:border-error/40
-                      disabled:opacity-35 disabled:pointer-events-none"
-                  >
-                    <Trash2 size={12} aria-hidden />
-                    Remove item
-                  </button>
-                )}
-              </div>
-            </div>
+              >
+                <input
+                  type="checkbox"
+                  checked={isPicked}
+                  disabled={merging}
+                  onChange={() => togglePick(idOf(item))}
+                  aria-label={`Item ${i + 1} is the same item as another — merge it`}
+                  className="size-3.5 accent-blue"
+                />
+                Same item
+              </label>
+            )}
+            {/* Not on the last one: an empty batch is a stopped batch, and
+                the screen already has a button for that. */}
+            {canDrop && (
+              <button
+                type="button"
+                onClick={() => dropItem(idOf(item))}
+                disabled={merging && isPicked}
+                aria-label={`Remove item ${i + 1}`}
+                title="Leave this one out — nothing is drafted or charged for it"
+                className="shrink-0 inline-flex items-center gap-1
+                  rounded-full px-2.5 py-1 text-xs font-semibold text-ink-faint
+                  border border-line cursor-pointer transition-colors duration-150
+                  hover:text-error hover:border-error/40
+                  disabled:opacity-35 disabled:pointer-events-none"
+              >
+                <Trash2 size={12} aria-hidden />
+                Remove item
+              </button>
+            )}
+          </div>
+        );
+        const body = (
+          <>
             <PhotoRow
               item={item}
               deleted={deleted}
@@ -772,6 +891,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
               <GooglePanel
                 entry={entry}
                 retrying={askingHere}
+                compact={!single}
                 onRetry={entry?.status === "failed" && !locked
                   ? () => submitChanges(item) : undefined}
               />
@@ -861,6 +981,60 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
                 </>
               )}
             </div>
+          </>
+        );
+        const tone = cn(approvedHere && !isPicked && "border-success/50",
+          isPicked && "border-blue ring-2 ring-blue/25");
+        if (single) {
+          return (
+            <Card key={idOf(item)} className={cn("flex flex-col gap-3.5", tone)}>
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1.5">
+                <p className="text-sm font-bold text-ink shrink-0">Your item</p>
+                {approvedHere && (
+                  <span className="inline-flex items-center gap-1 text-[12.5px]
+                    font-bold text-success shrink-0">
+                    <CheckCircle2 size={14} aria-hidden /> Approved
+                  </span>
+                )}
+                {/* The name the grouping pass gave it. Useful and not
+                    authoritative — it is the AI's first guess, which is the
+                    very thing this box exists to correct. */}
+                {item.name && (
+                  <p className="text-[13px] text-ink-secondary min-w-[8rem] flex-1 truncate">
+                    the AI thinks: {item.name}
+                  </p>
+                )}
+              </div>
+              {body}
+            </Card>
+          );
+        }
+        // A batch: the row, folded, and everything else under it once the
+        // seller opens it.
+        const isOpen = opened.has(idOf(item));
+        const bodyId = `${baseId}-item-${idOf(item)}`;
+        return (
+          <Card key={idOf(item)} className={cn("p-0", tone)}>
+            <ItemSummary
+              item={item}
+              index={i}
+              thumb={(item.photos || []).find((p) => !deleted.has(p))}
+              entry={entry}
+              googleOn={googleOn}
+              note={value}
+              open={isOpen}
+              onToggle={() => toggleOpen(idOf(item))}
+              approved={approvedHere}
+              changed={changedHere}
+              bodyId={bodyId}
+            />
+            {isOpen && (
+              <div id={bodyId}
+                className="flex flex-col gap-3.5 border-t border-line px-4 pb-4 pt-3.5">
+                {controls}
+                {body}
+              </div>
+            )}
           </Card>
         );
       })}

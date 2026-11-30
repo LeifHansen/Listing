@@ -67,9 +67,12 @@ and priced them low. It runs through SerpApi's `google_ai_mode` engine with
 the photo passed as `image_url` (`backend/services/google_lookup.py`).
 
 **The review step.** When a batch (or a single upload) pauses before drafting,
-every item is looked up and its card shows Google's answer: the name, the
-used/new price range, Google's own summary and the pages it cited. Under it
-is the text box and one button:
+every item is looked up and its card shows Google's answer: the name, ONE
+price (the top of everything Google said it sells for, new or used, on a
+.99), Google's own summary and the pages it cited. In a batch each card is
+folded to a single row (thumb, name, a two-line description, the price, and
+whether it is approved or needs a look) and opened only to fix it. Opened,
+it shows the photos, Google's full answer, the text box and one button:
 
 - **Approve** — the answer is right. One item is written straight away; a
   batch is written once every card is approved (**Approve all** does every
@@ -81,12 +84,13 @@ is the text box and one button:
 
 **The draft.** The vision model (Gemini or Claude) still writes the listing —
 title, specifics, description, condition — but is told Google's
-identification is the answer, and the price is taken from Google's range for
-the item's condition (used, or new when graded new) at the point the
-account's pricing strategy picks: low end for Quick Flip, middle for Median,
-high end for Long Sale. The grounded research pass and the eBay keyword comps
-now run **only as fallbacks** when Google had no answer (or, for the comps, no
-price for that condition). Shop Mode asks Google inline, since it has no
+identification is the answer, and the price is the one the review card
+showed: the top of Google's answer, new or used, on a .99
+(`google_lookup.top_price`). The account's pricing strategy does not move it,
+and neither does the retail-tag floor. The grounded research pass and the eBay
+keyword comps now run **only as fallbacks** when Google had no answer (or, for
+the comps, gave no price at all). The pricing strategy still applies to those
+comps. Shop Mode asks Google inline, since it has no
 review step.
 
 | Setting | Default | What it does |

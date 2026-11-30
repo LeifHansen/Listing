@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProvider } from "@/store";
 import { ToastProvider } from "@/components/ui/Toaster";
 import { BulkQueue } from "@/views/listing/BulkMode";
+import { openRows } from "@/test/openRows";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -91,6 +92,8 @@ async function mount(sent = [], status = PAUSED) {
     );
   });
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  // Every row of the batch starts folded; these are about what is in them.
+  await openRows(document.body);
   return { root, text: () => document.body.textContent || "" };
 }
 
