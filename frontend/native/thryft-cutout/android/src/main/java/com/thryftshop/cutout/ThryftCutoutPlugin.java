@@ -60,7 +60,13 @@ public class ThryftCutoutPlugin extends Plugin {
     private static final String ENGINE = "mlkit";
     /** The server never sends more than 1600px. */
     private static final int MAX_SIDE = 4096;
-    private static final long SEGMENT_TIMEOUT_S = 60;
+    /**
+     * Under the app's own deadline for one photo (45s by default,
+     * BACKGROUND_REMOVAL_TIMEOUT_MS): the app stops waiting at that point
+     * whatever happens here, and a run it has given up on must not still be
+     * holding the one executor when the next photo arrives.
+     */
+    private static final long SEGMENT_TIMEOUT_S = 40;
 
     /** One photo at a time, off the main thread. */
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -177,6 +183,11 @@ public class ThryftCutoutPlugin extends Plugin {
         executor.execute(() -> {
             Bitmap photo = null;
             Bitmap matte = null;
+            // Set when the wait for ML Kit was given up while its task may
+            // still be reading the photo: recycling the bitmap under it then
+            // is a use-after-free in the making, so it is left to the
+            // garbage collector instead.
+            boolean abandoned = false;
             try {
                 byte[] bytes = Base64.decode(stripDataUrl(raw), Base64.DEFAULT);
                 photo = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
@@ -233,8 +244,10 @@ public class ThryftCutoutPlugin extends Plugin {
                     call.reject("The cutout failed on this phone.", "inference_failed");
                 }
             } catch (TimeoutException e) {
+                abandoned = true;
                 call.reject("The cutout took too long on this phone.", "timeout");
             } catch (InterruptedException e) {
+                abandoned = true;
                 Thread.currentThread().interrupt();
                 call.reject("The cutout was interrupted.", "cancelled");
             } catch (OutOfMemoryError e) {
@@ -242,7 +255,7 @@ public class ThryftCutoutPlugin extends Plugin {
             } catch (Exception e) {
                 call.reject("The cutout failed on this phone.", "inference_failed");
             } finally {
-                if (photo != null) {
+                if (photo != null && !abandoned) {
                     photo.recycle();
                 }
                 if (matte != null) {
