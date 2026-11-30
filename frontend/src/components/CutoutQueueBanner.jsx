@@ -25,9 +25,8 @@ export function CutoutQueueBanner() {
       <span className="flex-1 min-w-0">
         <strong className="font-semibold">
           <Scissors size={14} className="inline -mt-0.5 mr-1" aria-hidden />
-          Removing backgrounds on this device — {at} of {state.total}.
-        </strong>{" "}
-        Keep working; each photo updates as it’s done.
+          Removing backgrounds — {at} of {state.total}
+        </strong>
       </span>
       <button type="button" onClick={() => cutoutQueue.stop()}
         className="shrink-0 inline-flex items-center gap-1 font-semibold text-blue hover:underline cursor-pointer"

@@ -280,14 +280,12 @@ export function ListingFilters({
                     className="h-10 text-sm"
                     onChange={(e) => set({ brand: e.target.value })} />
                 </Field>
-                <Field label="Category name" hint="contains"
-                  help="Matches the words in either category — eBay's or your Store's.">
+                <Field label="Category name" hint="contains">
                   <Input value={filters.category} placeholder="Shirts"
                     className="h-10 text-sm"
                     onChange={(e) => set({ category: e.target.value })} />
                 </Field>
-                <Field label="Price from"
-                  help="A sold listing is measured at what it went for; an unpriced draft is left out of a range.">
+                <Field label="Price from">
                   <Input value={filters.priceMin} inputMode="decimal" placeholder="0"
                     className="h-10 text-sm"
                     onChange={(e) => set({ priceMin: e.target.value })} />

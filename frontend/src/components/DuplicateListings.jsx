@@ -172,12 +172,10 @@ export function DuplicateListings({ onChanged }) {
     if (!(await confirm({
       title: n === 1 ? "Dismiss this one?" : `Dismiss all ${n}?`,
       message: n === 1
-        ? "Both listings stay live on eBay — this only stops the reminder. "
-          + "It comes back if you edit either one's price or format, or "
-          + "relist one."
-        : "Every listing stays live on eBay — this only stops the reminder. "
-          + "They come back if you edit any of these listings' price or "
-          + "format, or relist one.",
+        ? "Both listings stay live on eBay; only the reminder stops. "
+          + "It comes back if you edit or relist one."
+        : "Every listing stays live on eBay; only the reminder stops. "
+          + "They come back if you edit or relist one.",
       confirmLabel: n === 1 ? "Dismiss" : "Dismiss all",
     }))) return;
     setDismissing(true);
@@ -242,9 +240,7 @@ export function DuplicateListings({ onChanged }) {
         )} />
       <Card className="p-0 divide-y divide-line overflow-hidden">
         <p className="px-4 pt-4 pb-3 text-[13px] text-ink-secondary">
-          {n === 1 ? "One item looks" : `${n} items look`} like they're live on
-          eBay more than once. Ending the extra keeps your listings clean —
-          but check each one first: two of the same thing can be genuine.
+          Check before ending one — two of the same thing can be genuine.
           {/* What the card is deliberately NOT showing. A scan that quietly
               drops what you dismissed is indistinguishable from a scan that
               stopped finding anything — and this is the only place a seller

@@ -28,8 +28,7 @@ export function StoreCategoryPanel({ count, busy, onSubmit, onCancel }) {
   } else if (!store || !categories.length) {
     body = (
       <p className="text-[13px] text-ink-secondary">
-        Store categories are the shelves of an eBay Store, and this account
-        doesn’t have one — there’s nowhere to move these to.
+        This account has no eBay Store categories.
       </p>
     );
   } else {
@@ -60,9 +59,6 @@ export function StoreCategoryPanel({ count, busy, onSubmit, onCancel }) {
     >
       <div className="rounded-[13px] border border-line bg-bg-sunken p-3.5">
         {body}
-        <p className="mt-2 text-[12px] text-ink-secondary">
-          Each one moves on eBay too — only its store shelf changes.
-        </p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <Button variant="primary" size="sm" loading={busy}
             disabled={busy || !ready} onClick={() => onSubmit(shelf)}>

@@ -53,7 +53,7 @@ export function SalesView() {
     return (
       <Card className="p-0">
         <EmptyState illustration={SaleIllustration} title="Connect eBay to run sales"
-          message="Sales are run by eBay — a percentage off a set of your listings for a few days, with the old price struck through for every buyer."
+          message="A percentage off your listings, for a few days."
           action={<Button variant="primary" onClick={() => openSettings("ebay-account")}>Connect eBay</Button>} />
       </Card>
     );
@@ -134,11 +134,7 @@ export function SalesView() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="text-[13px] text-ink-secondary min-w-0 flex-1">
-          A percentage off, for a few days — eBay shows your old price struck
-          through and ends it by itself. Sales you set up in Seller Hub show here too.
-        </p>
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <Button variant="ghost" size="sm" onClick={() => loadSaleEvents({ force: true })}
           loading={saleEvents.loading} aria-label="Check eBay for sales">
           <RefreshCw aria-hidden /> <span className="hidden sm:inline">Refresh</span>
@@ -151,10 +147,7 @@ export function SalesView() {
       {saleEvents.needsReconnect && (
         <p className="text-sm rounded-tile border border-warning/30 bg-warning-soft p-3 text-ink flex items-start gap-2">
           <AlertTriangle size={16} className="text-warning shrink-0 mt-0.5" aria-hidden />
-          <span>
-            Your eBay connection was made before sales were possible here.
-            Reconnect eBay under Settings once, and your sales will show.
-          </span>
+          <span>Reconnect eBay in Settings to see your sales.</span>
         </p>
       )}
       {!saleEvents.checked && !saleEvents.needsReconnect && saleEvents.loaded && (
@@ -174,7 +167,6 @@ export function SalesView() {
         <Card className="p-0">
           <EmptyState illustration={SaleIllustration}
             title="No sales yet"
-            message="Start one here, or tick listings on the Listings side and press Apply discount."
             action={<Button variant="primary" onClick={() => setDialog({})}><Plus aria-hidden /> New sale</Button>} />
         </Card>
       )}
