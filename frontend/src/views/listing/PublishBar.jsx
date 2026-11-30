@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { useApp } from "@/store";
 import { useToast } from "@/components/ui/Toaster";
 import { blockerHeadline, marketNames } from "./blockers";
-import { MarketTargetChips, usePublishTargets } from "./publishShared";
+import { MarketTargetChips, outcomeUnknown, usePublishTargets } from "./publishShared";
 import { Button } from "@/components/ui/Button";
 import { endedGraceDays, keptWhenEnded } from "@/lib/listingsView";
 
@@ -212,7 +212,11 @@ function ResultPanel({ w, onFix }) {
   const multiOk = r.multi && Object.values(r.results || {}).every((res) => res.ok);
   const publishedOk = !r.error && !r.multi
     && (r.published || r.draft || r.ebay_draft || r.dry_run || r.preflight);
-  const tone = r.error && !multiOk ? "warn" : "ok";
+  // Neither done nor refused: above all a write whose answer never came back
+  // (outcome_unknown), where "we can't tell — check eBay first" is the whole
+  // message and the only thing standing between the seller and a duplicate.
+  const undecided = !r.multi && !r.error && !publishedOk;
+  const tone = (r.error && !multiOk) || undecided ? "warn" : "ok";
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -259,6 +263,15 @@ function ResultPanel({ w, onFix }) {
             )}
           </div>
         </div>
+      )}
+
+      {undecided && (
+        <p className="font-bold text-sm text-ink flex items-start gap-2">
+          <AlertTriangle size={17} className="text-warning shrink-0 mt-0.5" aria-hidden />
+          {r.message || (outcomeUnknown(r)
+            ? "We couldn't tell whether this went through — check eBay before trying again."
+            : "This didn't go live.")}
+        </p>
       )}
 
       {r.error && !r.multi && (

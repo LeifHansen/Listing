@@ -170,6 +170,17 @@ describe("the result panel", () => {
     expect(calls).toEqual([["fix", null], ["fix", "specifics"]]);
   });
 
+  it("says so when eBay's answer never came back", async () => {
+    const LOST = "We lost contact with eBay while sending this, so we can't "
+      + "tell whether it went through. Check your eBay listings before trying again.";
+    await render(stub([], { publishResult: {
+      ok: false, published: false, outcome_unknown: true, message: LOST, issues: [],
+    } }));
+    const panel = bar().querySelector("[data-publish-result]");
+    expect(panel.textContent).toContain(LOST);
+    expect(panel.className).toContain("border-warning");
+  });
+
   it("can be closed once read", async () => {
     const calls = [];
     await render(stub(calls, { publishResult: REFUSED }));
