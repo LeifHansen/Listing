@@ -865,7 +865,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
       transition={{ duration: 0.2 }}
       className="flex flex-col gap-4"
     >
-      {/* A batch gets a header for its count and the merge hint. One item
+      {/* A batch gets a header for its count. One item
           asks its question as its own card's title instead: a whole box
           above it for three words was one more thing to read past. */}
       {!single && (
@@ -878,13 +878,6 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
                   ? `Sorted into ${rows.length} items — check each one`
                   : `Sorted into ${rows.length} items — anything the photos don't show?`}
               </h2>
-              {/* The one thing on this screen that can't be seen from it: the
-                  "Same item" tick lives inside an opened line. */}
-              {canMerge && (
-                <p className="mt-1 text-[13px] text-ink-secondary">
-                  Same thing twice? Open each and tick <strong>Same item</strong> to merge.
-                </p>
-              )}
             </div>
           </div>
         </Card>
