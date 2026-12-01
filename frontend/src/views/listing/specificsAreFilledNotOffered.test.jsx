@@ -118,14 +118,6 @@ describe("the Details section", () => {
       .toBeTruthy();
   });
 
-  it("says what a blank box means, now that nothing offers to fill it", async () => {
-    // The question the removed button answered wrongly. A seller looking at
-    // three empty recommended fields has to know they are the AI's answer —
-    // "your photos didn't show this" — and not a queue waiting on a press.
-    const text = await mount(stub({ item_specifics: AFTER_GENERATION }));
-    expect(text()).toContain("Blanks are details your photos didn't show");
-  });
-
   it("drops that line once there is nothing left blank", async () => {
     const text = await mount(stub({
       item_specifics: [

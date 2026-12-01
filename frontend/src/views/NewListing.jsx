@@ -151,13 +151,11 @@ function PublishedScreen({ w }) {
           // under the eBay result on multi-marketplace ones.
           const promote = r?.multi
             ? r.results?.ebay?.promote_status : r?.promote_status;
-          return promote && (
-            <p className={`text-[13px] max-w-sm ${promote.promoted ? "text-success font-semibold" : "text-ink-secondary"}`}>
-              {promote.promoted
-                ? `📣 ${promote.message}`
-                : promote.needs_reconnect
-                  ? "Reconnect eBay in Settings to promote this listing."
-                  : promote.message}
+          // Only the win is worth a line here — "not promoted" explanations
+          // are noise on the success screen.
+          return promote?.promoted && (
+            <p className="text-[13px] max-w-sm text-success font-semibold">
+              📣 {promote.message}
             </p>
           );
         })()}

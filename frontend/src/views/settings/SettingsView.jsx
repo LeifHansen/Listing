@@ -103,8 +103,7 @@ export function SettingsView() {
   return (
     <SettingsContext.Provider value={settings}>
       <div className="flex flex-col gap-5">
-        <PageHeader icon={SettingsIcon} title="Settings"
-          subtitle="Changes save as you make them." />
+        <PageHeader icon={SettingsIcon} title="Settings" />
         <JumpNav sections={SECTIONS} />
 
         {/* Each section is its title and its card, and no more: the sentence
@@ -128,7 +127,6 @@ export function SettingsView() {
 
           <SettingsSection
             id="selling-defaults" title="Selling defaults"
-            description="Applied to every new listing you publish."
           >
             <SellingDefaultsSection />
           </SettingsSection>

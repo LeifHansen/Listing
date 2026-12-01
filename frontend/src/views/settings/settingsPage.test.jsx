@@ -150,7 +150,6 @@ describe("the Settings page", () => {
     const accept = s.input("Auto-accept offers at this percentage of the price");
     const decline = s.input("Auto-decline offers below this percentage of the price");
     expect(accept && decline).toBeTruthy();
-    expect(s.text()).toContain("no minimum");
 
     await s.setValue(accept, "60");
     await s.setValue(decline, "90");

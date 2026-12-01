@@ -102,11 +102,11 @@ describe("the eBay International Shipping switch", () => {
 
     expect(s.abroad()).toBeTruthy();
     expect(s.abroad().checked).toBe(true);
-    // The terms, where the seller decides — visible under the switch, not
-    // behind a hover ⓘ the phone shell never shows.
-    expect(s.text()).toContain("US shipping hub");
-    expect(s.text()).toContain("Requires enrollment on eBay");
-    expect(s.text()).toContain("Live listings unchanged");
+    // The terms ride in the ⓘ beside the switch, never as a visible line.
+    expect(s.tips()).toContain("US shipping hub");
+    expect(s.tips()).toContain("Requires enrollment on eBay");
+    expect(s.tips()).toContain("Live listings unchanged");
+    expect(s.text()).not.toContain("US shipping hub");
     await act(async () => { s.root.unmount(); });
   });
 

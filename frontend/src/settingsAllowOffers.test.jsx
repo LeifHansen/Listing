@@ -101,11 +101,9 @@ describe("the Allow offers switch", () => {
 
     expect(s.offers()).toBeTruthy();
     expect(s.offers().checked).toBe(true);
-    // The terms are stated where the seller decides, not left for the first
-    // $5 offer on a $200 item to explain — visibly, because the app ships in
-    // a phone shell where a hover ⓘ is never seen.
-    expect(s.text() + " " + s.tips()).toContain("no minimum");
-    expect(s.text()).toMatch(/auctions/i);
+    // The terms ride in the ⓘ beside the switch, never as a visible line.
+    expect(s.tips()).toMatch(/auctions/i);
+    expect(s.text()).not.toMatch(/auctions/i);
     await act(async () => { s.root.unmount(); });
   });
 

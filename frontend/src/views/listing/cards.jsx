@@ -48,9 +48,6 @@ function EbayPhotos({ urls }) {
           </div>
         ))}
       </div>
-      <p className="text-[13px] text-ink-secondary">
-        Still hosted by eBay — reopen the listing to edit them.
-      </p>
     </div>
   );
 }
@@ -1416,9 +1413,6 @@ function PromoteOptions({ w }) {
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0">
           <p className="font-semibold text-ink text-[14px]">Promote this listing</p>
-          <p className="text-[13px] text-ink-secondary mt-0.5">
-            Higher in search. Fee only if it sells.
-          </p>
         </div>
         <button
           type="button" role="switch" aria-checked={on} onClick={toggle}

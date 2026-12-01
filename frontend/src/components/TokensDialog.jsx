@@ -193,7 +193,6 @@ export function TokensDialog() {
               </li>
             ))}
           </ul>
-          <p className="text-xs text-ink-faint mt-2">Failed AI calls are refunded.</p>
         </div>
 
         {/* Packs. Not on an Android build that may not sell them: see

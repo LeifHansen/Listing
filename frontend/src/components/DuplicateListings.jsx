@@ -239,19 +239,14 @@ export function DuplicateListings({ onChanged }) {
           </Button>
         )} />
       <Card className="p-0 divide-y divide-line overflow-hidden">
-        <p className="px-4 pt-4 pb-3 text-[13px] text-ink-secondary">
-          Check before ending one — two of the same thing can be genuine.
-          {/* What the card is deliberately NOT showing. A scan that quietly
-              drops what you dismissed is indistinguishable from a scan that
-              stopped finding anything — and this is the only place a seller
-              can learn that the rule is "until you edit them". */}
-          {state.hidden > 0 && (
-            <> {state.hidden === 1
-              ? "One more is dismissed; it comes"
-              : `${state.hidden} more are dismissed; they come`} back here if
-              you edit {state.hidden === 1 ? "it" : "them"}.</>
-          )}
-        </p>
+        {/* What the card is deliberately NOT showing. A scan that quietly
+            drops what you dismissed is indistinguishable from a scan that
+            stopped finding anything. */}
+        {state.hidden > 0 && (
+          <p className="px-4 pt-4 pb-3 text-[13px] text-ink-secondary">
+            {state.hidden} dismissed — back if edited.
+          </p>
+        )}
         {state.groups.map((g) => (
           <DuplicateGroup key={g.fingerprint} group={g}
             ending={ending} onEnd={endOne} />

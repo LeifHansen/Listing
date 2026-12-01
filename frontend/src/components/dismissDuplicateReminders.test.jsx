@@ -160,7 +160,7 @@ describe("dismissing the duplicate reminder", () => {
     await mount();
     // A scan that quietly drops what you dismissed reads exactly like a scan
     // that stopped finding anything.
-    expect(bodyHasText("2 more are dismissed; they come back here if you edit them"))
+    expect(bodyHasText("2 dismissed — back if edited."))
       .toBe(true);
   });
 

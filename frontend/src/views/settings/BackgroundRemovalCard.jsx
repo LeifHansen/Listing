@@ -128,9 +128,7 @@ export function BackgroundRemovalCard() {
       {onDevice && (
         <p className="font-semibold text-ink -mb-2">In the cloud</p>
       )}
-      <p className="text-sm text-ink-secondary">
-        Puts your item on clean white — no separate account to create.{costLine}
-      </p>
+      {costLine && <p className="text-sm text-ink-secondary">{costLine.trim()}</p>}
       <div>
         <Button variant="primary" onClick={activate} loading={busy}>
           <Power aria-hidden /> Turn on background removal
