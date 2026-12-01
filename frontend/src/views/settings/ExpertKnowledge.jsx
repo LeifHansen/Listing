@@ -102,10 +102,6 @@ export function ExpertKnowledge() {
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-[13px] text-ink-secondary max-w-prose">
-        <strong className="font-medium">Your note is an instruction the AI
-        follows. The page itself is only evidence</strong> — never a claim or a price.
-      </p>
 
       <div className="flex flex-col gap-3 max-w-lg">
         <Field label="Which expert">

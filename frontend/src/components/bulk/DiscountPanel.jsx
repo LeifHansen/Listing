@@ -31,7 +31,7 @@ export function DiscountPanel({ count, inOtherSales = 0, limits, busy, onSubmit,
         <PercentField value={percent} onChange={setPercent} limits={limits} disabled={busy} />
         <DurationField value={days} onChange={setDays} limits={limits} disabled={busy} />
         <p className="text-[12px] text-ink-secondary">
-          Ends {endLabel}. Your asking prices don’t change.
+          Ends {endLabel}.
         </p>
         {inOtherSales > 0 && (
           <Toggle checked={move} onChange={setMove}

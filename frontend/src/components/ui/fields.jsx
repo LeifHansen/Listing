@@ -38,24 +38,20 @@ const controlClasses = cn(
 // Field — label above control. Helper prose (`help`) hides behind a hover ⓘ
 // next to the label instead of a visible line of text, keeping forms quiet.
 //
-// `note` is the other kind of help: one visible line under the control,
-// for a setting whose consequence the seller must read before deciding (a
-// fee, a promise eBay scores them on). Settings uses it because the app
-// ships inside a phone shell where a hover ⓘ is never seen.
+// `note` is a consequence worth knowing (a fee, a promise eBay scores the
+// seller on). It rides in the same ⓘ: no helper prose is ever a visible line.
 export function Field({ label, hint, help, note, error, children, className }) {
+  const tip = [help, note].filter(Boolean).join(" ");
   return (
     <label className={cn("flex flex-col gap-1.5 min-w-0", className)}>
       {label && (
         <span className="text-[13px] font-semibold text-ink flex items-center gap-1.5">
           {label}
           {hint && <span className="font-normal text-ink-faint">{hint}</span>}
-          {help && <InfoTip text={help} />}
+          <InfoTip text={tip} />
         </span>
       )}
       {children}
-      {/* No label to hang the ⓘ on — fall back to the old inline line. */}
-      {!label && help && <span className="text-xs text-ink-secondary">{help}</span>}
-      {note && <span className="text-xs text-ink-secondary leading-relaxed">{note}</span>}
       {error && <span className="text-xs font-medium text-error">{error}</span>}
     </label>
   );
@@ -139,9 +135,8 @@ export function Toggle({ checked, onChange, label, help, note, disabled, classNa
       <span className="min-w-0 flex flex-col gap-0.5">
         <span className="flex items-center gap-1.5">
           <span className="text-sm font-semibold text-ink">{label}</span>
-          {help && <InfoTip text={help} />}
+          <InfoTip text={[help, note].filter(Boolean).join(" ")} />
         </span>
-        {note && <span className="text-xs text-ink-secondary leading-relaxed">{note}</span>}
       </span>
     </label>
   );

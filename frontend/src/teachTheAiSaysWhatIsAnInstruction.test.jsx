@@ -105,17 +105,6 @@ const ONE = {
 };
 
 describe("Teach the AI", () => {
-  it("says the note is an instruction and the page is only evidence", async () => {
-    vi.stubGlobal("fetch", vi.fn(server(() => json(ONE))));
-    const m = await mount();
-    root = m.root;
-    const text = m.text();
-    expect(text).toContain("Your note is an instruction the AI");
-    expect(text).toContain("The page itself is only evidence");
-    // ...and what that protects, in the seller's terms rather than ours.
-    expect(text).toMatch(/claim|priced/i);
-  });
-
   it("shows what the AI actually took from the page, labelled as a summary",
      async () => {
     vi.stubGlobal("fetch", vi.fn(server(() => json(ONE))));

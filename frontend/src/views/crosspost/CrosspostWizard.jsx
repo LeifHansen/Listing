@@ -200,9 +200,6 @@ export function CrosspostWizard({ items, onClose }) {
     // ---- 2. the answers Etsy wants, once for the batch -----------------
     defaults: (
       <div className="flex flex-col gap-5">
-        <p className="text-sm text-ink-secondary">
-          {`For all ${goable.length} listing${goable.length === 1 ? "" : "s"}, unless one says otherwise.`}
-        </p>
         <div className="grid sm:grid-cols-2 gap-4">
           <Field label="Who made these?">
             <Select value={defaults.who_made}

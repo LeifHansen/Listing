@@ -63,7 +63,7 @@ function limitsExample(accept, decline) {
   const parts = [];
   if (accept) parts.push(`$${(50 * accept / 100).toFixed(2)} and up is accepted for you`);
   if (decline) parts.push(`under $${(50 * decline / 100).toFixed(2)} is declined for you`);
-  if (!parts.length) return "There’s no minimum — every offer comes to you.";
+  if (!parts.length) return "";
   return `On a $50 item: ${parts.join("; ")}.`;
 }
 
@@ -110,9 +110,11 @@ function BestOfferCard() {
               />
             </Field>
           </div>
-          <p className={cn("text-xs leading-relaxed", problem ? "text-error font-medium" : "text-ink-secondary")}>
-            {problem || limitsExample(a, d)}
-          </p>
+          {(problem || limitsExample(a, d)) && (
+            <p className={cn("text-xs leading-relaxed", problem ? "text-error font-medium" : "text-ink-secondary")}>
+              {problem || limitsExample(a, d)}
+            </p>
+          )}
           <CardSave label="Save offer limits" onSave={save} disabled={Boolean(problem)} />
         </div>
       )}
@@ -194,9 +196,6 @@ function PricingStrategyPicker() {
           );
         })}
       </div>
-      <p className="text-xs text-ink-secondary leading-relaxed">
-        {current ? current.blurb : "Pick one — until you do, drafts get no pricing hint."}
-      </p>
       <span role="status" aria-live="polite" className="text-xs min-h-4">
         {status.kind === "saving" && <span className="text-ink-faint">Saving…</span>}
         {status.kind === "saved" && <span className="text-green font-semibold">Saved</span>}

@@ -100,11 +100,6 @@ describe("switching background removal on", () => {
 
     expect(state.posts).toEqual([]);
   });
-
-  it("says there is no separate account to create", async () => {
-    await mount();
-    expect(bodyHasText("no separate account to create")).toBe(true);
-  });
 });
 
 describe("once it is on", () => {

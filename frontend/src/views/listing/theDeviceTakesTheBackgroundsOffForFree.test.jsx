@@ -134,7 +134,7 @@ describe("the device takes the backgrounds off", () => {
 
     expect(cutoutToggle(), "the device's toggle was not offered").toBeTruthy();
     expect(cutoutToggle().checked).toBe(false);
-    expect(host.textContent).toContain("Done on this device");
+    expect(host.querySelector('[title*="Done on this device"]')).toBeTruthy();
     await act(async () => { cutoutToggle().click(); });
     await press("Identify with AI");
 
@@ -153,7 +153,7 @@ describe("the device takes the backgrounds off", () => {
     bgStatus = BG_ON;
     await mountUploader();
     await pickPhotos();
-    expect(host.textContent).toContain("Photoroom steps in");
+    expect(host.querySelector('[title*="Photoroom steps in"]')).toBeTruthy();
   });
 
   it("asks for the bulk pile the same way", async () => {

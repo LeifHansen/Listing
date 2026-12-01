@@ -86,7 +86,7 @@ export function EbayAccountSection() {
     return (
       <div className="flex flex-col gap-4">
         <p className="text-sm text-ink-secondary">
-          Not connected. Publishing runs as a dry run until you connect.
+          Not connected.
         </p>
         {ebay.oauth_ready ? (
           <div>

@@ -553,11 +553,6 @@ export function DetailsCard({ w }) {
                 the photos could not settle — and the only thing that can
                 fill it is the seller, who owns the item. Nothing to say once
                 every chip is filled: the count above already says so. */}
-            {recommendedFilled < recommendedAll.length && (
-              <p className="text-[12px] text-ink-faint">
-                Blanks are details your photos didn&apos;t show.
-              </p>
-            )}
             {openAspect && (
               <ChipEditor
                 a={openAspect}

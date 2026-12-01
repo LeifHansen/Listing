@@ -185,7 +185,6 @@ export function ShopMode() {
             <Camera size={26} aria-hidden />
           </span>
           <span className="font-bold text-ink">Scan an item</span>
-          <span className="text-[13px] text-ink-secondary">Instant ID + typical resale price</span>
         </motion.button>
         <motion.button
           type="button"
@@ -198,7 +197,6 @@ export function ShopMode() {
             <Video size={26} aria-hidden />
           </span>
           <span className="font-bold text-ink">Scan a shelf</span>
-          <span className="text-[13px] text-ink-secondary">Flags items worth a closer look</span>
         </motion.button>
       </div>
 

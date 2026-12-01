@@ -99,7 +99,6 @@ describe("a new sale from the Sales half", () => {
     await m.settle();
     const dialog = () => document.body.querySelector('[role="dialog"]');
     expect(dialog().textContent).toContain("All active listings (2)");
-    expect(dialog().textContent).toContain("ones you list later aren’t added");
     await m.click([...dialog().querySelectorAll("button")].find((b) => b.textContent === "15%"));
     await m.click([...dialog().querySelectorAll("button")].find((b) => b.textContent === "Start sale"));
     await m.settle(20);

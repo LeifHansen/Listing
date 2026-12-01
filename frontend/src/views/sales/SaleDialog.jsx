@@ -147,11 +147,6 @@ export function SaleDialog({
                 {shelves.map((c) => <option key={c.id} value={String(c.id)}>{c.name}</option>)}
               </Select>
             )}
-            {scope !== "ticked" && (
-              <p className="text-[12px] text-ink-secondary">
-                The listings there right now — ones you list later aren’t added.
-              </p>
-            )}
           </div>
         )}
 

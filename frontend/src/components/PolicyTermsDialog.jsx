@@ -63,9 +63,6 @@ export function PolicyTermsDialog({ open, onClose, onConfirm, options = {}, busy
 
   return (
     <Dialog open={open} onClose={onClose} wide title="What these policies will say">
-      <p className="text-sm text-ink-secondary">
-        Buyers see these terms on every listing, and eBay holds you to them.
-      </p>
 
       {shown && (
         <div className="mt-4 grid gap-3 sm:grid-cols-2">

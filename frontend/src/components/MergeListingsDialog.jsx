@@ -285,11 +285,6 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
         </div>
       ) : step === "master" ? (
         <div className="flex flex-col gap-3">
-          <p className="text-sm text-ink-secondary">
-            The other{" "}
-            {sources.length === 1 ? "draft is" : `${sources.length} drafts are`}{" "}
-            deleted; every photo moves to the master.
-          </p>
           <div className="flex flex-col gap-2">
             {pool.map((item) => (
               <MasterRow

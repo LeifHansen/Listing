@@ -30,7 +30,7 @@ describe("Apply discount from the Manage tab", () => {
     await m.click(m.ticks()[1]);
     await m.click(m.button("Apply discount…"));
     await m.settle();
-    expect(m.text()).toContain("Your asking prices don’t change");
+    expect(m.text()).toContain("Ends ");
 
     await m.click(m.button("25%"));
     await m.click(m.button("14 days"));
