@@ -167,6 +167,9 @@ describe("the dashboard's way into a new listing", () => {
   it("does the same from the Take Photos and Upload Images tiles", async () => {
     // Three buttons, one promise: somewhere to put photos.
     for (const label of ["Take Photos", "Upload Images", "Create Listing"]) {
+      // Three arrivals, not one page: the press before left the history
+      // entry on List, and a mount on that entry reopens there (lib/back).
+      window.history.replaceState(null, "", window.location.href);
       await mountHome();
       await press(button(label));
       expect(isOpen(), `${label} should open the uploader`).toBe(true);

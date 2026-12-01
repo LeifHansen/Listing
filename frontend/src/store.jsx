@@ -11,7 +11,7 @@ import { DEFAULT_SORT, normalizeSort } from "@/lib/listingSort";
 import { DEFAULT_LIMITS, saleIndex } from "@/lib/saleEvents";
 import { isDraft } from "@/lib/listingsView";
 import { storeToken } from "@/lib/platform";
-import { useScreenHistory } from "@/lib/back";
+import { screenOnArrival, useScreenHistory } from "@/lib/back";
 import { useToast } from "@/components/ui/Toaster";
 import { configureLocal } from "@/lib/bgRemoval/service";
 import { createCutoutQueue } from "@/lib/bgRemoval/queue";
@@ -233,7 +233,10 @@ export function AppProvider({ children }) {
   }, []);
 
   // ---------- navigation ----------
-  const [view, setView] = useState("dashboard");
+  // The dashboard on a fresh arrival; on a reload, the screen that was
+  // showing (the history entry remembers it; a view that cannot load any
+  // more — admin without the role — renders the dashboard, see screenFor).
+  const [view, setView] = useState(() => screenOnArrival() || "dashboard");
   // Every screen is an entry in the browser's history, so Back goes to the
   // previous screen rather than out of the app (see lib/back).
   useScreenHistory(view, setView);

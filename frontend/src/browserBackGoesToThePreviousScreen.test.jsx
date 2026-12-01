@@ -10,8 +10,6 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import App from "@/App";
-import { installScreenHistory } from "@/lib/back";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -46,7 +44,13 @@ const server = (url) => {
 
 const tick = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
 
+// Where the app is in the history is module state in lib/back, as it is in
+// a page: each test is its own page load, so each gets fresh modules.
 async function mount() {
+  vi.resetModules();
+  const { installScreenHistory } = await import("@/lib/back");
+  uninstall = installScreenHistory();
+  const { default: App } = await import("@/App");
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -64,12 +68,11 @@ function navButton(host, label) {
 const tap = (el) => act(() => el.click());
 const onScreen = (host, text) => (host.textContent || "").includes(text);
 
-let root, host, uninstall;
+let root, host, uninstall = () => {};
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(server));
   history.replaceState(null, "", "/");
-  uninstall = installScreenHistory();
 });
 
 afterEach(async () => {
@@ -77,6 +80,7 @@ afterEach(async () => {
   root = null;
   host?.remove();
   uninstall();
+  uninstall = () => {};
   vi.unstubAllGlobals();
 });
 
@@ -103,6 +107,15 @@ describe("the browser's Back button", () => {
     expect(history.state).toEqual({ screen: { view: "dashboard", depth: 0 } });
     // Home's own mark: the nav highlights it (aria-current).
     expect(home.getAttribute("aria-current")).toBeTruthy();
+  });
+
+  it("a reload opens on the screen that was showing, not the dashboard", async () => {
+    // What the browser hands a reloaded page: the entry's state, intact.
+    history.replaceState({ screen: { view: "settings", depth: 1 } }, "", "/");
+    ({ root, host } = await mount());
+    expect(onScreen(host, "Settings")).toBe(true);
+    expect(navButton(host, "Settings").getAttribute("aria-current")).toBeTruthy();
+    expect(history.state).toEqual({ screen: { view: "settings", depth: 1 } });
   });
 
   it("closes an open dialog first and stays on the screen", async () => {
