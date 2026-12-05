@@ -102,10 +102,6 @@ export function SplitListingDialog({ open, onClose, sessionId, images, onSplit }
   return (
     <Dialog open={open} onClose={onClose} title="Split into two listings" wide>
       <div className="flex flex-col gap-4">
-        <p className="text-sm text-ink-secondary">
-          Tap the photos of the <strong className="text-ink">other item</strong> — they
-          move to a new draft.
-        </p>
 
         <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 gap-2">
           {all.map((name, i) => (
