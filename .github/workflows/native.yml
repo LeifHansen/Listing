@@ -137,3 +137,11 @@ jobs:
           test -f "$app/PrivacyInfo.xcprivacy" \
             || { echo "::error::PrivacyInfo.xcprivacy is missing from App.app"; exit 1; }
           plutil -lint "$app/PrivacyInfo.xcprivacy" "$app/Info.plist"
+          # The purpose strings, read from the BUILT app: a missing one is not
+          # a warning on a phone, it is the app killed on "take photo".
+          plutil -p "$app/Info.plist" | grep -iE "usagedescription|NonExemptEncryption"
+          for key in NSCameraUsageDescription NSPhotoLibraryUsageDescription \
+                     NSPhotoLibraryAddUsageDescription NSMicrophoneUsageDescription; do
+            /usr/libexec/PlistBuddy -c "Print :$key" "$app/Info.plist" > /dev/null \
+              || { echo "::error::$key is missing from the built Info.plist"; exit 1; }
+          done

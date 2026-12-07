@@ -31,6 +31,11 @@ on:
         description: Upload the build to TestFlight (leave unticked to only build the signed .ipa)
         type: boolean
         default: false
+      devices:
+        description: Device family (universal adds iPad, and App Store Connect then wants iPad screenshots)
+        type: choice
+        options: [iphone, universal]
+        default: iphone
 
 permissions:
   contents: read
@@ -162,6 +167,7 @@ jobs:
         env:
           THRYFT_APPLE_TEAM_ID: ${{ steps.signing.outputs.team_id }}
           THRYFT_IOS_PROFILE: ${{ steps.signing.outputs.profile_name }}
+          THRYFT_IOS_DEVICES: ${{ inputs.devices }}
 
       - name: Archive
         working-directory: frontend/ios/App
@@ -195,6 +201,26 @@ jobs:
           ipa=$(ls "$RUNNER_TEMP"/export/*.ipa)
           ls -l "$ipa"
           echo "IPA=$ipa" >> "$GITHUB_ENV"
+          # The purpose strings, read out of the .ipa that would be uploaded:
+          # a missing one kills the app on "take photo" (guideline 2.1(a)).
+          unzip -q "$ipa" -d "$RUNNER_TEMP/ipa"
+          plist=$(ls "$RUNNER_TEMP"/ipa/Payload/*.app/Info.plist)
+          strings=$(plutil -p "$plist" | grep -iE "usagedescription|NonExemptEncryption")
+          strings="$strings"$'\n'"UIDeviceFamily: $(/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily' "$plist" | tr -d '\n ')"
+          echo "$strings"
+          for key in NSCameraUsageDescription NSPhotoLibraryUsageDescription \
+                     NSPhotoLibraryAddUsageDescription NSMicrophoneUsageDescription; do
+            /usr/libexec/PlistBuddy -c "Print :$key" "$plist" > /dev/null \
+              || { echo "::error::$key is missing from the .ipa's Info.plist"; exit 1; }
+          done
+          {
+            echo "#### Info.plist in the .ipa"
+            echo
+            echo '```'
+            echo "$strings"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          rm -rf "$RUNNER_TEMP/ipa"
 
       # altool finds the key in ./private_keys. It has been known to exit 0
       # after a failed upload, so the verdict is read from what it printed.

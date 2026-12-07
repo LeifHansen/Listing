@@ -66,9 +66,9 @@ const SPLASH_BG_DARK = "#101a2e";
 // so these are specific.
 export const IOS_PLIST = {
   NSCameraUsageDescription:
-    "Thryft Shop uses your camera to photograph items for your listings.",
+    "Thryft Shop uses the camera so you can photograph an item and have its listing written for you.",
   NSPhotoLibraryUsageDescription:
-    "Thryft Shop uses your photos to create listings.",
+    "Thryft Shop needs access to your photos so you can use existing pictures of an item in a listing.",
   // The export sheet's "Save Image" writes to the library.
   NSPhotoLibraryAddUsageDescription:
     "Thryft Shop saves processed photos you choose to export.",
