@@ -160,6 +160,9 @@ One-time, besides the setup above:
 **Each build:** GitHub → **Actions → iOS → TestFlight → Run workflow** on
 `main`, with **Upload the build to TestFlight** ticked. The run's summary
 links to the build in TestFlight; carry on at [TestFlight](#testflight).
+**Device family** stays `iphone` unless the build is meant for iPad too
+(`universal`). The summary also prints the permission strings as they are in
+the `.ipa`, and the run fails if one is missing.
 
 The box starts **unticked**, and a run without it only builds: it makes the
 signed `.ipa`, keeps it as the run's `ios-app-store-ipa` artifact and sends
