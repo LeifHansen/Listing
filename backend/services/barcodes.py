@@ -218,7 +218,16 @@ CODE_ASPECTS = ("upc", "ean", "isbn", "gtin")
 # sewn label or a box end, which carry no check digit. Ten digits of a serial
 # pass ISBN-10's check about one time in eleven, so the digits alone cannot
 # be what promotes one to a product code -- the declared kind has to agree.
-_PLATE_KINDS = {"mpn", "model", "style", "serial", "part", "lot", "sku"}
+_PLATE_KINDS = {"mpn", "model", "style", "serial", "part", "lot", "sku",
+                # A grading company's certification number: digits with no
+                # check digit, printed (and barcoded) on a slab's label. An
+                # 8-digit PSA cert passes EAN-8's check one time in ten, and
+                # a cert written up as a UPC is a listing for the wrong thing.
+                "cert", "certification", "certificate"}
+# Where a code read off a graded card's slab says it came from. Whatever its
+# digits, a code on a slab's label is the certificate, not a product code.
+_SLAB_SOURCE = re.compile(r"\b(slab|psa|bgs|beckett|cgc|sgc|grading|graded|cert\w*)\b",
+                          re.IGNORECASE)
 
 
 def from_scan(raw) -> list[dict]:
@@ -256,7 +265,8 @@ def from_scan(raw) -> list[dict]:
         # code with a digit missing is not a code, whatever it checksums to.
         if not value or entry.get("legible") is False or "?" in value:
             continue
-        plate = bool(_PLATE_KINDS & set(re.findall(r"[a-z]+", declared.lower())))
+        plate = bool(_PLATE_KINDS & set(re.findall(r"[a-z]+", declared.lower()))) \
+            or bool(_SLAB_SOURCE.search(source))
         name = "" if plate else kind(value)
         if name:
             code = normalize(value)

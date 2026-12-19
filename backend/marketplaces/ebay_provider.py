@@ -25,6 +25,7 @@ from ..services import (ebay, ebay_account, ebay_messages, ebay_trading,
                         image_import, listing_sync, preflight, promotions,
                         publish_guard, sync_merge, taxonomy)
 from ..services.background import run_in_background
+from ..services.cards import service as card_service
 from . import register
 from .base import PublishContext, PublishOutcome
 from . import state as marketplace_state
@@ -589,6 +590,17 @@ def preflight_issues(uid: Optional[str], listing: Listing, mode: str) -> list[di
         has_return=has_return, has_location=has_location, connected=connected,
         policy_services=services, required_aspects=required,
         allowed_conditions=allowed_conditions_for(listing, creds))
+    # A trading card the card pass identified answers to the seller before it
+    # goes out: a certificate record that disagrees with the photos, a raw
+    # card's condition nobody confirmed, an identity the pass was unsure of.
+    # Drafts stay permissive, like every other check here. The record read is
+    # the server's: the publish path restores it before this runs, and the
+    # checklist route reads the stored one (main.publish_preflight).
+    if mode != "draft":
+        for title, fix in card_service.blocking_problems(listing):
+            issues.append({"target": "card", "level": "error", "blocking": True,
+                           "field": "Card details", "fields": [],
+                           "title": title, "fix": fix})
     # A slot still empty after the sync above means eBay has none of that kind
     # -- there is nothing to sync from, and no dropdown in this app can fix it.
     # Saying "choose one in Settings" here sends the seller to an empty list;

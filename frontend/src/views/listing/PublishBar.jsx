@@ -26,6 +26,7 @@ const FIX_LABEL = {
   specifics: "Open Item specifics", condition: "Open Condition",
   category: "Pick a category", price: "Edit price",
   policies: "Open Settings", location: "Open Settings",
+  card: "Open Card details",
 };
 
 // One issue: what's wrong, and a button that does something about it.

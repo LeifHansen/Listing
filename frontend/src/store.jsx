@@ -1818,7 +1818,12 @@ export function AppProvider({ children }) {
   // this phone or browser, free -- asked for as remove_bg=false plus
   // cutout=device, so none of the cloud's gates apply) or "cloud"/"" for
   // Photoroom as before.
-  const runBulkUpload = useCallback(async (files, removeBg, notes = "", cutMode = "") => {
+  // `cardScan` is the Card Scanner's account of the pile (lib/cards.scanUpload:
+  // which photo is which face of which card), sent as the `card_scan` field so
+  // the server pairs the photos by what the seller did instead of sorting
+  // them by eye. Empty for every pile that was not scanned.
+  const runBulkUpload = useCallback(async (files, removeBg, notes = "", cutMode = "",
+    cardScan = "") => {
     beginBulk();
     // A sign-out during the upload (minutes, on a phone) has already cleared
     // the batch; the last seller's job must not come back as the next one's.
@@ -1833,6 +1838,7 @@ export function AppProvider({ children }) {
       // The seller's hints about what is in the pile — what to expect and how
       // many items. Sent even when empty so the field is always present.
       fd.append("notes", notes || "");
+      if (cardScan) fd.append("card_scan", cardScan);
       const { job_id } = await api("/api/bulk/upload",
         // A whole batch of photos over a phone connection: minutes, legitimately.
         { method: "POST", body: fd, timeoutMs: UPLOAD_TIMEOUT_MS });
@@ -1843,7 +1849,7 @@ export function AppProvider({ children }) {
       if (gen !== signOuts.current) return;
       // Back to the uploader with the pile intact, so retrying is one click —
       // the notes with it, or the seller retypes every hint they just wrote.
-      setBulkRetry({ files, removeBg, notes, cutMode });
+      setBulkRetry({ files, removeBg, notes, cutMode, cardScan });
       clearBulk();
       toast(`Bulk upload failed: ${e.message}`, { kind: "error" });
     }

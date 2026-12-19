@@ -275,6 +275,344 @@ class Presentation(BaseModel):
         return bool(self.matted) and self.margin_visible is not True
 
 
+# --- trading cards -------------------------------------------------------------
+#
+# What the card pass (services/cards) established about a trading card, and
+# where every fact came from. It is the draft's PROVENANCE rather than its
+# content: the title, item specifics and condition descriptors are written
+# FROM it, and it is what lets the editor say "PSA certification record
+# matched" -- or "the PSA record and the photo disagree" -- instead of
+# presenting an AI reading and a certificate record as the same kind of fact.
+#
+# Server-owned (marketplaces/state.SERVER_OWNED_FIELDS, and stricter still in
+# main._restore_server_state): a client cannot write a "matched" certificate
+# onto a listing by saving one. The seller corrects it through the card routes,
+# which record the correction AS a correction.
+
+_CARD_TEXT = 200
+_CARD_LIST = 20
+
+# What a certificate lookup came back as. Only "matched" is a record from the
+# grading company; "transcribed" is the label as the photo reads it.
+CARD_CERT_STATUSES = ("not_checked", "matched", "not_found", "invalid",
+                      "unauthorized", "rate_limited", "unavailable",
+                      "not_configured", "transcribed")
+
+
+def _card_str(value, limit: int = _CARD_TEXT) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return ""
+    return str(value).strip()[:limit]
+
+
+def _card_strs(value, limit: int = _CARD_TEXT, count: int = _CARD_LIST) -> list[str]:
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple)):
+        return []
+    out = []
+    for v in value:
+        s = _card_str(v, limit)
+        if s and s not in out:
+            out.append(s)
+    return out[:count]
+
+
+def _https(value) -> str:
+    """A link the editor may show: https only, nothing else."""
+    s = _card_str(value, 500)
+    return s if s.startswith("https://") else ""
+
+
+class CardSource(BaseModel):
+    """One place a card fact came from: the PSA record, a catalogue, the
+    optional recogniser, the AI's read of the photos, or the seller."""
+
+    kind: str = ""     # psa | ximilar | tcgdex | scryfall | ai | google | seller | label
+    label: str = ""    # the words the editor shows: "PSA certification record"
+    url: str = ""      # https only
+    at: str = ""       # ISO time it was read
+
+    @field_validator("kind", "label", "at", mode="before")
+    @classmethod
+    def _text(cls, value):
+        return _card_str(value, 120)
+
+    @field_validator("url", mode="before")
+    @classmethod
+    def _url(cls, value):
+        return _https(value)
+
+
+class CardCandidate(BaseModel):
+    """One printing the card could be, with what tells it apart from the next.
+    `reference_image` is a catalogue's picture for COMPARISON in the editor; it
+    never reaches a listing, which always shows the seller's own photos."""
+
+    title: str = ""
+    subject: str = ""
+    year: str = ""
+    set: str = ""
+    card_number: str = ""
+    parallel: str = ""
+    source: str = ""
+    confidence: str = ""
+    distinguishing: str = ""
+    reference_image: str = ""
+    reference_id: str = ""
+
+    @field_validator("title", "subject", "year", "set", "card_number",
+                     "parallel", "source", "confidence", "distinguishing",
+                     "reference_id", mode="before")
+    @classmethod
+    def _text(cls, value):
+        return _card_str(value)
+
+    @field_validator("reference_image", mode="before")
+    @classmethod
+    def _url(cls, value):
+        return _https(value)
+
+
+class CardConflict(BaseModel):
+    """A fact two sources disagree on -- the photo and the PSA record, most
+    often. Unresolved high-severity conflicts hold the publish until the
+    seller says which is right."""
+
+    field: str = ""
+    photo: str = ""
+    record: str = ""
+    severity: str = "high"        # high | low
+    resolved: bool = False
+    resolution: str = ""          # record | photo | seller
+
+    @field_validator("field", "photo", "record", "severity", "resolution",
+                     mode="before")
+    @classmethod
+    def _text(cls, value):
+        return _card_str(value, 120)
+
+
+class CardCert(BaseModel):
+    """What the grading company's own record says, when it was asked.
+
+    `record` is a small, fixed subset of the PSA response -- the fields the
+    editor compares and shows -- never the raw payload."""
+
+    status: str = "not_checked"
+    provider: str = ""            # "psa"
+    checked_at: str = ""
+    message: str = ""             # the seller-facing sentence
+    population: Optional[int] = None
+    population_higher: Optional[int] = None
+    spec_id: str = ""
+    label_type: str = ""
+    record: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def _status(cls, value):
+        s = _card_str(value, 40)
+        return s if s in CARD_CERT_STATUSES else "not_checked"
+
+    @field_validator("provider", "checked_at", "spec_id", "label_type",
+                     mode="before")
+    @classmethod
+    def _text(cls, value):
+        return _card_str(value, 80)
+
+    @field_validator("message", mode="before")
+    @classmethod
+    def _message(cls, value):
+        return _card_str(value, 400)
+
+    @field_validator("population", "population_higher", mode="before")
+    @classmethod
+    def _count(cls, value):
+        try:
+            n = int(value)
+        except (TypeError, ValueError):
+            return None
+        return n if n >= 0 else None
+
+    @field_validator("record", mode="before")
+    @classmethod
+    def _record(cls, value):
+        if not isinstance(value, dict):
+            return {}
+        return {str(k)[:40]: _card_str(v, 120)
+                for k, v in list(value.items())[:24] if _card_str(v, 120)}
+
+
+class CardComp(BaseModel):
+    title: str = ""
+    price: float = 0.0
+    date: str = ""
+    url: str = ""
+    kind: str = ""                # sold | active
+
+    @field_validator("title", "date", "kind", mode="before")
+    @classmethod
+    def _text(cls, value):
+        return _card_str(value, 160)
+
+    @field_validator("url", mode="before")
+    @classmethod
+    def _url(cls, value):
+        return _https(value)
+
+
+class CardComps(BaseModel):
+    """The card's market, kept apart by kind of evidence: verified SOLD
+    prices, live ASKING prices, a catalogue's estimate and the AI's estimate
+    are four different claims and are never blended into one number."""
+
+    basis: str = ""               # sold | active | catalog | ai | "" (none)
+    estimate: Optional[float] = None
+    low: Optional[float] = None
+    high: Optional[float] = None
+    count: int = 0                # comps behind estimate/low/high
+    sold_count: int = 0
+    active_count: int = 0
+    excluded: int = 0             # listings left out as a different card
+    catalog_estimate: Optional[float] = None
+    catalog_source: str = ""
+    ai_estimate: Optional[float] = None
+    query: str = ""
+    search_url: str = ""
+    checked_at: str = ""
+    note: str = ""
+    sample: list[CardComp] = Field(default_factory=list)
+
+    @field_validator("basis", "catalog_source", "query", "checked_at",
+                     mode="before")
+    @classmethod
+    def _text(cls, value):
+        return _card_str(value, 160)
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def _note(cls, value):
+        return _card_str(value, 400)
+
+    @field_validator("search_url", mode="before")
+    @classmethod
+    def _url(cls, value):
+        return _https(value)
+
+
+class CardRecord(BaseModel):
+    """Everything the card pass knows about one trading card, with its sources.
+
+    Identity fields are what the card IS (read off the card, the label, the
+    PSA record or a catalogue, and corrected by the seller); `cert` is what
+    the grading company's record said; `verified` is true ONLY when that
+    record matched and nothing about it is in dispute. An unverified grade is
+    never presented as verified -- that is the one field the editor's badge
+    reads."""
+
+    route: str = ""       # psa_slab | graded_slab | raw_sports | raw_tcg | raw_other | sealed_or_lot
+    kind: str = ""        # graded | raw | lot | sealed
+    category: str = ""    # sports | tcg | non_sport
+    subject: str = ""
+    year: str = ""
+    manufacturer: str = ""
+    set: str = ""
+    subset: str = ""
+    card_number: str = ""
+    serial_number: str = ""
+    sport: str = ""
+    team: str = ""
+    league: str = ""
+    game: str = ""
+    language: str = ""
+    rarity: str = ""
+    parallel: str = ""
+    rookie: bool = False
+    first_edition: bool = False
+    autograph: bool = False
+    memorabilia: bool = False
+    promo: bool = False
+    insert: bool = False
+    grader: str = ""
+    grade: str = ""
+    grade_label: str = ""
+    qualifiers: list[str] = Field(default_factory=list)
+    cert_number: str = ""
+    cert: CardCert = Field(default_factory=CardCert)
+    verified: bool = False
+    provider: str = ""            # what identified the printing
+    confidence: str = ""          # low | medium | high
+    candidates: list[CardCandidate] = Field(default_factory=list)
+    sources: list[CardSource] = Field(default_factory=list)
+    observations: list[str] = Field(default_factory=list)
+    missing: list[str] = Field(default_factory=list)
+    conflicts: list[CardConflict] = Field(default_factory=list)
+    photo_issues: list[str] = Field(default_factory=list)
+    photo_roles: dict[str, str] = Field(default_factory=dict)
+    raw_condition: str = ""       # the bucket proposed for an ungraded card
+    condition_notes: str = ""
+    condition_confirmed: bool = False
+    corrections: dict[str, str] = Field(default_factory=dict)
+    confirmed: bool = False
+    confirmed_at: str = ""
+    comps: Optional[CardComps] = None
+    title_applied: str = ""       # the title the card pass last wrote
+    updated_at: str = ""
+
+    @field_validator("route", "kind", "category", "subject", "year",
+                     "manufacturer", "set", "subset", "card_number",
+                     "serial_number", "sport", "team", "league", "game",
+                     "language", "rarity", "parallel", "grader", "grade",
+                     "grade_label", "cert_number", "provider", "confidence",
+                     "raw_condition", "confirmed_at", "title_applied",
+                     "updated_at", mode="before")
+    @classmethod
+    def _text(cls, value):
+        return _card_str(value)
+
+    @field_validator("condition_notes", mode="before")
+    @classmethod
+    def _notes(cls, value):
+        return _card_str(value, 600)
+
+    @field_validator("qualifiers", "photo_issues", mode="before")
+    @classmethod
+    def _short_list(cls, value):
+        return _card_strs(value, 40)
+
+    @field_validator("observations", "missing", mode="before")
+    @classmethod
+    def _list(cls, value):
+        return _card_strs(value)
+
+    @field_validator("candidates", "sources", "conflicts", mode="before")
+    @classmethod
+    def _bounded(cls, value):
+        if not isinstance(value, list):
+            return []
+        return value[:_CARD_LIST]
+
+    @field_validator("photo_roles", "corrections", mode="before")
+    @classmethod
+    def _small_map(cls, value):
+        if not isinstance(value, dict):
+            return {}
+        return {_card_str(k, 60): _card_str(v)
+                for k, v in list(value.items())[:40]
+                if _card_str(k, 60) and _card_str(v)}
+
+    def open_conflicts(self) -> list[CardConflict]:
+        """The disagreements still waiting on the seller, high severity only:
+        the ones that hold the publish."""
+        return [c for c in self.conflicts
+                if not c.resolved and c.severity == "high"]
+
+
 class Listing(BaseModel):
     """A full eBay listing draft, editable by the user before publishing."""
 
@@ -545,6 +883,12 @@ class Listing(BaseModel):
     # How a picture is presented -- framed, matted, a bare sheet. None on
     # everything that is not art, which is most of what this app lists.
     presentation: Optional[Presentation] = None
+    # What the card pass established about a trading card, and where each
+    # fact came from. None on everything that is not a card. Written only by
+    # the server (the identify pass and the /api/cards routes); every save
+    # replaces the client's copy with the stored one, blank included -- see
+    # main._restore_server_state and CardRecord.
+    card: Optional[CardRecord] = None
     # Which fields the SELLER actually changed since this record last agreed
     # with the marketplace. Empty means "nothing known to be edited".
     #
@@ -783,6 +1127,83 @@ class RefineRequest(BaseModel):
     session_id: SessionId
     listing: Listing
     prompt: str
+
+
+class CardFacts(BaseModel):
+    """What the seller says about a trading card in the card panel: fields
+    they corrected, which side of a record/photo disagreement is right, a
+    cert number typed by hand, the raw condition they confirm, a candidate
+    picked. Only these keys; services/cards/service.merge_facts keeps each to
+    the fields and values it knows. A blank field value takes that
+    correction back."""
+
+    fields: dict[str, str] = Field(default_factory=dict)
+    flags: dict[str, bool] = Field(default_factory=dict)
+    resolutions: dict[str, str] = Field(default_factory=dict)
+    cert_number: Optional[str] = None
+    raw_condition: Optional[str] = None
+    condition_confirmed: Optional[bool] = None
+    confirmed: Optional[bool] = None
+    # The card pass's candidate the seller picked, by its place in
+    # card.candidates: its identity fields become the seller's corrections.
+    candidate: Optional[int] = None
+
+    @field_validator("fields", "resolutions", mode="before")
+    @classmethod
+    def _small_text_map(cls, value):
+        if not isinstance(value, dict):
+            return {}
+        return {str(k)[:40]: _card_str(v, 160) for k, v in list(value.items())[:_CARD_LIST * 2]}
+
+    @field_validator("flags", mode="before")
+    @classmethod
+    def _small_flag_map(cls, value):
+        if not isinstance(value, dict):
+            return {}
+        return {str(k)[:40]: bool(v) for k, v in list(value.items())[:_CARD_LIST]}
+
+    @field_validator("cert_number", "raw_condition", mode="before")
+    @classmethod
+    def _short(cls, value):
+        return None if value is None else _card_str(value, 40)
+
+
+class CardFactsRequest(BaseModel):
+    """The seller's card facts, with the editor's current copy of the
+    listing -- which the answer comes back as, rewritten from the facts."""
+
+    session_id: SessionId
+    listing: Listing
+    facts: CardFacts
+
+
+class CardListingRequest(BaseModel):
+    """A card route that works on the editor's current copy of a listing."""
+
+    session_id: SessionId
+    listing: Listing
+
+
+class CardCombineRequest(BaseModel):
+    """Copies of one raw card, drafted one per card, to list as ONE listing
+    with a quantity. The first id is the draft that stays."""
+
+    session_ids: list[SessionId] = Field(default_factory=list, max_length=50)
+
+
+class CardBulkConfirmRequest(BaseModel):
+    """Confirm the card pass's identification on several drafts at once,
+    from the bulk review. Raw conditions are NOT confirmed here: each is a
+    claim about one card's corners and surface, made one card at a time."""
+
+    session_ids: list[SessionId] = Field(default_factory=list, max_length=200)
+
+
+class CardBatchRequest(BaseModel):
+    """The card drafts of one batch, for the bulk review: which are copies
+    that could share a quantity, and which are one slab shot twice."""
+
+    session_ids: list[SessionId] = Field(default_factory=list, max_length=200)
 
 
 class ImageOrderRequest(BaseModel):

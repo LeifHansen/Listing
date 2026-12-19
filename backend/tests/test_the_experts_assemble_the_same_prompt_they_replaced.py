@@ -34,6 +34,14 @@ from backend.services.experts.art.rules import (
     ART_PRESENTATION_RULE,
 )
 from backend.services.experts.base import Stage
+from backend.services.experts.cards.rules import (
+    CARD_ASPECTS_RULE,
+    CARD_GROUPING_RULE,
+    CARD_IDENTIFY_RULE,
+    CARD_TAG_SCAN_RULE,
+    CARD_TRANSCRIBE_LINES,
+    CARD_TRANSCRIBE_RULES,
+)
 from backend.services.listing_prompt import (
     ART_RULE,
     ART_TAG_SCAN_RULE,
@@ -60,6 +68,7 @@ def _routing_off(monkeypatch):
     monkeypatch.delenv("EXPERT_ROUTING", raising=False)
     monkeypatch.delenv("EXPERT_ART", raising=False)
     monkeypatch.delenv("EXPERT_DENIM", raising=False)
+    monkeypatch.delenv("EXPERT_CARDS", raising=False)
     monkeypatch.delenv("ART_LOOKUP", raising=False)
 
 
@@ -74,10 +83,18 @@ def test_routing_is_off_until_somebody_turns_it_on():
 # this list fails the assertions below, which is the point -- a rule must not
 # be able to appear in the prompt that writes every listing without somebody
 # writing it down here first.
+#
+# The trading-card expert's rules are the newest entries: appended after art at
+# every stage, so nothing before them moved. Their own tests are
+# test_a_trading_card_is_routed_and_read.py and
+# test_a_card_pile_pairs_fronts_with_backs.py.
 ADDED = {
-    Stage.IDENTIFY: (ART_PRESENTATION_RULE,),
-    Stage.ASPECTS: (ART_PRESENTATION_RULE,),
-    Stage.GROUPING: (ART_FRONT_AND_BACK_RULE,),
+    Stage.IDENTIFY: (ART_PRESENTATION_RULE, CARD_IDENTIFY_RULE),
+    Stage.TAG_SCAN: (CARD_TAG_SCAN_RULE,),
+    Stage.TRANSCRIBE_LINES: (CARD_TRANSCRIBE_LINES,),
+    Stage.TRANSCRIBE_RULES: (CARD_TRANSCRIBE_RULES,),
+    Stage.ASPECTS: (ART_PRESENTATION_RULE, CARD_ASPECTS_RULE),
+    Stage.GROUPING: (ART_FRONT_AND_BACK_RULE, CARD_GROUPING_RULE),
 }
 
 
@@ -119,12 +136,14 @@ def test_the_identify_stage_carries_denim_then_art_then_blank_canvas():
 
 
 def test_the_box_locator_carries_denim_then_art():
-    assert registry.rules_for(Stage.TAG_SCAN) == (
+    assert _without_additions(registry.rules_for(Stage.TAG_SCAN),
+                              Stage.TAG_SCAN) == (
         DENIM_TAG_SCAN_RULE + ART_TAG_SCAN_RULE)
 
 
 def test_the_zoom_pass_carries_denim_then_art():
-    assert registry.rules_for(Stage.TRANSCRIBE_LINES) == (
+    assert _without_additions(registry.rules_for(Stage.TRANSCRIBE_LINES),
+                              Stage.TRANSCRIBE_LINES) == (
         DENIM_TRANSCRIBE_LINES + ART_TRANSCRIBE_LINES)
     assert _without_additions(registry.rules_for(Stage.TRANSCRIBE_RULES),
                               Stage.TRANSCRIBE_RULES) == (
@@ -191,7 +210,22 @@ def test_the_experts_arrive_in_a_declared_order_not_an_accidental_one():
     """Two items matching the same experts must produce the same prompt, or
     they cannot share a prompt cache entry. The order is canonical -- declared
     in registry.EXPERTS -- rather than whatever the scores happened to be."""
-    assert [e.name for e in registry.EXPERTS] == ["denim", "art"]
+    assert [e.name for e in registry.EXPERTS] == ["denim", "art", "cards"]
+
+
+def test_the_card_rules_come_after_every_older_vertical_at_every_stage():
+    """Appended, not inserted: the cards expert speaks LAST, so the denim and
+    art text every existing listing is drafted under sits exactly where it
+    always did, and a stage's older rules are a prefix of what it carries."""
+    for stage, rule in ((Stage.IDENTIFY, CARD_IDENTIFY_RULE),
+                        (Stage.TAG_SCAN, CARD_TAG_SCAN_RULE),
+                        (Stage.TRANSCRIBE_LINES, CARD_TRANSCRIBE_LINES),
+                        (Stage.TRANSCRIBE_RULES, CARD_TRANSCRIBE_RULES),
+                        (Stage.ASPECTS, CARD_ASPECTS_RULE),
+                        (Stage.GROUPING, CARD_GROUPING_RULE)):
+        text = registry.rules_for(stage)
+        assert text.endswith(rule), stage
+        assert text.count(rule) == 1, stage
 
 
 def test_nothing_has_been_added_that_is_not_written_down():

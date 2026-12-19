@@ -67,6 +67,11 @@ CUTOUT_APPLY_MAX_CALLS = 600
 # (/api/cutout/cloud). A paid call, per seller, on top of the token charge
 # and the monthly count -- the same ceiling as the studio's.
 CUTOUT_CLOUD_MAX_CALLS = 120
+# The card panel's routes (/api/cards/*): each may ask PSA, a catalogue or
+# eBay's comps. Per seller; far above a seller working through a binder, far
+# below a client looping on the certificate lookup -- PSA's own daily budget
+# (config.PSA_DAILY_LIMIT) is the hard stop behind it.
+CARD_MAX_CALLS = 240
 # Cap the number of tracked keys so a spray across many IPs can't grow the
 # dict without bound; cold entries are swept when the cap is reached, and if
 # none are cold the coldest are dropped anyway (see check).

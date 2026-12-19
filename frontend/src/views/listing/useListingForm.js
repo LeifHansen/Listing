@@ -322,6 +322,32 @@ export function useListingForm() {
     rememberSaved(listing);
   }, [rememberSaved]);
 
+  // The listing as the server rewrote it from a card correction (the card
+  // panel: POST /api/cards/facts). The server took the editor's current copy,
+  // applied the seller's card facts to it -- the title unless the seller had
+  // edited it, the specifics, the condition and its grading descriptors --
+  // and SAVED the result, so this is what it holds now: adopted whole, the
+  // way refine's answer is, and remembered as saved so autosave does not send
+  // the rewrite straight back.
+  const adoptListing = useCallback((listing) => {
+    if (!listing) return;
+    setSession((s) => (s ? { ...s, listing } : s));
+    setForm(fromListing(listing));
+    rememberSaved(listing);
+    invalidateListings();
+  }, [setSession, rememberSaved, invalidateListings]);
+
+  // A new card record and nothing else (the card panel's comps refresh). The
+  // card is the server's own (main._restore_server_state puts the stored copy
+  // back over anything a client sends) and is not among the fields autosave
+  // sends, so this changes what the panel shows and writes nothing.
+  const setCardRecord = useCallback((card) => {
+    if (!card) return;
+    setSession((s) => (s?.listing ? { ...s, listing: { ...s.listing, card } } : s));
+    setForm((f) => ({ ...f, card }));
+    setSaved((cur) => (cur ? { ...cur, card } : cur));
+  }, [setSession]);
+
   const set = useCallback((key, value) => {
     setTouched(true);
     setForm((f) => ({ ...f, [key]: value }));
@@ -1436,11 +1462,15 @@ export function useListingForm() {
       // an empty one is grey, never a warning, and never counts toward the
       // publish bar's blocker count.
       description: form.description.trim() ? "complete" : "todo",
+      // A trading card's own section: what the seller still has to settle
+      // about it (lib/cards.cardBlockers, inside the blocker list).
+      card: state("card", !!form.card?.confirmed || !!form.card?.verified),
     };
   }, [form, blockers]);
 
   return {
-    sessionId, form, set, collect, adoptConflictAnswer, discardUnsaved,
+    sessionId, form, set, collect, adoptConflictAnswer, adoptListing, setCardRecord,
+    discardUnsaved,
     isLive, isSold, ebayListingId, endListing,
     saveSaleFigures, relist,
     aiBusy,

@@ -23,11 +23,13 @@ from __future__ import annotations
 import os
 from typing import Optional
 
-from . import art, denim
+from . import art, cards, denim
 from .base import NO_MATCH, WEAK, Stage, env_mode, rules_of, score_of
 
-# Canonical order. Read the module docstring before changing it.
-EXPERTS = (denim, art)
+# Canonical order. Read the module docstring before changing it. A new expert
+# is APPENDED: everything before it keeps its place in every prompt, so the
+# text an existing vertical reads under does not move.
+EXPERTS = (denim, art, cards)
 
 # How many experts may speak about one item. Two, because an item really can be
 # two verticals at once -- a framed print of a denim advertisement -- and

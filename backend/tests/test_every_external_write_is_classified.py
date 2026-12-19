@@ -124,6 +124,13 @@ SAFE_TO_REPEAT = {
         "listing, charge the seller twice, or leave the item in two states. "
         "That is why _send_with_retries retries 429s and 5xx and deliberately "
         "does NOT retry a 401, a 402 or a 403.",
+    "backend.services.cards.ximilar._send":
+        "a POST that READS: one card photo to Ximilar's collectibles "
+        "identification on OUR account, the card's identity back. Nothing of "
+        "the seller's is created or changed, and Ximilar keeps nothing a "
+        "repeat could duplicate. A repeat costs a credit, not correctness; "
+        "ximilar.identify caches each photo's answer by its hash and spends "
+        "against a daily budget, so a lost answer is at most one more credit.",
 }
 
 _VERBS = {"post", "put", "patch", "delete", "request"}

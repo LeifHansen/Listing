@@ -162,6 +162,11 @@ For EVERY photo, in this order:
    When in doubt about a flat rectangular thing whose face is a picture,
    answer true: the only thing this changes is that the photo keeps
    everything inside the picture's edge.
+   A TRADING CARD answers true as well — a sports card, a Pokemon or other
+   game card, loose, sleeved, in a top loader or sealed in a grading
+   company's slab — for its front, its BACK and the slab's label alike: a
+   card's edges, corners, surface and label are exactly what a buyer
+   inspects, so every one of those photos keeps everything inside its edge.
 4. "text": whether there is readable printed text or a logo, and which way it
    reads as the photo stands now: "none", "upright" (reads left to right,
    the right way up), "sideways" or "upside_down".
