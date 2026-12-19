@@ -241,7 +241,7 @@ function RefusalNote({ issue }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="flex items-start gap-2.5">
-      <AlertTriangle size={16} className="text-error shrink-0 mt-0.5" aria-hidden />
+      <AlertTriangle size={16} className="text-error-ink shrink-0 mt-0.5" aria-hidden />
       <span className="text-13 text-ink flex-1 min-w-0">
         <strong className="font-bold">{issue.title}</strong>
         {issue.fix && (
@@ -249,7 +249,7 @@ function RefusalNote({ issue }) {
             {" "}
             <button type="button" onClick={() => setOpen((v) => !v)}
               aria-expanded={open}
-              className="font-semibold text-blue cursor-pointer hover:underline">
+              className="font-semibold text-blue-ink cursor-pointer hover:underline">
               {open ? "Hide" : "How to fix"}
             </button>
             {open && <span className="block mt-0.5 text-ink-secondary">{issue.fix}</span>}
@@ -329,7 +329,7 @@ export function MarketTargetChips({ selected, toggle, otherConnected }) {
             aria-pressed={on}
             className={cn(
               "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-12 font-bold cursor-pointer transition-colors",
-              on ? "bg-blue-soft border-blue/45 text-blue"
+              on ? "bg-blue-soft border-blue/45 text-blue-ink"
                 : "bg-transparent border-line text-ink-faint hover:border-ink-faint",
             )}
           >

@@ -75,7 +75,7 @@ export function Section({ id, title, hint, state, flagged, expand, collapsible =
       </span>
       {state === "attention" && (
         <span
-          className="inline-flex items-center gap-1 rounded-full bg-warning-soft border border-warning/40 px-2 py-0.5 text-12 font-bold text-warning shrink-0"
+          className="inline-flex items-center gap-1 rounded-full bg-warning-soft border border-warning/40 px-2 py-0.5 text-12 font-bold text-warning-ink shrink-0"
           title="eBay won't accept the listing until this is fixed"
         >
           <AlertCircle size={12} strokeWidth={2.5} aria-hidden /> Blocks publish

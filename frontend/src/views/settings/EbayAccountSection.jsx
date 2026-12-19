@@ -96,7 +96,7 @@ export function EbayAccountSection() {
           </div>
         ) : (
           <div className="rounded-tile bg-warning-soft border border-warning/30 p-4 flex gap-3">
-            <AlertTriangle size={18} className="text-warning shrink-0 mt-0.5" aria-hidden />
+            <AlertTriangle size={18} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
             <div className="text-sm min-w-0">
               <p className="font-bold text-ink">“Sign in with eBay” isn’t set up on the server</p>
               {(ebay.oauth_missing || []).length > 0 ? (
@@ -135,7 +135,7 @@ export function EbayAccountSection() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="grid place-items-center size-10 rounded-[14px] bg-blue-soft text-blue shrink-0">
+        <span className="grid place-items-center size-10 rounded-[14px] bg-blue-soft text-blue-ink shrink-0">
           <BadgeCheck size={20} aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
@@ -157,7 +157,7 @@ export function EbayAccountSection() {
           <p className="text-13 text-ink-secondary flex flex-wrap items-center gap-x-2 gap-y-1">
             {ebay.email && <span className="truncate">{ebay.email}</span>}
             <a href={SELLER_HUB} target="_blank" rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 font-semibold text-blue">
+              className="inline-flex items-center gap-1 font-semibold text-blue-ink">
               Seller Hub <ExternalLink size={12} aria-hidden />
             </a>
             {payments && <TagPill tone={payments.tone}>{payments.label}</TagPill>}
@@ -189,7 +189,7 @@ export function EbayAccountSection() {
             <div className="flex flex-col gap-1.5 rounded-tile bg-warning-soft border border-warning/30 p-3 text-13">
               {!privileges.registration_complete && (
                 <p className="text-ink flex gap-2">
-                  <AlertTriangle size={15} className="text-warning shrink-0 mt-0.5" aria-hidden />
+                  <AlertTriangle size={15} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
                   <span>
                     Finish your seller registration in Seller Hub — publishing fails until then.
                   </span>

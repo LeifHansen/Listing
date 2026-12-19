@@ -52,7 +52,7 @@ export function Field({ label, hint, help, note, error, children, className }) {
         </span>
       )}
       {children}
-      {error && <span className="text-xs font-medium text-error">{error}</span>}
+      {error && <span className="text-xs font-medium text-error-ink">{error}</span>}
     </label>
   );
 }

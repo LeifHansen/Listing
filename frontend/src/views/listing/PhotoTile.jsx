@@ -72,7 +72,7 @@ export function PhotoTile({
         title="Delete photo"
         className="absolute top-1.5 left-1.5 z-10 grid place-items-center size-8 rounded-full
           bg-card/90 backdrop-blur border border-line text-ink-faint shadow-card
-          cursor-pointer transition-colors duration-150 hover:text-error hover:border-error/40"
+          cursor-pointer transition-colors duration-150 hover:text-error-ink hover:border-error/40"
       >
         <Trash2 size={14} aria-hidden />
       </button>

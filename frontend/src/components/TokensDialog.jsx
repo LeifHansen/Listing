@@ -153,7 +153,7 @@ export function TokensDialog() {
       <div className="space-y-5">
         {/* Balance */}
         <div className="flex items-center gap-4 rounded-card bg-bg-sunken p-4">
-          <span className="grid place-items-center size-12 rounded-full bg-blue-soft text-blue shrink-0">
+          <span className="grid place-items-center size-12 rounded-full bg-blue-soft text-blue-ink shrink-0">
             <Coins size={22} aria-hidden />
           </span>
           <div className="flex-1 min-w-0">
@@ -169,7 +169,7 @@ export function TokensDialog() {
               </>
             ) : (
               <div className="text-sm text-ink-secondary">
-                <button type="button" className="font-semibold text-blue cursor-pointer" onClick={() => { setTokensOpen(false); openAuth(); }}>
+                <button type="button" className="font-semibold text-blue-ink cursor-pointer" onClick={() => { setTokensOpen(false); openAuth(); }}>
                   Log in
                 </button>{" "}
                 to see your balance — {tokens.free_quota ?? 50} free a month.
@@ -181,7 +181,7 @@ export function TokensDialog() {
         {/* What things cost */}
         <div>
           <h3 className="text-sm font-bold text-ink mb-2 flex items-center gap-1.5">
-            <Sparkles size={15} className="text-blue" aria-hidden /> What AI features cost
+            <Sparkles size={15} className="text-blue-ink" aria-hidden /> What AI features cost
           </h3>
           <ul className="text-13 text-ink-secondary space-y-1">
             {COST_LABELS.filter(([k]) => tokens.costs?.[k] != null).map(([k, label]) => (
@@ -278,7 +278,7 @@ export function TokensDialog() {
                         </span>
                         <span className="shrink-0 flex items-baseline gap-2">
                           <span className={cn("font-bold tabular-nums",
-                            e.tokens > 0 ? "text-green" : "text-ink")}>
+                            e.tokens > 0 ? "text-success-ink" : "text-ink")}>
                             {e.tokens > 0 ? `+${e.tokens}` : e.tokens}
                           </span>
                           <span className="text-ink-faint tabular-nums text-12">

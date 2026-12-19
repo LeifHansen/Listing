@@ -115,7 +115,7 @@ export function ReturnsPaymentSection() {
 
       <a
         href={data.manage_url} target="_blank" rel="noopener noreferrer"
-        className="inline-flex items-center gap-1 text-sm font-semibold text-blue self-start"
+        className="inline-flex items-center gap-1 text-sm font-semibold text-blue-ink self-start"
       >
         Manage policies on eBay <ExternalLink size={13} aria-hidden />
       </a>
@@ -127,7 +127,7 @@ export function ReturnsPaymentSection() {
       {policies.kind === "missing" && (
         <div className="rounded-tile bg-warning-soft border border-warning/30 p-4 text-sm">
           <p className="text-ink flex gap-2">
-            <AlertTriangle size={16} className="text-warning shrink-0 mt-0.5" aria-hidden />
+            <AlertTriangle size={16} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
             <span>
               eBay needs a{" "}
               {policies.missing.map((k) => kindLabel[k]).join(", ")}

@@ -53,7 +53,7 @@ function Chips({ items }) {
     <span className="flex flex-wrap items-center gap-1.5 mt-1">
       {items.map((b) => (
         <span key={b.key} title={b.why}
-          className="inline-flex items-center rounded-full bg-warning-soft border border-warning/40 px-2 py-0.5 text-12 font-bold text-warning">
+          className="inline-flex items-center rounded-full bg-warning-soft border border-warning/40 px-2 py-0.5 text-12 font-bold text-warning-ink">
           {b.label}
         </span>
       ))}
@@ -180,7 +180,7 @@ export function CrosspostWizard({ items, onClose }) {
                 {skip ? (
                   <p className="text-13 text-ink-faint mt-0.5" data-skip>{skip}</p>
                 ) : ready ? (
-                  <p className="text-13 text-success mt-0.5 flex items-center gap-1" data-ready>
+                  <p className="text-13 text-success-ink mt-0.5 flex items-center gap-1" data-ready>
                     <CheckCircle2 size={14} aria-hidden /> Ready for Etsy
                   </p>
                 ) : <Chips items={blockers} />}
@@ -320,7 +320,7 @@ export function CrosspostWizard({ items, onClose }) {
                   {row.materials?.length ? ` · ${row.materials.join(", ")}` : ""}
                 </p>
                 {row.policy_flag && (
-                  <p className="text-12 text-warning flex items-start gap-1">
+                  <p className="text-12 text-warning-ink flex items-start gap-1">
                     <AlertTriangle size={13} className="shrink-0 mt-0.5" aria-hidden />
                     Etsy doesn't allow resale of items under {ETSY_VINTAGE_YEARS} years
                     old unless you made them.
@@ -350,7 +350,7 @@ export function CrosspostWizard({ items, onClose }) {
     run: (
       <div className="flex flex-col gap-3">
         <p className="text-sm text-ink-secondary flex items-center gap-2" data-progress>
-          {busy && <Loader2 size={15} className="animate-spin text-blue" aria-hidden />}
+          {busy && <Loader2 size={15} className="animate-spin text-blue-ink" aria-hidden />}
           {progress
             ? `${progress.current} of ${progress.total} sent`
             : "Starting…"}
@@ -363,14 +363,14 @@ export function CrosspostWizard({ items, onClose }) {
                 <div className="min-w-0 flex-1">
                   <p className="font-semibold text-ink truncate">{row.title}</p>
                   <p className={cn("text-13 mt-0.5",
-                    meta.tone === "success" ? "text-success"
-                      : meta.tone === "warning" ? "text-warning" : "text-ink-faint")}>
+                    meta.tone === "success" ? "text-success-ink"
+                      : meta.tone === "warning" ? "text-warning-ink" : "text-ink-faint")}>
                     {meta.label}{row.message ? ` — ${row.message}` : ""}
                   </p>
                 </div>
                 {row.url && (
                   <a href={row.url} target="_blank" rel="noreferrer"
-                    className="text-13 font-semibold text-blue hover:underline">
+                    className="text-13 font-semibold text-blue-ink hover:underline">
                     View on Etsy
                   </a>
                 )}
@@ -454,7 +454,7 @@ export function CrosspostWizard({ items, onClose }) {
       <p className="text-12 font-semibold text-ink-faint mb-3 flex items-center gap-1.5">
         {STEPS.map((id, i) => (
           <span key={id} className={cn("uppercase tracking-wide",
-            step === id ? "text-blue" : "text-ink-faint")}>
+            step === id ? "text-blue-ink" : "text-ink-faint")}>
             {i > 0 && <span className="mx-1.5 text-line">·</span>}
             {id}
           </span>

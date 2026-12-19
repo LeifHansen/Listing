@@ -65,11 +65,11 @@ function CategoryQuickPick({ listing, onPick, saving }) {
           "w-full flex items-center gap-1.5 text-left text-13 rounded-input",
           "px-1 py-1 cursor-pointer transition-colors duration-150",
           "hover:bg-bg-sunken disabled:opacity-60",
-          missing ? "text-warning font-semibold" : "text-ink-secondary",
+          missing ? "text-warning-ink font-semibold" : "text-ink-secondary",
         )}
       >
         <FolderTree size={14} aria-hidden
-          className={cn("shrink-0", missing ? "text-warning" : "text-ink-faint")} />
+          className={cn("shrink-0", missing ? "text-warning-ink" : "text-ink-faint")} />
         <span className="min-w-0 truncate">{saving ? "Saving…" : label}</span>
         <Pencil size={12} className="ml-auto shrink-0 text-ink-faint" aria-hidden />
       </button>

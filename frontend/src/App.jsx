@@ -70,7 +70,7 @@ export function screenFor(view, isSuperadmin, props = {}) {
 function SetupWarning({ children }) {
   return (
     <div className="mb-4 rounded-card bg-warning-soft border border-warning/30 p-4 text-sm text-ink flex gap-2.5">
-      <AlertTriangle size={17} className="text-warning shrink-0 mt-0.5" aria-hidden />
+      <AlertTriangle size={17} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
       <span>{children}</span>
     </div>
   );

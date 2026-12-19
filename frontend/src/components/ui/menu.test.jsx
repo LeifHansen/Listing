@@ -127,7 +127,7 @@ describe("the ⋯ menu", () => {
       { label: "Duplicate", disabled: true, onSelect: () => picked.push("dup") },
     ]);
     open();
-    expect(items()[0].className).toContain("text-error");
+    expect(items()[0].className).toContain("text-error-ink");
     expect(items()[1].disabled).toBe(true);
     act(() => items()[1].click());
     expect(picked).toEqual([]);

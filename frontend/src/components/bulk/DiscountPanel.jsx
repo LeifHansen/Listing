@@ -38,7 +38,7 @@ export function DiscountPanel({ count, inOtherSales = 0, limits, busy, onSubmit,
             label={`Move the ${inOtherSales} already in another sale`} />
         )}
         {!ok && percent !== "" && (
-          <p className="text-12 font-semibold text-error">
+          <p className="text-12 font-semibold text-error-ink">
             Pick a whole number from {limits.min_percent} to {limits.max_percent}%.
           </p>
         )}

@@ -65,7 +65,7 @@ function DuplicateRow({ item, ending, onEnd }) {
       </div>
       {item.view_url && (
         <a href={item.view_url} target="_blank" rel="noreferrer"
-          className="inline-flex items-center gap-1 text-13 font-semibold text-blue hover:underline shrink-0">
+          className="inline-flex items-center gap-1 text-13 font-semibold text-blue-ink hover:underline shrink-0">
           View <ExternalLink size={13} aria-hidden />
         </a>
       )}
@@ -116,7 +116,7 @@ function DuplicateGroup({ group, ending, onEnd }) {
               {/* The reasons this might be perfectly fine carry equal weight —
                   a seller really can own two of the same thing. */}
               {group.caveats.map((c) => (
-                <p key={c} className="flex items-start gap-1.5 text-13 text-warning">
+                <p key={c} className="flex items-start gap-1.5 text-13 text-warning-ink">
                   <Info size={13} className="mt-0.5 shrink-0" aria-hidden /> {c}
                 </p>
               ))}

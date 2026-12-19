@@ -134,7 +134,7 @@ export function BrandPulse({ message, detail, className }) {
 export function AIStatusInline({ message, className }) {
   return (
     <span role="status" aria-live="polite" className={cn("inline-flex items-center gap-2", className)}>
-      <Sparkles size={16} className="ai-sparkle text-blue" aria-hidden />
+      <Sparkles size={16} className="ai-sparkle text-blue-ink" aria-hidden />
       <span className="ai-shimmer-text text-sm font-semibold">{message}</span>
     </span>
   );

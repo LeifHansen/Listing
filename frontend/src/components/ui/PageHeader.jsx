@@ -20,7 +20,7 @@ export function PageHeader({ icon: Icon, title, subtitle, action, className }) {
       <div className="flex items-center gap-3 min-w-0">
         {Icon && (
           <span
-            className="grid place-items-center size-11 rounded-[14px] bg-blue-soft text-blue shrink-0"
+            className="grid place-items-center size-11 rounded-[14px] bg-blue-soft text-blue-ink shrink-0"
             aria-hidden
           >
             <Icon size={22} strokeWidth={2} />

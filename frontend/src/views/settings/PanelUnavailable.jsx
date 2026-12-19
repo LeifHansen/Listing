@@ -9,7 +9,7 @@ export function PanelUnavailable({ message, onRetry }) {
   return (
     <div className="rounded-tile bg-warning-soft border border-warning/30 p-4 text-sm max-w-lg">
       <p className="text-ink flex gap-2">
-        <AlertTriangle size={16} className="text-warning shrink-0 mt-0.5" aria-hidden />
+        <AlertTriangle size={16} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
         <span>{message}</span>
       </p>
       {onRetry && (

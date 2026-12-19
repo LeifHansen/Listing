@@ -71,7 +71,7 @@ export function CategoryChecklist({
         <div className="flex items-center justify-between gap-2 px-1">
           {capped ? (
             <button type="button" onClick={() => setAll(true)}
-              className="text-13 font-semibold text-blue hover:underline cursor-pointer">
+              className="text-13 font-semibold text-blue-ink hover:underline cursor-pointer">
               Show all ({matching.length})
             </button>
           ) : <span />}

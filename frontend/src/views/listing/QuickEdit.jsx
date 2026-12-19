@@ -330,7 +330,7 @@ export function QuickEditPanel({ item, layout = "grid", onClose, className }) {
     full: list ? "col-span-2 sm:col-span-8" : "col-span-2",
   };
   const hint = (field) => problems[field] && (
-    <span className="text-12 font-medium text-warning">{problems[field]}</span>
+    <span className="text-12 font-medium text-warning-ink">{problems[field]}</span>
   );
   const fmt = listingFormat(l);
 
@@ -396,7 +396,7 @@ export function QuickEditPanel({ item, layout = "grid", onClose, className }) {
           />
           {hint("price")}
           {sale && "price" in patch && (
-            <span className="text-12 font-medium text-warning">
+            <span className="text-12 font-medium text-warning-ink">
               It’s in “{sale.name}”{sale.percent_off != null ? ` (−${Math.round(sale.percent_off)}%)` : ""}.
               Changing the price takes it out of the sale on eBay.
             </span>
@@ -476,7 +476,7 @@ export function QuickEditPanel({ item, layout = "grid", onClose, className }) {
         <p role="alert" className={cn(span.full,
           "flex items-start gap-1.5 rounded-input border px-2.5 py-2",
           "border-warning/35 bg-warning-soft text-12 font-semibold leading-snug text-ink")}>
-          <AlertTriangle size={13} className="mt-px shrink-0 text-warning" aria-hidden />
+          <AlertTriangle size={13} className="mt-px shrink-0 text-warning-ink" aria-hidden />
           <span className="min-w-0">
             {problem.reason}
             {problem.note && (

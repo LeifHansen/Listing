@@ -85,7 +85,7 @@ export function BackgroundRemovalCard() {
     <p className="text-xs text-ink-faint">
       Powered by{" "}
       <a href={PHOTOROOM_URL} target="_blank" rel="noreferrer"
-        className="text-blue font-semibold hover:underline">Photoroom</a>.
+        className="text-blue-ink font-semibold hover:underline">Photoroom</a>.
     </p>
   );
 

@@ -60,7 +60,7 @@ export function AiConsentDialog() {
     <Dialog open={!!pending} onClose={() => answer(false)} title="How the AI sees your photos">
       <div className="flex flex-col gap-4">
         <p className="text-sm text-ink-secondary leading-relaxed">
-          <Sparkles size={15} className="inline mr-1 text-blue" aria-hidden />
+          <Sparkles size={15} className="inline mr-1 text-blue-ink" aria-hidden />
           To identify your item and write the listing, your photos are sent to{" "}
           {recipients.map((r, i) => (
             <span key={r.name}>
@@ -70,7 +70,7 @@ export function AiConsentDialog() {
           ))}. They're used only to create your listing — never for ads, and
           never shared beyond eBay when you publish there. See our{" "}
           <SiteLink path="/privacy-policy"
-            className="text-blue underline">privacy policy</SiteLink>.
+            className="text-blue-ink underline">privacy policy</SiteLink>.
         </p>
         <div className="flex items-center justify-end gap-2">
           <Button variant="ghost" onClick={() => answer(false)}>Not now</Button>

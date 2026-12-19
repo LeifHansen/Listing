@@ -209,7 +209,7 @@ export function PublishedBurst({ label = "Live on eBay!", reduced = false }) {
         />
       ))}
       <motion.div
-        className="relative flex flex-col items-center gap-1.5 text-success"
+        className="relative flex flex-col items-center gap-1.5 text-success-ink"
         initial={{ scale: reduced ? 1 : 0.4, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
         transition={reduced
@@ -218,7 +218,7 @@ export function PublishedBurst({ label = "Live on eBay!", reduced = false }) {
       >
         <span className="grid place-items-center size-12 rounded-full bg-card shadow-float">
           <motion.span
-            className="grid place-items-center text-success"
+            className="grid place-items-center text-success-ink"
             initial={{ y: 0 }}
             animate={reduced ? { y: 0 } : { y: [0, -3, 0] }}
             transition={{ duration: 0.7, repeat: reduced ? 0 : Infinity, ease: "easeInOut" }}

@@ -111,7 +111,7 @@ function BestOfferCard() {
             </Field>
           </div>
           {(problem || limitsExample(a, d)) && (
-            <p className={cn("text-xs leading-relaxed", problem ? "text-error font-medium" : "text-ink-secondary")}>
+            <p className={cn("text-xs leading-relaxed", problem ? "text-error-ink font-medium" : "text-ink-secondary")}>
               {problem || limitsExample(a, d)}
             </p>
           )}
@@ -151,7 +151,7 @@ function PromotedListingsCard() {
               onChange={(e) => setRate(e.target.value)}
             />
           </Field>
-          {problem && <p className="text-xs text-error font-medium">{problem}</p>}
+          {problem && <p className="text-xs text-error-ink font-medium">{problem}</p>}
           <CardSave label="Save ad rate" onSave={save} disabled={Boolean(problem)} />
         </div>
       )}
@@ -198,8 +198,8 @@ function PricingStrategyPicker() {
       </div>
       <span role="status" aria-live="polite" className="text-xs min-h-4">
         {status.kind === "saving" && <span className="text-ink-faint">Saving…</span>}
-        {status.kind === "saved" && <span className="text-green font-semibold">Saved</span>}
-        {status.kind === "error" && <span className="text-error">Couldn’t save — {status.message}</span>}
+        {status.kind === "saved" && <span className="text-success-ink font-semibold">Saved</span>}
+        {status.kind === "error" && <span className="text-error-ink">Couldn’t save — {status.message}</span>}
       </span>
     </div>
   );

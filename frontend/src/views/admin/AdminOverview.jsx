@@ -143,7 +143,7 @@ export function AdminOverview() {
             </p>
           )}
           {state.kind === "ready" && (
-            <div className="text-blue">
+            <div className="text-blue-ink">
               <Sparkline
                 points={state.data.users.signup_series.map((p) => p.count)} />
             </div>
@@ -165,7 +165,7 @@ export function AdminOverview() {
               </p>
             ) : (
               <div className="flex flex-col gap-2">
-                <div className="text-warning">
+                <div className="text-warning-ink">
                   <MiniBars
                     values={state.data.tokens.features.map((f) => f.tokens)} />
                 </div>

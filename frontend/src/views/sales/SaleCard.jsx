@@ -4,10 +4,10 @@ import { cn } from "@/lib/utils";
 import { effectiveState, saleProgress, saleRange, saleWhen } from "@/lib/saleEvents";
 
 const STATE_STYLE = {
-  running: "bg-success-soft text-success",
-  scheduled: "bg-blue-soft text-blue",
+  running: "bg-success-soft text-success-ink",
+  scheduled: "bg-blue-soft text-blue-ink",
   draft: "bg-bg-sunken text-ink-secondary",
-  paused: "bg-warning-soft text-warning",
+  paused: "bg-warning-soft text-warning-ink",
   ended: "bg-bg-sunken text-ink-faint",
 };
 const STATE_LABEL = {
@@ -29,7 +29,7 @@ export function SaleCard({ event, onViewListings, onEdit, onEnd, busy }) {
       state === "ended" && "opacity-75",
     )}>
       <header className="flex items-start gap-3">
-        <div className="shrink-0 grid place-items-center rounded-tile bg-blue-soft text-blue
+        <div className="shrink-0 grid place-items-center rounded-tile bg-blue-soft text-blue-ink
           font-display font-bold tabular-nums size-14 text-19 leading-none">
           {pct != null ? `${Math.round(pct)}%` : "—"}
           <span className="text-11 font-semibold -mt-2">{pct != null ? "off" : "varies"}</span>
@@ -83,13 +83,13 @@ export function SaleCard({ event, onViewListings, onEdit, onEnd, busy }) {
         )}
         {event.editable && (
           <Button variant="ghost" size="sm" onClick={() => onEnd(event)} disabled={busy}
-            className="text-error hover:text-error">
+            className="text-error-ink hover:text-error-ink">
             <CircleStop aria-hidden /> {state === "running" ? "End sale" : "Cancel sale"}
           </Button>
         )}
         {!event.editable && state !== "ended" && (
           <a href={event.seller_hub_url} target="_blank" rel="noreferrer"
-            className="inline-flex items-center gap-1 text-13 font-semibold text-blue hover:underline">
+            className="inline-flex items-center gap-1 text-13 font-semibold text-blue-ink hover:underline">
             Open in Seller Hub <ExternalLink size={13} aria-hidden />
           </a>
         )}

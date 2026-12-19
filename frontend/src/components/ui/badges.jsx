@@ -7,10 +7,10 @@ import {
 export function TagPill({ children, tone = "neutral", className, title }) {
   const tones = {
     neutral: "bg-bg-sunken text-ink-secondary",
-    blue: "bg-blue-soft text-blue",
-    green: "bg-green-soft text-green",
-    yellow: "bg-yellow-soft text-warning",
-    red: "bg-red-soft text-error",
+    blue: "bg-blue-soft text-blue-ink",
+    green: "bg-green-soft text-success-ink",
+    yellow: "bg-yellow-soft text-warning-ink",
+    red: "bg-red-soft text-error-ink",
   };
   return (
     <span
@@ -40,7 +40,7 @@ export function PriceBadge({
       title={title}
       className={cn(
         "inline-flex items-baseline gap-0.5 rounded-full bg-green-soft px-2.5 py-0.5",
-        "font-display text-13 font-bold text-green tabular-nums",
+        "font-display text-13 font-bold text-success-ink tabular-nums",
         className,
       )}
     >
@@ -71,7 +71,7 @@ export function FormatBadge({ listing, className }) {
       title={formatSummary(l, (v) => formatMoney(v, l.currency || "USD"))}
       className={cn(
         "inline-flex items-center gap-1 rounded-full bg-blue-soft border border-blue/25",
-        "px-2 py-0.5 text-11 font-bold text-blue", className,
+        "px-2 py-0.5 text-11 font-bold text-blue-ink", className,
       )}
     >
       <Gavel size={11} aria-hidden />
@@ -182,15 +182,15 @@ export function ConfidenceBadge({ level, className }) {
 // the AI never drafted (an import, a relist, a stub) — "" is not "medium".
 const CONFIDENCE_CHIP = {
   high: {
-    cls: "bg-green-soft border-green/30 text-green",
+    cls: "bg-green-soft border-green/30 text-success-ink",
     tip: "The AI was sure what this is — the title, brand and price were read off the photos.",
   },
   medium: {
-    cls: "bg-yellow-soft border-warning/30 text-warning",
+    cls: "bg-yellow-soft border-warning/30 text-warning-ink",
     tip: "The AI drafted this with some guesswork — give the title, brand and price a glance before publishing.",
   },
   low: {
-    cls: "bg-red-soft border-error/40 text-error",
+    cls: "bg-red-soft border-error/40 text-error-ink",
     tip: "The AI couldn't pin this item down from the photos — check the title, brand and price before publishing.",
   },
 };

@@ -136,7 +136,7 @@ function PhotoRow({ item, onDelete, deleted }) {
               className="absolute top-0.5 left-0.5 grid place-items-center size-6
                 rounded-full bg-card/85 backdrop-blur border border-line text-ink-faint
                 shadow-card cursor-pointer transition-colors duration-150
-                hover:text-error hover:border-error/40
+                hover:text-error-ink hover:border-error/40
                 disabled:opacity-35 disabled:pointer-events-none"
             >
               <Trash2 size={12} aria-hidden />
@@ -216,7 +216,7 @@ export function GooglePanel({ entry, compact = false }) {
       <div role="status"
         className="flex items-center gap-2.5 rounded-[12px] border border-line
           bg-bg-sunken px-3.5 py-3 text-13 text-ink-secondary">
-        <Loader2 size={15} className="animate-spin text-blue shrink-0" aria-hidden />
+        <Loader2 size={15} className="animate-spin text-blue-ink shrink-0" aria-hidden />
         {entry?.hint ? "Looking it up again…" : "Looking up what this is…"}
       </div>
     );
@@ -226,7 +226,7 @@ export function GooglePanel({ entry, compact = false }) {
       <div className="flex flex-col gap-2 rounded-[12px] border border-warning/40
         bg-warning-soft px-3.5 py-3 text-13 text-ink">
         <p className="flex items-start gap-2">
-          <AlertTriangle size={15} className="text-warning shrink-0 mt-0.5" aria-hidden />
+          <AlertTriangle size={15} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
           <span>
             {entry?.reason || "We couldn't identify this."} You can still
             continue, or press <strong>Retry</strong>.
@@ -248,7 +248,7 @@ export function GooglePanel({ entry, compact = false }) {
     <button type="button" onClick={() => setOpen((v) => !v)}
       aria-expanded={open}
       className="self-start inline-flex items-center gap-1 text-13
-        font-semibold text-blue cursor-pointer hover:underline">
+        font-semibold text-blue-ink cursor-pointer hover:underline">
       {open ? "Hide details" : compact ? "What we found" : "Details"}
       <ChevronDown size={13} aria-hidden
         className={cn("transition-transform duration-150", open && "rotate-180")} />
@@ -263,7 +263,7 @@ export function GooglePanel({ entry, compact = false }) {
       className="flex flex-col gap-2 rounded-[12px] border border-blue/25
         bg-blue-soft/60 px-3.5 py-3">
       <p className="flex items-center gap-1.5 text-11 font-bold uppercase
-        tracking-wide text-blue">
+        tracking-wide text-blue-ink">
         <Search size={12} aria-hidden /> What we found
       </p>
       {!compact && entry.identified && (
@@ -280,7 +280,7 @@ export function GooglePanel({ entry, compact = false }) {
       {ifNew}
       {entry.confidence === "low" && (
         <p className="flex items-center gap-1.5 text-13 text-ink">
-          <AlertTriangle size={13} className="text-warning shrink-0" aria-hidden />
+          <AlertTriangle size={13} className="text-warning-ink shrink-0" aria-hidden />
           We&apos;re not sure — check this one.
         </p>
       )}
@@ -360,7 +360,7 @@ function PriceBox({ index, typed, auto, locked, onChange }) {
         />
       </div>
       {invalid ? (
-        <span className="text-12 font-semibold text-error">Not a price</span>
+        <span className="text-12 font-semibold text-error-ink">Not a price</span>
       ) : edited ? (
         <span className="text-12 text-ink-secondary">
           Your price
@@ -368,7 +368,7 @@ function PriceBox({ index, typed, auto, locked, onChange }) {
             <>
               {" · "}
               <button type="button" onClick={() => onChange(undefined)}
-                className="font-semibold text-blue cursor-pointer hover:underline">
+                className="font-semibold text-blue-ink cursor-pointer hover:underline">
                 Reset
               </button>
             </>
@@ -403,14 +403,14 @@ function ItemRow({ item, index, thumb, entry, googleOn, note, open, collapsible,
   if (waiting) {
     line = (
       <span className="inline-flex items-center gap-1.5">
-        <Loader2 size={13} className="animate-spin text-blue shrink-0" aria-hidden />
+        <Loader2 size={13} className="animate-spin text-blue-ink shrink-0" aria-hidden />
         {entry?.hint ? "Looking it up again…" : "Looking up what this is…"}
       </span>
     );
   } else if (googleOn && !done) {
     line = (
       <span className="inline-flex items-center gap-1.5">
-        <AlertTriangle size={13} className="text-warning shrink-0" aria-hidden />
+        <AlertTriangle size={13} className="text-warning-ink shrink-0" aria-hidden />
         Couldn&apos;t identify this — press Retry
       </span>
     );
@@ -419,7 +419,7 @@ function ItemRow({ item, index, thumb, entry, googleOn, note, open, collapsible,
       || (entry.brand || "").trim();
     line = unsure ? (
       <>
-        <span className="font-semibold text-warning">Not sure. </span>
+        <span className="font-semibold text-warning-ink">Not sure. </span>
         {about}
       </>
     ) : about;
@@ -871,7 +871,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
       {!single && (
         <Card className="py-4 border-blue/30 bg-blue-soft">
           <div className="flex items-start gap-2.5">
-            <MessageSquareText size={18} className="text-blue shrink-0 mt-0.5" aria-hidden />
+            <MessageSquareText size={18} className="text-blue-ink shrink-0 mt-0.5" aria-hidden />
             <div className="min-w-0">
               <h2 className="text-15 font-bold text-ink">
                 {googleOn
@@ -937,7 +937,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
                           "text-xs font-semibold border transition-colors duration-150",
                           merging ? "cursor-default opacity-60" : "cursor-pointer",
                           isPicked
-                            ? "text-blue border-blue/50 bg-blue-soft"
+                            ? "text-blue-ink border-blue/50 bg-blue-soft"
                             : "text-ink-faint border-line hover:text-ink hover:border-line-strong",
                         )}
                       >
@@ -964,7 +964,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
                         className="shrink-0 inline-flex items-center gap-1
                           rounded-full px-2.5 py-1 text-xs font-semibold text-ink-faint
                           border border-line cursor-pointer transition-colors duration-150
-                          hover:text-error hover:border-error/40
+                          hover:text-error-ink hover:border-error/40
                           disabled:opacity-35 disabled:pointer-events-none"
                       >
                         <Trash2 size={12} aria-hidden />

@@ -92,9 +92,9 @@ const REC_TONE = {
   // is already watching these listings. Green, and the only green on the
   // list, so it reads as the thing to do first — which is also where the
   // engine ranks it (see recommender's send_offers rule).
-  send_offers: "bg-green-soft text-success",
-  finish: "bg-blue-soft text-blue",
-  specifics: "bg-yellow-soft text-warning",
+  send_offers: "bg-green-soft text-success-ink",
+  finish: "bg-blue-soft text-blue-ink",
+  specifics: "bg-yellow-soft text-warning-ink",
 };
 // Category headings for the grouped view — the per-rec `label` is an
 // imperative for one listing ("Send an offer"); groups need the noun form.
@@ -121,7 +121,7 @@ function RecRow({ rec, openListing, onAct, ActIcon }) {
     <div className="flex items-center gap-3.5 p-4">
       <span className={cn(
         "grid place-items-center size-10 rounded-[13px] shrink-0",
-        REC_TONE[rec.type] || "bg-blue-soft text-blue",
+        REC_TONE[rec.type] || "bg-blue-soft text-blue-ink",
       )}>
         <Icon size={19} strokeWidth={2} aria-hidden />
       </span>
@@ -211,7 +211,7 @@ function GroupHead({ group, Icon }) {
     <>
       <span className={cn(
         "grid place-items-center size-10 rounded-[13px] shrink-0",
-        REC_TONE[group.type] || "bg-blue-soft text-blue",
+        REC_TONE[group.type] || "bg-blue-soft text-blue-ink",
       )}>
         <Icon size={19} strokeWidth={2} aria-hidden />
       </span>
@@ -401,7 +401,7 @@ function MirrorStatus() {
       <button
         type="button"
         onClick={() => openSettings("ebay-account")}
-        className="inline-flex items-center gap-1.5 text-13 font-medium text-warning cursor-pointer hover:underline"
+        className="inline-flex items-center gap-1.5 text-13 font-medium text-warning-ink cursor-pointer hover:underline"
       >
         <Store size={14} aria-hidden /> Connect eBay in Settings to mirror your store here
       </button>
@@ -428,7 +428,7 @@ function MirrorStatus() {
   }
   if (mirror.kind === "error") {
     return (
-      <span className="inline-flex items-center gap-1.5 text-13 font-medium text-warning">
+      <span className="inline-flex items-center gap-1.5 text-13 font-medium text-warning-ink">
         <RefreshCw size={14} aria-hidden /> Store sync hit a snag — retry from Listings
       </span>
     );
@@ -441,7 +441,7 @@ function MirrorStatus() {
     <span className="inline-flex items-center gap-1.5 text-13 font-medium text-ink-secondary"
       title={mirror.title}>
       <CheckCircle2 size={14}
-        className={mirror.kind === "partial" ? "text-ink-faint" : "text-success"}
+        className={mirror.kind === "partial" ? "text-ink-faint" : "text-success-ink"}
         aria-hidden /> {mirror.text}
     </span>
   );
@@ -863,10 +863,10 @@ export function Dashboard() {
   const recent = recentListings(items, metricsById);
 
   const quickActions = [
-    { label: "Take Photos", icon: Camera, onClick: openUploader, tone: "bg-blue-soft text-blue" },
-    { label: "Upload Images", icon: Upload, onClick: openUploader, tone: "bg-green-soft text-green" },
-    { label: "Create Listing", icon: PlusCircle, onClick: openUploader, tone: "bg-yellow-soft text-warning" },
-    { label: "Shop Mode", icon: Store, onClick: () => setView("shop"), tone: "bg-red-soft text-error" },
+    { label: "Take Photos", icon: Camera, onClick: openUploader, tone: "bg-blue-soft text-blue-ink" },
+    { label: "Upload Images", icon: Upload, onClick: openUploader, tone: "bg-green-soft text-success-ink" },
+    { label: "Create Listing", icon: PlusCircle, onClick: openUploader, tone: "bg-yellow-soft text-warning-ink" },
+    { label: "Shop Mode", icon: Store, onClick: () => setView("shop"), tone: "bg-red-soft text-error-ink" },
   ];
 
   return (
@@ -994,7 +994,7 @@ export function Dashboard() {
           <motion.div variants={rise}>
             <Card className="py-3.5 px-5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-13 text-ink-secondary">
               <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
-                <BarChart3 size={15} className="text-blue" aria-hidden /> Traffic · 90 days
+                <BarChart3 size={15} className="text-blue-ink" aria-hidden /> Traffic · 90 days
               </span>
               {trafficOk && (
                 <span className="inline-flex items-center gap-1 tabular-nums">
@@ -1013,7 +1013,7 @@ export function Dashboard() {
                 <button
                   type="button"
                   onClick={() => openListing(top.id)}
-                  className="inline-flex items-center gap-1 min-w-0 max-w-full text-blue font-semibold cursor-pointer hover:underline"
+                  className="inline-flex items-center gap-1 min-w-0 max-w-full text-blue-ink font-semibold cursor-pointer hover:underline"
                 >
                   <span className="truncate">
                     Top: “{top.listing?.title || top.title || "Untitled"}”
@@ -1026,7 +1026,7 @@ export function Dashboard() {
                   <button
                     type="button"
                     onClick={() => openSettings("ebay-account")}
-                    className="text-blue font-semibold cursor-pointer hover:underline"
+                    className="text-blue-ink font-semibold cursor-pointer hover:underline"
                   >
                     Reconnect eBay to see them
                   </button>
@@ -1145,7 +1145,7 @@ export function Dashboard() {
           // seller has no listings, and this panel is the first thing they see.
           <Card>
             <p className="text-sm text-ink flex gap-2">
-              <AlertTriangle size={16} className="text-warning shrink-0 mt-0.5" aria-hidden />
+              <AlertTriangle size={16} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
               <span>{storeView.message}</span>
             </p>
             <Button variant="soft" size="sm" className="mt-3"

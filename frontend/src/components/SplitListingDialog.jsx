@@ -138,7 +138,7 @@ export function SplitListingDialog({ open, onClose, sessionId, images, onSplit }
         )}
 
         {error && (
-          <p className="flex items-start gap-1.5 text-13 text-error">
+          <p className="flex items-start gap-1.5 text-13 text-error-ink">
             <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden /> {error}
           </p>
         )}

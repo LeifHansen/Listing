@@ -233,8 +233,8 @@ export function PhotosCard({ w, onEdit, onDelete, onRemoveVideo }) {
         <label className={cn(
           "relative rounded-tile border-2 border-dashed border-line bg-bg-sunken/40 aspect-square",
           "grid place-items-center cursor-pointer text-ink-secondary transition-colors duration-150",
-          "hover:border-blue/50 hover:text-blue",
-          fileDrag && "border-blue text-blue bg-blue-soft",
+          "hover:border-blue/50 hover:text-blue-ink",
+          fileDrag && "border-blue text-blue-ink bg-blue-soft",
           w.addingPhotos && "pointer-events-none opacity-70",
         )}>
           <input
@@ -384,8 +384,8 @@ function VideoTile({ w }) {
       className={cn(
         "relative rounded-tile border-2 border-dashed border-line bg-bg-sunken/40 aspect-square",
         "grid place-items-center cursor-pointer text-ink-secondary transition-colors duration-150",
-        "hover:border-blue/50 hover:text-blue",
-        fileDrag && "border-blue text-blue bg-blue-soft",
+        "hover:border-blue/50 hover:text-blue-ink",
+        fileDrag && "border-blue text-blue-ink bg-blue-soft",
         w.addingVideo && "pointer-events-none opacity-70",
       )}
     >
@@ -473,7 +473,7 @@ function RiskyWordNotes({ text, field }) {
           <AlertTriangle
             size={15} aria-hidden
             className={cn("shrink-0 mt-0.5",
-              h.severity === "high" ? "text-warning" : "text-ink-faint")} />
+              h.severity === "high" ? "text-warning-ink" : "text-ink-faint")} />
           <span className="text-13 text-ink flex-1 min-w-0">
             <strong className="font-bold">
               {h.severity === "high"
@@ -541,7 +541,7 @@ export function TitleCard({ w }) {
           hint={
             <span
               className={cn("tabular-nums", nearLimit && "font-semibold",
-                over ? "text-error" : nearLimit && "text-warning")}
+                over ? "text-error-ink" : nearLimit && "text-warning-ink")}
               title={over
                 ? `${len - TITLE_MAX} over eBay's ${TITLE_MAX}-character limit — eBay will refuse the listing`
                 : len === TITLE_MAX
@@ -601,7 +601,7 @@ function SuggestionRow({ chosen, onClick, left, right }) {
       )}
     >
       <span className="min-w-0 text-ink">{left}</span>
-      <span className="shrink-0 font-display font-bold text-blue tabular-nums">{right}</span>
+      <span className="shrink-0 font-display font-bold text-blue-ink tabular-nums">{right}</span>
     </div>
   );
 }
@@ -763,7 +763,7 @@ export function CategoryCard({ w }) {
           )}
         >
           <span className={cn("min-w-0 flex-1 text-14 leading-snug",
-            missing ? "text-warning font-semibold" : "text-ink")}>
+            missing ? "text-warning-ink font-semibold" : "text-ink")}>
             {missing ? (
               "No category yet — pick one"
             ) : parts.length ? (
@@ -988,7 +988,7 @@ export function PricingCard({ w }) {
             That is{" "}
             <strong className={Number(w.form.price)
               < Number(w.form.retail_price) * RETAIL_FLOOR
-              ? "text-warning" : "text-ink"}>
+              ? "text-warning-ink" : "text-ink"}>
               {Math.round(Number(w.form.price) / Number(w.form.retail_price) * 100)}%
             </strong>{" "}
             of the ${Number(w.form.retail_price).toFixed(2)} on the tag.
@@ -1001,7 +1001,7 @@ export function PricingCard({ w }) {
           <p className="text-13 text-ink-secondary -mt-1">
             Potential profit at this price:{" "}
             <strong className={Number(w.form.price) - Number(w.form.purchase_price) >= 0
-              ? "text-success" : "text-warning"}>
+              ? "text-success-ink" : "text-warning-ink"}>
               ${(Number(w.form.price) - Number(w.form.purchase_price)).toFixed(2)}
             </strong>{" "}
             before fees & shipping.
@@ -1018,7 +1018,7 @@ export function PricingCard({ w }) {
             aria-expanded={compsOpen}
             className={cn(
               "inline-flex items-center gap-1.5 self-start text-13 font-semibold cursor-pointer",
-              "text-blue hover:underline underline-offset-2",
+              "text-blue-ink hover:underline underline-offset-2",
             )}
           >
             {p?.loading
@@ -1103,7 +1103,7 @@ export function PricingCard({ w }) {
                               <a
                                 href={c.url} target="_blank" rel="noopener noreferrer"
                                 onClick={(e) => e.stopPropagation()}
-                                className="inline-flex items-center gap-0.5 ml-1.5 text-blue font-semibold"
+                                className="inline-flex items-center gap-0.5 ml-1.5 text-blue-ink font-semibold"
                               >
                                 view <ExternalLink size={11} aria-hidden />
                               </a>
@@ -1116,7 +1116,7 @@ export function PricingCard({ w }) {
                     {src.search_url && (
                       <a
                         href={src.search_url} target="_blank" rel="noopener noreferrer"
-                        className="text-sm font-semibold text-blue inline-flex items-center gap-1"
+                        className="text-sm font-semibold text-blue-ink inline-flex items-center gap-1"
                       >
                         See all comparable listings on eBay <ExternalLink size={12} aria-hidden />
                       </a>
@@ -1239,7 +1239,7 @@ function ShippingLine({ w }) {
           type="button"
           onClick={() => setChanging((c) => !c)}
           aria-expanded={changing}
-          className="text-blue font-semibold cursor-pointer hover:underline"
+          className="text-blue-ink font-semibold cursor-pointer hover:underline"
         >
           {changing ? "done" : "change"}
         </button>
@@ -1258,21 +1258,21 @@ function ShippingLine({ w }) {
           <button
             type="button"
             onClick={() => openSettings("shipping")}
-            className="self-start text-13 font-semibold text-blue cursor-pointer hover:underline"
+            className="self-start text-13 font-semibold text-blue-ink cursor-pointer hover:underline"
           >
             Edit your policies in Settings
           </button>
         </div>
       )}
       {orphaned && (
-        <p className="text-13 font-medium text-warning flex gap-1.5" role="alert">
+        <p className="text-13 font-medium text-warning-ink flex gap-1.5" role="alert">
           <AlertTriangle size={15} className="shrink-0 mt-0.5" aria-hidden />
           This shipping policy isn’t on your eBay account — pick another, or
           Default.
         </p>
       )}
       {capIssue && (
-        <p className="text-13 font-medium text-warning flex gap-1.5" role="alert">
+        <p className="text-13 font-medium text-warning-ink flex gap-1.5" role="alert">
           <AlertTriangle size={15} className="shrink-0 mt-0.5" aria-hidden /> {capIssue}
         </p>
       )}
@@ -1451,7 +1451,7 @@ function PromoteOptions({ w }) {
               {fee > 0 ? (
                 <>
                   <p className="text-13 font-medium text-ink-secondary">Fee if it sells</p>
-                  <p className="font-display text-lg font-bold text-blue tabular-nums mt-1">≈ {formatMoney(fee, currency)}</p>
+                  <p className="font-display text-lg font-bold text-blue-ink tabular-nums mt-1">≈ {formatMoney(fee, currency)}</p>
                 </>
               ) : (
                 <p className="text-13 text-ink-faint">Set a price to preview the fee</p>
@@ -1470,7 +1470,7 @@ function PromoteOptions({ w }) {
               <span>{PROMO_MIN}%</span>
               <button
                 type="button" onClick={() => w.set("ad_rate_percent", PROMO_SUGGESTED)}
-                className="font-semibold text-blue hover:underline cursor-pointer"
+                className="font-semibold text-blue-ink hover:underline cursor-pointer"
               >
                 Suggested {PROMO_SUGGESTED}%
               </button>
@@ -1479,7 +1479,7 @@ function PromoteOptions({ w }) {
           </div>
 
           {!ebay.connected && (
-            <p className="text-13 font-medium text-warning flex gap-1.5" role="note">
+            <p className="text-13 font-medium text-warning-ink flex gap-1.5" role="note">
               <AlertTriangle size={15} className="shrink-0 mt-0.5" aria-hidden />
               Connect eBay to run the promotion.
             </p>

@@ -296,7 +296,7 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
             ))}
           </div>
           {error && (
-            <p className="flex items-start gap-1.5 text-13 text-error">
+            <p className="flex items-start gap-1.5 text-13 text-error-ink">
               <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden /> {error}
             </p>
           )}
@@ -318,7 +318,7 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
         <div className="flex flex-col gap-3">
           <div className="rounded-[13px] border border-line bg-bg-sunken px-3.5 py-3">
             <p className="flex items-start gap-2 text-sm text-ink">
-              <Crown size={16} className="mt-0.5 shrink-0 text-blue" aria-hidden />
+              <Crown size={16} className="mt-0.5 shrink-0 text-blue-ink" aria-hidden />
               <span className="min-w-0">
                 Keeping <strong className="font-semibold">"{masterTitle}"</strong>{" "}
                 <span className="text-ink-secondary tabular-nums">
@@ -358,7 +358,7 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
             </>
           ) : (
             <p className="flex items-start gap-2 text-sm text-ink-secondary">
-              <Check size={16} className="mt-0.5 shrink-0 text-success" aria-hidden />
+              <Check size={16} className="mt-0.5 shrink-0 text-success-ink" aria-hidden />
               Nothing clashes.
             </p>
           )}
@@ -369,7 +369,7 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
           {filled.length > 0 && (
             <div className="rounded-[13px] border border-line bg-bg p-3">
               <p className="flex items-center gap-1.5 text-13 font-semibold text-ink">
-                <Sparkles size={13} className="text-blue" aria-hidden />
+                <Sparkles size={13} className="text-blue-ink" aria-hidden />
                 Filled in from the other draft{sources.length === 1 ? "" : "s"}
               </p>
               <ul className="mt-1.5 flex flex-col gap-1">
@@ -384,7 +384,7 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
           )}
 
           {error && (
-            <p className="flex items-start gap-1.5 text-13 text-error">
+            <p className="flex items-start gap-1.5 text-13 text-error-ink">
               <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden /> {error}
             </p>
           )}

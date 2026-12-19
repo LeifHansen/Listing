@@ -56,9 +56,9 @@ function SaveStatus({ status }) {
     dirty: { text: "Unsaved changes", cls: "text-ink-faint", icon: null },
     saving: { text: "Saving…", cls: "text-ink-secondary",
               icon: <Loader2 size={13} className="animate-spin" aria-hidden /> },
-    saved: { text: "Saved", cls: "text-success",
+    saved: { text: "Saved", cls: "text-success-ink",
              icon: <CheckCircle2 size={13} aria-hidden /> },
-    error: { text: "Not saved yet — retrying", cls: "text-warning",
+    error: { text: "Not saved yet — retrying", cls: "text-warning-ink",
              icon: <CloudOff size={13} aria-hidden /> },
   }[status];
   if (!look) return null;
@@ -108,7 +108,7 @@ function PublishedScreen({ w }) {
         <span className="ai-sparkle" aria-hidden>
           <BrandMark className="size-16 rounded-[20px]" />
         </span>
-        <p className="inline-flex items-center gap-2 text-success font-bold text-sm">
+        <p className="inline-flex items-center gap-2 text-success-ink font-bold text-sm">
           <CheckCircle2 size={17} aria-hidden />{" "}
           {r?.multi ? `Live on ${liveLabels || "your marketplaces"}` : "Live on eBay"}
         </p>
@@ -122,7 +122,7 @@ function PublishedScreen({ w }) {
                 key={key}
                 href={res.url}
                 target="_blank" rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue hover:underline"
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-ink hover:underline"
               >
                 View on {labelFor(key)} <ExternalLink size={14} aria-hidden />
               </a>
@@ -132,13 +132,13 @@ function PublishedScreen({ w }) {
           <a
             href={`https://www.ebay.com/itm/${r?.listing_id || w.ebayListingId}`}
             target="_blank" rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue hover:underline"
+            className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-ink hover:underline"
           >
             View it on eBay <ExternalLink size={14} aria-hidden />
           </a>
         )}
         {r?.multi && Object.entries(r.results || {}).some(([, res]) => !res.ok) && (
-          <p className="text-13 text-warning font-semibold max-w-sm">
+          <p className="text-13 text-warning-ink font-semibold max-w-sm">
             {Object.entries(r.results)
               .filter(([, res]) => !res.ok)
               .map(([key]) => labelFor(key)).join(" and ")}{" "}
@@ -154,7 +154,7 @@ function PublishedScreen({ w }) {
           // Only the win is worth a line here — "not promoted" explanations
           // are noise on the success screen.
           return promote?.promoted && (
-            <p className="text-13 max-w-sm text-success font-semibold">
+            <p className="text-13 max-w-sm text-success-ink font-semibold">
               📣 {promote.message}
             </p>
           );
@@ -407,7 +407,7 @@ export function Workflow() {
           variants={rise}
           className="rounded-card bg-warning-soft border border-warning/30 p-4 flex gap-3"
         >
-          <AlertTriangle size={18} className="text-warning shrink-0 mt-0.5" aria-hidden />
+          <AlertTriangle size={18} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
           <div className="text-sm">
             <p className="font-bold text-ink">Please verify / fill in:</p>
             <ul className="mt-1 list-disc list-inside text-ink-secondary">

@@ -593,7 +593,7 @@ export function ListingsView({ search = "" }) {
     body = (
       <Card>
         <p className="text-sm text-ink flex gap-2">
-          <AlertTriangle size={16} className="text-warning shrink-0 mt-0.5" aria-hidden />
+          <AlertTriangle size={16} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
           <span>{view.message}</span>
         </p>
         <Button variant="soft" size="sm" className="mt-3"
@@ -902,7 +902,7 @@ export function ListingsView({ search = "" }) {
 
       {profit && (
         <p className="text-13 text-ink-secondary flex items-center gap-1.5">
-          <strong className={profit.total >= 0 ? "text-success" : "text-warning"}
+          <strong className={profit.total >= 0 ? "text-success-ink" : "text-warning-ink"}
             title="What each item sold for minus what you paid, before fees & shipping — only items with a 'You paid' amount count. Where eBay hasn't reported the sale amount, the asking price stands in.">
             {profit.total >= 0 ? "+" : "−"}{formatMoney(Math.abs(profit.total), profit.currency)} profit
           </strong>
@@ -915,7 +915,7 @@ export function ListingsView({ search = "" }) {
 
       {view.notice && (
         <p className="text-sm rounded-tile border border-warning/30 bg-warning-soft p-3 text-ink flex flex-wrap items-center gap-2">
-          <AlertTriangle size={16} className="text-warning shrink-0 mt-0.5" aria-hidden />
+          <AlertTriangle size={16} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
           <span>{view.notice}</span>
           {/* The way through. Without it the notice is honest and useless:
               the older listings are not on the page, not in the tab counts,

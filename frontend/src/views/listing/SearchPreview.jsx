@@ -75,7 +75,7 @@ export function SearchPreview({ w }) {
             {title ? title.slice(0, TITLE_MAX) : "Your title appears here"}
           </p>
           {over && (
-            <p className="text-12 text-error font-semibold">
+            <p className="text-12 text-error-ink font-semibold">
               Cut at {TITLE_MAX} characters — eBay refuses a longer title.
             </p>
           )}

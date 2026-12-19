@@ -153,7 +153,7 @@ function SuggestionPanel({ data, fields, currency, onApply, applied }) {
           )}
         >
           <span className="min-w-0 text-ink leading-snug">{row.label}</span>
-          <span className="shrink-0 font-display font-bold text-blue tabular-nums">
+          <span className="shrink-0 font-display font-bold text-blue-ink tabular-nums">
             {formatMoney(row.amount, currency)}
           </span>
         </button>
@@ -245,7 +245,7 @@ export function PriceQuickEdit({ listing, onPick, saving, className }) {
           className={cn(
             "inline-flex items-center gap-1.5 self-start rounded-input px-1 py-1",
             "text-12 font-semibold cursor-pointer transition-colors duration-150",
-            "text-blue hover:bg-bg-sunken disabled:opacity-60",
+            "text-blue-ink hover:bg-bg-sunken disabled:opacity-60",
           )}
         >
           {market?.loading

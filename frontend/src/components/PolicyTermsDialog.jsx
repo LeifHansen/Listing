@@ -116,7 +116,7 @@ export function PolicyTermsDialog({ open, onClose, onConfirm, options = {}, busy
 
       {state.status === "error" && (
         <p className="flex gap-2 text-sm text-ink mt-5 rounded-tile bg-warning-soft border border-warning/30 p-4">
-          <AlertTriangle size={16} className="text-warning shrink-0 mt-0.5" aria-hidden />
+          <AlertTriangle size={16} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
           <span>We couldn’t load the terms, so nothing was created. {state.message}</span>
         </p>
       )}

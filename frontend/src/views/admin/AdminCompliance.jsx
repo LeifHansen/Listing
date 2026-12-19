@@ -89,7 +89,7 @@ export function AdminCompliance() {
                   {n.attempts} attempt{n.attempts === 1 ? "" : "s"}
                 </span>
                 {n.last_error && (
-                  <span className="hidden sm:block text-xs text-error truncate max-w-56"
+                  <span className="hidden sm:block text-xs text-error-ink truncate max-w-56"
                     title={n.last_error}>
                     {n.last_error}
                   </span>
@@ -119,7 +119,7 @@ export function AdminCompliance() {
                   {p.attempts} attempt{p.attempts === 1 ? "" : "s"}
                 </span>
                 {p.last_error && (
-                  <span className="hidden sm:block text-xs text-error truncate max-w-56"
+                  <span className="hidden sm:block text-xs text-error-ink truncate max-w-56"
                     title={p.last_error}>
                     {p.last_error}
                   </span>

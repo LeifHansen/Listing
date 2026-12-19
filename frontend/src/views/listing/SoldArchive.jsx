@@ -49,8 +49,8 @@ function Fact({ label, value, tone, hint }) {
       </span>
       <span className={cn(
         "font-display text-lg font-bold tabular-nums truncate",
-        tone === "success" ? "text-success"
-          : tone === "warning" ? "text-warning" : "text-ink",
+        tone === "success" ? "text-success-ink"
+          : tone === "warning" ? "text-warning-ink" : "text-ink",
       )}>
         {value}
       </span>
@@ -178,7 +178,7 @@ export function SoldArchive({ w }) {
         {itemUrl && (
           <a
             href={itemUrl} target="_blank" rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 text-13 font-semibold text-blue hover:underline w-fit"
+            className="inline-flex items-center gap-1.5 text-13 font-semibold text-blue-ink hover:underline w-fit"
           >
             View the sold listing on eBay <ExternalLink size={13} aria-hidden />
           </a>
@@ -191,7 +191,7 @@ export function SoldArchive({ w }) {
       <Card className="flex flex-col gap-4">
         <div>
           <h2 className="font-bold text-ink inline-flex items-center gap-2">
-            <Tag size={16} className="text-blue" aria-hidden /> Sale figures
+            <Tag size={16} className="text-blue-ink" aria-hidden /> Sale figures
           </h2>
         </div>
         <div className="grid sm:grid-cols-2 gap-4">
@@ -259,7 +259,7 @@ export function SoldArchive({ w }) {
       <div className="sticky bottom-[calc(6rem_+_env(safe-area-inset-bottom))] md:bottom-4 z-30 pt-1">
         <div className="rounded-card border-2 border-success/45 backdrop-blur shadow-float p-3.5 sm:p-4 bg-card/95 flex flex-col gap-3 sm:flex-row sm:items-center">
           <span className="flex items-center gap-3 min-w-0 flex-1">
-            <span className="grid place-items-center size-10 rounded-full shrink-0 bg-success-soft text-success">
+            <span className="grid place-items-center size-10 rounded-full shrink-0 bg-success-soft text-success-ink">
               <PackageCheck size={20} aria-hidden />
             </span>
             <span className="min-w-0">

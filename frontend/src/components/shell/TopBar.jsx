@@ -81,7 +81,7 @@ export function TopBar({ onSearch, onManageEbay }) {
             aria-label={`AI tokens: ${user ? (tokens.total ?? 0) : "log in to see balance"}`}
             className={cn(
               // Running low reads as a warning before it becomes a wall.
-              user && (tokens.total ?? 0) <= 5 && "bg-warning-soft text-warning",
+              user && (tokens.total ?? 0) <= 5 && "bg-warning-soft text-warning-ink",
             )}
           >
             <Coins aria-hidden />
@@ -92,7 +92,7 @@ export function TopBar({ onSearch, onManageEbay }) {
           variant={ebay.connected ? "soft" : "secondary"}
           size="md"
           onClick={connectEbay}
-          className={cn("hidden sm:inline-flex", ebay.connected && "bg-green-soft text-green")}
+          className={cn("hidden sm:inline-flex", ebay.connected && "bg-green-soft text-success-ink")}
         >
           {ebay.connected ? <CheckCircle2 aria-hidden /> : <Link2 aria-hidden />}
           {ebay.connected ? (ebay.username ? `eBay: ${ebay.username}` : "eBay connected") : "Connect eBay"}

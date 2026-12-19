@@ -17,8 +17,8 @@ const buttonVariants = cva(
         primary: "bg-blue text-on-accent rounded-full shadow-card hover:shadow-card-hover hover:bg-blue-strong",
         secondary: "bg-card text-ink border border-line rounded-button shadow-card hover:shadow-card-hover hover:border-line-strong",
         ghost: "text-ink-secondary rounded-button hover:bg-bg-sunken hover:text-ink",
-        soft: "bg-blue-soft text-blue rounded-button hover:shadow-card",
-        danger: "bg-error-soft text-error rounded-button hover:shadow-card",
+        soft: "bg-blue-soft text-blue-ink rounded-button hover:shadow-card",
+        danger: "bg-error-soft text-error-ink rounded-button hover:shadow-card",
         success: "bg-green text-on-accent rounded-full shadow-card hover:shadow-card-hover",
       },
       size: {

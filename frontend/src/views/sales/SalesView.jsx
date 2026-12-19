@@ -16,7 +16,7 @@ import { SaleDialog } from "./SaleDialog";
 
 function SaleIllustration({ className }) {
   return (
-    <div className={`grid place-items-center size-16 rounded-full bg-blue-soft text-blue ${className || ""}`}>
+    <div className={`grid place-items-center size-16 rounded-full bg-blue-soft text-blue-ink ${className || ""}`}>
       <BadgePercent size={30} aria-hidden />
     </div>
   );
@@ -146,13 +146,13 @@ export function SalesView() {
 
       {saleEvents.needsReconnect && (
         <p className="text-sm rounded-tile border border-warning/30 bg-warning-soft p-3 text-ink flex items-start gap-2">
-          <AlertTriangle size={16} className="text-warning shrink-0 mt-0.5" aria-hidden />
+          <AlertTriangle size={16} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
           <span>Reconnect eBay in Settings to see your sales.</span>
         </p>
       )}
       {!saleEvents.checked && !saleEvents.needsReconnect && saleEvents.loaded && (
         <p className="text-13 text-ink-secondary flex items-center gap-1.5">
-          <AlertTriangle size={14} className="text-warning" aria-hidden />
+          <AlertTriangle size={14} className="text-warning-ink" aria-hidden />
           We couldn’t check eBay just now — this is what we last knew.
         </p>
       )}

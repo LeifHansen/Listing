@@ -728,7 +728,7 @@ export function DraftsStrip({ search = "", only = null, publishAll = false }) {
                     </Button>
                     <Button variant="ghost" size="sm" onClick={() => askDelete(item)}
                       aria-label="Delete this draft" title="Delete this draft"
-                      className="shrink-0 text-ink-faint hover:text-error">
+                      className="shrink-0 text-ink-faint hover:text-error-ink">
                       <Trash2 aria-hidden />
                     </Button>
                   </div>
@@ -737,7 +737,7 @@ export function DraftsStrip({ search = "", only = null, publishAll = false }) {
                       where it reads as the reason Publish is disabled. */}
                   {(blockers.length > 0 || refusal) && (
                     <p className={cn(
-                      "flex items-start gap-1.5 text-12 font-semibold text-warning",
+                      "flex items-start gap-1.5 text-12 font-semibold text-warning-ink",
                       list ? "w-full order-last" : "mt-1.5")}
                       title={blockers.length
                         ? blockers.map((b) => `${b.label}: ${b.why}`).join("\n")

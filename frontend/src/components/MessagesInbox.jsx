@@ -26,7 +26,7 @@ export function ConversationRow({ conversation: c, active, showSource, onClick }
     >
       <span
         aria-hidden
-        className="grid place-items-center size-10 shrink-0 rounded-full bg-blue-soft text-blue font-display font-bold text-13"
+        className="grid place-items-center size-10 shrink-0 rounded-full bg-blue-soft text-blue-ink font-display font-bold text-13"
       >
         {initials(c.counterparty)}
       </span>

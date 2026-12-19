@@ -46,7 +46,7 @@ function ConfidenceMark({ row }) {
     <span
       title={label} aria-label={label} tabIndex={0}
       className={cn("inline-flex shrink-0 cursor-help outline-none",
-        high ? "text-green" : "text-warning")}
+        high ? "text-success-ink" : "text-warning-ink")}
     >
       {high ? <Check size={13} aria-hidden /> : <AlertTriangle size={13} aria-hidden />}
     </span>
@@ -118,7 +118,7 @@ function AspectChecklist({ w, a }) {
           </span>
           <ConfidenceMark row={row} />
           {missing && (
-            <span className="text-12 font-semibold text-warning">Required</span>
+            <span className="text-12 font-semibold text-warning-ink">Required</span>
           )}
         </span>
       </span>
@@ -186,7 +186,7 @@ function AspectChecklist({ w, a }) {
                 w.toggleSpecificValue(a.name, draft.trim(), true);
                 setDraft("");
               }}
-              className="shrink-0 rounded-full border border-line px-2.5 py-1 text-12 font-semibold text-ink-secondary cursor-pointer hover:border-blue hover:text-blue disabled:opacity-40 disabled:cursor-default disabled:hover:border-line disabled:hover:text-ink-secondary transition-colors"
+              className="shrink-0 rounded-full border border-line px-2.5 py-1 text-12 font-semibold text-ink-secondary cursor-pointer hover:border-blue hover:text-blue-ink disabled:opacity-40 disabled:cursor-default disabled:hover:border-line disabled:hover:text-ink-secondary transition-colors"
             >
               Add
             </button>
@@ -222,7 +222,7 @@ function Chip({ a, value, row, refused, saidByEbay, open, onClick }) {
         // are predicting, the other is the answer the marketplace already
         // gave about this listing.
         refused ? "border-error ring-2 ring-error/70 bg-error-soft text-ink"
-          : missing ? "border-warning bg-warning-soft text-warning font-semibold hover:border-warning"
+          : missing ? "border-warning bg-warning-soft text-warning-ink font-semibold hover:border-warning"
             : ghost ? "border-dashed border-line text-ink-secondary hover:border-line-strong hover:text-ink"
               : "border-line bg-card text-ink hover:border-line-strong",
         open && "border-blue ring-2 ring-blue/25",
@@ -238,7 +238,7 @@ function Chip({ a, value, row, refused, saidByEbay, open, onClick }) {
         </>
       )}
       {refused && (
-        <span className="shrink-0 text-12 font-bold text-error">
+        <span className="shrink-0 text-12 font-bold text-error-ink">
           {saidByEbay ? "eBay refused this" : "Fix this to publish"}
         </span>
       )}
@@ -427,11 +427,11 @@ export function DetailsCard({ w }) {
       <span className="inline-flex items-center gap-1.5">
         <ConfidenceMark row={row} />
         {refusedHere ? (
-          <span className="text-12 font-semibold text-error">
+          <span className="text-12 font-semibold text-error-ink">
             {saidByEbay ? "eBay refused this" : "Fix this to publish"}
           </span>
         ) : missing && (
-          <span className="text-12 font-semibold text-warning">Required</span>
+          <span className="text-12 font-semibold text-warning-ink">Required</span>
         )}
       </span>
     );
@@ -474,7 +474,7 @@ export function DetailsCard({ w }) {
                 {s.value}
                 <button type="button" aria-label={`Remove ${a.name}: ${s.value}`}
                   onClick={() => removeRow(s.i)}
-                  className="cursor-pointer text-ink-faint hover:text-error">
+                  className="cursor-pointer text-ink-faint hover:text-error-ink">
                   <X size={11} aria-hidden />
                 </button>
               </span>
@@ -506,7 +506,7 @@ export function DetailsCard({ w }) {
         <RefusalNotes issues={refused} />
         {missingRequired > 0 && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-input border border-warning/40 bg-warning-soft px-3.5 py-2.5">
-            <AlertTriangle size={16} className="text-warning shrink-0" aria-hidden />
+            <AlertTriangle size={16} className="text-warning-ink shrink-0" aria-hidden />
             <span className="text-13 text-ink flex-1 min-w-0">
               <strong className="font-bold">
                 {missingRequired} required {missingRequired === 1 ? "detail is" : "details are"} empty
@@ -542,7 +542,7 @@ export function DetailsCard({ w }) {
                 <button
                   type="button"
                   onClick={() => setShowAll(true)}
-                  className="inline-flex items-center gap-1 rounded-full px-3 h-9 text-13 font-semibold text-blue cursor-pointer hover:underline underline-offset-2"
+                  className="inline-flex items-center gap-1 rounded-full px-3 h-9 text-13 font-semibold text-blue-ink cursor-pointer hover:underline underline-offset-2"
                 >
                   Show {hiddenCount} more <ChevronRight size={14} aria-hidden />
                 </button>
@@ -624,10 +624,10 @@ export function DetailsCard({ w }) {
           {w.form.item_specifics.length > 0 && (
             <span className="text-12 text-ink-faint inline-flex items-center gap-3 flex-wrap">
               <span className="inline-flex items-center gap-1">
-                <Check size={13} className="text-green" aria-hidden /> AI read it off the item
+                <Check size={13} className="text-success-ink" aria-hidden /> AI read it off the item
               </span>
               <span className="inline-flex items-center gap-1">
-                <AlertTriangle size={13} className="text-warning" aria-hidden /> AI inferred it
+                <AlertTriangle size={13} className="text-warning-ink" aria-hidden /> AI inferred it
               </span>
             </span>
           )}

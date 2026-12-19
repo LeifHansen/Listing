@@ -71,9 +71,9 @@ function MarketplaceChips({ listing, status = "", showEbay = false }) {
           className={cn(
             "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-11 font-bold",
             st.error
-              ? "bg-warning-soft border-warning/40 text-warning"
+              ? "bg-warning-soft border-warning/40 text-warning-ink"
               : st.status === "published"
-                ? "bg-success-soft border-success/30 text-success"
+                ? "bg-success-soft border-success/30 text-success-ink"
                 : "bg-bg-sunken border-line text-ink-secondary",
           )}
         >
@@ -91,7 +91,7 @@ function StaleChip({ className }) {
     <span
       className={cn(
         "inline-flex items-center gap-1 rounded-full bg-yellow-soft border border-warning/30",
-        "px-2 py-0.5 text-11 font-bold text-warning", className)}
+        "px-2 py-0.5 text-11 font-bold text-warning-ink", className)}
       title="Live for 60+ days — old listings sink in eBay search. Open it and relist fresh for a placement boost."
     >
       <Clock size={11} aria-hidden /> stale
@@ -196,10 +196,10 @@ function AuctionChip({ bids, bidsKnown, high, currency, endsAt, className }) {
   const tone = left && left.ended
     ? "bg-bg-sunken border-line text-ink-faint"
     : left && left.endingSoon
-      ? "bg-yellow-soft border-warning/25 text-warning"
+      ? "bg-yellow-soft border-warning/25 text-warning-ink"
       : bids > 0
         ? "bg-green border-green text-on-accent"
-        : "bg-green-soft border-green/25 text-green";
+        : "bg-green-soft border-green/25 text-success-ink";
   return (
     <span
       className={cn(
@@ -228,7 +228,7 @@ function NeedsInfoChip({ className, title }) {
     <span
       className={cn(
         "inline-flex items-center gap-1 rounded-full bg-card border border-warning/50",
-        "px-2 py-0.5 text-11 font-bold text-warning", className)}
+        "px-2 py-0.5 text-11 font-bold text-warning-ink", className)}
       title={title || NEEDS_INFO_LABEL}
     >
       <AlertTriangle size={11} aria-hidden /> needs info
@@ -258,7 +258,7 @@ function SaleLine({ sale, listing: l, className }) {
         </span>
       )}
       <span className={cn("rounded-full px-1.5 py-0.5 text-11 font-bold tabular-nums",
-        running ? "bg-success-soft text-success" : "bg-blue-soft text-blue")}>
+        running ? "bg-success-soft text-success-ink" : "bg-blue-soft text-blue-ink")}>
         {pct != null ? `−${Math.round(pct)}%` : "Sale"} · {saleWhen(sale)}
       </span>
     </p>
@@ -280,7 +280,7 @@ function SoldLines({ listing: l, soldFor, knownSale, discount, className }) {
           <span className="line-through text-ink-faint tabular-nums">
             {formatMoney(l.price, l.currency)}
           </span>
-          <span className="rounded-full bg-blue-soft px-1.5 py-0.5 text-11 font-bold text-blue tabular-nums">
+          <span className="rounded-full bg-blue-soft px-1.5 py-0.5 text-11 font-bold text-blue-ink tabular-nums">
             −{discount.percent}%
           </span>
         </p>
@@ -290,7 +290,7 @@ function SoldLines({ listing: l, soldFor, knownSale, discount, className }) {
       {paid != null && soldFor > 0 && (
         <p className="text-12 font-semibold"
           title={`Sold ${knownSale ? "" : "~"}${formatMoney(soldFor, l.currency)} − paid ${formatMoney(paid, l.currency)}, before fees & shipping`}>
-          <span className={soldFor - Number(paid) >= 0 ? "text-success" : "text-warning"}>
+          <span className={soldFor - Number(paid) >= 0 ? "text-success-ink" : "text-warning-ink"}>
             {soldFor - Number(paid) >= 0 ? "+" : "−"}
             {formatMoney(Math.abs(soldFor - Number(paid)), l.currency)} profit
           </span>
@@ -314,7 +314,7 @@ function CtaHint({ status, className }) {
   const text = CTA[status];
   if (!text) return null;
   return (
-    <span className={cn("inline-flex items-center gap-1 text-xs font-semibold text-blue", className)}>
+    <span className={cn("inline-flex items-center gap-1 text-xs font-semibold text-blue-ink", className)}>
       {text} <ArrowRight size={13} aria-hidden />
     </span>
   );
@@ -350,8 +350,8 @@ const ROUND_BUTTON = cn(
   "grid place-items-center size-8 rounded-full cursor-pointer",
   "bg-card/85 backdrop-blur border border-line shadow-card text-ink-faint",
 );
-const HOVER_BLUE = "hover:text-blue hover:border-blue/40 transition-colors";
-const HOVER_RED = "hover:text-error hover:border-error/40 transition-colors";
+const HOVER_BLUE = "hover:text-blue-ink hover:border-blue/40 transition-colors";
+const HOVER_RED = "hover:text-error-ink hover:border-error/40 transition-colors";
 
 // ListingCard — one saved listing, as a grid tile (`layout="grid"`, the
 // default) or as a compact row (`layout="list"`). Click opens it in the
@@ -575,7 +575,7 @@ export const ListingCard = memo(function ListingCard({
       title="Rotate the photo 90° clockwise"
       className={cn(
         ROUND_BUTTON, HOVER_BLUE,
-        turn.rotating && "cursor-wait text-blue",
+        turn.rotating && "cursor-wait text-blue-ink",
         !list && "absolute bottom-3 right-3 pointer-events-auto",
       )}
     >
@@ -613,7 +613,7 @@ export const ListingCard = memo(function ListingCard({
         "backdrop-blur border shadow-card transition-colors",
         quickEditOpen
           ? "bg-blue border-blue text-on-accent"
-          : "bg-card/85 border-line text-ink-secondary hover:text-blue hover:border-blue/40",
+          : "bg-card/85 border-line text-ink-secondary hover:text-blue-ink hover:border-blue/40",
       )}
     >
       <Pencil size={14} aria-hidden />
@@ -671,7 +671,7 @@ export const ListingCard = memo(function ListingCard({
             "backdrop-blur border shadow-card transition-colors",
             skipped
               ? "bg-blue border-blue text-on-accent"
-              : "bg-card/85 border-line text-ink-faint hover:text-blue hover:border-blue/40",
+              : "bg-card/85 border-line text-ink-faint hover:text-blue-ink hover:border-blue/40",
           )}
         >
           {skipped ? <Undo2 size={15} aria-hidden /> : <SkipForward size={15} aria-hidden />}
@@ -687,7 +687,7 @@ export const ListingCard = memo(function ListingCard({
           disabled={startingOver}
           aria-label="Start over — re-run the AI on these photos"
           title="Start over — re-run the AI on these photos"
-          className={cn(ROUND_BUTTON, HOVER_BLUE, startingOver && "cursor-wait text-blue")}
+          className={cn(ROUND_BUTTON, HOVER_BLUE, startingOver && "cursor-wait text-blue-ink")}
         >
           {startingOver
             ? <Loader2 size={15} className="animate-spin" aria-hidden />
@@ -710,7 +710,7 @@ export const ListingCard = memo(function ListingCard({
           title={keptWhenEnded(item)
             ? "End this listing on eBay — it moves to Inactive, where you can relist it"
             : "End this listing on eBay — its card is removed from here too"}
-          className={cn(ROUND_BUTTON, HOVER_RED, ending && "cursor-wait text-error")}
+          className={cn(ROUND_BUTTON, HOVER_RED, ending && "cursor-wait text-error-ink")}
         >
           {ending
             ? <Loader2 size={15} className="animate-spin" aria-hidden />
@@ -956,8 +956,8 @@ export const ListingCard = memo(function ListingCard({
             "rounded-b-[calc(var(--radius-card)-1px)] border-t border-line/70",
             "text-12 font-semibold cursor-pointer transition-colors duration-150",
             quickEditOpen
-              ? "text-blue bg-blue-soft/60"
-              : "text-ink-secondary hover:text-blue hover:bg-bg-sunken/70",
+              ? "text-blue-ink bg-blue-soft/60"
+              : "text-ink-secondary hover:text-blue-ink hover:bg-bg-sunken/70",
           )}
         >
           <Pencil size={13} aria-hidden />

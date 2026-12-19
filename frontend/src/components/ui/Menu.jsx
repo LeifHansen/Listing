@@ -125,7 +125,7 @@ export function Menu({ items, label = "More actions", className,
                     "w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-14 font-semibold",
                     "cursor-pointer transition-colors duration-100 outline-none",
                     "[&_svg]:size-4 [&_svg]:shrink-0",
-                    item.danger ? "text-error hover:bg-error-soft focus-visible:bg-error-soft"
+                    item.danger ? "text-error-ink hover:bg-error-soft focus-visible:bg-error-soft"
                       : "text-ink hover:bg-bg-sunken focus-visible:bg-bg-sunken",
                     item.disabled && "opacity-45 cursor-default hover:bg-transparent",
                   )}
@@ -136,7 +136,7 @@ export function Menu({ items, label = "More actions", className,
                     <span className="shrink-0 text-12 font-medium text-ink-faint">{item.hint}</span>
                   )}
                   {item.checked != null && (
-                    <Check aria-hidden className={cn("text-blue", !item.checked && "invisible")} />
+                    <Check aria-hidden className={cn("text-blue-ink", !item.checked && "invisible")} />
                   )}
                 </button>
               </li>

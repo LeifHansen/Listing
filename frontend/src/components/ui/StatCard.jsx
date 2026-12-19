@@ -9,10 +9,10 @@ import { cn } from "@/lib/utils";
 // control stops being clickable.
 export function StatCard({ icon: Icon, label, value, sub, tone = "blue", className, onClick, action }) {
   const tones = {
-    blue: "bg-blue-soft text-blue",
-    green: "bg-green-soft text-green",
-    yellow: "bg-yellow-soft text-warning",
-    red: "bg-red-soft text-error",
+    blue: "bg-blue-soft text-blue-ink",
+    green: "bg-green-soft text-success-ink",
+    yellow: "bg-yellow-soft text-warning-ink",
+    red: "bg-red-soft text-error-ink",
   };
   const Comp = onClick ? motion.button : motion.div;
   const card = (

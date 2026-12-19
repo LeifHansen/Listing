@@ -157,7 +157,7 @@ export function SaleDialog({
         </p>
 
         {problems.length > 0 && (
-          <ul className="text-13 font-semibold text-error list-disc pl-5">
+          <ul className="text-13 font-semibold text-error-ink list-disc pl-5">
             {problems.map((p) => <li key={p}>{p}</li>)}
           </ul>
         )}

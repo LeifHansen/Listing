@@ -142,7 +142,7 @@ export function MarketplaceConnections() {
           </div>
           {!m.connected && !m.oauth_ready && !m.coming_soon && (
             <div className="rounded-tile bg-warning-soft border border-warning/30 p-4 flex gap-3 mt-3">
-              <AlertTriangle size={18} className="text-warning shrink-0 mt-0.5" aria-hidden />
+              <AlertTriangle size={18} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
               <div className="text-sm min-w-0">
                 <p className="font-bold text-ink">
                   “Sign in with {m.label}” isn’t set up on the server
@@ -161,7 +161,7 @@ export function MarketplaceConnections() {
           )}
           {!m.connected && m.access_unverified && (
             <div className="rounded-tile bg-warning-soft border border-warning/30 p-4 flex gap-3 mt-3">
-              <AlertTriangle size={18} className="text-warning shrink-0 mt-0.5" aria-hidden />
+              <AlertTriangle size={18} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
               <div className="text-sm min-w-0">
                 <p className="font-bold text-ink">
                   {m.label} decides whether this connect goes through

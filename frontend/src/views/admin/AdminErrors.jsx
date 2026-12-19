@@ -31,7 +31,7 @@ function SinkNote({ sink }) {
   if (!sink || !sink.dropped) return null;
   return (
     <Card className="p-4">
-      <p className="text-sm text-warning">
+      <p className="text-sm text-warning-ink">
         {sink.dropped} report{sink.dropped === 1 ? "" : "s"} were dropped
         because the queue was full — this list is incomplete.
       </p>

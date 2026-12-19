@@ -78,7 +78,7 @@ export function NotificationsBell() {
                 <button
                   type="button"
                   onClick={() => markNotificationsRead()}
-                  className="text-12 font-semibold text-blue cursor-pointer hover:underline"
+                  className="text-12 font-semibold text-blue-ink cursor-pointer hover:underline"
                 >
                   Mark all read
                 </button>
@@ -103,7 +103,7 @@ export function NotificationsBell() {
                   >
                     <span className={cn(
                       "grid place-items-center size-9 rounded-[12px] shrink-0 mt-0.5",
-                      n.kind === "sold" ? "bg-green-soft text-green" : "bg-blue-soft text-blue",
+                      n.kind === "sold" ? "bg-green-soft text-success-ink" : "bg-blue-soft text-blue-ink",
                     )}>
                       <PartyPopper size={17} aria-hidden />
                     </span>

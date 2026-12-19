@@ -66,7 +66,7 @@ export function AuthDialog() {
       title={
         <span className="inline-flex items-center gap-2">
           <BrandMark className="size-8 rounded-[11px]" />
-          Thryft <span className="text-blue -ml-1">Shop</span>
+          Thryft <span className="text-blue-ink -ml-1">Shop</span>
         </span>
       }
     >

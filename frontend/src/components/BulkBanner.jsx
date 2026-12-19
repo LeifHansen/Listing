@@ -32,10 +32,10 @@ export function BulkBanner({ done = false, awaiting = false, onReview, onDismiss
         className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer"
       >
         {done
-          ? <CheckCircle2 size={17} className="text-success shrink-0" aria-hidden />
+          ? <CheckCircle2 size={17} className="text-success-ink shrink-0" aria-hidden />
           : awaiting
-            ? <MessageSquareText size={17} className="text-warning shrink-0" aria-hidden />
-            : <Loader2 size={17} className="text-blue shrink-0 animate-spin" aria-hidden />}
+            ? <MessageSquareText size={17} className="text-warning-ink shrink-0" aria-hidden />
+            : <Loader2 size={17} className="text-blue-ink shrink-0 animate-spin" aria-hidden />}
         <span className="flex-1 min-w-0">
           {done ? (
             <>
@@ -52,7 +52,7 @@ export function BulkBanner({ done = false, awaiting = false, onReview, onDismiss
           )}
         </span>
         <span className={cn("font-semibold shrink-0",
-          done ? "text-success" : awaiting ? "text-warning" : "text-blue")}>
+          done ? "text-success-ink" : awaiting ? "text-warning-ink" : "text-blue-ink")}>
           {awaiting ? "Finish →" : "Review →"}
         </span>
       </button>

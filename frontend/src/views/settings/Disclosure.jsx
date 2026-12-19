@@ -37,7 +37,7 @@ export function Disclosure({ id, icon: Icon, title, summary, defaultOpen = false
         className="w-full flex items-center gap-3 py-4 text-left cursor-pointer group"
       >
         {Icon && (
-          <span className="grid place-items-center size-9 rounded-[12px] bg-blue-soft text-blue shrink-0">
+          <span className="grid place-items-center size-9 rounded-[12px] bg-blue-soft text-blue-ink shrink-0">
             <Icon size={18} strokeWidth={2} aria-hidden />
           </span>
         )}

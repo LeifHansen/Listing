@@ -730,7 +730,7 @@ export function UploadPhase({ defaultOpen = false }) {
             aria-expanded={false}
             className="w-full flex items-center gap-3 p-4 sm:px-5 text-left cursor-pointer group"
           >
-            <span className="grid place-items-center size-10 rounded-[13px] bg-blue-soft text-blue shrink-0">
+            <span className="grid place-items-center size-10 rounded-[13px] bg-blue-soft text-blue-ink shrink-0">
               <ImagePlus size={19} strokeWidth={2} aria-hidden />
             </span>
             <span className="flex-1 min-w-0 font-bold text-16 text-ink">Add photos</span>
@@ -894,7 +894,7 @@ export function UploadPhase({ defaultOpen = false }) {
                               onClick={() => removeFile(i)}
                               className="absolute top-1.5 left-1.5 z-10 grid place-items-center size-7 rounded-full
                                 bg-card/85 backdrop-blur border border-line text-ink-faint shadow-card cursor-pointer
-                                hover:text-error hover:border-error/40 transition-colors duration-150"
+                                hover:text-error-ink hover:border-error/40 transition-colors duration-150"
                             >
                               <Trash2 size={13} aria-hidden />
                             </button>
@@ -913,7 +913,7 @@ export function UploadPhase({ defaultOpen = false }) {
               <Field
                 label={(
                   <span className="inline-flex items-center gap-1.5">
-                    <MessageSquareText size={14} aria-hidden className="text-blue" />
+                    <MessageSquareText size={14} aria-hidden className="text-blue-ink" />
                     Notes for the AI
                   </span>
                 )}
@@ -958,7 +958,7 @@ export function UploadPhase({ defaultOpen = false }) {
                 <p className="text-sm text-ink-secondary">
                   <button
                     type="button"
-                    className="text-blue font-semibold hover:underline cursor-pointer"
+                    className="text-blue-ink font-semibold hover:underline cursor-pointer"
                     onClick={() => openSettings("bg-removal")}
                   >
                     Turn on background removal

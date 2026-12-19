@@ -365,7 +365,7 @@ export function ListingFilters({
         <div className="flex flex-wrap items-center gap-1.5 text-12">
           {chips.map((c) => (
             <span key={c.key} className={cn(
-              "inline-flex items-center gap-1 rounded-full bg-blue-soft text-blue",
+              "inline-flex items-center gap-1 rounded-full bg-blue-soft text-blue-ink",
               "pl-2.5 pr-1 py-0.5 font-display text-xs font-semibold max-w-64",
             )}>
               <span className="truncate">{c.label}</span>
@@ -375,7 +375,7 @@ export function ListingFilters({
                 aria-label={`Clear filter: ${c.label}`}
                 className={cn(
                   "grid place-items-center size-4 rounded-full cursor-pointer",
-                  "text-blue/70 hover:text-blue",
+                  "text-blue-ink/70 hover:text-blue-ink",
                 )}
               >
                 <X size={12} aria-hidden />

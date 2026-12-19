@@ -32,7 +32,7 @@ export function SectionHeader({ icon: Icon, title, hint, action, className }) {
     <div className={cn("flex items-start justify-between gap-3 mb-4", className)}>
       <div className="flex items-center gap-2.5 min-w-0">
         {Icon && (
-          <span className="grid place-items-center size-9 rounded-[12px] bg-blue-soft text-blue shrink-0">
+          <span className="grid place-items-center size-9 rounded-[12px] bg-blue-soft text-blue-ink shrink-0">
             <Icon size={18} strokeWidth={2} aria-hidden />
           </span>
         )}

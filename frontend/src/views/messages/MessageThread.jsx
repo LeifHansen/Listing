@@ -85,7 +85,7 @@ export function MessageThread({ conversation, thread, onBack, onOpenListing }) {
             <button
               type="button"
               onClick={() => onOpenListing?.(conversation)}
-              className="text-12 text-blue truncate hover:underline cursor-pointer"
+              className="text-12 text-blue-ink truncate hover:underline cursor-pointer"
             >
               {conversation.title}
             </button>
@@ -103,7 +103,7 @@ export function MessageThread({ conversation, thread, onBack, onOpenListing }) {
           <p className="text-center text-13 text-ink-faint py-8">Loading…</p>
         )}
         {thread?.error && !count && (
-          <p className="text-center text-13 text-error py-8">{thread.error}</p>
+          <p className="text-center text-13 text-error-ink py-8">{thread.error}</p>
         )}
         {!thread?.loading && !thread?.error && !count && (
           <p className="text-center text-13 text-ink-secondary py-8">
@@ -132,12 +132,12 @@ export function MessageThread({ conversation, thread, onBack, onOpenListing }) {
                       ? "bg-blue text-on-accent rounded-br-[6px]"
                       : "bg-bg-sunken text-ink rounded-bl-[6px]",
                     m.pending && "opacity-60",
-                    m.failed && "bg-error-soft text-error",
+                    m.failed && "bg-error-soft text-error-ink",
                   )}>
                     {m.text}
                   </div>
                   {m.failed && (
-                    <span className="inline-flex items-center gap-1 text-11 text-error mt-0.5">
+                    <span className="inline-flex items-center gap-1 text-11 text-error-ink mt-0.5">
                       <AlertCircle size={11} aria-hidden /> Not sent
                     </span>
                   )}

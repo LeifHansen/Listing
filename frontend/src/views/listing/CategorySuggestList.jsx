@@ -66,7 +66,7 @@ export function CategorySuggestList({
           )}
         >
           <span className="min-w-0 text-ink leading-snug">{c.path || c.category_name}</span>
-          <span className="shrink-0 font-display font-bold text-blue tabular-nums text-12">
+          <span className="shrink-0 font-display font-bold text-blue-ink tabular-nums text-12">
             #{c.category_id}
           </span>
         </button>

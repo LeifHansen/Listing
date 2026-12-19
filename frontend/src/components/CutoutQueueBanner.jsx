@@ -21,7 +21,7 @@ export function CutoutQueueBanner() {
   return (
     <div className="mb-4 w-full flex items-center gap-3 rounded-card border p-4 text-sm text-ink bg-blue-soft border-blue/30"
       role="status" data-testid="cutout-queue-banner">
-      <Loader2 size={17} className="text-blue shrink-0 animate-spin" aria-hidden />
+      <Loader2 size={17} className="text-blue-ink shrink-0 animate-spin" aria-hidden />
       <span className="flex-1 min-w-0">
         <strong className="font-semibold">
           <Scissors size={14} className="inline -mt-0.5 mr-1" aria-hidden />
@@ -29,7 +29,7 @@ export function CutoutQueueBanner() {
         </strong>
       </span>
       <button type="button" onClick={() => cutoutQueue.stop()}
-        className="shrink-0 inline-flex items-center gap-1 font-semibold text-blue hover:underline cursor-pointer"
+        className="shrink-0 inline-flex items-center gap-1 font-semibold text-blue-ink hover:underline cursor-pointer"
         aria-label="Stop removing backgrounds on this device">
         <X size={15} aria-hidden /> Stop
       </button>

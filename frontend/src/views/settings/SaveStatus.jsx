@@ -20,18 +20,18 @@ export function SaveStatus({ status, onRetry, className }) {
         </span>
       )}
       {kind === "saved" && (
-        <span className="inline-flex items-center gap-1 text-green font-semibold">
+        <span className="inline-flex items-center gap-1 text-success-ink font-semibold">
           <CheckCircle2 size={13} aria-hidden /> Saved
         </span>
       )}
       {kind === "error" && (
-        <span className="inline-flex items-center gap-2 text-error">
+        <span className="inline-flex items-center gap-2 text-error-ink">
           <span>Couldn’t save — {status.message}</span>
           {onRetry && (
             <button
               type="button"
               onClick={onRetry}
-              className="font-semibold underline underline-offset-2 bg-transparent border-0 p-0 cursor-pointer text-error"
+              className="font-semibold underline underline-offset-2 bg-transparent border-0 p-0 cursor-pointer text-error-ink"
             >
               Try again
             </button>

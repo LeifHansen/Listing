@@ -2,7 +2,7 @@ import { cn } from "@/lib/utils";
 
 // Hand-rolled SVG micro-charts — no chart library (nothing else in the app
 // needs one, and the CDN allowlist and bundle both stay clean). Both draw in
-// currentColor, so the wrapper's token class (text-blue, text-green) colors
+// currentColor, so the wrapper's token class (text-blue-ink, text-success-ink) colors
 // them correctly in light and dark alike.
 
 export function Sparkline({ points = [], width = 140, height = 36, className }) {

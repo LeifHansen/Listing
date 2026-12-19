@@ -67,7 +67,7 @@ function IssueRow({ it, onFix, onAction }) {
           {more && (
             <button type="button" onClick={() => setOpen((v) => !v)}
               aria-expanded={open}
-              className="text-13 font-semibold text-blue cursor-pointer hover:underline">
+              className="text-13 font-semibold text-blue-ink cursor-pointer hover:underline">
               {open ? "Hide" : (action ? "Why?" : "How to fix")}
             </button>
           )}
@@ -111,7 +111,7 @@ function IssueList({ issues, onFix, onAction, bare = false }) {
       {blocking.length > 0 && (
         <>
           {!bare && (
-            <p className="mt-3 text-12 font-bold uppercase tracking-wide text-warning">
+            <p className="mt-3 text-12 font-bold uppercase tracking-wide text-warning-ink">
               {blocking.length === 1 ? "Blocking this listing" : `Blocking this listing (${blocking.length})`}
             </p>
           )}
@@ -151,8 +151,8 @@ function MultiResultPanel({ r, onFix }) {
     )}>
       <p className="font-bold text-sm text-ink flex items-center gap-2">
         {anyFail
-          ? <AlertTriangle size={17} className="text-warning" aria-hidden />
-          : <CheckCircle2 size={17} className="text-success" aria-hidden />}
+          ? <AlertTriangle size={17} className="text-warning-ink" aria-hidden />
+          : <CheckCircle2 size={17} className="text-success-ink" aria-hidden />}
         {r.message || "Done!"}
       </p>
       <ul className="mt-3 flex flex-col gap-3.5">
@@ -160,8 +160,8 @@ function MultiResultPanel({ r, onFix }) {
           <li key={key} className="text-sm">
             <p className="font-semibold text-ink flex items-center gap-1.5">
               {res.ok
-                ? <CheckCircle2 size={15} className="text-success" aria-hidden />
-                : <AlertTriangle size={15} className="text-warning" aria-hidden />}
+                ? <CheckCircle2 size={15} className="text-success-ink" aria-hidden />
+                : <AlertTriangle size={15} className="text-warning-ink" aria-hidden />}
               {labelFor(key)}
               {res.dry_run && (
                 <span className="text-xs font-medium text-ink-faint">dry run</span>
@@ -173,7 +173,7 @@ function MultiResultPanel({ r, onFix }) {
             {res.ok && res.url && (
               <a
                 href={res.url} target="_blank" rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 mt-1 text-13 font-semibold text-blue hover:underline"
+                className="inline-flex items-center gap-1 mt-1 text-13 font-semibold text-blue-ink hover:underline"
               >
                 View on {labelFor(key)} <ExternalLink size={12} aria-hidden />
               </a>
@@ -293,7 +293,7 @@ function ResultPanel({ w, onFix, onAction }) {
 
       {publishedOk && (
         <div className="flex gap-3">
-          <CheckCircle2 size={20} className="text-success shrink-0 mt-0.5" aria-hidden />
+          <CheckCircle2 size={20} className="text-success-ink shrink-0 mt-0.5" aria-hidden />
           <div className="text-sm text-ink min-w-0">
             {/* Live publishes swap to the PublishedScreen; this covers draft
                 saves, dry runs, and preflight results. */}
@@ -317,7 +317,7 @@ function ResultPanel({ w, onFix, onAction }) {
 
       {undecided && (
         <p className="font-bold text-sm text-ink flex items-start gap-2">
-          <AlertTriangle size={17} className="text-warning shrink-0 mt-0.5" aria-hidden />
+          <AlertTriangle size={17} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
           {r.message || (outcomeUnknown(r)
             ? "We couldn't tell whether this went through — check eBay before trying again."
             : "This didn't go live.")}
@@ -347,7 +347,7 @@ function ResultPanel({ w, onFix, onAction }) {
         return (
           <div>
             <p className="font-bold text-sm text-ink flex items-center gap-2">
-              <AlertTriangle size={17} className="text-warning shrink-0" aria-hidden />
+              <AlertTriangle size={17} className="text-warning-ink shrink-0" aria-hidden />
               {headline}
             </p>
             {r.issues?.length > 0 && (
@@ -408,7 +408,7 @@ function AskAI({ w, open, onClose }) {
   };
   return (
     <div className={cn("flex items-center gap-2.5", !open && "hidden")} data-ask-ai>
-      <Sparkles size={17} className="text-blue shrink-0" aria-hidden />
+      <Sparkles size={17} className="text-blue-ink shrink-0" aria-hidden />
       <input
         value={prompt}
         onChange={(e) => setPrompt(e.target.value)}
@@ -589,7 +589,7 @@ export function PublishBar({ w }) {
         <span className="flex items-center gap-3 min-w-0 flex-1">
           <span className={cn(
             "grid place-items-center size-10 rounded-full shrink-0",
-            ready && !lastRefused ? "bg-success-soft text-success" : "bg-warning-soft text-warning",
+            ready && !lastRefused ? "bg-success-soft text-success-ink" : "bg-warning-soft text-warning-ink",
           )}>
             {ready && !lastRefused
               ? <CheckCircle2 size={20} aria-hidden />
@@ -613,7 +613,7 @@ export function PublishBar({ w }) {
                     type="button"
                     onClick={() => jumpTo(b.target)}
                     title={b.why}
-                    className="inline-flex items-center gap-1 rounded-full bg-warning-soft border border-warning/40 px-2.5 py-0.5 text-12 font-bold text-warning cursor-pointer hover:border-warning transition-colors"
+                    className="inline-flex items-center gap-1 rounded-full bg-warning-soft border border-warning/40 px-2.5 py-0.5 text-12 font-bold text-warning-ink cursor-pointer hover:border-warning transition-colors"
                   >
                     {b.label} <ArrowRight size={11} aria-hidden />
                   </button>
@@ -632,7 +632,7 @@ export function PublishBar({ w }) {
         <span className="flex flex-wrap items-center justify-end gap-2.5 w-full sm:w-auto sm:shrink-0">
           <Button variant="ghost" size="md" onClick={() => setAskOpen((o) => !o)}
             aria-expanded={askOpen} aria-label="Ask AI to change the listing">
-            <Sparkles aria-hidden className="text-blue" /> <span className="hidden sm:inline">Ask AI</span>
+            <Sparkles aria-hidden className="text-blue-ink" /> <span className="hidden sm:inline">Ask AI</span>
           </Button>
           {w.isLive ? (
             <>

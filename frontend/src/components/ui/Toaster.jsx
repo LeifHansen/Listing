@@ -10,10 +10,10 @@ import { Dialog } from "./Dialog";
 const ToastContext = createContext(null);
 
 const ICONS = {
-  success: [CheckCircle2, "text-success"],
-  error: [XCircle, "text-error"],
-  warning: [AlertTriangle, "text-warning"],
-  info: [Info, "text-blue"],
+  success: [CheckCircle2, "text-success-ink"],
+  error: [XCircle, "text-error-ink"],
+  warning: [AlertTriangle, "text-warning-ink"],
+  info: [Info, "text-blue-ink"],
 };
 
 let _id = 0;

@@ -71,7 +71,7 @@ export function SavedViewTabs() {
                 onClick={() => askDelete(v)}
                 aria-label={`Delete the view “${v.name}”`}
                 title={`Delete “${v.name}”`}
-                className="grid place-items-center size-9 pr-1 rounded-r-full cursor-pointer text-ink-faint hover:text-error"
+                className="grid place-items-center size-9 pr-1 rounded-r-full cursor-pointer text-ink-faint hover:text-error-ink"
               >
                 <Trash2 size={13} aria-hidden />
               </button>

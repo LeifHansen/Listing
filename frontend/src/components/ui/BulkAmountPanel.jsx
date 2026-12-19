@@ -56,7 +56,7 @@ export function BulkAmountPanel({ amount, count, total = count, busy, onSubmit, 
           </p>
         )}
         {!valid && (
-          <p className="mt-1 text-12 font-semibold text-error">
+          <p className="mt-1 text-12 font-semibold text-error-ink">
             Enter a number between {min} and {max}.
           </p>
         )}

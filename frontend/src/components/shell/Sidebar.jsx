@@ -84,7 +84,7 @@ function Brand({ collapsed }) {
         />
       ) : (
         <span className="font-display font-bold text-19 text-ink whitespace-nowrap">
-          Thryft <span className="text-blue">Shop</span>
+          Thryft <span className="text-blue-ink">Shop</span>
         </span>
       )}
     </div>
@@ -102,7 +102,7 @@ function NavItem({ item, active, collapsed, badge, onClick }) {
       className={cn(
         "relative flex items-center gap-3 w-full min-h-11 px-3 rounded-button",
         "text-sm font-semibold transition-colors duration-150 cursor-pointer",
-        active ? "text-blue" : "text-ink-secondary hover:text-ink hover:bg-bg-sunken",
+        active ? "text-blue-ink" : "text-ink-secondary hover:text-ink hover:bg-bg-sunken",
         collapsed && "justify-center px-0",
       )}
     >
@@ -186,7 +186,7 @@ export function Sidebar() {
               collapsed && "justify-center px-0",
             )}
           >
-            <span className="grid place-items-center size-8 rounded-full bg-green-soft text-green font-display font-bold text-xs uppercase shrink-0">
+            <span className="grid place-items-center size-8 rounded-full bg-green-soft text-success-ink font-display font-bold text-xs uppercase shrink-0">
               {(user.display_name || user.email).slice(0, 2)}
             </span>
             {!collapsed && (
@@ -206,7 +206,7 @@ export function Sidebar() {
             onClick={() => openAuth()}
             className={cn(
               "flex items-center gap-3 min-h-11 px-3 rounded-button text-sm font-semibold",
-              "text-blue hover:bg-blue-soft transition-colors duration-150 cursor-pointer",
+              "text-blue-ink hover:bg-blue-soft transition-colors duration-150 cursor-pointer",
               collapsed && "justify-center px-0",
             )}
           >
@@ -276,7 +276,7 @@ export function BottomNav() {
               "text-11 font-semibold transition-colors duration-150 cursor-pointer",
               isNew
                 ? "text-on-accent bg-blue rounded-full size-12 -mt-5 shadow-float shrink-0"
-                : active ? "text-blue" : "text-ink-secondary",
+                : active ? "text-blue-ink" : "text-ink-secondary",
             )}
           >
             <Icon size={isNew ? 22 : 19} strokeWidth={2.2} aria-hidden />

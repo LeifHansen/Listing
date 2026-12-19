@@ -118,7 +118,7 @@ export function DeleteAccountCard() {
             />
           </Field>
 
-          {error && <p className="text-sm text-error">{error}</p>}
+          {error && <p className="text-sm text-error-ink">{error}</p>}
 
           <div className="flex flex-wrap gap-2.5 justify-end">
             <Button variant="secondary" onClick={() => setOpen(false)} disabled={deleting}>

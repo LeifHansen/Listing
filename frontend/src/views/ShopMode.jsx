@@ -181,7 +181,7 @@ export function ShopMode() {
           whileTap={{ scale: 0.98 }}
           className="bg-card border border-line rounded-card shadow-card p-6 flex flex-col items-center gap-3 cursor-pointer text-center"
         >
-          <span className="grid place-items-center size-14 rounded-[18px] bg-blue-soft text-blue">
+          <span className="grid place-items-center size-14 rounded-[18px] bg-blue-soft text-blue-ink">
             <Camera size={26} aria-hidden />
           </span>
           <span className="font-bold text-ink">Scan an item</span>
@@ -193,7 +193,7 @@ export function ShopMode() {
           whileTap={{ scale: 0.98 }}
           className="bg-card border border-line rounded-card shadow-card p-6 flex flex-col items-center gap-3 cursor-pointer text-center"
         >
-          <span className="grid place-items-center size-14 rounded-[18px] bg-red-soft text-error">
+          <span className="grid place-items-center size-14 rounded-[18px] bg-red-soft text-error-ink">
             <Video size={26} aria-hidden />
           </span>
           <span className="font-bold text-ink">Scan a shelf</span>
@@ -266,7 +266,7 @@ export function ShopMode() {
                   className="w-24 rounded-lg border border-line bg-card px-2.5 py-1.5 text-sm text-ink"
                 />
                 {l.purchase_price != null && result.price?.price > l.purchase_price && (
-                  <span className="text-xs font-semibold text-success">
+                  <span className="text-xs font-semibold text-success-ink">
                     ≈ ${(result.price.price - l.purchase_price).toFixed(0)} potential profit
                   </span>
                 )}
@@ -295,7 +295,7 @@ export function ShopMode() {
           ) : (
             <Card>
               <p className="font-bold text-ink flex items-center gap-2 mb-4">
-                <Eye size={18} className="text-blue" aria-hidden />
+                <Eye size={18} className="text-blue-ink" aria-hidden />
                 {shelf.items.length} item{shelf.items.length === 1 ? "" : "s"} worth a closer look
               </p>
               <ul className="flex flex-col gap-3">

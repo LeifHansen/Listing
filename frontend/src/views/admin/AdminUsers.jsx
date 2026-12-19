@@ -122,7 +122,7 @@ export function AdminUsers() {
                 onClick={() => setSelected(u.id)}
                 className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-bg-sunken transition-colors duration-150 cursor-pointer"
               >
-                <span className="grid place-items-center size-9 rounded-full bg-blue-soft text-blue font-display font-bold text-xs uppercase shrink-0">
+                <span className="grid place-items-center size-9 rounded-full bg-blue-soft text-blue-ink font-display font-bold text-xs uppercase shrink-0">
                   {initials(u)}
                 </span>
                 <span className="flex-1 min-w-0">
