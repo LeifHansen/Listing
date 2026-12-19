@@ -1,0 +1,114 @@
+/* Whether the app can reach its server — as far as anything can tell.
+ *
+ * Two different things get called "offline", and the app must not confuse
+ * them, because what the seller should do is different:
+ *
+ *   "offline"       the device says it has no network (navigator.onLine is
+ *                   false, the `offline` event). Certain when it says no.
+ *   "unreachable"   the device believes it is online — hotel wifi, one bar,
+ *                   the server is down — but a request died without an
+ *                   answer. This is evidence, not a verdict: the next request
+ *                   is still worth making, and one answer clears it.
+ *   "online"        neither of the above.
+ *
+ * navigator.onLine === true proves nothing (it is true on any connected
+ * network, working or not; an Android webview that was never told otherwise
+ * reports true forever). So the request layer reports what actually happened:
+ *
+ *   reportReachable()     the server answered — ANY answer, an error status
+ *                         included. It is there.
+ *   reportUnreachable()   a request ended with no answer at all (a network
+ *                         error or a timeout, not an abort the app asked for).
+ *
+ * Everything else reads:
+ *
+ *   connectivity()              "online" | "offline" | "unreachable"
+ *   isOnline()                  connectivity() === "online"
+ *   onConnectivityChange(fn)    fn(state) on each change; returns unsubscribe
+ *   useConnectivity()           the same, as a React hook
+ *
+ * Nothing here promises that work can be done offline. It exists so the app
+ * can say the truth — "not sent yet, no connection" instead of "saved", or
+ * instead of a spinner that never ends — and try again when the answer
+ * changes.
+ */
+import { useSyncExternalStore } from "react";
+
+const listeners = new Set();
+let device = true;      // what the device claims
+let reachable = true;   // what the last request showed
+let state = "online";
+
+function compute() {
+  if (!device) return "offline";
+  return reachable ? "online" : "unreachable";
+}
+
+function settle() {
+  const next = compute();
+  if (next === state) return;
+  state = next;
+  for (const fn of [...listeners]) {
+    try {
+      fn(state);
+    } catch (e) { /* one listener's failure is not the others' */ }
+  }
+}
+
+export function connectivity() {
+  return state;
+}
+
+export function isOnline() {
+  return state === "online";
+}
+
+export function onConnectivityChange(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+export function useConnectivity() {
+  return useSyncExternalStore(onConnectivityChange, connectivity, () => "online");
+}
+
+export function reportReachable() {
+  reachable = true;
+  settle();
+}
+
+export function reportUnreachable() {
+  reachable = false;
+  settle();
+}
+
+/** For a source that knows the device's network state better than the
+ *  webview does (the native Network plugin). */
+export function reportDevice(hasNetwork) {
+  device = !!hasNetwork;
+  // A network that just came back has not failed anything yet.
+  if (device) reachable = true;
+  settle();
+}
+
+/** Start listening to the device. Call once, before the first render.
+ *  Returns an uninstaller (for tests). */
+export function installConnectivity(win = window) {
+  device = win.navigator?.onLine !== false;
+  reachable = true;
+  state = compute();
+
+  const onOnline = () => reportDevice(true);
+  const onOffline = () => reportDevice(false);
+  win.addEventListener("online", onOnline);
+  win.addEventListener("offline", onOffline);
+
+  return () => {
+    win.removeEventListener("online", onOnline);
+    win.removeEventListener("offline", onOffline);
+    listeners.clear();
+    device = true;
+    reachable = true;
+    state = "online";
+  };
+}

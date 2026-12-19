@@ -4,7 +4,9 @@ import { MotionConfig } from "framer-motion";
 import "@/styles/tokens.css";
 import App from "@/App";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { installAppLifecycle } from "@/lib/appLifecycle";
 import { installClientErrorReporting } from "@/lib/clientErrors";
+import { installConnectivity } from "@/lib/connectivity";
 import { installScreenHistory } from "@/lib/back";
 import { installNativeShell } from "@/lib/nativeShell";
 import { installStaleBuildReload } from "@/lib/staleBuild";
@@ -29,6 +31,12 @@ installStaleBuildReload();
 installTextScale();
 // The keyboard and the screen's edges, as CSS variables (lib/viewport).
 installViewport();
+// The app leaving the screen and coming back, heard once from whichever of
+// the browser or the OS says it (lib/appLifecycle).
+installAppLifecycle();
+// No network, or a server that is not answering: two different things
+// (lib/connectivity).
+installConnectivity();
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>

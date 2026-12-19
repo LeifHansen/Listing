@@ -1,0 +1,162 @@
+/* What the app believes about its connection.
+ *
+ * The distinction that is pinned here is the one the seller-facing copy
+ * depends on: "your phone has no network" and "the server did not answer"
+ * are different sentences with different advice, and neither may be shown
+ * on the strength of navigator.onLine alone.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  connectivity, installConnectivity, isOnline, onConnectivityChange,
+  reportDevice, reportReachable, reportUnreachable, useConnectivity,
+} from "./connectivity";
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+let uninstall = () => {};
+let onLine = true;
+
+beforeEach(() => {
+  onLine = true;
+  Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => onLine });
+});
+
+afterEach(() => {
+  uninstall();
+  uninstall = () => {};
+  delete window.navigator.onLine;
+});
+
+function goOffline() {
+  onLine = false;
+  window.dispatchEvent(new Event("offline"));
+}
+
+function goOnline() {
+  onLine = true;
+  window.dispatchEvent(new Event("online"));
+}
+
+describe("the device's own word", () => {
+  it("is believed when it says there is no network", () => {
+    uninstall = installConnectivity();
+
+    goOffline();
+
+    expect(connectivity()).toBe("offline");
+    expect(isOnline()).toBe(false);
+  });
+
+  it("starts offline when the app was opened without a network", () => {
+    onLine = false;
+    uninstall = installConnectivity();
+
+    expect(connectivity()).toBe("offline");
+  });
+
+  it("comes back when the network does", () => {
+    uninstall = installConnectivity();
+    goOffline();
+
+    goOnline();
+
+    expect(connectivity()).toBe("online");
+  });
+});
+
+describe("what the requests show", () => {
+  it("is 'unreachable', not 'offline', when the device is online but nothing answered", () => {
+    uninstall = installConnectivity();
+
+    reportUnreachable();
+
+    expect(connectivity()).toBe("unreachable");
+    expect(isOnline()).toBe(false);
+  });
+
+  it("is cleared by one answer from the server", () => {
+    uninstall = installConnectivity();
+    reportUnreachable();
+
+    reportReachable();
+
+    expect(connectivity()).toBe("online");
+  });
+
+  it("does not outrank the device: no network is still 'offline' after a failed request", () => {
+    uninstall = installConnectivity();
+    goOffline();
+
+    reportUnreachable();
+
+    expect(connectivity()).toBe("offline");
+  });
+
+  it("gives a network that just came back a clean slate", () => {
+    uninstall = installConnectivity();
+    reportUnreachable();
+    goOffline();
+
+    goOnline();
+
+    expect(connectivity()).toBe("online");
+  });
+
+  it("takes a better source's word for the device (the native network plugin)", () => {
+    uninstall = installConnectivity();
+
+    reportDevice(false);
+    expect(connectivity()).toBe("offline");
+
+    reportDevice(true);
+    expect(connectivity()).toBe("online");
+  });
+});
+
+describe("hearing about a change", () => {
+  it("tells a listener the new state, once per change", () => {
+    uninstall = installConnectivity();
+    const heard = vi.fn();
+    onConnectivityChange(heard);
+
+    reportUnreachable();
+    reportUnreachable();
+    reportReachable();
+
+    expect(heard.mock.calls.map((c) => c[0])).toEqual(["unreachable", "online"]);
+  });
+
+  it("stops for a listener that unsubscribed", () => {
+    uninstall = installConnectivity();
+    const heard = vi.fn();
+    const stop = onConnectivityChange(heard);
+
+    stop();
+    goOffline();
+
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  it("re-renders a component that reads it", () => {
+    uninstall = installConnectivity();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    function Line() {
+      return <p>{useConnectivity()}</p>;
+    }
+    act(() => root.render(<Line />));
+    expect(host.textContent).toBe("online");
+
+    act(() => goOffline());
+    expect(host.textContent).toBe("offline");
+
+    act(() => goOnline());
+    expect(host.textContent).toBe("online");
+
+    act(() => root.unmount());
+    host.remove();
+  });
+});
