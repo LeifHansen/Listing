@@ -1,5 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { MotionConfig } from "framer-motion";
 import "@/styles/tokens.css";
 import App from "@/App";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -7,6 +8,8 @@ import { installClientErrorReporting } from "@/lib/clientErrors";
 import { installScreenHistory } from "@/lib/back";
 import { installNativeShell } from "@/lib/nativeShell";
 import { installStaleBuildReload } from "@/lib/staleBuild";
+import { installTextScale } from "@/lib/textScale";
+import { installViewport } from "@/lib/viewport";
 
 // Before createRoot, so a throw during the very first render is caught by the
 // window handler even though the boundary below is not mounted yet. Installed
@@ -21,11 +24,22 @@ installScreenHistory();
 installNativeShell();
 // A screen loaded on first use whose file a deploy replaced (lib/staleBuild).
 installStaleBuildReload();
+// The phone's text-size setting, before anything is drawn at the wrong size
+// (a no-op on the web; see lib/textScale).
+installTextScale();
+// The keyboard and the screen's edges, as CSS variables (lib/viewport).
+installViewport();
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>
     <ErrorBoundary>
-      <App />
+      {/* "Reduce Motion" is honoured in one place for every animation the
+          app makes through Framer Motion: things still appear and fade, they
+          stop sliding, scaling and springing. The CSS animations have their
+          own switch at the end of styles/tokens.css. */}
+      <MotionConfig reducedMotion="user">
+        <App />
+      </MotionConfig>
     </ErrorBoundary>
   </StrictMode>,
 );
