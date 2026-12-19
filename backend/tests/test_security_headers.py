@@ -20,6 +20,8 @@ script-src half — hashes for the app's own inline scripts instead of
 """
 from __future__ import annotations
 
+import re
+
 import pytest
 
 # Importing backend.main pulls the whole app in. The `checks` job installs
@@ -69,13 +71,39 @@ def test_the_csp_forbids_the_things_it_must(api):
 
 def test_the_csp_still_allows_what_the_app_actually_loads(api):
     """A policy that breaks the app on deploy is worse than a partial one.
-    index.html pulls Google Fonts, listings show eBay-hosted photos, and the
-    photo editor works on canvas blobs before anything is uploaded."""
+    Listings show eBay-hosted photos, the photo editor works on canvas blobs
+    before anything is uploaded, and the two typefaces are this origin's own
+    files (frontend/public/fonts) -- so the font directives name nobody else,
+    where they used to allow Google's font hosts."""
     csp = api.get("/api/health").headers["content-security-policy"]
 
-    assert "https://fonts.googleapis.com" in csp
-    assert "https://fonts.gstatic.com" in csp
+    assert "font-src 'self' data:" in csp
+    assert "style-src 'self' 'unsafe-inline'" in csp
+    assert "fonts.googleapis.com" not in csp
+    assert "fonts.gstatic.com" not in csp
     assert "img-src 'self' https: data: blob:" in csp
+
+
+def test_the_fonts_are_served_from_here_and_kept(api):
+    """The app's stylesheet and its static pages both ask this origin for the
+    faces. They are versioned by directory, so they are cached like a hashed
+    asset: a font that had to be revalidated would flash fallback type on
+    every load while the browser waited to hear nothing had changed."""
+    from backend import main
+
+    fonts = main.FRONTEND_DIR / "fonts" / "v1"
+    if not fonts.is_dir():
+        pytest.skip("no built frontend (run `npm run build` in frontend/)")
+    sheet = api.get("/fonts/v1/fonts.css")
+    assert sheet.status_code == 200
+    assert "immutable" in sheet.headers["cache-control"]
+    named = re.findall(r'url\("(/fonts/v1/[^"]+\.woff2)"\)', sheet.text)
+    assert len(named) == 6, named
+    for url in named:
+        face = api.get(url)
+        assert face.status_code == 200, url
+        assert face.content[:4] == b"wOF2", url
+        assert "immutable" in face.headers["cache-control"]
 
 
 def test_an_error_response_is_protected_too(api):

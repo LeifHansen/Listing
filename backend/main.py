@@ -236,8 +236,12 @@ def build_csp(index_html: Path) -> str:
         "default-src 'self'",
         script_src,
         *(("worker-src 'self'",) if wasm else ()),
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-        "font-src 'self' https://fonts.gstatic.com data:",
+        # The two typefaces are served from this origin (frontend/public/
+        # fonts), so neither directive names anyone else. They used to allow
+        # Google's font hosts; an allowance nobody needs is only ever of use
+        # to an injected stylesheet.
+        "style-src 'self' 'unsafe-inline'",
+        "font-src 'self' data:",
         "img-src 'self' https: data: blob:",
         # Listing videos. Without this they fall back to default-src 'self',
         # which blocks the two places a video is ever played from: the R2
@@ -516,11 +520,17 @@ async def _cache_headers(request: Request, call_next):
     """Cache policy: index.html must always revalidate so a deploy is visible
     on the next load, while Vite's content-hashed /assets/ bundles are immutable
     and can cache forever; /media images are content-stable, so let browsers
-    keep them a bit (the UI cache-busts edited photos with ?v=)."""
+    keep them a bit (the UI cache-busts edited photos with ?v=).
+
+    /fonts/ is immutable for the other reason a URL can be: its directory is
+    versioned by hand (frontend/public/fonts/v1), and a changed font ships as
+    v2. Without this the faces fell under the "ask first" rule at the bottom,
+    which for a font means a moment of fallback type on every single load
+    while the browser waits to be told nothing changed."""
     response = await call_next(request)
     path = request.url.path
     ctype = response.headers.get("content-type", "")
-    if path.startswith("/assets/"):
+    if path.startswith(("/assets/", "/fonts/")):
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     elif path.startswith("/media/"):
         # "no-cache" is NOT "don't cache" — it is "cache it, but ask before

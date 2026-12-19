@@ -1,4 +1,7 @@
 @import "tailwindcss";
+/* The two typefaces. Declared once, in public/, because the static pages
+   link the same file -- see the note at the top of it. */
+@import "../../public/fonts/v1/fonts.css";
 
 /* ---------------------------------------------------------------------------
    Thryft Shop design tokens

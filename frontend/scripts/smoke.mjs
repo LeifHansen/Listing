@@ -45,12 +45,14 @@ function watch(page, errs) {
   page.on('console', m => {
     const t = m.text();
     if (m.type() !== 'error') return;
-    if (/ERR_CONNECTION_RESET|fonts\.googleapis/.test(t)) return;
+    if (/ERR_CONNECTION_RESET/.test(t)) return;
     if (expected && expected.test(t)) return;
     errs.push(`console: ${t.slice(0, 200)}`);
   });
-  // Same-origin only: this sandbox blocks the Google Fonts CDN, which is an
-  // egress policy here and not an app fault.
+  // Same-origin only: a third-party host a sandbox cannot reach is an egress
+  // policy and not an app fault. (The app itself asks no third party for
+  // anything at load -- its fonts are its own files -- so in practice this
+  // is every request there is.)
   page.on('requestfailed', r => {
     if (!r.url().startsWith(BASE)) return;
     const text = `${r.url()} ${r.failure()?.errorText}`;
