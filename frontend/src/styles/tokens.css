@@ -27,19 +27,98 @@
   --border: #e8ddc8;
   --border-strong: #d8ccb0;
 
-  /* Navy ink */
+  /* A boundary a control is recognised by: the outline of an input, a
+     checkbox, an outlined button. WCAG 1.4.11 asks 3:1 against what it sits
+     on, which the soft --border above (1.2:1) was never meant to meet --
+     that one stays for cards and dividers, where the line is decoration.
+     3.34:1 on the canvas, 3.63 on a card, 3.02 sunken. */
+  --border-control: #8a8573;
+
+  /* Navy ink. Three steps, and every one of them is readable: 13.3:1, 6.4:1
+     and 5.0:1 on the canvas. --text-faint used to be #9a9b90, which is
+     2.54:1 -- below the 4.5:1 that hints, timestamps and placeholders need
+     as much as any other text. "Faint" is now a matter of being the quietest
+     of three, not of being hard to read. */
   --text: #17284a;
-  --text-secondary: #586178;
-  --text-faint: #9a9b90;
+  --text-secondary: #4f5871;
+  --text-faint: #69695e;
   --text-on-accent: #ffffff;
 
-  /* Semantic — coral = bad, teal = good, gold = caution (on-brand) */
+  /* Semantic — coral = bad, teal = good, gold = caution (on-brand).
+     These are FILL colours: washes, dots, bars, borders, illustration. None
+     of them is dark enough to read as text on the cream canvas (gold is
+     2.3:1, teal 3.0:1, coral 3.7:1), so text and icons take the -ink tokens
+     below and a filled button takes a -solid one. */
   --success: #1f9e8b;
   --success-soft: #dbf1ec;
   --warning: #dd9518;
   --warning-soft: #faecc7;
   --error: #d94e38;
   --error-soft: #fbe7e2;
+
+  /* Ink: the same four hues, deepened until they read as text. Each is at
+     least 4.5:1 on the canvas, on a card, on the sunken surface AND on every
+     -soft wash (the worst case is listed):
+       blue    6.43 canvas   5.83 sunken   5.98 on a wash
+       success 5.78          5.23          5.37
+       warning 5.92          5.36          5.50
+       error   5.84          5.29          5.42
+     Use these for coloured words and for icons that carry meaning. */
+  --blue-ink: #1d5a95;
+  --success-ink: #0e6b5e;
+  --warning-ink: #855200;
+  --error-ink: #ad321c;
+
+  /* Solid: a fill that white text sits on. The logo teal and coral give
+     white 3.3:1 and 3.5:1; these give 5.2:1 and 5.1:1. Gold cannot be
+     darkened into carrying white without stopping being gold, so a gold fill
+     carries navy instead (7.4:1) -- which is how the logo does it. */
+  --success-solid: #157a6c;
+  --error-solid: #c4402b;
+  --on-yellow: #17284a;
+
+  /* ------------------------------------------------------------------
+     Type scale
+     Every font size in the app is one of these, and each is three things
+     multiplied together:
+
+       1. a size in rem, so the browser's own "default font size" setting
+          moves the whole app, as it should;
+       2. a phone step (the @media block below): the same token is larger
+          on a small or touch screen, where the screen is held further away
+          and read in worse light than a desktop monitor;
+       3. --ts, the operating system's text-size setting. Browsers leave it
+          at 1 (their zoom does that job). In the iOS and Android apps,
+          lib/textScale.js reads Dynamic Type / font scale and sets it on
+          <html>, from 0.85 up to 2 -- "Larger Text" makes the text larger
+          and nothing else, so a 390pt screen keeps its 390pt of layout.
+
+     Named by their desktop size in px: `text-13` is 13px on a desktop, 15px
+     on a phone, and 30px on a phone set to 200%. The Tailwind names
+     (text-xs, text-sm, text-base...) are mapped onto the same variables
+     further down, so both move together.
+
+     Do not write `text-13`. A size in px ignores all three.
+     ------------------------------------------------------------------ */
+  --ts: 1;
+  --fs-11: calc(0.6875rem * var(--ts));
+  --fs-12: calc(0.75rem * var(--ts));
+  --fs-13: calc(0.8125rem * var(--ts));
+  --fs-14: calc(0.875rem * var(--ts));
+  --fs-15: calc(0.9375rem * var(--ts));
+  --fs-16: calc(1rem * var(--ts));
+  --fs-17: calc(1.0625rem * var(--ts));
+  --fs-18: calc(1.125rem * var(--ts));
+  --fs-19: calc(1.1875rem * var(--ts));
+  --fs-20: calc(1.25rem * var(--ts));
+  --fs-22: calc(1.375rem * var(--ts));
+  --fs-24: calc(1.5rem * var(--ts));
+  --fs-28: calc(1.75rem * var(--ts));
+  --fs-30: calc(1.875rem * var(--ts));
+  /* Tab-bar labels sit in a fifth of the screen each. They follow the text
+     setting as far as that width allows and then stop, rather than turn
+     into "Acco..." -- the icon above each one is the other half of the label. */
+  --fs-nav: calc(0.75rem * min(var(--ts), 1.3));
 
   /* Radii */
   --radius-card: 22px;
@@ -85,9 +164,12 @@
   --border: #273450;
   --border-strong: #384868;
 
+  --border-control: #6b7a99;   /* 4.03:1 on the canvas, 3.68 on a card */
+
+  /* --text-faint was #6b7688: 3.78:1 on the canvas, 3.45 on a card. */
   --text: #eef2f8;
   --text-secondary: #a2adc1;
-  --text-faint: #6b7688;
+  --text-faint: #8b96a9;
   --text-on-accent: #0d1117;
 
   --success: #3fbfa9;
@@ -96,6 +178,18 @@
   --warning-soft: #34280f;
   --error: #f2795f;
   --error-soft: #37201b;
+
+  /* On navy the logo colours are already bright enough to read (5.2:1 or
+     better on every surface and wash), and dark text on them is 6.4:1 or
+     better, so ink and solid are the colours themselves here. Blue takes its
+     lighter step for words. */
+  --blue-ink: #7cb4e8;
+  --success-ink: #3fbfa9;
+  --warning-ink: #f3ba45;
+  --error-ink: #f2795f;
+  --success-solid: #3fbfa9;
+  --error-solid: #f2795f;
+  --on-yellow: #0d1117;
 
   --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35);
   --shadow-card-hover: 0 4px 10px rgb(0 0 0 / 0.45);
@@ -108,6 +202,38 @@
   --glow-buyer-hover: 0 0 0 1.5px var(--brand-green),
     0 0 32px 7px color-mix(in srgb, var(--brand-green) 58%, transparent),
     var(--shadow-card-hover);
+}
+
+/* The phone step of the type scale (see :root). A phone, or anything whose
+   main pointer is a finger -- a tablet, a phone turned on its side -- reads
+   at these sizes instead. The small end moves furthest: nothing a seller has
+   to read is under 13px, labels and buttons are 15, inputs and body copy 16
+   (which is also what stops iOS zooming the page when a field is focused). */
+@media (width < 48rem), (pointer: coarse) {
+  :root {
+    --fs-11: calc(0.8125rem * var(--ts));   /* 13 */
+    --fs-12: calc(0.875rem * var(--ts));    /* 14 */
+    --fs-13: calc(0.9375rem * var(--ts));   /* 15 */
+    --fs-14: calc(0.9375rem * var(--ts));   /* 15 */
+    --fs-15: calc(1rem * var(--ts));        /* 16 */
+    --fs-16: calc(1.0625rem * var(--ts));   /* 17 */
+    --fs-17: calc(1.125rem * var(--ts));    /* 18 */
+    --fs-18: calc(1.1875rem * var(--ts));   /* 19 */
+    --fs-19: calc(1.25rem * var(--ts));     /* 20 */
+    --fs-20: calc(1.3125rem * var(--ts));   /* 21 */
+  }
+}
+
+/* "Increase Contrast" (iOS), "High contrast text" (Android), and the
+   desktop equivalents. The quiet steps stop being quiet: muted text becomes
+   secondary text, and every hairline becomes a line that can be seen. */
+@media (prefers-contrast: more) {
+  :root, .dark {
+    --text-faint: var(--text-secondary);
+    --border: var(--border-strong);
+    --border-strong: var(--border-control);
+    --border-control: var(--text-secondary);
+  }
 }
 
 /* Expose tokens to Tailwind utilities (bg-card, text-secondary, rounded-card…) */
@@ -126,9 +252,33 @@
   --font-sans: "Nunito Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-display: "Fredoka", "Nunito Sans", ui-sans-serif, system-ui, sans-serif;
 
+  /* The type scale (see :root). The numeric utilities set a size and
+     nothing else, exactly as the `text-13` they replace did; the named
+     ones keep the line-height Tailwind pairs with them. */
+  --text-11: var(--fs-11);
+  --text-12: var(--fs-12);
+  --text-13: var(--fs-13);
+  --text-14: var(--fs-14);
+  --text-15: var(--fs-15);
+  --text-16: var(--fs-16);
+  --text-17: var(--fs-17);
+  --text-19: var(--fs-19);
+  --text-22: var(--fs-22);
+  --text-28: var(--fs-28);
+  --text-30: var(--fs-30);
+  --text-nav: var(--fs-nav);
+  --text-xs: var(--fs-12);
+  --text-sm: var(--fs-14);
+  --text-base: var(--fs-16);
+  --text-lg: var(--fs-18);
+  --text-xl: var(--fs-20);
+  --text-2xl: var(--fs-24);
+  --text-3xl: var(--fs-30);
+
   --color-blue: var(--brand-blue);
   --color-blue-strong: var(--brand-blue-strong);
   --color-blue-soft: var(--brand-blue-soft);
+  --color-blue-ink: var(--blue-ink);
   --color-red: var(--brand-red);
   --color-red-soft: var(--brand-red-soft);
   --color-yellow: var(--brand-yellow);
@@ -141,6 +291,7 @@
   --color-card: var(--card);
   --color-line: var(--border);
   --color-line-strong: var(--border-strong);
+  --color-line-control: var(--border-control);
 
   --color-ink: var(--text);
   --color-ink-secondary: var(--text-secondary);
@@ -149,10 +300,16 @@
 
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
+  --color-success-ink: var(--success-ink);
+  --color-success-solid: var(--success-solid);
   --color-warning: var(--warning);
   --color-warning-soft: var(--warning-soft);
+  --color-warning-ink: var(--warning-ink);
   --color-error: var(--error);
   --color-error-soft: var(--error-soft);
+  --color-error-ink: var(--error-ink);
+  --color-error-solid: var(--error-solid);
+  --color-on-yellow: var(--on-yellow);
 
   --radius-card: var(--radius-card);
   --radius-button: var(--radius-button);
@@ -179,7 +336,7 @@ html {
 
 body {
   min-height: 100dvh;
-  font-size: 15px;
+  font-size: var(--fs-15);
   line-height: 1.55;
 }
 
