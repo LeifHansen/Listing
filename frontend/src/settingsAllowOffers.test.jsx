@@ -84,8 +84,9 @@ async function mount() {
     text: () => host.textContent || "",
     offers: () => find("Allow offers on new listings")
       ?.querySelector("input[type=checkbox]"),
-    tips: () => [...host.querySelectorAll("[aria-label]")]
-      .map((el) => el.getAttribute("aria-label")).join(" | "),
+    // What the switch is described by: the consequence under its label.
+    described: (input) => (input?.getAttribute("aria-describedby") || "").split(" ")
+      .map((id) => document.getElementById(id)?.textContent || "").join(" "),
   };
 }
 
@@ -101,9 +102,11 @@ describe("the Allow offers switch", () => {
 
     expect(s.offers()).toBeTruthy();
     expect(s.offers().checked).toBe(true);
-    // The terms ride in the ⓘ beside the switch, never as a visible line.
-    expect(s.tips()).toMatch(/auctions/i);
-    expect(s.text()).not.toMatch(/auctions/i);
+    // What turning it on does is a consequence, so it is in plain sight
+    // under the switch (it used to hide in a hover tooltip a phone cannot
+    // open) and is read out with the switch as its description.
+    expect(s.text()).toMatch(/auctions/i);
+    expect(s.described(s.offers())).toMatch(/not auctions/i);
     await act(async () => { s.root.unmount(); });
   });
 

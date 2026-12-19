@@ -104,8 +104,12 @@ describe("where eBay asks one question", () => {
     await mount({ conditions: null, checked: false, condition: "USED_GOOD", descriptors: [],
       onChange: () => {} });
     expect(selects()[0].value).toBe("USED_GOOD");
-    // The help hides behind the ⓘ beside the label (fields.InfoTip).
-    expect(host.querySelector("[title]").getAttribute("title")).toContain("couldn’t check");
+    // The help is behind the ⓘ beside the label (fields.InfoTip): a button,
+    // described by the help itself, so it is read without being opened.
+    const tip = host.querySelector("button[aria-describedby]");
+    expect(tip.getAttribute("aria-label")).toMatch(/^About /);
+    expect(document.getElementById(tip.getAttribute("aria-describedby")).textContent)
+      .toContain("couldn’t check");
   });
 });
 

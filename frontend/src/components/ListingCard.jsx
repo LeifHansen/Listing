@@ -198,7 +198,7 @@ function AuctionChip({ bids, bidsKnown, high, currency, endsAt, className }) {
     : left && left.endingSoon
       ? "bg-yellow-soft border-warning/25 text-warning-ink"
       : bids > 0
-        ? "bg-green border-green text-on-accent"
+        ? "bg-success-solid border-success-solid text-on-accent"
         : "bg-green-soft border-green/25 text-success-ink";
   return (
     <span
