@@ -22,17 +22,28 @@ export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([]);
   const [confirmState, setConfirmState] = useState(null);
   const resolver = useRef(null);
+  // Toast actions already taken. The toast stays on screen while it animates
+  // out, and a second tap landing on "Undo" in that moment must not undo twice.
+  const taken = useRef(new Set());
 
   const dismiss = useCallback((id) => {
     setToasts((t) => t.filter((x) => x.id !== id));
   }, []);
 
+  // toast(message, { kind, title, ttl, sticky, action: { label, onClick } })
+  //
+  // `action` is one button on the toast -- "Undo" after a removal is what it
+  // is for. A toast that offers a way back stays long enough to be read and
+  // reached (8 seconds unless told otherwise), and taking the action
+  // dismisses it. The page under the rest of the toast stays tappable.
   const toast = useCallback((message, opts = {}) => {
     const id = ++_id;
-    const t = { id, message, kind: opts.kind || "info", title: opts.title };
+    const t = { id, message, kind: opts.kind || "info", title: opts.title, action: opts.action };
     setToasts((cur) => [...cur.slice(-3), t]);
-    const ttl = opts.sticky ? null : (opts.ttl || (opts.kind === "error" ? 8000 : 5000));
+    const ttl = opts.sticky ? null
+      : (opts.ttl || (opts.kind === "error" || opts.action ? 8000 : 5000));
     if (ttl) setTimeout(() => dismiss(id), ttl);
+    return id;
   }, [dismiss]);
 
   // await confirm({ title, message, confirmLabel, danger }) → boolean
@@ -97,10 +108,25 @@ export function ToastProvider({ children }) {
                   )}
                 >
                   <Icon size={19} className={cn("shrink-0 mt-0.5", color)} aria-hidden />
-                  <div className="min-w-0 text-sm">
+                  <div className="min-w-0 flex-1 text-sm">
                     {t.title && <p className="font-bold text-ink">{t.title}</p>}
                     <p className="text-ink-secondary whitespace-pre-line break-words">{t.message}</p>
                   </div>
+                  {t.action && (
+                    <Button
+                      variant="soft"
+                      size="sm"
+                      className="pointer-events-auto shrink-0 -my-1"
+                      onClick={() => {
+                        if (taken.current.has(t.id)) return;
+                        taken.current.add(t.id);
+                        dismiss(t.id);
+                        t.action.onClick?.();
+                      }}
+                    >
+                      {t.action.label}
+                    </Button>
+                  )}
                   <button
                     type="button"
                     onClick={() => dismiss(t.id)}
