@@ -4,11 +4,76 @@ import { Bell, PartyPopper } from "lucide-react";
 import { cn, timeAgo } from "@/lib/utils";
 import { useApp } from "@/store";
 import { Button } from "@/components/ui/Button";
+import { Dialog } from "@/components/ui/Dialog";
 
-// NotificationsBell — the TopBar bell: unread badge and dropdown list; tapping
+// The list itself, shared by the desktop dropdown and the phone's sheet.
+function NotificationList({ notifications, onPick, className }) {
+  const { items } = notifications;
+  if (items.length === 0) {
+    // "Nothing yet" is a claim about the seller's SALES, on the
+    // surface they check to find out whether they owe a buyer a
+    // parcel. A read that failed underneath a 200 must not make it.
+    return (
+      <p className="px-4 py-8 text-center text-13 text-ink-secondary">
+        {notifications.checked === false
+          ? "Couldn’t load notifications — trying again shortly."
+          : "Nothing yet."}
+      </p>
+    );
+  }
+  return (
+    <ul className={cn("divide-y divide-line", className)}>
+      {items.map((n) => (
+        <li
+          key={n.id}
+          className={cn("flex gap-3 px-4 py-3", !n.read && "bg-blue-soft/40")}
+        >
+          <span className={cn(
+            "grid place-items-center size-9 rounded-[12px] shrink-0 mt-0.5",
+            n.kind === "sold" ? "bg-green-soft text-success-ink" : "bg-blue-soft text-blue-ink",
+          )}>
+            <PartyPopper size={17} aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <button
+              type="button"
+              className="block w-full text-left cursor-pointer"
+              onClick={() => onPick(n)}
+            >
+              <span className="block font-semibold text-13 text-ink truncate bigtext:whitespace-normal">
+                {n.title}
+              </span>
+              <span className="block text-12 text-ink-secondary leading-snug mt-0.5">
+                {n.body}
+              </span>
+            </button>
+            <div className="mt-1.5 flex items-center gap-2">
+              <span className="text-11 text-ink-faint"
+                title={n.created_at || undefined}>
+                {timeAgo(n.created_at)}
+              </span>
+            </div>
+          </div>
+          {!n.read && (
+            <span aria-hidden className="size-2 rounded-full bg-blue shrink-0 mt-2" />
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// NotificationsBell — the bell: unread badge and the list behind it; tapping
 // a notification opens its listing. Hidden until the user is signed in
 // (notifications are per-account).
-export function NotificationsBell() {
+//
+// Two presentations of one list. On the desktop header it is a dropdown
+// under the bell. On a phone (`sheet`) it is a full-screen dialog: the
+// dropdown is 352px wide and hangs from a button that is not at the screen's
+// edge, so on every phone its left third -- the heading and the first words
+// of each row -- was off the side of the screen, where nothing scrolls to.
+// A dialog also gets Back, Escape and the focus handling for free.
+export function NotificationsBell({ sheet = false }) {
   const {
     user, notifications, loadNotifications, markNotificationsRead,
     openListing,
@@ -16,9 +81,9 @@ export function NotificationsBell() {
   const [open, setOpen] = useState(false);
   const panelRef = useRef(null);
 
-  // Close on outside click / Escape.
+  // Close on outside click / Escape. (The dialog does its own.)
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || sheet) return undefined;
     const onDown = (e) => {
       if (panelRef.current && !panelRef.current.contains(e.target)) setOpen(false);
     };
@@ -29,15 +94,25 @@ export function NotificationsBell() {
       document.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [open, sheet]);
 
   if (!user) return null;
-  const { items, unread } = notifications;
+  const { unread } = notifications;
 
   const toggle = () => {
     setOpen((o) => !o);
     if (!open) loadNotifications();
   };
+  const pick = (n) => {
+    markNotificationsRead([n.id]);
+    if (n.listing_id) { openListing(n.listing_id); setOpen(false); }
+  };
+  const markAll = unread > 0 && (
+    <Button variant="ghost" size="sm" className="text-blue-ink"
+      onClick={() => markNotificationsRead()}>
+      Mark all read
+    </Button>
+  );
 
   return (
     <div className="relative" ref={panelRef}>
@@ -47,6 +122,7 @@ export function NotificationsBell() {
         onClick={toggle}
         aria-label={unread ? `Notifications — ${unread} unread` : "Notifications"}
         aria-expanded={open}
+        aria-haspopup={sheet ? "dialog" : undefined}
         className={cn(unread > 0 && "text-ink")}
       >
         <Bell aria-hidden />
@@ -60,86 +136,34 @@ export function NotificationsBell() {
         )}
       </Button>
 
-      <AnimatePresence>
-        {open && (
-          <motion.div
-            initial={{ opacity: 0, y: 6, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 4, scale: 0.98 }}
-            transition={{ duration: 0.15, ease: "easeOut" }}
-            className={cn(
-              "absolute right-0 top-full mt-2 z-50 w-[22rem] max-w-[calc(100vw-2rem)]",
-              "bg-card border border-line rounded-card shadow-pop overflow-hidden",
-            )}
-          >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-line">
-              <span className="font-bold text-sm text-ink">Notifications</span>
-              {unread > 0 && (
-                <button
-                  type="button"
-                  onClick={() => markNotificationsRead()}
-                  className="text-12 font-semibold text-blue-ink cursor-pointer hover:underline"
-                >
-                  Mark all read
-                </button>
+      {sheet ? (
+        <Dialog open={open} onClose={() => setOpen(false)} title="Notifications" fullOnMobile>
+          {markAll && <div className="flex justify-end -mt-2 mb-1">{markAll}</div>}
+          <NotificationList notifications={notifications} onPick={pick} className="-mx-4" />
+        </Dialog>
+      ) : (
+        <AnimatePresence>
+          {open && (
+            <motion.div
+              initial={{ opacity: 0, y: 6, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 4, scale: 0.98 }}
+              transition={{ duration: 0.15, ease: "easeOut" }}
+              className={cn(
+                "absolute right-0 top-full mt-2 z-[45] w-[22rem] max-w-[calc(100vw-2rem)]",
+                "bg-card border border-line rounded-card shadow-pop overflow-hidden",
               )}
-            </div>
-
-            {items.length === 0 ? (
-              // "Nothing yet" is a claim about the seller's SALES, on the
-              // surface they check to find out whether they owe a buyer a
-              // parcel. A read that failed underneath a 200 must not make it.
-              <p className="px-4 py-8 text-center text-13 text-ink-secondary">
-                {notifications.checked === false
-                  ? "Couldn’t load notifications — trying again shortly."
-                  : "Nothing yet."}
-              </p>
-            ) : (
-              <ul className="max-h-[24rem] overflow-y-auto divide-y divide-line">
-                {items.map((n) => (
-                  <li
-                    key={n.id}
-                    className={cn("flex gap-3 px-4 py-3", !n.read && "bg-blue-soft/40")}
-                  >
-                    <span className={cn(
-                      "grid place-items-center size-9 rounded-[12px] shrink-0 mt-0.5",
-                      n.kind === "sold" ? "bg-green-soft text-success-ink" : "bg-blue-soft text-blue-ink",
-                    )}>
-                      <PartyPopper size={17} aria-hidden />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <button
-                        type="button"
-                        className="block w-full text-left cursor-pointer"
-                        onClick={() => {
-                          markNotificationsRead([n.id]);
-                          if (n.listing_id) { openListing(n.listing_id); setOpen(false); }
-                        }}
-                      >
-                        <span className="block font-semibold text-13 text-ink truncate">
-                          {n.title}
-                        </span>
-                        <span className="block text-12 text-ink-secondary leading-snug mt-0.5">
-                          {n.body}
-                        </span>
-                      </button>
-                      <div className="mt-1.5 flex items-center gap-2">
-                        <span className="text-11 text-ink-faint"
-                          title={n.created_at || undefined}>
-                          {timeAgo(n.created_at)}
-                        </span>
-                      </div>
-                    </div>
-                    {!n.read && (
-                      <span aria-hidden className="size-2 rounded-full bg-blue shrink-0 mt-2" />
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
+            >
+              <div className="flex items-center justify-between gap-2 pl-4 pr-2 py-1.5 min-h-12 border-b border-line">
+                <span className="font-bold text-sm text-ink">Notifications</span>
+                {markAll}
+              </div>
+              <NotificationList notifications={notifications} onPick={pick}
+                className="max-h-[24rem] overflow-y-auto" />
+            </motion.div>
+          )}
+        </AnimatePresence>
+      )}
     </div>
   );
 }

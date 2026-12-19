@@ -121,7 +121,10 @@
   /* Tab-bar labels sit in a fifth of the screen each. They follow the text
      setting as far as that width allows and then stop, rather than turn
      into "Acco..." -- the icon above each one is the other half of the label. */
-  --fs-nav: calc(0.75rem * min(var(--ts), 1.3));
+  --fs-nav: calc(0.8125rem * min(var(--ts), 1.2));
+  /* The title in the phone's app bar, for the same reason: it shares one
+     row with the bar's buttons, and the screen it names is right there. */
+  --fs-bar: calc(1.25rem * min(var(--ts), 1.4));
 
   /* ------------------------------------------------------------------
      The edges of the screen (see lib/viewport.js, which measures the ones
@@ -141,6 +144,17 @@
      bar, or on top of the keyboard when that is up (the tab bar is hidden
      then, so it is one or the other, never both). */
   --bottom-chrome: max(var(--tabbar-space), var(--keyboard-inset), var(--safe-bottom));
+  /* And where "the top" is for anything that sticks there: under the status
+     bar or notch, and under the phone's app bar when that is on screen. */
+  --topbar-measured: 0px;      /* set by the phone app bar (useTopBar) */
+  --topbar-space: var(--topbar-measured);
+  --top-chrome: calc(var(--safe-top) + var(--topbar-space));
+  /* The page's side margin. One number, so a bar that runs edge to edge
+     (`bleed`) and the column it sits in (`page-gutter`) cannot disagree --
+     and wide enough to clear a notch when the phone is on its side. */
+  --gutter: 1rem;
+  --gutter-left: max(var(--gutter), var(--safe-left));
+  --gutter-right: max(var(--gutter), var(--safe-right));
 
   /* Radii */
   --radius-card: 22px;
@@ -260,6 +274,14 @@
 
 /* Expose tokens to Tailwind utilities (bg-card, text-secondary, rounded-card…) */
 @theme inline {
+  /* `desk:` -- the one line between the two shells. From here up the app
+     has its sidebar and its wide header; below it (`max-desk:`) it has the
+     tab bar and the phone's app bar. It is 1024 and not 768 because the
+     desktop header does not FIT at 768: beside the sidebar it ran 20 to
+     170px off the side of every small tablet and every phone held
+     sideways. The phone shell, which adapts to its width, takes those. */
+  --breakpoint-desk: 64rem;
+
   /* Type pairing — Fredoka for display (headings, statistics, short
      labels), Nunito Sans for everything you read in a line (navigation,
      buttons, body copy). Fredoka only ships 600-700 here, so anything
@@ -289,6 +311,7 @@
   --text-28: var(--fs-28);
   --text-30: var(--fs-30);
   --text-nav: var(--fs-nav);
+  --text-bar: var(--fs-bar);
   --text-xs: var(--fs-12);
   --text-sm: var(--fs-14);
   --text-base: var(--fs-16);
@@ -298,11 +321,14 @@
   --text-3xl: var(--fs-30);
 
   /* The screen's edges as spacing, so they work with every utility that
-     takes a length: bottom-chrome, pb-chrome-all, pt-safe-top, scroll-pb-…
+     takes a length: bottom-chrome, pb-chrome-all, top-header, pt-safe-top…
        chrome      on top of the tab bar or keyboard: where a sticky bar pins
+       header      under the status bar and the phone's app bar: where a
+                   bar that sticks to the TOP pins (top-header, scroll-mt-header)
        chrome-all  that, plus the sticky action bar: what a page pads by
        safe-*      the device's own insets (notch, home indicator) */
   --spacing-chrome: var(--bottom-chrome);
+  --spacing-header: var(--top-chrome);
   --spacing-chrome-all: calc(var(--bottom-chrome) + var(--actionbar-space));
   --spacing-safe-top: var(--safe-top);
   --spacing-safe-right: var(--safe-right);
@@ -382,9 +408,67 @@
   --tabbar-space: 0px;
 }
 
+/* `immersive:` -- a full-screen flow is open (the listing editor, a
+   conversation): on a phone the tab bar and the app bar step aside and the
+   flow's own header carries the way back. App.jsx sets data-nav on <html>.
+   The desktop shell keeps its sidebar either way, so `immersive:hidden` is
+   only ever put on the two phone bars. */
+@custom-variant immersive (&:where([data-nav="hidden"], [data-nav="hidden"] *));
+[data-nav="hidden"] {
+  --tabbar-space: 0px;
+  --topbar-space: 0px;
+}
+
+@media (width >= 40rem) {
+  :root { --gutter: 1.5rem; }
+}
+
+/* The page's side margin, and its opposite: a bar inside the page that
+   runs to both edges of the screen and keeps its content on the margin. */
+@utility page-gutter {
+  padding-left: var(--gutter-left);
+  padding-right: var(--gutter-right);
+}
+@utility bleed {
+  margin-left: calc(var(--gutter-left) * -1);
+  margin-right: calc(var(--gutter-right) * -1);
+  padding-left: var(--gutter-left);
+  padding-right: var(--gutter-right);
+}
+
+/* The header of a full-screen flow -- the listing editor, a sold listing --
+   in the phone shell, where the tab bar and the app bar have stepped aside
+   (`immersive:`) and this row is the only way back. It stays on screen,
+   under the status bar, edge to edge; iOS has no system Back to fall back
+   on. In the desktop shell it is an ordinary row. */
+@utility flow-header {
+  @media (width < 64rem) {
+    position: sticky;
+    top: var(--top-chrome);
+    z-index: 30;
+    margin-left: calc(var(--gutter-left) * -1);
+    margin-right: calc(var(--gutter-right) * -1);
+    padding: 0.5rem var(--gutter-right) 0.5rem var(--gutter-left);
+    background-color: color-mix(in srgb, var(--bg) 95%, transparent);
+    backdrop-filter: blur(8px);
+    box-shadow: 0 1px 0 var(--border);
+  }
+}
+
+/* Stacking, lowest to highest. Numbers, not names, in the classes -- but
+   these numbers and no others, so two layers never tie:
+     10-20  bars that stick inside a page (jump nav, bulk bars)
+     30     sticky action bars (publish bar, the editor's header)
+     40     the shell: tab bar, app bar, the status-bar scrim
+     45     menus and popovers (above the shell they open from)
+     50     dialogs and full-screen overlays
+     60     toasts
+     80     the ⓘ tip (it can open from inside a dialog) */
+
 /* A page scrolled by the browser (a focused field, an anchor, scrollIntoView)
    stops clear of the chrome instead of underneath it. */
 html {
+  scroll-padding-top: calc(var(--top-chrome) + 0.5rem);
   scroll-padding-bottom: calc(var(--bottom-chrome) + var(--actionbar-space) + 1rem);
 }
 

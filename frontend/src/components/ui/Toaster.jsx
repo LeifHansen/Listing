@@ -62,11 +62,12 @@ export function ToastProvider({ children }) {
       {children}
       {/* On a phone the BOTTOM of the screen is spoken for twice over: the
           fixed nav lives there, and so does the editor's publish bar. A toast
-          anchored there lands on top of both — so on small screens it comes
-          down from the top instead, and only takes the bottom-right corner
-          from `sm` up, where there is room for it. */}
+          anchored there lands on top of both — so in the phone shell it comes
+          down from the top instead (from under the status bar and the app
+          bar: `--top-chrome`), and only takes the bottom-right corner in the
+          desktop shell, where there is room for it. */}
       {createPortal(
-        <div className="fixed z-[60] top-[max(1rem,env(safe-area-inset-top))] right-4 left-4 sm:top-auto sm:bottom-4 sm:left-auto sm:w-96 sm:pb-[env(safe-area-inset-bottom)] flex flex-col gap-2 pointer-events-none">
+        <div className="fixed z-[60] top-[calc(var(--top-chrome)+0.5rem)] left-[var(--gutter-left)] right-[var(--gutter-right)] sm:left-auto sm:w-96 desk:top-auto desk:bottom-4 desk:right-4 desk:pb-[var(--safe-bottom)] flex flex-col gap-2 pointer-events-none">
           <AnimatePresence>
             {toasts.map((t) => {
               const [Icon, color] = ICONS[t.kind] || ICONS.info;

@@ -10,7 +10,8 @@ import { act, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  installViewport, keyboardState, summonsKeyboard, useActionBar, useTabBar,
+  installViewport, keyboardState, summonsKeyboard, useActionBar, useImmersive,
+  useTabBar, useTopBar,
 } from "./viewport";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -23,6 +24,7 @@ function render(element) {
   const reactRoot = createRoot(host);
   act(() => { reactRoot.render(element); });
   const view = {
+    rerender(next) { act(() => { reactRoot.render(next); }); },
     unmount() {
       if (!mounted.delete(view)) return;
       act(() => { reactRoot.unmount(); });
@@ -243,8 +245,16 @@ describe("bars that report their own size", () => {
     useActionBar(ref);
     return <div ref={(el) => { ref.current = el; if (el) box(el, rect); }} />;
   }
-  const Bar = ({ kind, rect }) => (kind === "tab"
-    ? <TabBar rect={rect} /> : <ActionBar rect={rect} />);
+  function TopBar({ rect }) {
+    const ref = useRef(null);
+    useTopBar(ref);
+    return <div ref={(el) => { ref.current = el; if (el) box(el, rect); }} />;
+  }
+  const KINDS = { tab: TabBar, action: ActionBar, top: TopBar };
+  const Bar = ({ kind, rect }) => {
+    const Kind = KINDS[kind];
+    return <Kind rect={rect} />;
+  };
 
   it("the tab bar publishes how far up from the bottom it reaches", () => {
     window.innerHeight = 844;
@@ -258,6 +268,16 @@ describe("bars that report their own size", () => {
     window.innerHeight = 844;
     render(<Bar kind="tab" rect={null} />);
     expect(root().style.getPropertyValue("--tabbar-measured")).toBe("");
+  });
+
+  it("the phone's app bar publishes its height, and nothing when it is hidden", () => {
+    const view = render(<Bar kind="top" rect={{ top: 59, height: 56 }} />);
+    expect(root().style.getPropertyValue("--topbar-measured")).toBe("56px");
+    view.unmount();
+    expect(root().style.getPropertyValue("--topbar-measured")).toBe("");
+    // display: none, as it is in the desktop shell and in a full-screen flow.
+    render(<Bar kind="top" rect={null} />);
+    expect(root().style.getPropertyValue("--topbar-measured")).toBe("");
   });
 
   it("an action bar publishes its height, and takes it back when it goes", () => {
@@ -275,5 +295,28 @@ describe("bars that report their own size", () => {
     expect(root().style.getPropertyValue("--actionbar-space")).toBe("64px");
     one.unmount();
     expect(root().style.getPropertyValue("--actionbar-space")).toBe("");
+  });
+});
+
+describe("a full-screen flow", () => {
+  function Flow({ open }) {
+    useImmersive(open);
+    return null;
+  }
+
+  it("flags <html> while it is open, and only then", () => {
+    const view = render(<Flow open={false} />);
+    expect(root().hasAttribute("data-nav")).toBe(false);
+    view.rerender(<Flow open />);
+    expect(root().getAttribute("data-nav")).toBe("hidden");
+    view.rerender(<Flow open={false} />);
+    expect(root().hasAttribute("data-nav")).toBe(false);
+  });
+
+  it("gives the bars back when the screen that asked goes away", () => {
+    const view = render(<Flow open />);
+    expect(root().getAttribute("data-nav")).toBe("hidden");
+    view.unmount();
+    expect(root().hasAttribute("data-nav")).toBe(false);
   });
 });

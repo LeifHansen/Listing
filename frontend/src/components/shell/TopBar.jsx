@@ -8,7 +8,10 @@ import { NotificationsBell } from "@/components/NotificationsBell";
 import { MessagesInbox } from "@/components/MessagesInbox";
 import { useToast } from "@/components/ui/Toaster";
 
-// TopBar — search, eBay connection state, Quick Add. No clutter.
+// TopBar — the desktop shell's header: search, eBay connection state, Quick
+// Add. The phone shell has its own (MobileHeader); this row needs about
+// 700px beside the sidebar to hold what is in it, which is why the line
+// between the two shells is `desk` (1024px) and not 768.
 export function TopBar({ onSearch, onManageEbay }) {
   const {
     user, openAuth, ebay, startNew, setView, session, tokens, setTokensOpen,
@@ -43,8 +46,8 @@ export function TopBar({ onSearch, onManageEbay }) {
   };
 
   return (
-    <header className="flex items-center gap-3 py-4">
-      <div className="relative flex-1 max-w-md">
+    <header className="hidden desk:flex items-center gap-3 py-4">
+      <div className="relative flex-1 min-w-40 max-w-md">
         <Search
           size={17}
           aria-hidden
@@ -63,9 +66,9 @@ export function TopBar({ onSearch, onManageEbay }) {
           // from under them; the filter applies once they close it.
           onFocus={() => { if (!session) setView("manage"); }}
           className={cn(
-            "w-full h-11 pl-11 pr-4 bg-card border border-line rounded-full text-15",
+            "w-full h-11 touch:h-12 pl-11 pr-4 bg-card border border-line-control rounded-full text-15",
             "placeholder:text-ink-faint shadow-card transition-all duration-150",
-            "hover:border-line-strong focus:border-blue focus:outline-none focus:ring-2 focus:ring-blue/25",
+            "hover:border-ink-secondary focus:border-blue focus:outline-none focus:ring-2 focus:ring-blue/25",
           )}
         />
       </div>
@@ -92,14 +95,17 @@ export function TopBar({ onSearch, onManageEbay }) {
           variant={ebay.connected ? "soft" : "secondary"}
           size="md"
           onClick={connectEbay}
-          className={cn("hidden sm:inline-flex", ebay.connected && "bg-green-soft text-success-ink")}
+          className={cn("min-w-0", ebay.connected && "bg-green-soft text-success-ink")}
         >
           {ebay.connected ? <CheckCircle2 aria-hidden /> : <Link2 aria-hidden />}
-          {ebay.connected ? (ebay.username ? `eBay: ${ebay.username}` : "eBay connected") : "Connect eBay"}
+          {/* A long eBay username is cut short rather than pushing the row
+              off the side of a 1024px window. */}
+          <span className="truncate max-w-[14rem]">
+            {ebay.connected ? (ebay.username ? `eBay: ${ebay.username}` : "eBay connected") : "Connect eBay"}
+          </span>
         </Button>
         <Button variant="primary" size="md" onClick={startNew}>
-          <Plus aria-hidden /> <span className="hidden sm:inline">New Listing</span>
-          <span className="sm:hidden">New</span>
+          <Plus aria-hidden /> New Listing
         </Button>
       </div>
     </header>

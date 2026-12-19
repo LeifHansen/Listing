@@ -174,7 +174,10 @@ export function Dialog({
             exit={{ opacity: 0, y: 10, scale: 0.98 }}
             transition={{ duration: 0.2, ease: "easeOut" }}
             className={cn(
-              "relative w-full bg-card rounded-card shadow-pop border border-line p-6 my-8 outline-none",
+              // min-w-0: the panel is a grid item, and a grid item is by
+              // default at least as wide as its widest unbreakable line -- one
+              // long truncated title made the whole dialog wider than a phone.
+              "relative w-full min-w-0 bg-card rounded-card shadow-pop border border-line p-6 my-8 outline-none",
               // A phone has no room to give a dialog a 24px frame and still
               // show what is in it.
               "max-sm:p-5 max-sm:my-2",

@@ -92,8 +92,8 @@ describe("the browser's Back button", () => {
 
     await tap(navButton(host, "Manage"));
     expect(onScreen(host, "Active")).toBe(true);
-    await tap(navButton(host, "Settings"));
-    expect(onScreen(host, "Settings")).toBe(true);
+    await tap(navButton(host, "Account"));
+    expect(onScreen(host, "Account & settings")).toBe(true);
     expect(history.state).toEqual({ screen: { view: "settings", depth: 2 } });
 
     history.back();
@@ -113,14 +113,14 @@ describe("the browser's Back button", () => {
     // What the browser hands a reloaded page: the entry's state, intact.
     history.replaceState({ screen: { view: "settings", depth: 1 } }, "", "/");
     ({ root, host } = await mount());
-    expect(onScreen(host, "Settings")).toBe(true);
-    expect(navButton(host, "Settings").getAttribute("aria-current")).toBeTruthy();
+    expect(onScreen(host, "Account & settings")).toBe(true);
+    expect(navButton(host, "Account").getAttribute("aria-current")).toBeTruthy();
     expect(history.state).toEqual({ screen: { view: "settings", depth: 1 } });
   });
 
   it("closes an open dialog first and stays on the screen", async () => {
     ({ root, host } = await mount());
-    await tap(navButton(host, "Settings"));
+    await tap(navButton(host, "Account"));
     // Any dialog will do: a bare role=dialog is what the chain looks for.
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");
@@ -133,7 +133,7 @@ describe("the browser's Back button", () => {
     window.removeEventListener("keydown", onKey);
     dialog.remove();
     expect(keys).toEqual(["Escape"]);
-    expect(onScreen(host, "Settings")).toBe(true);
+    expect(onScreen(host, "Account & settings")).toBe(true);
     expect(history.state).toEqual({ screen: { view: "settings", depth: 1 } });
   });
 });

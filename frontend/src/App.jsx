@@ -1,10 +1,13 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { AlertTriangle } from "lucide-react";
-import { AppProvider, useApp } from "@/store";
+import { cn } from "@/lib/utils";
+import { useImmersive } from "@/lib/viewport";
+import { AppProvider, useApp, EDITOR_VIEWS } from "@/store";
 import { ToastProvider } from "@/components/ui/Toaster";
 import { Sidebar, BottomNav } from "@/components/shell/Sidebar";
 import { TopBar } from "@/components/shell/TopBar";
+import { MobileHeader } from "@/components/shell/MobileHeader";
 import { AuthDialog } from "@/components/AuthDialog";
 import { BulkBanner } from "@/components/BulkBanner";
 import { CutoutQueueBanner } from "@/components/CutoutQueueBanner";
@@ -77,7 +80,9 @@ function SetupWarning({ children }) {
 }
 
 function Main() {
-  const { view, setView, openSettings, health, activeBulk, clearBulk, isSuperadmin } = useApp();
+  const {
+    view, setView, openSettings, health, activeBulk, clearBulk, isSuperadmin, session,
+  } = useApp();
   // Back — the browser's button or Android's — is not handled here. Once no
   // dialog or open listing took it, it goes to the previous screen, which
   // the store keeps in the browser's own history (see lib/back).
@@ -95,13 +100,32 @@ function Main() {
     }
   }, [view]);
 
+  // A listing open in the editor is a full-screen flow on a phone: the tab
+  // bar and the app bar step aside (`immersive:` in styles/tokens.css) and
+  // the editor's own header, which sticks to the top, carries the way back.
+  // With both bars and the publish bar on screen the form had 61% of an
+  // iPhone and 35% of an Android phone with its keyboard up. The desktop
+  // shell ignores the flag: its sidebar stays.
+  useImmersive(EDITOR_VIEWS.includes(view) && !!session);
+
   return (
     <div className="mx-auto flex max-w-[1600px] min-h-dvh">
+      {/* The strip under the status bar, notch or Dynamic Island. The native
+          shells draw the page underneath them (Capacitor, contentInset
+          "never"), so without this a scrolled page shows through the clock.
+          The top of the page is padded by the same inset, below; on the
+          plain web both are 0 and neither changes anything. */}
+      <div aria-hidden className="fixed inset-x-0 top-0 z-40 h-[var(--safe-top)] bg-bg pointer-events-none" />
       <Sidebar />
-      {/* Native shell (Capacitor, contentInset "never") draws under the iPhone
-          status bar/notch — the safe-area inset keeps the TopBar clear of it.
-          On the plain web it's 0 and changes nothing. */}
-      <div className="flex-1 min-w-0 px-4 sm:px-6 pb-28 md:pb-10 pt-[env(safe-area-inset-top)]">
+      {/* The page column. Its side margins and its allowance for whatever
+          is pinned to the bottom of the screen both come from the layout
+          variables (styles/tokens.css): nothing here knows how tall the tab
+          bar is. */}
+      <div className={cn(
+        "flex-1 min-w-0 page-gutter pt-safe-top",
+        "pb-[calc(var(--bottom-chrome)+var(--actionbar-space)+1.5rem)] desk:pb-10",
+      )}>
+        <MobileHeader onSearch={setSearch} />
         <TopBar onSearch={setSearch} onManageEbay={() => openSettings("ebay-account")} />
 
         <CutoutQueueBanner />

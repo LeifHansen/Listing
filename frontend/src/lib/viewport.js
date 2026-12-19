@@ -21,12 +21,18 @@
  *                                  is on screen; 0 when none. Measured.
  *   --bottom-chrome                the larger of tab bar and keyboard: where
  *                                  "the bottom" is for anything pinned there.
+ *   --topbar-space                 the height of the phone's app bar; 0 on a
+ *                                  desktop and in a full-screen flow.
+ *   --top-chrome                   status bar plus app bar: where "the top"
+ *                                  is for anything that sticks there.
  *
- * and three ways to use them, as Tailwind spacing names:
+ * and four ways to use them, as Tailwind spacing names:
  *
  *   bottom-chrome                  pin a sticky bar on top of the chrome
  *   pb-chrome-all                  pad a scrolling page so its last line
  *                                  clears the chrome AND the action bar
+ *   top-header, scroll-mt-header   stick a bar under the status bar and the
+ *                                  app bar
  *   pt-safe-top, pb-safe-bottom…   the bare device insets
  *
  * A component never adds these up for itself. It pins to `bottom-chrome`,
@@ -206,6 +212,30 @@ export function useTabBar(ref) {
     return report("--tabbar-measured", el, (node) => (shown(node)
       ? window.innerHeight - node.getBoundingClientRect().top : 0));
   }, [ref]);
+}
+
+/** For the phone's app bar: publish its height, so bars that stick to the
+ *  top of a page stick underneath it. */
+export function useTopBar(ref) {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    return report("--topbar-measured", el, (node) => (shown(node)
+      ? node.getBoundingClientRect().height : 0));
+  }, [ref]);
+}
+
+/** A full-screen flow is open: on a phone the tab bar and the app bar step
+ *  aside (`immersive:` in styles/tokens.css) and give their space back. One
+ *  flag on <html>, so it is the stylesheet that decides what "aside" means
+ *  in each shell -- the desktop's sidebar ignores it. */
+export function useImmersive(active) {
+  useEffect(() => {
+    if (!active) return undefined;
+    const root = document.documentElement;
+    root.setAttribute("data-nav", "hidden");
+    return () => root.removeAttribute("data-nav");
+  }, [active]);
 }
 
 /** For a sticky action bar pinned with `bottom-chrome`: publish its height,

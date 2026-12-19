@@ -353,7 +353,7 @@ export function Workflow() {
 
   return (
     <motion.div variants={stagger} initial="hidden" animate="show" className="flex flex-col gap-4">
-      <motion.div variants={rise} className="flex items-center gap-2 sm:gap-3">
+      <motion.div variants={rise} className="flow-header flex items-center gap-2 sm:gap-3">
         <Button variant="ghost" size="icon" onClick={back} aria-label="Close this listing"
           title="Back">
           <ArrowLeft aria-hidden />

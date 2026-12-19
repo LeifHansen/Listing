@@ -577,7 +577,7 @@ export function DraftsStrip({ search = "", only = null, publishAll = false }) {
           — there is no mode to be in, so an empty bar would be a row of
           disabled buttons over every seller's drafts forever. */}
       {selectedDrafts.length > 0 && (
-        <div className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-card
+        <div className="sticky top-[calc(var(--top-chrome)+0.5rem)] z-20 flex flex-wrap items-center gap-2 rounded-card
           border border-blue/35 bg-blue-soft/90 backdrop-blur px-3 py-2.5 shadow-card">
           <label className="flex items-center gap-2 text-13 font-semibold text-ink cursor-pointer select-none mr-1">
             <input

@@ -105,7 +105,7 @@ export function Menu({ items, label = "More actions", className,
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.12, ease: "easeOut" }}
             className={cn(
-              "absolute top-full mt-1.5 z-40 min-w-56 py-1.5",
+              "absolute top-full mt-1.5 z-[45] min-w-56 py-1.5",
               "bg-card border border-line rounded-card shadow-float",
               align === "left" ? "left-0" : "right-0",
             )}

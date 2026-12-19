@@ -1006,10 +1006,20 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
       />
 
       {/* The page's own controls: the merge while lines are ticked, and the
-          one button that writes every listing. */}
+          one button that writes every listing.
+
+          Pinned ON TOP of the tab bar (`--bottom-chrome`), as a card of its
+          own. It used to be `bottom-0`, which on a phone is underneath the
+          tab bar: "Approve and Continue" -- the only way forward on this
+          screen -- was entirely behind it, and a tap aimed at the button
+          opened Shop or Manage instead. And not pinned at all while the
+          keyboard is up: this is a screen of notes fields, and a bar
+          floating over the one being typed in is in the way. */}
       <div className={cn("flex flex-col gap-3",
-        (rows.length > 2 || pickedRows.length > 0)
-          && "sticky bottom-0 -mx-1 px-1 py-3 bg-bg/95 backdrop-blur")}>
+        (rows.length > 2 || pickedRows.length > 0) && [
+          "sticky bottom-[calc(var(--bottom-chrome)+0.5rem)] keyboard:static z-30",
+          "rounded-card border border-line bg-card/95 backdrop-blur shadow-float p-3",
+        ])}>
         {/* The merge, while anything is ticked. In the sticky footer so it
             is in reach from wherever the second tick was made, which on a
             long pile is a long way from the first. */}

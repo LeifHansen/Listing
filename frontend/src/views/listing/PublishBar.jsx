@@ -559,23 +559,22 @@ export function PublishBar({ w }) {
     : canPublishLive ? "Publish Live" : "Publish";
 
   return (
-    // bottom-20 was measured against a bottom nav that has no home-indicator
-    // inset. On every current iPhone that nav is 28px taller, and its raised
-    // centre button reaches 20px higher still — right across the bottom of
-    // "Publish Live", where a tap starts a NEW listing instead of publishing
-    // this one. The bar has to rise by exactly what the nav grew by, so the
-    // clearance holds on a phone with an inset and on one without.
+    // Pinned to `--bottom-chrome`, the one number for "where the bottom of
+    // the screen is" (styles/tokens.css, lib/viewport.js): the home
+    // indicator, plus the tab bar on the screens that show it. This used to
+    // be `6rem + the safe area`, a figure measured by hand against the tab
+    // bar and re-measured each time the bar changed (bottom-20, then 5rem,
+    // then 6rem -- each one found by a tap on "Publish Live" starting a NEW
+    // listing instead). The bar reports its own height now. `npm run reach`
+    // is still the check.
     //
-    // 6rem, not 5rem, since the thumb bar went to five slots: that put the
-    // raised button dead centre, and every control in this bar is full width
-    // on a phone, so its midpoint — where a thumb lands, and where `reach`
-    // probes — is now exactly the FAB's column. 5rem left the button's bottom
-    // edge 7px inside it. It cleared before only because the FAB sat off to
-    // one side; that was luck, not clearance, and any nav reshuffle would
-    // have spent it. Measured, not guessed: `npm run reach` is the check.
+    // `keyboard:static`: while the seller is typing, the bar goes back to
+    // its place at the end of the form instead of floating over the field
+    // being typed in -- on a phone it and the keyboard together left a
+    // third of the screen for the form.
     <div
       data-publish-bar
-      className="sticky bottom-[calc(6rem_+_env(safe-area-inset-bottom))] md:bottom-4 z-30 pt-1 flex flex-col gap-2"
+      className="sticky bottom-[calc(var(--bottom-chrome)+0.75rem)] keyboard:static z-30 pt-1 flex flex-col gap-2"
     >
       <ResultPanel w={w} onFix={onFix} onAction={onAction} />
       <div className={cn(

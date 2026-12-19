@@ -215,7 +215,7 @@ export const viewForTab = (tab) => (tab === "drafts" ? "new" : "manage");
  * Messages, the notifications bell) there is nothing to render the editor,
  * so opening one has to go somewhere: List, as it always did.
  */
-const EDITOR_VIEWS = ["new", "list", "manage"];
+export const EDITOR_VIEWS = ["new", "list", "manage"];
 
 export function AppProvider({ children }) {
   const { toast } = useToast();

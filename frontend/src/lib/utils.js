@@ -13,7 +13,7 @@ import { apiUrl } from "@/lib/platform";
 // told about, and utils.typeScale.test.js fails if the stylesheet grows one
 // that is not here.
 export const TYPE_SCALE = [
-  "11", "12", "13", "14", "15", "16", "17", "19", "22", "28", "30", "nav",
+  "11", "12", "13", "14", "15", "16", "17", "19", "22", "28", "30", "nav", "bar",
 ];
 
 const twMerge = extendTailwindMerge({

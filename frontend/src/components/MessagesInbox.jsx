@@ -95,7 +95,12 @@ export function inboxEmptyCopy(messages) {
 // Hidden entirely when messaging is off. A permanently dead icon is worse
 // than no icon, and `messaging_enabled` rides /api/ebay/status, which loads at
 // boot — so it never flashes in and back out.
-export function MessagesInbox() {
+//
+// `direct` is the phone's version: the icon goes straight to the Messages
+// screen. The dropdown is a preview of that screen, sized for a desktop; on a
+// phone it opened two-thirds off the side, and the screen itself is one tap
+// away either way.
+export function MessagesInbox({ direct = false }) {
   const { user, ebay, messages, loadMessages, openMessages, setView } = useApp();
   const [open, setOpen] = useState(false);
   const panelRef = useRef(null);
@@ -119,6 +124,7 @@ export function MessagesInbox() {
   const multi = (sources || []).filter((s) => s.available).length > 1;
 
   const toggle = () => {
+    if (direct) { openMessages(); return; }
     setOpen((o) => !o);
     if (!open) loadMessages();
   };
@@ -130,7 +136,7 @@ export function MessagesInbox() {
         size="icon"
         onClick={toggle}
         aria-label={unread ? `Messages — ${unread} unread` : "Messages"}
-        aria-expanded={open}
+        aria-expanded={direct ? undefined : open}
         className={cn(unread > 0 && "text-ink")}
       >
         <MessageCircle aria-hidden />
@@ -155,7 +161,7 @@ export function MessagesInbox() {
             transition={{ duration: 0.15, ease: "easeOut" }}
             aria-label="Recent messages"
             className={cn(
-              "absolute right-0 top-full mt-2 z-50 w-[22rem] max-w-[calc(100vw-2rem)]",
+              "absolute right-0 top-full mt-2 z-[45] w-[22rem] max-w-[calc(100vw-2rem)]",
               "bg-card border border-line rounded-card shadow-pop overflow-hidden",
             )}
           >

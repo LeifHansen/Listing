@@ -65,7 +65,7 @@ export function Popover({ trigger, label, children, buttonProps = {},
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ duration: 0.12, ease: "easeOut" }}
           className={cn(
-            "absolute top-full mt-1.5 z-40 w-72 max-w-[calc(100vw-2rem)]",
+            "absolute top-full mt-1.5 z-[45] w-72 max-w-[calc(100vw-2rem)]",
             "bg-card border border-line rounded-card shadow-float p-2",
             align === "right" ? "right-0" : "left-0",
             panelClassName,

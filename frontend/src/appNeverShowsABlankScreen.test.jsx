@@ -132,7 +132,7 @@ describe("the screen under the nav bar", () => {
   it("keeps its content while moving between other screens too", async () => {
     const { root, host } = await mount();
 
-    for (const label of ["Shop", "Settings", "Home", "List", "Manage"]) {
+    for (const label of ["Shop", "Account", "Home", "List", "Manage"]) {
       await act(async () => { navButton(host, label).click(); });
       expect((main(host).textContent || "").trim().length).toBeGreaterThan(0);
     }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { LogIn, Settings as SettingsIcon } from "lucide-react";
+import { ChevronRight, Coins, LogIn, Settings as SettingsIcon } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { useApp } from "@/store";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -40,6 +41,39 @@ const SECTIONS = [
  * the seller's eBay account) and one button could not say honestly which
  * half had committed.
  */
+/* The token balance, in the phone shell. The desktop header carries it as a
+ * button; the phone's app bar has no room for a number that is a state
+ * rather than an action, so it lives here, on the screen about the account
+ * it belongs to. Nothing at all where tokens are off. */
+function TokenBalanceRow() {
+  const { tokens, setTokensOpen } = useApp();
+  if (!tokens.enabled) return null;
+  const total = tokens.total ?? 0;
+  const low = total <= 5;
+  return (
+    <button
+      type="button"
+      onClick={() => setTokensOpen(true)}
+      className={cn(
+        "desk:hidden flex items-center gap-3 w-full min-h-14 px-4 py-2.5 text-left cursor-pointer",
+        "rounded-card border shadow-card",
+        // Running low reads as a warning before it becomes a wall -- in
+        // words as well as in colour.
+        low ? "bg-warning-soft border-warning/40" : "bg-card border-line",
+      )}
+    >
+      <Coins size={20} aria-hidden className={low ? "text-warning-ink" : "text-blue-ink"} />
+      <span className="flex-1 min-w-0">
+        <span className="block font-semibold text-15 text-ink">AI tokens: {total}</span>
+        {low && (
+          <span className="block text-13 text-warning-ink">Running low</span>
+        )}
+      </span>
+      <ChevronRight size={18} aria-hidden className="text-ink-secondary shrink-0" />
+    </button>
+  );
+}
+
 export function SettingsView() {
   const { user, openAuth, settingsSection, clearSettingsSection } = useApp();
   const settings = useSettingsData();
@@ -80,7 +114,7 @@ export function SettingsView() {
   if (!user) {
     return (
       <div className="flex flex-col gap-5">
-        <PageHeader icon={SettingsIcon} title="Settings" />
+        <PageHeader icon={SettingsIcon} title="Account & settings" />
         <Card className="p-0">
           <EmptyState
             illustration={AccountIllustration}
@@ -103,7 +137,8 @@ export function SettingsView() {
   return (
     <SettingsContext.Provider value={settings}>
       <div className="flex flex-col gap-5">
-        <PageHeader icon={SettingsIcon} title="Settings" />
+        <PageHeader icon={SettingsIcon} title="Account & settings" />
+        <TokenBalanceRow />
         <JumpNav sections={SECTIONS} />
 
         {/* Each section is its title and its card, and no more: the sentence
