@@ -1,0 +1,34 @@
+/* Optional mobile illustration motion. Import once, only where needed.
+   The artwork is decorative; announce progress/success with accessible text.
+   Processing motion is finite; repeat only on a new processing step. */
+.thryft-mobile-asset {
+  display: block;
+  width: min(100%, 9rem);
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
+  flex: none;
+}
+.thryft-mobile-asset--onboarding { width: min(100%, 15rem); }
+.thryft-mobile-asset--processing {
+  animation: thryft-mobile-breathe 1.8s ease-in-out 2;
+}
+.thryft-mobile-asset--success {
+  animation: thryft-mobile-celebrate 420ms ease-out 1;
+}
+@keyframes thryft-mobile-breathe {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+@keyframes thryft-mobile-celebrate {
+  0% { transform: scale(.94); }
+  60% { transform: scale(1.035); }
+  100% { transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thryft-mobile-asset--processing,
+  .thryft-mobile-asset--success {
+    animation: none !important;
+    transform: none !important;
+  }
+}
