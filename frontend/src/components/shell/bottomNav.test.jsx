@@ -126,8 +126,10 @@ describe("the phone's tab bar", () => {
     // ...with the count as its description, in words.
     const described = document.getElementById(list.getAttribute("aria-describedby"));
     expect(described.textContent).toBe("3 drafts waiting");
-    // And the figure itself where a sighted seller looks for it.
-    expect(list.querySelector("[aria-hidden]").textContent).toBe("3");
+    // And the figure itself where a sighted seller looks for it: drawn from
+    // data-count, so the tab's visible label stays the word it is called by.
+    expect(list.querySelector("[data-count]").dataset.count).toBe("3");
+    expect(list.textContent).not.toMatch(/^3/);
   });
 
   it("says one draft in the singular, and nothing at all for none", () => {

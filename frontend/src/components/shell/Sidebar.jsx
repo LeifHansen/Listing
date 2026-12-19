@@ -370,12 +370,18 @@ export function BottomNav() {
             >
               <Icon size={isNew ? 24 : 22} strokeWidth={active || isNew ? 2.4 : 2} />
               {means && (
-                <span className={cn(
-                  "absolute -top-1 -right-1 grid place-items-center min-w-5 h-5 px-1 rounded-full",
-                  "bg-yellow text-on-yellow ring-2 ring-card font-display text-11 font-bold tabular-nums",
-                )}>
-                  {count > 99 ? "99+" : count}
-                </span>
+                // The number is drawn from data-count rather than written as
+                // text. It is not part of the tab's label — a seller says
+                // "List", not "3 List" — and the description below already
+                // tells a screen reader what the number is a number of.
+                <span
+                  data-count={count > 99 ? "99+" : count}
+                  className={cn(
+                    "absolute -top-1 -right-1 grid place-items-center min-w-5 h-5 px-1 rounded-full",
+                    "bg-yellow text-on-yellow ring-2 ring-card font-display text-11 font-bold tabular-nums",
+                    "after:content-[attr(data-count)]",
+                  )}
+                />
               )}
             </span>
             <span className="max-w-full truncate">{item.label}</span>

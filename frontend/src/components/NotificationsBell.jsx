@@ -127,12 +127,15 @@ export function NotificationsBell({ sheet = false }) {
       >
         <Bell aria-hidden />
         {unread > 0 && (
+          // Drawn from data-count, not written as text: the capped "9+" is
+          // not what the button is called (its name carries the real
+          // number), and visible text that is missing from a control's name
+          // is what trips up someone operating the phone by voice.
           <span
             aria-hidden
-            className="absolute top-1.5 right-1.5 grid place-items-center min-w-[18px] h-[18px] px-1 rounded-full bg-error-solid text-on-accent font-display text-11 font-bold tabular-nums"
-          >
-            {unread > 9 ? "9+" : unread}
-          </span>
+            data-count={unread > 9 ? "9+" : unread}
+            className="absolute top-1.5 right-1.5 grid place-items-center min-w-[18px] h-[18px] px-1 rounded-full bg-error-solid text-on-accent font-display text-11 font-bold tabular-nums after:content-[attr(data-count)]"
+          />
         )}
       </Button>
 
