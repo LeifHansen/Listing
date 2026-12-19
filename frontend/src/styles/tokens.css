@@ -652,6 +652,41 @@ body {
              brand-halo-colors 8.8s linear infinite;
 }
 
+/* State illustrations — the mobile kit (see components/ui/illustrations.jsx
+   and frontend/assets/thryft-shop-brand-assets/mobile/README.md). These are
+   the kit's own rules under the kit's own class names, brought in here so the
+   app does not load a second stylesheet for six declarations.
+   In the components layer, so a width utility on the same element (`w-28`
+   for a compact row) wins: utilities sit in a later layer. */
+@layer components {
+  .thryft-mobile-asset {
+    display: block;
+    width: min(100%, 9rem);
+    height: auto;
+    aspect-ratio: 1;
+    object-fit: contain;
+    flex: none;
+  }
+  .thryft-mobile-asset--onboarding { width: min(100%, 15rem); }
+  /* Finite on purpose: two breaths, then still. A drawing that moves forever
+     beside a job that has stalled says "working" when nothing is. */
+  .thryft-mobile-asset--processing {
+    animation: thryft-mobile-breathe 1.8s ease-in-out 2;
+  }
+  .thryft-mobile-asset--success {
+    animation: thryft-mobile-celebrate 420ms ease-out 1;
+  }
+}
+@keyframes thryft-mobile-breathe {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+@keyframes thryft-mobile-celebrate {
+  0% { transform: scale(0.94); }
+  60% { transform: scale(1.035); }
+  100% { transform: scale(1); }
+}
+
 /* A listing card with a buyer on it (ListingCard). Unlayered on purpose: it
    has to beat the `shadow-card` utility the card wears, and Tailwind's
    utilities layer loses to any unlayered rule. The card's hover animation
@@ -665,6 +700,7 @@ body {
 /* Reduced motion: kill the ambient animations. */
 @media (prefers-reduced-motion: reduce) {
   .ai-shimmer, .ai-shimmer-text, .ai-sparkle, .brand-progress-fill,
-  .brand-pulse, .brand-pulse-halo { animation: none; }
+  .brand-pulse, .brand-pulse-halo,
+  .thryft-mobile-asset--processing, .thryft-mobile-asset--success { animation: none; }
   * { transition-duration: 0.01ms !important; }
 }
