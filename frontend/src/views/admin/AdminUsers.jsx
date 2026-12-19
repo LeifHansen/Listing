@@ -73,7 +73,7 @@ export function AdminUsers() {
       </div>
 
       {state.kind === "ready" && total != null && (
-        <p className="text-[13px] text-ink-faint -mt-1">
+        <p className="text-13 text-ink-faint -mt-1">
           {total} account{total === 1 ? "" : "s"} on the platform
         </p>
       )}

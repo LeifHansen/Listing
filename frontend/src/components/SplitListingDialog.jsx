@@ -49,7 +49,7 @@ function Tile({ sessionId, name, index, picked, onToggle }) {
         aria-hidden
         className={cn(
           "absolute top-1.5 left-1.5 grid place-items-center size-6 rounded-full",
-          "border shadow-card backdrop-blur text-[11px] font-bold",
+          "border shadow-card backdrop-blur text-11 font-bold",
           picked ? "bg-blue border-blue text-on-accent"
             : "bg-card/85 border-line text-ink-faint",
         )}
@@ -110,7 +110,7 @@ export function SplitListingDialog({ open, onClose, sessionId, images, onSplit }
           ))}
         </div>
 
-        <p className="text-[13px] text-ink-secondary tabular-nums" aria-live="polite">
+        <p className="text-13 text-ink-secondary tabular-nums" aria-live="polite">
           {moving.length === 0
             ? "Nothing picked yet."
             : `${moving.length} photo${moving.length === 1 ? "" : "s"} move to the new draft · `
@@ -138,13 +138,13 @@ export function SplitListingDialog({ open, onClose, sessionId, images, onSplit }
         )}
 
         {error && (
-          <p className="flex items-start gap-1.5 text-[13px] text-error">
+          <p className="flex items-start gap-1.5 text-13 text-error">
             <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden /> {error}
           </p>
         )}
 
         <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-          <p className="text-[12.5px] text-ink-faint mr-auto">
+          <p className="text-13 text-ink-faint mr-auto">
             {redraft ? "Two AI drafts: one each." : "One AI draft, for the new listing."}
           </p>
           <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>

@@ -18,7 +18,7 @@ export function SettingsSection({ id, title, description, children, className })
       className={cn("scroll-mt-24 grid gap-3 md:grid-cols-[minmax(0,180px)_1fr] md:gap-8", className)}
     >
       <div className="min-w-0 md:pt-1">
-        <h2 id={`settings-${id}-title`} className="text-[17px] font-bold leading-tight text-ink">
+        <h2 id={`settings-${id}-title`} className="text-17 font-bold leading-tight text-ink">
           {title}
         </h2>
         {description && (

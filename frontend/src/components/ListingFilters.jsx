@@ -59,7 +59,7 @@ function ChipToggle({ on, onClick, children, title }) {
       aria-pressed={on}
       title={title}
       className={cn(
-        "shrink-0 inline-flex items-center gap-1 h-8 px-3 rounded-full text-[13px]",
+        "shrink-0 inline-flex items-center gap-1 h-8 px-3 rounded-full text-13",
         "font-semibold cursor-pointer transition-colors duration-150 border",
         on
           ? "bg-blue text-on-accent border-blue"
@@ -74,7 +74,7 @@ function ChipToggle({ on, onClick, children, title }) {
 function ChipRow({ label, children }) {
   return (
     <div className="flex flex-col gap-1.5 min-w-0">
-      <span className="text-[13px] font-semibold text-ink">{label}</span>
+      <span className="text-13 font-semibold text-ink">{label}</span>
       <div className="flex flex-wrap items-center gap-1.5">{children}</div>
     </div>
   );
@@ -94,7 +94,7 @@ function CategoryPicker({ label, options, selected, onToggle, onClear }) {
         <>
           {label}
           {n > 0 && (
-            <span className="font-display tabular-nums text-[11px] font-bold rounded-full bg-blue text-on-accent px-1.5 min-w-5 h-5 grid place-items-center">
+            <span className="font-display tabular-nums text-11 font-bold rounded-full bg-blue text-on-accent px-1.5 min-w-5 h-5 grid place-items-center">
               {n}
             </span>
           )}
@@ -194,7 +194,7 @@ export function ListingFilters({
           <SlidersHorizontal aria-hidden /> Filters
           {count > 0 && (
             <span className={cn(
-              "font-display tabular-nums text-[11px] font-bold rounded-full",
+              "font-display tabular-nums text-11 font-bold rounded-full",
               "bg-blue text-on-accent px-1.5 min-w-5 h-5 grid place-items-center",
             )}>
               {count}
@@ -362,7 +362,7 @@ export function ListingFilters({
       </AnimatePresence>
 
       {chips.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+        <div className="flex flex-wrap items-center gap-1.5 text-12">
           {chips.map((c) => (
             <span key={c.key} className={cn(
               "inline-flex items-center gap-1 rounded-full bg-blue-soft text-blue",

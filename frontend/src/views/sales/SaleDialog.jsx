@@ -104,12 +104,12 @@ export function SaleDialog({
 
         {!editing && (
           <div className="flex flex-col gap-1.5" role="group" aria-label="Starts">
-            <span className="text-[13px] font-semibold text-ink">Starts</span>
+            <span className="text-13 font-semibold text-ink">Starts</span>
             <div className="flex flex-wrap items-center gap-1.5">
               {[["now", "Now"], ["date", "On a date"]].map(([id, label]) => (
                 <button key={id} type="button" aria-pressed={startMode === id}
                   onClick={() => setStartMode(id)}
-                  className={cn("h-8 px-3 rounded-full text-[13px] font-semibold border cursor-pointer",
+                  className={cn("h-8 px-3 rounded-full text-13 font-semibold border cursor-pointer",
                     startMode === id ? "bg-blue text-on-accent border-blue"
                       : "bg-card text-ink-secondary border-line hover:text-ink")}>
                   {label}
@@ -118,7 +118,7 @@ export function SaleDialog({
               {startMode === "date" && (
                 <input type="date" value={startDay} min={dateInput(now)}
                   onChange={(e) => setStartDay(e.target.value)} aria-label="First day of the sale"
-                  className="h-8 rounded-full border border-line bg-card px-3 text-[13px]" />
+                  className="h-8 rounded-full border border-line bg-card px-3 text-13" />
               )}
             </div>
           </div>
@@ -129,13 +129,13 @@ export function SaleDialog({
 
         {!editing && (
           <div className="flex flex-col gap-1.5" role="radiogroup" aria-label="Which listings">
-            <span className="text-[13px] font-semibold text-ink">Which listings</span>
+            <span className="text-13 font-semibold text-ink">Which listings</span>
             {[
               ["ticked", `The ${ticked.length} you ticked on Listings`, ticked.length > 0],
               ["shelf", "Everything in a store category", shelves.length > 0],
               ["all", `All active listings (${activeCount})`, activeCount > 0],
             ].filter(([, , show]) => show).map(([id, label]) => (
-              <label key={id} className="flex items-center gap-2 text-[13.5px] text-ink cursor-pointer">
+              <label key={id} className="flex items-center gap-2 text-14 text-ink cursor-pointer">
                 <input type="radio" name="scope" checked={scope === id} onChange={() => setScope(id)}
                   className="accent-(--brand-blue)" />
                 {label}
@@ -150,14 +150,14 @@ export function SaleDialog({
           </div>
         )}
 
-        <p className="rounded-tile bg-bg-sunken px-3 py-2 text-[13px] text-ink">
+        <p className="rounded-tile bg-bg-sunken px-3 py-2 text-13 text-ink">
           {percentOk(percent, limits) ? `${percent}% off` : "A discount"}
           {editing ? "" : howMany != null ? ` on ${howMany} listing${howMany === 1 ? "" : "s"}` : ""}
           {finish && begin && finish > begin ? ` · ${short(begin)} – ${short(finish)}` : ""}
         </p>
 
         {problems.length > 0 && (
-          <ul className="text-[12.5px] font-semibold text-error list-disc pl-5">
+          <ul className="text-13 font-semibold text-error list-disc pl-5">
             {problems.map((p) => <li key={p}>{p}</li>)}
           </ul>
         )}

@@ -20,7 +20,7 @@ function RangePicker({ value, onChange }) {
       onChange={(e) => onChange(e.target.value)}
       className={cn(
         "appearance-none rounded-full border border-line bg-bg-sunken",
-        "px-2.5 py-1 pr-6 text-[11px] font-bold text-ink-secondary cursor-pointer",
+        "px-2.5 py-1 pr-6 text-11 font-bold text-ink-secondary cursor-pointer",
         "bg-[length:9px] bg-[right_8px_center] bg-no-repeat",
         "focus:outline-none focus:ring-2 focus:ring-blue/40",
       )}
@@ -169,7 +169,7 @@ export function AdminOverview() {
                   <MiniBars
                     values={state.data.tokens.features.map((f) => f.tokens)} />
                 </div>
-                <ul className="text-[13px] text-ink-secondary flex flex-col gap-1">
+                <ul className="text-13 text-ink-secondary flex flex-col gap-1">
                   {state.data.tokens.features.slice(0, 8).map((f) => (
                     <li key={f.feature || "unknown"}
                       className="flex justify-between gap-3 tabular-nums">

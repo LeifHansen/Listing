@@ -43,7 +43,7 @@ export function MessagesView() {
       <div className="grid place-items-center py-24 text-center">
         <div>
           <MessageCircle size={32} className="mx-auto text-ink-faint" aria-hidden />
-          <p className="mt-3 text-[14px] text-ink-secondary">
+          <p className="mt-3 text-14 text-ink-secondary">
             Log in to see your buyer messages.
           </p>
           <Button variant="primary" size="md" className="mt-4" onClick={() => openAuth()}>
@@ -59,7 +59,7 @@ export function MessagesView() {
       <div className="grid place-items-center py-24 text-center">
         <div className="max-w-sm">
           <MessageCircle size={32} className="mx-auto text-ink-faint" aria-hidden />
-          <p className="mt-3 text-[14px] text-ink-secondary">
+          <p className="mt-3 text-14 text-ink-secondary">
             Buyer messages aren't switched on for this app yet.
           </p>
         </div>
@@ -75,7 +75,7 @@ export function MessagesView() {
       className="flex flex-col gap-3"
     >
       <div className="flex items-center gap-3 flex-wrap">
-        <h1 className="font-display font-bold text-[22px] text-ink">Messages</h1>
+        <h1 className="font-display font-bold text-22 text-ink">Messages</h1>
         <div className="ml-auto">
           <SourceTabs
             sources={messages.sources}
@@ -98,7 +98,7 @@ export function MessagesView() {
         )}>
           {shown.length === 0 ? (
             <div className="px-4 py-10 text-center">
-              <p className="text-[13px] text-ink-secondary">
+              <p className="text-13 text-ink-secondary">
                 {inboxEmptyCopy(messages)}
               </p>
               {messages.reason === "not_connected" && (

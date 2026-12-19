@@ -227,7 +227,7 @@ export function PublishedBurst({ label = "Live on eBay!", reduced = false }) {
           </motion.span>
         </span>
         <span className="inline-flex items-center gap-1.5 rounded-full bg-card/95 px-3 py-1
-          text-[13px] font-bold shadow-card">
+          text-13 font-bold shadow-card">
           <PartyPopper size={14} aria-hidden /> {label}
         </span>
       </motion.div>

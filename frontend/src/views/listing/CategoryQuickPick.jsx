@@ -62,7 +62,7 @@ function CategoryQuickPick({ listing, onPick, saving }) {
         aria-label={`Category: ${label} — change`}
         title={(path || label) + (id ? ` (#${id})` : "") + " — tap to change"}
         className={cn(
-          "w-full flex items-center gap-1.5 text-left text-[13px] rounded-input",
+          "w-full flex items-center gap-1.5 text-left text-13 rounded-input",
           "px-1 py-1 cursor-pointer transition-colors duration-150",
           "hover:bg-bg-sunken disabled:opacity-60",
           missing ? "text-warning font-semibold" : "text-ink-secondary",

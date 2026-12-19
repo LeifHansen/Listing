@@ -151,7 +151,7 @@ export function SalesView() {
         </p>
       )}
       {!saleEvents.checked && !saleEvents.needsReconnect && saleEvents.loaded && (
-        <p className="text-[13px] text-ink-secondary flex items-center gap-1.5">
+        <p className="text-13 text-ink-secondary flex items-center gap-1.5">
           <AlertTriangle size={14} className="text-warning" aria-hidden />
           We couldn’t check eBay just now — this is what we last knew.
         </p>
@@ -173,7 +173,7 @@ export function SalesView() {
 
       {groups.running.length > 0 && (
         <section className="flex flex-col gap-2.5" aria-label="Running">
-          <h2 className="text-[13px] font-bold uppercase tracking-wide text-ink-secondary">
+          <h2 className="text-13 font-bold uppercase tracking-wide text-ink-secondary">
             Running · {groups.running.length}
           </h2>
           {grid(groups.running)}
@@ -181,7 +181,7 @@ export function SalesView() {
       )}
       {groups.scheduled.length > 0 && (
         <section className="flex flex-col gap-2.5" aria-label="Coming up">
-          <h2 className="text-[13px] font-bold uppercase tracking-wide text-ink-secondary">
+          <h2 className="text-13 font-bold uppercase tracking-wide text-ink-secondary">
             Coming up · {groups.scheduled.length}
           </h2>
           {grid(groups.scheduled)}
@@ -190,7 +190,7 @@ export function SalesView() {
       {groups.ended.length > 0 && (
         <section className="flex flex-col gap-2.5" aria-label="Ended">
           <button type="button" onClick={() => setShowEnded((s) => !s)} aria-expanded={showEnded}
-            className="self-start inline-flex items-center gap-1 text-[13px] font-bold uppercase tracking-wide text-ink-secondary hover:text-ink cursor-pointer">
+            className="self-start inline-flex items-center gap-1 text-13 font-bold uppercase tracking-wide text-ink-secondary hover:text-ink cursor-pointer">
             Ended · {groups.ended.length}
             <ChevronDown size={14} aria-hidden className={showEnded ? "rotate-180" : undefined} />
           </button>

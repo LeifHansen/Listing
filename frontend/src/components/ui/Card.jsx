@@ -38,7 +38,7 @@ export function SectionHeader({ icon: Icon, title, hint, action, className }) {
         )}
         {/* Section explainers hide behind a hover ⓘ — headers stay one line. */}
         <div className="min-w-0 flex items-center gap-1.5">
-          <h2 className="text-[17px] font-bold leading-tight text-ink">{title}</h2>
+          <h2 className="text-17 font-bold leading-tight text-ink">{title}</h2>
           {hint && <InfoTip text={String(hint)} />}
         </div>
       </div>

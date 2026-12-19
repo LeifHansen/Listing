@@ -15,7 +15,7 @@ function Ready({ label, ok, missing }) {
       ) : (
         <XCircle size={15} className="text-error shrink-0" aria-hidden />
       )}
-      <span className="text-[13px] font-semibold text-ink">{label}</span>
+      <span className="text-13 font-semibold text-ink">{label}</span>
       {!ok && missing?.length > 0 && (
         <span className="text-xs text-ink-faint truncate" title={missing.join(", ")}>
           missing: {missing.join(", ")}
@@ -197,7 +197,7 @@ export function AdminSystem() {
               configured, "the AI is configured" stopped being one bit. */}
           <li className="flex items-center gap-2 py-1.5">
             <ServerCog size={15} className="text-ink-faint shrink-0" aria-hidden />
-            <span className="text-[13px] font-semibold text-ink">Identifier</span>
+            <span className="text-13 font-semibold text-ink">Identifier</span>
             <span className="text-xs text-ink-faint">
               {d.identify_provider === "google" ? "Gemini" : "Claude"}
             </span>

@@ -57,7 +57,7 @@ function ErrorRow({ row }) {
           aria-expanded={open}
         >
           <Chevron size={14} className="shrink-0 text-ink-faint" aria-hidden />
-          <span className="min-w-0 truncate text-[13px] text-ink-secondary">
+          <span className="min-w-0 truncate text-13 text-ink-secondary">
             <span className="font-semibold text-ink">
               {row.exc_type || row.level}
             </span>{" "}
@@ -90,13 +90,13 @@ function ErrorRow({ row }) {
           </p>
           {row.traceback && (
             <pre className="max-h-64 overflow-auto rounded-lg bg-bg-sunken p-3
-                            font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
+                            font-mono text-11 leading-relaxed whitespace-pre-wrap">
               {row.traceback}
             </pre>
           )}
           {row.data && row.data.component_stack && (
             <pre className="max-h-40 overflow-auto rounded-lg bg-bg-sunken p-3
-                            font-mono text-[11px] whitespace-pre-wrap">
+                            font-mono text-11 whitespace-pre-wrap">
               {row.data.component_stack}
             </pre>
           )}

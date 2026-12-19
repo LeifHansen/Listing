@@ -59,9 +59,9 @@ function SpecGroup({ title, count, children }) {
   return (
     <section className="flex flex-col gap-3">
       <div className="flex items-baseline flex-wrap gap-x-2 gap-y-0.5 pb-1.5 border-b border-line">
-        <h4 className="text-[13px] font-bold text-ink">{title}</h4>
+        <h4 className="text-13 font-bold text-ink">{title}</h4>
         {count != null && (
-          <span className="font-display text-[12px] font-semibold text-ink-faint tabular-nums">{count}</span>
+          <span className="font-display text-12 font-semibold text-ink-faint tabular-nums">{count}</span>
         )}
       </div>
       {children}
@@ -108,17 +108,17 @@ function AspectChecklist({ w, a }) {
 
   return (
     <div className="flex flex-col gap-1.5 min-w-0">
-      <span className="text-[13px] font-semibold text-ink flex items-center gap-1.5">
+      <span className="text-13 font-semibold text-ink flex items-center gap-1.5">
         {a.name}
         <span className="font-normal text-ink-faint inline-flex items-center gap-1.5">
-          <span className="text-[12px]">
+          <span className="text-12">
             {selected.length ? `${selected.length} selected`
               : open ? "tick all that apply — or add your own"
                 : "tick all that apply"}
           </span>
           <ConfidenceMark row={row} />
           {missing && (
-            <span className="text-[12px] font-semibold text-warning">Required</span>
+            <span className="text-12 font-semibold text-warning">Required</span>
           )}
         </span>
       </span>
@@ -131,7 +131,7 @@ function AspectChecklist({ w, a }) {
         )}
       >
         {shown.map((v) => (
-          <label key={v} className="flex items-start gap-2.5 text-[14px] text-ink cursor-pointer">
+          <label key={v} className="flex items-start gap-2.5 text-14 text-ink cursor-pointer">
             <input
               type="checkbox"
               checked={picked.has(v.toLowerCase())}
@@ -145,7 +145,7 @@ function AspectChecklist({ w, a }) {
           <button
             type="button"
             onClick={() => setShowAll(true)}
-            className="self-start text-[12px] font-semibold text-ink-secondary underline underline-offset-2 cursor-pointer hover:text-ink"
+            className="self-start text-12 font-semibold text-ink-secondary underline underline-offset-2 cursor-pointer hover:text-ink"
           >
             Show {hidden} more
           </button>
@@ -177,7 +177,7 @@ function AspectChecklist({ w, a }) {
                 if (draft.trim()) w.toggleSpecificValue(a.name, draft.trim(), true);
                 setDraft("");
               }}
-              className="min-w-0 flex-1 bg-card text-ink border border-line rounded-input px-2.5 py-1 text-[13px] placeholder:text-ink-faint hover:border-line-strong focus:border-blue focus:outline-none focus:ring-2 focus:ring-blue/25 transition-colors"
+              className="min-w-0 flex-1 bg-card text-ink border border-line rounded-input px-2.5 py-1 text-13 placeholder:text-ink-faint hover:border-line-strong focus:border-blue focus:outline-none focus:ring-2 focus:ring-blue/25 transition-colors"
             />
             <button
               type="button"
@@ -186,7 +186,7 @@ function AspectChecklist({ w, a }) {
                 w.toggleSpecificValue(a.name, draft.trim(), true);
                 setDraft("");
               }}
-              className="shrink-0 rounded-full border border-line px-2.5 py-1 text-[12px] font-semibold text-ink-secondary cursor-pointer hover:border-blue hover:text-blue disabled:opacity-40 disabled:cursor-default disabled:hover:border-line disabled:hover:text-ink-secondary transition-colors"
+              className="shrink-0 rounded-full border border-line px-2.5 py-1 text-12 font-semibold text-ink-secondary cursor-pointer hover:border-blue hover:text-blue disabled:opacity-40 disabled:cursor-default disabled:hover:border-line disabled:hover:text-ink-secondary transition-colors"
             >
               Add
             </button>
@@ -215,7 +215,7 @@ function Chip({ a, value, row, refused, saidByEbay, open, onClick }) {
         : label}
       onClick={onClick}
       className={cn(
-        "inline-flex items-center gap-1.5 max-w-full rounded-full border px-3 h-9 text-[13px]",
+        "inline-flex items-center gap-1.5 max-w-full rounded-full border px-3 h-9 text-13",
         "cursor-pointer transition-colors duration-150 text-left",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue/40",
         // Red beats the amber "required and empty" ring: one is a rule we
@@ -238,7 +238,7 @@ function Chip({ a, value, row, refused, saidByEbay, open, onClick }) {
         </>
       )}
       {refused && (
-        <span className="shrink-0 text-[11.5px] font-bold text-error">
+        <span className="shrink-0 text-12 font-bold text-error">
           {saidByEbay ? "eBay refused this" : "Fix this to publish"}
         </span>
       )}
@@ -281,7 +281,7 @@ function ChipEditor({ a, children, onNext, onClose, hasNext }) {
         <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close the editor">
           <X aria-hidden /> Close
         </Button>
-        <span className="ml-auto text-[11.5px] text-ink-faint hidden sm:inline">
+        <span className="ml-auto text-12 text-ink-faint hidden sm:inline">
           Enter — {hasNext ? "next required" : "done"} · Esc — close
         </span>
       </div>
@@ -427,11 +427,11 @@ export function DetailsCard({ w }) {
       <span className="inline-flex items-center gap-1.5">
         <ConfidenceMark row={row} />
         {refusedHere ? (
-          <span className="text-[12px] font-semibold text-error">
+          <span className="text-12 font-semibold text-error">
             {saidByEbay ? "eBay refused this" : "Fix this to publish"}
           </span>
         ) : missing && (
-          <span className="text-[12px] font-semibold text-warning">Required</span>
+          <span className="text-12 font-semibold text-warning">Required</span>
         )}
       </span>
     );
@@ -470,7 +470,7 @@ export function DetailsCard({ w }) {
           <span className="flex flex-wrap items-center gap-1.5 mt-1.5">
             {extras.map((s) => (
               <span key={s.i}
-                className="inline-flex items-center gap-1 rounded-full bg-bg-sunken border border-line px-2 py-0.5 text-[12px] font-semibold text-ink-secondary">
+                className="inline-flex items-center gap-1 rounded-full bg-bg-sunken border border-line px-2 py-0.5 text-12 font-semibold text-ink-secondary">
                 {s.value}
                 <button type="button" aria-label={`Remove ${a.name}: ${s.value}`}
                   onClick={() => removeRow(s.i)}
@@ -507,7 +507,7 @@ export function DetailsCard({ w }) {
         {missingRequired > 0 && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-input border border-warning/40 bg-warning-soft px-3.5 py-2.5">
             <AlertTriangle size={16} className="text-warning shrink-0" aria-hidden />
-            <span className="text-[13px] text-ink flex-1 min-w-0">
+            <span className="text-13 text-ink flex-1 min-w-0">
               <strong className="font-bold">
                 {missingRequired} required {missingRequired === 1 ? "detail is" : "details are"} empty
               </strong>
@@ -523,7 +523,7 @@ export function DetailsCard({ w }) {
 
         {aspects.length > 0 && (
           <div className="flex flex-col gap-3" data-chips>
-            <p className="text-[12px] font-semibold text-ink-faint tabular-nums">{summary}</p>
+            <p className="text-12 font-semibold text-ink-faint tabular-nums">{summary}</p>
             <div className="flex flex-wrap gap-2" role="list" aria-label="Item specifics">
               {chips.map((a) => (
                 <span key={a.name} role="listitem" className="max-w-full">
@@ -542,7 +542,7 @@ export function DetailsCard({ w }) {
                 <button
                   type="button"
                   onClick={() => setShowAll(true)}
-                  className="inline-flex items-center gap-1 rounded-full px-3 h-9 text-[13px] font-semibold text-blue cursor-pointer hover:underline underline-offset-2"
+                  className="inline-flex items-center gap-1 rounded-full px-3 h-9 text-13 font-semibold text-blue cursor-pointer hover:underline underline-offset-2"
                 >
                   Show {hiddenCount} more <ChevronRight size={14} aria-hidden />
                 </button>
@@ -622,7 +622,7 @@ export function DetailsCard({ w }) {
           {/* The key, one quiet line — it explains the two marks a seller
               actually sees on the chips, and nothing else. */}
           {w.form.item_specifics.length > 0 && (
-            <span className="text-[12px] text-ink-faint inline-flex items-center gap-3 flex-wrap">
+            <span className="text-12 text-ink-faint inline-flex items-center gap-3 flex-wrap">
               <span className="inline-flex items-center gap-1">
                 <Check size={13} className="text-green" aria-hidden /> AI read it off the item
               </span>

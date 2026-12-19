@@ -154,7 +154,7 @@ export function EbayAccountSection() {
           {/* The second line: the link out, and eBay's payout status beside
               it — on the text column rather than at the row's end, so a
               phone never truncates the account name to make room for it. */}
-          <p className="text-[13px] text-ink-secondary flex flex-wrap items-center gap-x-2 gap-y-1">
+          <p className="text-13 text-ink-secondary flex flex-wrap items-center gap-x-2 gap-y-1">
             {ebay.email && <span className="truncate">{ebay.email}</span>}
             <a href={SELLER_HUB} target="_blank" rel="noopener noreferrer"
               className="inline-flex items-center gap-1 font-semibold text-blue">
@@ -186,7 +186,7 @@ export function EbayAccountSection() {
               failed, and inventing "registration incomplete" from that would
               be a claim we cannot stand behind. */}
           {privileges && (!privileges.registration_complete || privileges.selling_limit) && (
-            <div className="flex flex-col gap-1.5 rounded-tile bg-warning-soft border border-warning/30 p-3 text-[13px]">
+            <div className="flex flex-col gap-1.5 rounded-tile bg-warning-soft border border-warning/30 p-3 text-13">
               {!privileges.registration_complete && (
                 <p className="text-ink flex gap-2">
                   <AlertTriangle size={15} className="text-warning shrink-0 mt-0.5" aria-hidden />
@@ -209,13 +209,13 @@ export function EbayAccountSection() {
             </div>
           )}
           {programsKnown && !hasPolicyProgram && (
-            <p className="text-[13px] text-ink-secondary">
+            <p className="text-13 text-ink-secondary">
               Business policies are off — turn them on under Returns &amp; payment.
             </p>
           )}
         </>
       ) : overview && !overview.connected ? (
-        <p className="text-[13px] text-ink-secondary">
+        <p className="text-13 text-ink-secondary">
           Couldn’t read the account details from eBay just now.
         </p>
       ) : null}

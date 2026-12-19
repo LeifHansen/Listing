@@ -44,7 +44,7 @@ const dateLong = (iso) => {
 function Fact({ label, value, tone, hint }) {
   return (
     <div className="flex flex-col gap-0.5 min-w-0">
-      <span className="text-[12px] font-semibold text-ink-faint inline-flex items-center gap-1">
+      <span className="text-12 font-semibold text-ink-faint inline-flex items-center gap-1">
         {label}{hint && <InfoTip text={hint} />}
       </span>
       <span className={cn(
@@ -66,7 +66,7 @@ function ArchivePhotos({ sessionId, listing }) {
   const shots = local.length ? local : (listing.image_urls || []);
   if (!shots.length) {
     return (
-      <p className="text-[13px] text-ink-faint">
+      <p className="text-13 text-ink-faint">
         Photos released after the sale — eBay still has them.
       </p>
     );
@@ -133,7 +133,7 @@ export function SoldArchive({ w }) {
               </TagPill>
             </span>
             {soldOn && (
-              <span className="text-[13px] text-ink-secondary">{soldOn}</span>
+              <span className="text-13 text-ink-secondary">{soldOn}</span>
             )}
           </div>
         </div>
@@ -178,7 +178,7 @@ export function SoldArchive({ w }) {
         {itemUrl && (
           <a
             href={itemUrl} target="_blank" rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-blue hover:underline w-fit"
+            className="inline-flex items-center gap-1.5 text-13 font-semibold text-blue hover:underline w-fit"
           >
             View the sold listing on eBay <ExternalLink size={13} aria-hidden />
           </a>
@@ -240,7 +240,7 @@ export function SoldArchive({ w }) {
           </p>
         )}
         {(listing.item_specifics || []).some((s) => (s.value || "").trim()) && (
-          <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-1.5 text-[13px]">
+          <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-1.5 text-13">
             {listing.item_specifics.filter((s) => (s.value || "").trim()).map((s) => (
               <div key={s.name} className="flex gap-2 min-w-0">
                 <dt className="text-ink-faint shrink-0">{s.name}</dt>
@@ -263,7 +263,7 @@ export function SoldArchive({ w }) {
               <PackageCheck size={20} aria-hidden />
             </span>
             <span className="min-w-0">
-              <span className="block text-[15px] sm:text-base font-bold text-ink leading-tight">
+              <span className="block text-15 sm:text-base font-bold text-ink leading-tight">
                 This one's sold
               </span>
             </span>

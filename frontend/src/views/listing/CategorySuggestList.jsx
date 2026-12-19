@@ -30,7 +30,7 @@ export function CategorySuggestList({
       onKeyDown={onKeyDown}
       className={cn("flex flex-col gap-1.5 rounded-input border border-line bg-bg-sunken p-2", className)}
     >
-      <div className="flex items-center gap-1.5 text-[12px] font-semibold text-ink-faint">
+      <div className="flex items-center gap-1.5 text-12 font-semibold text-ink-faint">
         <FolderTree size={13} aria-hidden />
         <span className="min-w-0 truncate">{title}</span>
         {onClose && (
@@ -43,13 +43,13 @@ export function CategorySuggestList({
       </div>
       {children}
       {sugg?.loading && (
-        <p className="text-[13px] text-ink-secondary px-1 py-1">Matching eBay categories…</p>
+        <p className="text-13 text-ink-secondary px-1 py-1">Matching eBay categories…</p>
       )}
       {sugg?.error && (
-        <p className="text-[13px] text-ink-secondary px-1 py-1">{sugg.error}</p>
+        <p className="text-13 text-ink-secondary px-1 py-1">{sugg.error}</p>
       )}
       {sugg?.items && !sugg.items.length && (
-        <p className="text-[13px] text-ink-secondary px-1 py-1">{emptyText}</p>
+        <p className="text-13 text-ink-secondary px-1 py-1">{emptyText}</p>
       )}
       {sugg?.items?.map((c) => (
         <button
@@ -58,7 +58,7 @@ export function CategorySuggestList({
           onClick={() => onChoose(c)}
           aria-pressed={String(c.category_id) === id}
           className={cn(
-            "w-full flex items-center justify-between gap-2 text-left px-2.5 py-2 rounded-input border text-[13px]",
+            "w-full flex items-center justify-between gap-2 text-left px-2.5 py-2 rounded-input border text-13",
             "transition-colors duration-150 cursor-pointer",
             String(c.category_id) === id
               ? "border-blue bg-blue-soft"
@@ -66,7 +66,7 @@ export function CategorySuggestList({
           )}
         >
           <span className="min-w-0 text-ink leading-snug">{c.path || c.category_name}</span>
-          <span className="shrink-0 font-display font-bold text-blue tabular-nums text-[12px]">
+          <span className="shrink-0 font-display font-bold text-blue tabular-nums text-12">
             #{c.category_id}
           </span>
         </button>

@@ -30,16 +30,16 @@ export function SaleCard({ event, onViewListings, onEdit, onEnd, busy }) {
     )}>
       <header className="flex items-start gap-3">
         <div className="shrink-0 grid place-items-center rounded-tile bg-blue-soft text-blue
-          font-display font-bold tabular-nums size-14 text-[19px] leading-none">
+          font-display font-bold tabular-nums size-14 text-19 leading-none">
           {pct != null ? `${Math.round(pct)}%` : "—"}
-          <span className="text-[10px] font-semibold -mt-2">{pct != null ? "off" : "varies"}</span>
+          <span className="text-11 font-semibold -mt-2">{pct != null ? "off" : "varies"}</span>
         </div>
         <div className="min-w-0 flex-1">
-          <h3 className="font-semibold text-[15px] text-ink truncate" title={event.name}>
+          <h3 className="font-semibold text-15 text-ink truncate" title={event.name}>
             {event.name || "Untitled sale"}
           </h3>
-          <p className="text-[12.5px] text-ink-secondary flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-bold", STATE_STYLE[state])}>
+          <p className="text-13 text-ink-secondary flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className={cn("rounded-full px-2 py-0.5 text-11 font-bold", STATE_STYLE[state])}>
               {STATE_LABEL[state]}
             </span>
             <span className="inline-flex items-center gap-1">
@@ -56,14 +56,14 @@ export function SaleCard({ event, onViewListings, onEdit, onEnd, busy }) {
         </div>
       )}
 
-      <p className="text-[12.5px] text-ink-secondary flex flex-wrap items-center gap-x-2 gap-y-1">
+      <p className="text-13 text-ink-secondary flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="font-semibold text-ink tabular-nums">
           {event.count == null ? "Listings picked by rule"
             : `${event.count} listing${event.count === 1 ? "" : "s"}`}
         </span>
         <span>· {event.source === "app" ? "Made here" : "From Seller Hub"}</span>
         {!event.editable && event.read_only_reason && state !== "ended" && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-bg-sunken px-2 py-0.5 text-[11px] font-semibold text-ink-secondary"
+          <span className="inline-flex items-center gap-1 rounded-full bg-bg-sunken px-2 py-0.5 text-11 font-semibold text-ink-secondary"
             title="This app keeps sales simple — one percentage off a list of listings. This one is set up another way, so it's shown here and changed in Seller Hub.">
             <Lock size={11} aria-hidden /> Managed in Seller Hub · {event.read_only_reason}
           </span>
@@ -89,7 +89,7 @@ export function SaleCard({ event, onViewListings, onEdit, onEnd, busy }) {
         )}
         {!event.editable && state !== "ended" && (
           <a href={event.seller_hub_url} target="_blank" rel="noreferrer"
-            className="inline-flex items-center gap-1 text-[13px] font-semibold text-blue hover:underline">
+            className="inline-flex items-center gap-1 text-13 font-semibold text-blue hover:underline">
             Open in Seller Hub <ExternalLink size={13} aria-hidden />
           </a>
         )}

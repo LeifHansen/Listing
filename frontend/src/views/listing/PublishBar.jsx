@@ -67,7 +67,7 @@ function IssueRow({ it, onFix, onAction }) {
           {more && (
             <button type="button" onClick={() => setOpen((v) => !v)}
               aria-expanded={open}
-              className="text-[12.5px] font-semibold text-blue cursor-pointer hover:underline">
+              className="text-13 font-semibold text-blue cursor-pointer hover:underline">
               {open ? "Hide" : (action ? "Why?" : "How to fix")}
             </button>
           )}
@@ -111,7 +111,7 @@ function IssueList({ issues, onFix, onAction, bare = false }) {
       {blocking.length > 0 && (
         <>
           {!bare && (
-            <p className="mt-3 text-[12px] font-bold uppercase tracking-wide text-warning">
+            <p className="mt-3 text-12 font-bold uppercase tracking-wide text-warning">
               {blocking.length === 1 ? "Blocking this listing" : `Blocking this listing (${blocking.length})`}
             </p>
           )}
@@ -122,7 +122,7 @@ function IssueList({ issues, onFix, onAction, bare = false }) {
       )}
       {advice.length > 0 && blocking.length === 0 && (
         <>
-          <p className="mt-3 text-[12px] font-bold uppercase tracking-wide text-ink-faint">
+          <p className="mt-3 text-12 font-bold uppercase tracking-wide text-ink-faint">
             Optional
           </p>
           <ul className="mt-2 flex flex-col gap-3">
@@ -173,7 +173,7 @@ function MultiResultPanel({ r, onFix }) {
             {res.ok && res.url && (
               <a
                 href={res.url} target="_blank" rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 mt-1 text-[13px] font-semibold text-blue hover:underline"
+                className="inline-flex items-center gap-1 mt-1 text-13 font-semibold text-blue hover:underline"
               >
                 View on {labelFor(key)} <ExternalLink size={12} aria-hidden />
               </a>
@@ -418,7 +418,7 @@ function AskAI({ w, open, onClose }) {
         }}
         placeholder='Ask AI to change anything — "make the title punchier, price at $45"'
         aria-label="Refine listing with AI"
-        className="flex-1 min-w-0 h-10 bg-bg-sunken rounded-input border border-line px-3 text-[14px] placeholder:text-ink-faint focus:border-blue focus:outline-none focus:ring-2 focus:ring-blue/25"
+        className="flex-1 min-w-0 h-10 bg-bg-sunken rounded-input border border-line px-3 text-14 placeholder:text-ink-faint focus:border-blue focus:outline-none focus:ring-2 focus:ring-blue/25"
       />
       <Button variant="primary" size="sm" onClick={apply} disabled={!prompt.trim()}>
         Apply
@@ -596,12 +596,12 @@ export function PublishBar({ w }) {
               : <AlertTriangle size={20} aria-hidden />}
           </span>
           <span className="min-w-0">
-            <span className="block text-[15px] sm:text-base font-bold text-ink leading-tight truncate">
+            <span className="block text-15 sm:text-base font-bold text-ink leading-tight truncate">
               {status.head}
             </span>
             {ready ? (
               status.sub && (
-                <span className="block text-[13px] text-ink-secondary leading-snug mt-0.5">
+                <span className="block text-13 text-ink-secondary leading-snug mt-0.5">
                   {status.sub}
                 </span>
               )
@@ -613,7 +613,7 @@ export function PublishBar({ w }) {
                     type="button"
                     onClick={() => jumpTo(b.target)}
                     title={b.why}
-                    className="inline-flex items-center gap-1 rounded-full bg-warning-soft border border-warning/40 px-2.5 py-0.5 text-[12px] font-bold text-warning cursor-pointer hover:border-warning transition-colors"
+                    className="inline-flex items-center gap-1 rounded-full bg-warning-soft border border-warning/40 px-2.5 py-0.5 text-12 font-bold text-warning cursor-pointer hover:border-warning transition-colors"
                   >
                     {b.label} <ArrowRight size={11} aria-hidden />
                   </button>

@@ -30,7 +30,7 @@ export function DiscountPanel({ count, inOtherSales = 0, limits, busy, onSubmit,
       <div className="rounded-[13px] border border-line bg-bg-sunken p-3.5 flex flex-col gap-3">
         <PercentField value={percent} onChange={setPercent} limits={limits} disabled={busy} />
         <DurationField value={days} onChange={setDays} limits={limits} disabled={busy} />
-        <p className="text-[12px] text-ink-secondary">
+        <p className="text-12 text-ink-secondary">
           Ends {endLabel}.
         </p>
         {inOtherSales > 0 && (
@@ -38,7 +38,7 @@ export function DiscountPanel({ count, inOtherSales = 0, limits, busy, onSubmit,
             label={`Move the ${inOtherSales} already in another sale`} />
         )}
         {!ok && percent !== "" && (
-          <p className="text-[12px] font-semibold text-error">
+          <p className="text-12 font-semibold text-error">
             Pick a whole number from {limits.min_percent} to {limits.max_percent}%.
           </p>
         )}

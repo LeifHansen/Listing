@@ -44,7 +44,7 @@ export function BrandProgress({ value, caption, className }) {
         </div>
       </div>
       {caption && (
-        <p className={cn("mt-2 text-[13px] text-ink-secondary tabular-nums text-center")}>
+        <p className={cn("mt-2 text-13 text-ink-secondary tabular-nums text-center")}>
           {caption}
         </p>
       )}

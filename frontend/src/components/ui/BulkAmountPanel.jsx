@@ -28,7 +28,7 @@ export function BulkAmountPanel({ amount, count, total = count, busy, onSubmit, 
       className="overflow-hidden"
     >
       <div className={cn("rounded-[13px] border border-line bg-bg-sunken p-3.5", className)}>
-        <label className="flex flex-wrap items-center gap-2 text-[13px] font-semibold text-ink">
+        <label className="flex flex-wrap items-center gap-2 text-13 font-semibold text-ink">
           {label}
           <span className="inline-flex items-center gap-1">
             <input
@@ -49,14 +49,14 @@ export function BulkAmountPanel({ amount, count, total = count, busy, onSubmit, 
             <span className="text-ink-secondary">{unit}</span>
           </span>
         </label>
-        {note && <p className="mt-2 text-[12px] text-ink-secondary">{note}</p>}
+        {note && <p className="mt-2 text-12 text-ink-secondary">{note}</p>}
         {count < total && (
-          <p className="mt-1 text-[12px] text-ink-secondary">
+          <p className="mt-1 text-12 text-ink-secondary">
             Covers {count} of {total} — run it again for the rest.
           </p>
         )}
         {!valid && (
-          <p className="mt-1 text-[12px] font-semibold text-error">
+          <p className="mt-1 text-12 font-semibold text-error">
             Enter a number between {min} and {max}.
           </p>
         )}

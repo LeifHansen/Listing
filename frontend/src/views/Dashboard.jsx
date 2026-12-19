@@ -127,7 +127,7 @@ function RecRow({ rec, openListing, onAct, ActIcon }) {
       </span>
       <div className="min-w-0 flex-1">
         <p className="font-semibold text-sm text-ink truncate">{rec.listing_title}</p>
-        <p className="text-[13px] text-ink-secondary">{rec.reason}</p>
+        <p className="text-13 text-ink-secondary">{rec.reason}</p>
       </div>
       {/* Most rows are a way IN to the listing: the work — a measurement, a
           new price — is done in the editor, and the arrow says
@@ -224,7 +224,7 @@ function GroupHead({ group, Icon }) {
           the fill was shown 50, filled 25 of them, and found the badge still
           reading 50 — 25 that had been below the cap had taken their place.
           The work happened and the number could not show it. */}
-      <span className="grid place-items-center font-display tabular-nums text-[11px] font-bold rounded-full bg-bg-sunken px-1.5 min-w-5 h-5 text-ink-secondary">
+      <span className="grid place-items-center font-display tabular-nums text-11 font-bold rounded-full bg-bg-sunken px-1.5 min-w-5 h-5 text-ink-secondary">
         {groupSize(group)}
       </span>
     </>
@@ -298,7 +298,7 @@ function RecGroup({ group, cap, openListing, sendOffers, finishEverything,
           sight is the shape of a hang — so the group says which listing it is
           on and how far through it is. */}
       {progress && (
-        <p className="px-4 pb-3.5 -mt-1 text-[13px] text-ink-secondary flex items-center gap-1.5">
+        <p className="px-4 pb-3.5 -mt-1 text-13 text-ink-secondary flex items-center gap-1.5">
           <Loader2 size={14} className="animate-spin shrink-0" aria-hidden />
           <span className="truncate">
             {progress.title ? `“${progress.title}” · ` : ""}
@@ -401,7 +401,7 @@ function MirrorStatus() {
       <button
         type="button"
         onClick={() => openSettings("ebay-account")}
-        className="inline-flex items-center gap-1.5 text-[13px] font-medium text-warning cursor-pointer hover:underline"
+        className="inline-flex items-center gap-1.5 text-13 font-medium text-warning cursor-pointer hover:underline"
       >
         <Store size={14} aria-hidden /> Connect eBay in Settings to mirror your store here
       </button>
@@ -420,7 +420,7 @@ function MirrorStatus() {
       ? ` ${Math.min(p.done, p.total)} of ${p.total} listings`
       : "";
     return (
-      <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink-secondary">
+      <span className="inline-flex items-center gap-1.5 text-13 font-medium text-ink-secondary">
         <Loader2 size={14} className="animate-spin" aria-hidden />
         {` Syncing your eBay store…${detail}`}
       </span>
@@ -428,7 +428,7 @@ function MirrorStatus() {
   }
   if (mirror.kind === "error") {
     return (
-      <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-warning">
+      <span className="inline-flex items-center gap-1.5 text-13 font-medium text-warning">
         <RefreshCw size={14} aria-hidden /> Store sync hit a snag — retry from Listings
       </span>
     );
@@ -438,7 +438,7 @@ function MirrorStatus() {
   // checked. Same icon in a quieter colour, and the certainty removed from
   // both the line and its tooltip. See lib/storeMirror.
   return (
-    <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink-secondary"
+    <span className="inline-flex items-center gap-1.5 text-13 font-medium text-ink-secondary"
       title={mirror.title}>
       <CheckCircle2 size={14}
         className={mirror.kind === "partial" ? "text-ink-faint" : "text-success"}
@@ -505,7 +505,7 @@ function SoldRangePicker({ value, onChange }) {
       onChange={(e) => onChange(e.target.value)}
       className={cn(
         "appearance-none rounded-full border border-line bg-bg-sunken",
-        "px-2.5 py-1 pr-6 text-[11px] font-bold text-ink-secondary cursor-pointer",
+        "px-2.5 py-1 pr-6 text-11 font-bold text-ink-secondary cursor-pointer",
         "bg-[length:9px] bg-[right_8px_center] bg-no-repeat",
         "focus:outline-none focus:ring-2 focus:ring-blue/40",
       )}
@@ -876,10 +876,10 @@ export function Dashboard() {
         <Card className="relative overflow-hidden p-7 sm:p-8">
           <div className="flex flex-wrap items-start gap-6 justify-between">
             <div className="min-w-0">
-              <h1 className="text-2xl sm:text-[28px] font-bold text-ink">
+              <h1 className="text-2xl sm:text-28 font-bold text-ink">
                 {greeting()}{user ? `, ${user.display_name || user.email.split("@")[0]}` : ""} 👋
               </h1>
-              <p className="mt-1.5 text-[15px] text-ink-secondary">
+              <p className="mt-1.5 text-15 text-ink-secondary">
                 {todays.length > 0
                   ? <>You've created <strong className="text-ink">{todays.length}</strong> listing{todays.length === 1 ? "" : "s"} today.</>
                   : "Ready to flip something today?"}
@@ -992,7 +992,7 @@ export function Dashboard() {
         const topViews = top ? (metricsById[top.id].views || 0) : 0;
         return (
           <motion.div variants={rise}>
-            <Card className="py-3.5 px-5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[13px] text-ink-secondary">
+            <Card className="py-3.5 px-5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-13 text-ink-secondary">
               <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
                 <BarChart3 size={15} className="text-blue" aria-hidden /> Traffic · 90 days
               </span>

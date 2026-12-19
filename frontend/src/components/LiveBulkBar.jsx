@@ -46,7 +46,7 @@ export function LiveBulkBar({
     <div className="sticky top-2 z-20 flex flex-col gap-2 rounded-card
       border border-blue/35 bg-blue-soft/90 backdrop-blur px-3 py-2.5 shadow-card">
       <div className="flex items-center gap-2 min-w-0">
-        <label className="flex items-center gap-2 text-[13px] font-semibold text-ink cursor-pointer select-none min-w-0">
+        <label className="flex items-center gap-2 text-13 font-semibold text-ink cursor-pointer select-none min-w-0">
           <input
             type="checkbox"
             checked={allSelected}
@@ -62,7 +62,7 @@ export function LiveBulkBar({
           </span>
         </label>
         {running && (
-          <span className="text-[13px] text-ink-secondary tabular-nums truncate min-w-0"
+          <span className="text-13 text-ink-secondary tabular-nums truncate min-w-0"
             role="status" aria-live="polite">
             {/* A sale action is one eBay request for the lot: no "3 of 10". */}
             {running.single ? `${running.verb}…`

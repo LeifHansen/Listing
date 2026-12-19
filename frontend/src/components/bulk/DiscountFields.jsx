@@ -10,7 +10,7 @@ function Chip({ on, onClick, children, disabled }) {
   return (
     <button type="button" onClick={onClick} aria-pressed={on} disabled={disabled}
       className={cn(
-        "shrink-0 h-8 px-3 rounded-full text-[13px] font-semibold border tabular-nums",
+        "shrink-0 h-8 px-3 rounded-full text-13 font-semibold border tabular-nums",
         "cursor-pointer transition-colors duration-150 disabled:opacity-45 disabled:cursor-default",
         on ? "bg-blue text-on-accent border-blue"
           : "bg-card text-ink-secondary border-line hover:text-ink hover:border-line-strong",
@@ -27,13 +27,13 @@ export function PercentField({ value, onChange, limits, disabled, label = "How m
   const custom = value !== "" && !choices.includes(Number(value));
   return (
     <div className="flex flex-col gap-1.5" role="group" aria-labelledby={id}>
-      <span id={id} className="text-[13px] font-semibold text-ink">{label}</span>
+      <span id={id} className="text-13 font-semibold text-ink">{label}</span>
       <div className="flex flex-wrap items-center gap-1.5">
         {choices.map((p) => (
           <Chip key={p} on={Number(value) === p && !custom} disabled={disabled}
             onClick={() => onChange(p)}>{p}%</Chip>
         ))}
-        <label className={cn("inline-flex items-center gap-1 h-8 pl-3 pr-2 rounded-full border text-[13px] font-semibold",
+        <label className={cn("inline-flex items-center gap-1 h-8 pl-3 pr-2 rounded-full border text-13 font-semibold",
           custom ? "border-blue text-ink" : "border-line text-ink-secondary")}>
           Other
           <input type="number" inputMode="numeric" min={limits.min_percent} max={limits.max_percent}
@@ -55,7 +55,7 @@ export function DurationField({ value, onChange, until, onUntil, limits, disable
   const choices = DURATION_CHOICES.filter((d) => d <= limits.max_days);
   return (
     <div className="flex flex-col gap-1.5" role="group" aria-labelledby={id}>
-      <span id={id} className="text-[13px] font-semibold text-ink">Runs for</span>
+      <span id={id} className="text-13 font-semibold text-ink">Runs for</span>
       <div className="flex flex-wrap items-center gap-1.5">
         {choices.map((d) => (
           <Chip key={d} on={value === d} disabled={disabled} onClick={() => onChange(d)}>
@@ -70,7 +70,7 @@ export function DurationField({ value, onChange, until, onUntil, limits, disable
         {value === "until" && onUntil && (
           <input type="date" value={until || ""} onChange={(e) => onUntil(e.target.value)}
             aria-label="Last day of the sale" disabled={disabled}
-            className="h-8 rounded-full border border-line bg-card px-3 text-[13px]" />
+            className="h-8 rounded-full border border-line bg-card px-3 text-13" />
         )}
       </div>
     </div>

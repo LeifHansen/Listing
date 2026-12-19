@@ -26,35 +26,35 @@ export function ConversationRow({ conversation: c, active, showSource, onClick }
     >
       <span
         aria-hidden
-        className="grid place-items-center size-10 shrink-0 rounded-full bg-blue-soft text-blue font-display font-bold text-[13px]"
+        className="grid place-items-center size-10 shrink-0 rounded-full bg-blue-soft text-blue font-display font-bold text-13"
       >
         {initials(c.counterparty)}
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-2">
           <span className={cn(
-            "truncate text-[14px] text-ink",
+            "truncate text-14 text-ink",
             c.unread > 0 ? "font-bold" : "font-semibold",
           )}>
             {c.counterparty || "Unknown buyer"}
           </span>
-          <span className="ml-auto shrink-0 text-[11px] text-ink-faint"
+          <span className="ml-auto shrink-0 text-11 text-ink-faint"
             title={c.last_at || undefined}>
             {timeAgo(c.last_at)}
           </span>
         </span>
-        <span className="block text-[12px] text-ink-secondary leading-snug line-clamp-2 mt-0.5">
+        <span className="block text-12 text-ink-secondary leading-snug line-clamp-2 mt-0.5">
           {c.snippet || "No messages yet"}
         </span>
         {/* eBay threads are per-buyer PER ITEM, so without the listing one
             buyer asking about two things reads as two identical rows. */}
         {c.title && (
-          <span className="block truncate text-[11px] text-ink-faint mt-0.5">
+          <span className="block truncate text-11 text-ink-faint mt-0.5">
             {c.title}
           </span>
         )}
         {showSource && c.marketplace_label && (
-          <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">
+          <span className="inline-flex items-center gap-1 mt-1 text-11 font-semibold uppercase tracking-wide text-ink-faint">
             <Store size={10} aria-hidden /> {c.marketplace_label}
           </span>
         )}
@@ -139,7 +139,7 @@ export function MessagesInbox() {
           // and two red badges side by side are indistinguishable anyway.
           <span
             aria-hidden
-            className="absolute top-1.5 right-1.5 grid place-items-center min-w-[18px] h-[18px] px-1 rounded-full bg-blue text-on-accent font-display text-[10px] font-bold tabular-nums"
+            className="absolute top-1.5 right-1.5 grid place-items-center min-w-[18px] h-[18px] px-1 rounded-full bg-blue text-on-accent font-display text-11 font-bold tabular-nums"
           >
             {unread > 9 ? "9+" : unread}
           </span>
@@ -161,12 +161,12 @@ export function MessagesInbox() {
           >
             <div className="flex items-center justify-between px-4 py-3 border-b border-line">
               <span className="font-bold text-sm text-ink">Messages</span>
-              <span className="text-[11px] text-ink-faint">From buyers</span>
+              <span className="text-11 text-ink-faint">From buyers</span>
             </div>
 
             {conversations.length === 0 ? (
               <div className="px-4 py-8 text-center">
-                <p className="text-[13px] text-ink-secondary">
+                <p className="text-13 text-ink-secondary">
                   {inboxEmptyCopy(messages)}
                 </p>
                 {messages.reason === "not_connected" && (

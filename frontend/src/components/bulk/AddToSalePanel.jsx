@@ -33,8 +33,8 @@ export function AddToSalePanel({ count, sales, inOtherSales = 0, busy, onSubmit,
                 <input type="radio" name="sale" checked={picked === e.id}
                   onChange={() => setPicked(e.id)} className="accent-(--brand-blue)" />
                 <span className="flex-1 min-w-0">
-                  <span className="block text-[13.5px] font-semibold text-ink truncate">{e.name}</span>
-                  <span className="block text-[12px] text-ink-secondary">
+                  <span className="block text-14 font-semibold text-ink truncate">{e.name}</span>
+                  <span className="block text-12 text-ink-secondary">
                     {e.percent_off}% off · {saleWhen(e)} · {e.count ?? 0} listing{e.count === 1 ? "" : "s"}
                   </span>
                 </span>
@@ -42,7 +42,7 @@ export function AddToSalePanel({ count, sales, inOtherSales = 0, busy, onSubmit,
             ))}
           </div>
         ) : (
-          <p className="text-[13px] text-ink-secondary">
+          <p className="text-13 text-ink-secondary">
             No sale to add to yet — start one for these {count}.
           </p>
         )}

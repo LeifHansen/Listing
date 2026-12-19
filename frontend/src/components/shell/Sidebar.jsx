@@ -83,7 +83,7 @@ function Brand({ collapsed }) {
           className="h-14 w-auto object-contain"
         />
       ) : (
-        <span className="font-display font-bold text-[19px] text-ink whitespace-nowrap">
+        <span className="font-display font-bold text-19 text-ink whitespace-nowrap">
           Thryft <span className="text-blue">Shop</span>
         </span>
       )}
@@ -117,7 +117,7 @@ function NavItem({ item, active, collapsed, badge, onClick }) {
       <Icon size={19} strokeWidth={2} className="relative shrink-0" aria-hidden />
       {!collapsed && <span className="relative flex-1 text-left">{item.label}</span>}
       {!collapsed && badge != null && badge > 0 && (
-        <span className="relative rounded-full bg-blue text-on-accent text-[11px] font-bold px-1.5 min-w-5 h-5 grid place-items-center">
+        <span className="relative rounded-full bg-blue text-on-accent text-11 font-bold px-1.5 min-w-5 h-5 grid place-items-center">
           {badge}
         </span>
       )}
@@ -191,7 +191,7 @@ export function Sidebar() {
             </span>
             {!collapsed && (
               <span className="flex-1 min-w-0 text-left">
-                <span className="block truncate font-semibold text-ink text-[13px]">
+                <span className="block truncate font-semibold text-ink text-13">
                   {user.display_name || user.email}
                 </span>
                 <span className="text-xs text-ink-faint inline-flex items-center gap-1">
@@ -232,7 +232,7 @@ export function Sidebar() {
           >
             {collapsed ? <PanelLeftOpen size={18} aria-hidden /> : <PanelLeftClose size={18} aria-hidden />}
           </button>
-          {!collapsed && <span className="ml-auto pr-2 text-[11px] text-ink-faint font-medium">{APP_VERSION}</span>}
+          {!collapsed && <span className="ml-auto pr-2 text-11 text-ink-faint font-medium">{APP_VERSION}</span>}
         </div>
       </div>
     </motion.aside>
@@ -273,7 +273,7 @@ export function BottomNav() {
             onClick={() => navTo(item.id)}
             className={cn(
               "flex flex-col items-center justify-center gap-0.5 min-w-11 min-h-11 rounded-button",
-              "text-[10px] font-semibold transition-colors duration-150 cursor-pointer",
+              "text-11 font-semibold transition-colors duration-150 cursor-pointer",
               isNew
                 ? "text-on-accent bg-blue rounded-full size-12 -mt-5 shadow-float shrink-0"
                 : active ? "text-blue" : "text-ink-secondary",

@@ -22,9 +22,9 @@ const buttonVariants = cva(
         success: "bg-green text-on-accent rounded-full shadow-card hover:shadow-card-hover",
       },
       size: {
-        sm: "h-9 px-3.5 text-[13px]",
+        sm: "h-9 px-3.5 text-13",
         md: "h-11 px-5 text-sm",
-        lg: "h-12 px-6 text-[15px]",
+        lg: "h-12 px-6 text-15",
         icon: "size-11 rounded-button",
         iconSm: "size-9 rounded-[12px]",
       },

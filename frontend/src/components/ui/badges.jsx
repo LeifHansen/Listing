@@ -40,12 +40,12 @@ export function PriceBadge({
       title={title}
       className={cn(
         "inline-flex items-baseline gap-0.5 rounded-full bg-green-soft px-2.5 py-0.5",
-        "font-display text-[13px] font-bold text-green tabular-nums",
+        "font-display text-13 font-bold text-green tabular-nums",
         className,
       )}
     >
       {prefix && (
-        <span className="mr-0.5 text-[11px] font-semibold uppercase tracking-wide opacity-75">
+        <span className="mr-0.5 text-11 font-semibold uppercase tracking-wide opacity-75">
           {prefix}
         </span>
       )}
@@ -71,7 +71,7 @@ export function FormatBadge({ listing, className }) {
       title={formatSummary(l, (v) => formatMoney(v, l.currency || "USD"))}
       className={cn(
         "inline-flex items-center gap-1 rounded-full bg-blue-soft border border-blue/25",
-        "px-2 py-0.5 text-[11px] font-bold text-blue", className,
+        "px-2 py-0.5 text-11 font-bold text-blue", className,
       )}
     >
       <Gavel size={11} aria-hidden />
@@ -144,7 +144,7 @@ function OriginChip({ kind, className }) {
   return (
     <span title={meta.tip} className={cn("cursor-help", className)}>
       <TagPill tone={meta.tone}>
-        {kind === "imported" ? <EbayMark className="text-[12px]" /> : meta.label}
+        {kind === "imported" ? <EbayMark className="text-12" /> : meta.label}
       </TagPill>
     </span>
   );
@@ -201,7 +201,7 @@ export function ConfidenceChip({ level, className }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold",
+        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-11 font-bold",
         meta.cls, className,
       )}
       title={`AI confidence: ${level} — ${meta.tip}`}

@@ -45,7 +45,7 @@ export function Field({ label, hint, help, note, error, children, className }) {
   return (
     <label className={cn("flex flex-col gap-1.5 min-w-0", className)}>
       {label && (
-        <span className="text-[13px] font-semibold text-ink flex items-center gap-1.5">
+        <span className="text-13 font-semibold text-ink flex items-center gap-1.5">
           {label}
           {hint && <span className="font-normal text-ink-faint">{hint}</span>}
           <InfoTip text={tip} />
@@ -62,7 +62,7 @@ export const Input = forwardRef(function Input({ className, needsFix, ...props }
     <input
       ref={ref}
       data-fix={needsFix || undefined}
-      className={cn(controlClasses, "h-11 text-[15px]", className)}
+      className={cn(controlClasses, "h-11 text-15", className)}
       {...props}
     />
   );
@@ -73,7 +73,7 @@ export const Textarea = forwardRef(function Textarea({ className, needsFix, ...p
     <textarea
       ref={ref}
       data-fix={needsFix || undefined}
-      className={cn(controlClasses, "py-3 text-[15px] leading-relaxed resize-y", className)}
+      className={cn(controlClasses, "py-3 text-15 leading-relaxed resize-y", className)}
       {...props}
     />
   );
@@ -86,7 +86,7 @@ export const Select = forwardRef(function Select({
     <select
       ref={ref}
       data-fix={needsFix || undefined}
-      className={cn(controlClasses, "h-11 text-[15px] appearance-none pr-9 bg-no-repeat",
+      className={cn(controlClasses, "h-11 text-15 appearance-none pr-9 bg-no-repeat",
         "bg-[url('data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%236b7280%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m6%209%206%206%206-6%22%2F%3E%3C%2Fsvg%3E')]",
         "bg-[position:right_14px_center]",
         className)}

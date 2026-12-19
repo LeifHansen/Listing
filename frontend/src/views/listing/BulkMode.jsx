@@ -91,13 +91,13 @@ function LostItemCard({ item, onDismiss, dismissing }) {
           />
         )}
         <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-1.5 text-[13px] font-bold text-ink">
+          <p className="flex items-center gap-1.5 text-13 font-bold text-ink">
             <AlertTriangle size={14} className="shrink-0 text-warning" aria-hidden />
             <span className="min-w-0 truncate">
               {item.title || "Couldn't identify this item"}
             </span>
           </p>
-          <p className="mt-1 text-[13px] text-ink-secondary">
+          <p className="mt-1 text-13 text-ink-secondary">
             {item.error || "Couldn't identify this item."}
           </p>
         </div>

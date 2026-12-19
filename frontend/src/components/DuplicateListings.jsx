@@ -59,13 +59,13 @@ function DuplicateRow({ item, ending, onEnd }) {
             </TagPill>
           )}
         </div>
-        <p className="mt-0.5 text-[12px] text-ink-secondary tabular-nums">
+        <p className="mt-0.5 text-12 text-ink-secondary tabular-nums">
           Item {item.ebay_listing_id}{when ? ` · listed ${when}` : ""}
         </p>
       </div>
       {item.view_url && (
         <a href={item.view_url} target="_blank" rel="noreferrer"
-          className="inline-flex items-center gap-1 text-[13px] font-semibold text-blue hover:underline shrink-0">
+          className="inline-flex items-center gap-1 text-13 font-semibold text-blue hover:underline shrink-0">
           View <ExternalLink size={13} aria-hidden />
         </a>
       )}
@@ -87,7 +87,7 @@ function DuplicateGroup({ group, ending, onEnd }) {
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <TagPill tone={meta.tone}>{meta.label}</TagPill>
-            <span className="text-[12px] font-semibold text-ink-secondary">
+            <span className="text-12 font-semibold text-ink-secondary">
               {group.listings.length} live listings
             </span>
           </div>
@@ -111,12 +111,12 @@ function DuplicateGroup({ group, ending, onEnd }) {
           >
             <div className="pt-3 space-y-2">
               {group.reasons.map((r) => (
-                <p key={r} className="text-[13px] text-ink-secondary">• {r}</p>
+                <p key={r} className="text-13 text-ink-secondary">• {r}</p>
               ))}
               {/* The reasons this might be perfectly fine carry equal weight —
                   a seller really can own two of the same thing. */}
               {group.caveats.map((c) => (
-                <p key={c} className="flex items-start gap-1.5 text-[13px] text-warning">
+                <p key={c} className="flex items-start gap-1.5 text-13 text-warning">
                   <Info size={13} className="mt-0.5 shrink-0" aria-hidden /> {c}
                 </p>
               ))}
@@ -243,7 +243,7 @@ export function DuplicateListings({ onChanged }) {
             drops what you dismissed is indistinguishable from a scan that
             stopped finding anything. */}
         {state.hidden > 0 && (
-          <p className="px-4 pt-4 pb-3 text-[13px] text-ink-secondary">
+          <p className="px-4 pt-4 pb-3 text-13 text-ink-secondary">
             {state.hidden} dismissed — back if edited.
           </p>
         )}

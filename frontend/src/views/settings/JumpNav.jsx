@@ -59,7 +59,7 @@ export function JumpNav({ sections, className }) {
             onClick={() => jump(s.id)}
             aria-current={active === s.id ? "location" : undefined}
             className={cn(
-              "shrink-0 h-10 px-3 text-[13px] font-semibold cursor-pointer",
+              "shrink-0 h-10 px-3 text-13 font-semibold cursor-pointer",
               "border-b-2 -mb-px transition-colors duration-150",
               active === s.id
                 ? "border-blue text-ink"

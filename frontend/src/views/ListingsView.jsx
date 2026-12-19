@@ -773,7 +773,7 @@ export function ListingsView({ search = "" }) {
               aria-pressed={tabId === t.id}
               title={t.sub}
               className={cn(
-                "shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-[13px]",
+                "shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-13",
                 "font-semibold cursor-pointer transition-colors duration-150 border",
                 tabId === t.id
                   ? "bg-blue text-on-accent border-blue"
@@ -782,7 +782,7 @@ export function ListingsView({ search = "" }) {
             >
               {t.label}
               <span className={cn(
-                "font-display tabular-nums text-[11px] font-bold rounded-full px-1.5 min-w-5 h-5 grid place-items-center",
+                "font-display tabular-nums text-11 font-bold rounded-full px-1.5 min-w-5 h-5 grid place-items-center",
                 tabId === t.id ? "bg-white/20" : "bg-bg-sunken",
               )}>
                 {/* Same rule as the card below and the dashboard tiles: these
@@ -901,7 +901,7 @@ export function ListingsView({ search = "" }) {
       )}
 
       {profit && (
-        <p className="text-[13px] text-ink-secondary flex items-center gap-1.5">
+        <p className="text-13 text-ink-secondary flex items-center gap-1.5">
           <strong className={profit.total >= 0 ? "text-success" : "text-warning"}
             title="What each item sold for minus what you paid, before fees & shipping — only items with a 'You paid' amount count. Where eBay hasn't reported the sale amount, the asking price stands in.">
             {profit.total >= 0 ? "+" : "−"}{formatMoney(Math.abs(profit.total), profit.currency)} profit

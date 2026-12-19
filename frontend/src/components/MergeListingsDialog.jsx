@@ -77,7 +77,7 @@ function MasterRow({ item, selected, onSelect }) {
         <span className="block font-semibold text-sm text-ink line-clamp-2">
           {titleOf(item)}
         </span>
-        <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-secondary tabular-nums">
+        <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-12 text-ink-secondary tabular-nums">
           <span className="inline-flex items-center gap-1">
             <Images size={12} aria-hidden /> {photos} photo{photos === 1 ? "" : "s"}
           </span>
@@ -119,7 +119,7 @@ function PartnerRow({ item, selected, onToggle }) {
         <span className="block font-semibold text-sm text-ink line-clamp-2">
           {titleOf(item)}
         </span>
-        <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-secondary tabular-nums">
+        <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-12 text-ink-secondary tabular-nums">
           <span className="inline-flex items-center gap-1">
             <Images size={12} aria-hidden /> {photos} photo{photos === 1 ? "" : "s"}
           </span>
@@ -137,7 +137,7 @@ function PartnerRow({ item, selected, onToggle }) {
 function ConflictField({ conflict, drafts, chosen, onChoose }) {
   return (
     <fieldset className="rounded-[13px] border border-line bg-bg p-3">
-      <legend className="px-1 text-[13px] font-semibold text-ink">{conflict.label}</legend>
+      <legend className="px-1 text-13 font-semibold text-ink">{conflict.label}</legend>
       <div className="flex flex-col gap-2 pt-1">
         {conflict.options.map((option) => {
           const selected = chosen === option.listing_id;
@@ -159,10 +159,10 @@ function ConflictField({ conflict, drafts, chosen, onChoose }) {
                 onChange={() => onChoose(conflict.key, option.listing_id)}
               />
               <span className="min-w-0 flex-1">
-                <span className="block text-[14px] text-ink line-clamp-4">
+                <span className="block text-14 text-ink line-clamp-4">
                   {option.display}
                 </span>
-                <span className="mt-0.5 block text-[12px] text-ink-faint">
+                <span className="mt-0.5 block text-12 text-ink-faint">
                   {from?.master
                     ? "from the master draft"
                     : `from "${(from?.title || "another draft").slice(0, 44)}"`}
@@ -296,7 +296,7 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
             ))}
           </div>
           {error && (
-            <p className="flex items-start gap-1.5 text-[13px] text-error">
+            <p className="flex items-start gap-1.5 text-13 text-error">
               <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden /> {error}
             </p>
           )}
@@ -326,7 +326,7 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
                 </span>
               </span>
             </p>
-            <p className="mt-1.5 flex items-start gap-2 text-[13px] text-ink-secondary">
+            <p className="mt-1.5 flex items-start gap-2 text-13 text-ink-secondary">
               <Trash2 size={14} className="mt-0.5 shrink-0" aria-hidden />
               <span className="min-w-0">
                 {sources.map((s) => `"${titleOf(s).slice(0, 36)}"`).join(", ")}{" "}
@@ -368,13 +368,13 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
               half of the merge that quietly makes the listing better. */}
           {filled.length > 0 && (
             <div className="rounded-[13px] border border-line bg-bg p-3">
-              <p className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
+              <p className="flex items-center gap-1.5 text-13 font-semibold text-ink">
                 <Sparkles size={13} className="text-blue" aria-hidden />
                 Filled in from the other draft{sources.length === 1 ? "" : "s"}
               </p>
               <ul className="mt-1.5 flex flex-col gap-1">
                 {filled.map((f) => (
-                  <li key={f.key} className="text-[13px] text-ink-secondary">
+                  <li key={f.key} className="text-13 text-ink-secondary">
                     <span className="font-semibold text-ink">{f.label}:</span>{" "}
                     <span className="line-clamp-2">{f.display}</span>
                   </li>
@@ -384,7 +384,7 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
           )}
 
           {error && (
-            <p className="flex items-start gap-1.5 text-[13px] text-error">
+            <p className="flex items-start gap-1.5 text-13 text-error">
               <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden /> {error}
             </p>
           )}

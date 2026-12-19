@@ -20,7 +20,7 @@ export function SourceTabs({ sources, value, onChange, unreadBySource }) {
       onClick={() => onChange(key)}
       aria-pressed={value === key}
       className={cn(
-        "inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[12px] font-semibold",
+        "inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-12 font-semibold",
         "transition-colors duration-150",
         disabled
           ? "text-ink-faint cursor-not-allowed"
@@ -32,7 +32,7 @@ export function SourceTabs({ sources, value, onChange, unreadBySource }) {
       {label}
       {count > 0 && (
         <span className={cn(
-          "grid place-items-center min-w-[16px] h-4 px-1 rounded-full text-[10px] font-bold tabular-nums",
+          "grid place-items-center min-w-[16px] h-4 px-1 rounded-full text-11 font-bold tabular-nums",
           value === key ? "bg-white/25 text-on-accent" : "bg-blue text-on-accent",
         )}>
           {count > 9 ? "9+" : count}

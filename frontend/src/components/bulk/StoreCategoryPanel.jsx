@@ -18,22 +18,22 @@ export function StoreCategoryPanel({ count, busy, onSubmit, onCancel }) {
 
   let body;
   if (checked === undefined) {
-    body = <p className="text-[13px] text-ink-secondary">Reading your eBay Store’s categories…</p>;
+    body = <p className="text-13 text-ink-secondary">Reading your eBay Store’s categories…</p>;
   } else if (checked === false) {
     body = (
-      <p className="text-[13px] text-ink-secondary">
+      <p className="text-13 text-ink-secondary">
         We couldn’t read your eBay Store’s categories just now — try again in a moment.
       </p>
     );
   } else if (!store || !categories.length) {
     body = (
-      <p className="text-[13px] text-ink-secondary">
+      <p className="text-13 text-ink-secondary">
         This account has no eBay Store categories.
       </p>
     );
   } else {
     body = (
-      <label className="flex flex-wrap items-center gap-2 text-[13px] font-semibold text-ink">
+      <label className="flex flex-wrap items-center gap-2 text-13 font-semibold text-ink">
         Move {count === 1 ? "it" : `all ${count}`} to
         <Select aria-label="Store category" value={id} autoFocus
           onChange={(e) => setId(e.target.value)}

@@ -124,7 +124,7 @@ export function ExpertKnowledge() {
             {saving ? "Saving…" : "Save reference"}
           </Button>
           {state.cap ? (
-            <span className="text-[12px] text-ink-secondary ml-3">
+            <span className="text-12 text-ink-secondary ml-3">
               {mine.length} of {state.cap} saved
             </span>
           ) : null}
@@ -147,8 +147,8 @@ export function ExpertKnowledge() {
                     ) : null}
                     {!row.enabled ? <TagPill>Off</TagPill> : null}
                   </div>
-                  <p className="text-[13px] mt-1 break-words">{row.note}</p>
-                  <SiteLink path={row.url} className="text-[12px] break-all">
+                  <p className="text-13 mt-1 break-words">{row.note}</p>
+                  <SiteLink path={row.url} className="text-12 break-all">
                     {row.url}
                   </SiteLink>
                 </div>
@@ -171,12 +171,12 @@ export function ExpertKnowledge() {
                   same place. */}
               {row.fetch_error ? (
                 <div className="flex flex-col gap-1.5 items-start">
-                  <p className="text-[12px] text-amber-700 flex items-start gap-1.5">
+                  <p className="text-12 text-amber-700 flex items-start gap-1.5">
                     <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
                     <span>{row.fetch_error}</span>
                   </p>
                   {row.editable ? (
-                    <Button variant="ghost" className="text-[12px]"
+                    <Button variant="ghost" className="text-12"
                             disabled={retrying === row.id}
                             onClick={() => retry(row)}>
                       <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
@@ -185,7 +185,7 @@ export function ExpertKnowledge() {
                   ) : null}
                 </div>
               ) : row.distillate ? (
-                <details className="text-[12px] text-ink-secondary">
+                <details className="text-12 text-ink-secondary">
                   <summary className="cursor-pointer">
                     What the AI read from this page
                   </summary>
@@ -195,7 +195,7 @@ export function ExpertKnowledge() {
                   </p>
                 </details>
               ) : (
-                <p className="text-[12px] text-ink-secondary">Reading the page…</p>
+                <p className="text-12 text-ink-secondary">Reading the page…</p>
               )}
             </li>
           ))}

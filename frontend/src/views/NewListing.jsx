@@ -67,7 +67,7 @@ function SaveStatus({ status }) {
       role="status"
       aria-live="polite"
       data-save-status={status}
-      className={cn("inline-flex items-center gap-1 text-[12.5px] font-semibold", look.cls)}
+      className={cn("inline-flex items-center gap-1 text-13 font-semibold", look.cls)}
     >
       {look.icon}{look.text}
     </span>
@@ -138,7 +138,7 @@ function PublishedScreen({ w }) {
           </a>
         )}
         {r?.multi && Object.entries(r.results || {}).some(([, res]) => !res.ok) && (
-          <p className="text-[13px] text-warning font-semibold max-w-sm">
+          <p className="text-13 text-warning font-semibold max-w-sm">
             {Object.entries(r.results)
               .filter(([, res]) => !res.ok)
               .map(([key]) => labelFor(key)).join(" and ")}{" "}
@@ -154,14 +154,14 @@ function PublishedScreen({ w }) {
           // Only the win is worth a line here — "not promoted" explanations
           // are noise on the success screen.
           return promote?.promoted && (
-            <p className="text-[13px] max-w-sm text-success font-semibold">
+            <p className="text-13 max-w-sm text-success font-semibold">
               📣 {promote.message}
             </p>
           );
         })()}
 
         {next && (
-          <p className="text-[13px] text-ink-secondary -mb-1">
+          <p className="text-13 text-ink-secondary -mb-1">
             Next up: <span className="font-semibold text-ink">
               “{next.listing?.title || next.title || "Untitled draft"}”</span>
           </p>

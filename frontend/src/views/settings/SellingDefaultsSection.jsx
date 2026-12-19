@@ -45,7 +45,7 @@ export function SellingDefaultsSection() {
 function Group({ title, children }) {
   return (
     <div className="py-6 first:pt-0 last:pb-0 flex flex-col gap-4">
-      <h3 className="text-[12px] font-bold uppercase tracking-wide text-ink-faint">{title}</h3>
+      <h3 className="text-12 font-bold uppercase tracking-wide text-ink-faint">{title}</h3>
       {children}
     </div>
   );
@@ -187,7 +187,7 @@ function PricingStrategyPicker() {
               disabled={status.kind === "saving"}
               onClick={() => pick(s.value)}
               className={cn(
-                "h-10 rounded-[12px] text-[13px] font-semibold cursor-pointer transition-colors duration-150",
+                "h-10 rounded-[12px] text-13 font-semibold cursor-pointer transition-colors duration-150",
                 active ? "bg-card text-ink shadow-card" : "text-ink-secondary hover:text-ink",
               )}
             >

@@ -78,7 +78,7 @@ export function PhotoTile({
       </button>
       {isMain && (
         <span className="absolute bottom-1.5 left-1.5 z-10 px-2 py-0.5 rounded-full
-          bg-blue text-on-accent text-[10px] font-bold tracking-wide shadow-card
+          bg-blue text-on-accent text-11 font-bold tracking-wide shadow-card
           pointer-events-none">
           Main
         </span>

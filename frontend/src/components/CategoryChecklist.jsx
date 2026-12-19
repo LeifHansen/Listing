@@ -30,7 +30,7 @@ export function CategoryChecklist({
     : matching;
 
   if (!options.length) {
-    return <p className="text-[13px] text-ink-secondary px-1 py-1.5">{emptyText || "Nothing to pick yet."}</p>;
+    return <p className="text-13 text-ink-secondary px-1 py-1.5">{emptyText || "Nothing to pick yet."}</p>;
   }
 
   return (
@@ -51,7 +51,7 @@ export function CategoryChecklist({
               title={o.path || o.name}
               className={cn(
                 "flex items-center gap-2.5 rounded-tile px-2 py-1.5 cursor-pointer select-none",
-                "text-[13.5px] hover:bg-bg-sunken",
+                "text-14 hover:bg-bg-sunken",
                 picked.has(o.id) ? "text-ink font-semibold" : "text-ink-secondary",
               )}
               style={o.level > 1 ? { paddingLeft: `${0.5 + (o.level - 1) * 0.9}rem` } : undefined}
@@ -59,25 +59,25 @@ export function CategoryChecklist({
               <input type="checkbox" checked={picked.has(o.id)} onChange={() => onToggle(o.id)}
                 className="size-4 shrink-0 accent-(--brand-blue) cursor-pointer" />
               <span className={cn("flex-1 min-w-0 truncate", o.orphan && "italic")}>{o.name}</span>
-              <span className="shrink-0 tabular-nums text-[12px] text-ink-faint">{o.count}</span>
+              <span className="shrink-0 tabular-nums text-12 text-ink-faint">{o.count}</span>
             </label>
           </li>
         ))}
         {needle && !matching.length && (
-          <li className="px-2 py-1.5 text-[13px] text-ink-faint">No category matches “{q.trim()}”.</li>
+          <li className="px-2 py-1.5 text-13 text-ink-faint">No category matches “{q.trim()}”.</li>
         )}
       </ul>
       {(capped || (picked.size > 0 && onClear)) && (
         <div className="flex items-center justify-between gap-2 px-1">
           {capped ? (
             <button type="button" onClick={() => setAll(true)}
-              className="text-[12.5px] font-semibold text-blue hover:underline cursor-pointer">
+              className="text-13 font-semibold text-blue hover:underline cursor-pointer">
               Show all ({matching.length})
             </button>
           ) : <span />}
           {picked.size > 0 && onClear && (
             <button type="button" onClick={onClear}
-              className="text-[12.5px] text-ink-faint hover:text-ink underline underline-offset-2 cursor-pointer">
+              className="text-13 text-ink-faint hover:text-ink underline underline-offset-2 cursor-pointer">
               Clear
             </button>
           )}

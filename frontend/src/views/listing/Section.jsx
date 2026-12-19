@@ -64,10 +64,10 @@ export function Section({ id, title, hint, state, flagged, expand, collapsible =
   const heading = (
     <>
       <span className="flex-1 min-w-0 flex items-center gap-1.5">
-        <span className="font-bold text-[16px] text-ink truncate shrink-0">{title}</span>
+        <span className="font-bold text-16 text-ink truncate shrink-0">{title}</span>
         {hint && <InfoTip text={String(hint)} />}
         {collapsible && !open && summary && (
-          <span className="ml-1.5 text-[13px] font-normal text-ink-secondary truncate"
+          <span className="ml-1.5 text-13 font-normal text-ink-secondary truncate"
             data-section-summary>
             {summary}
           </span>
@@ -75,7 +75,7 @@ export function Section({ id, title, hint, state, flagged, expand, collapsible =
       </span>
       {state === "attention" && (
         <span
-          className="inline-flex items-center gap-1 rounded-full bg-warning-soft border border-warning/40 px-2 py-0.5 text-[11.5px] font-bold text-warning shrink-0"
+          className="inline-flex items-center gap-1 rounded-full bg-warning-soft border border-warning/40 px-2 py-0.5 text-12 font-bold text-warning shrink-0"
           title="eBay won't accept the listing until this is fixed"
         >
           <AlertCircle size={12} strokeWidth={2.5} aria-hidden /> Blocks publish

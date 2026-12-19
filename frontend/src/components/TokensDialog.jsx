@@ -163,7 +163,7 @@ export function TokensDialog() {
                   {(tokens.total ?? free + purchased)}{" "}
                   <span className="text-sm font-semibold text-ink-secondary">tokens</span>
                 </div>
-                <div className="text-[13px] text-ink-secondary">
+                <div className="text-13 text-ink-secondary">
                   {free} free (resets {tokens.resets_on || "the 1st"}) · {purchased} purchased (never expire)
                 </div>
               </>
@@ -183,7 +183,7 @@ export function TokensDialog() {
           <h3 className="text-sm font-bold text-ink mb-2 flex items-center gap-1.5">
             <Sparkles size={15} className="text-blue" aria-hidden /> What AI features cost
           </h3>
-          <ul className="text-[13px] text-ink-secondary space-y-1">
+          <ul className="text-13 text-ink-secondary space-y-1">
             {COST_LABELS.filter(([k]) => tokens.costs?.[k] != null).map(([k, label]) => (
               <li key={k} className="flex items-center justify-between gap-3">
                 <span>{label}</span>
@@ -199,7 +199,7 @@ export function TokensDialog() {
             tokenPurchasesAllowed — and nothing there says where else to buy,
             which Google Play counts as the same link out. */}
         {!tokenPurchasesAllowed() ? (
-          <p className="text-[13px] text-ink-secondary rounded-card border border-line p-3">
+          <p className="text-13 text-ink-secondary rounded-card border border-line p-3">
             Tokens can't be bought in this app.
           </p>
         ) : tokens.stripe ? (
@@ -213,7 +213,7 @@ export function TokensDialog() {
                 )}
               >
                 {p.id === bestValue && (
-                  <span className="absolute -top-2.5 left-3 rounded-full bg-blue text-on-accent font-display text-[10px] font-bold px-2 py-0.5 inline-flex items-center gap-1">
+                  <span className="absolute -top-2.5 left-3 rounded-full bg-blue text-on-accent font-display text-11 font-bold px-2 py-0.5 inline-flex items-center gap-1">
                     <Check size={10} aria-hidden /> Best value
                   </span>
                 )}
@@ -236,7 +236,7 @@ export function TokensDialog() {
             ))}
           </div>
         ) : (
-          <p className="text-[13px] text-ink-secondary rounded-card border border-line p-3">
+          <p className="text-13 text-ink-secondary rounded-card border border-line p-3">
             Purchases aren't set up yet.
           </p>
         )}
@@ -251,7 +251,7 @@ export function TokensDialog() {
               type="button"
               onClick={() => setHistoryOpen((o) => !o)}
               aria-expanded={historyOpen}
-              className="text-[13px] font-semibold text-ink-secondary hover:text-ink cursor-pointer inline-flex items-center gap-1.5"
+              className="text-13 font-semibold text-ink-secondary hover:text-ink cursor-pointer inline-flex items-center gap-1.5"
             >
               <History size={14} aria-hidden />
               {historyOpen ? "Hide activity" : "Recent activity"}
@@ -259,16 +259,16 @@ export function TokensDialog() {
             {historyOpen && (
               <div className="mt-2.5">
                 {history == null && (
-                  <p className="text-[13px] text-ink-faint">Loading…</p>
+                  <p className="text-13 text-ink-faint">Loading…</p>
                 )}
                 {history?.error && (
-                  <p className="text-[13px] text-ink-secondary">{history.error}</p>
+                  <p className="text-13 text-ink-secondary">{history.error}</p>
                 )}
                 {history?.entries?.length === 0 && (
-                  <p className="text-[13px] text-ink-faint">Nothing yet.</p>
+                  <p className="text-13 text-ink-faint">Nothing yet.</p>
                 )}
                 {history?.entries?.length > 0 && (
-                  <ul className="text-[13px] divide-y divide-line max-h-56 overflow-y-auto">
+                  <ul className="text-13 divide-y divide-line max-h-56 overflow-y-auto">
                     {history.entries.map((e, i) => (
                       <li key={i} className="flex items-baseline justify-between gap-3 py-1.5">
                         <span className="min-w-0 text-ink-secondary truncate">
@@ -281,7 +281,7 @@ export function TokensDialog() {
                             e.tokens > 0 ? "text-green" : "text-ink")}>
                             {e.tokens > 0 ? `+${e.tokens}` : e.tokens}
                           </span>
-                          <span className="text-ink-faint tabular-nums text-[12px]">
+                          <span className="text-ink-faint tabular-nums text-12">
                             {fmtDate(e.created_at)}
                           </span>
                         </span>

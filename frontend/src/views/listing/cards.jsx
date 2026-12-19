@@ -247,7 +247,7 @@ export function PhotosCard({ w, onEdit, onDelete, onRemoveVideo }) {
               e.target.value = "";
             }}
           />
-          <span className="flex flex-col items-center gap-1 text-[12px] font-semibold">
+          <span className="flex flex-col items-center gap-1 text-12 font-semibold">
             {w.addingPhotos
               ? <Loader2 size={20} className="animate-spin" aria-hidden />
               : <Plus size={20} aria-hidden />}
@@ -361,12 +361,12 @@ function VideoTile({ w }) {
           // A video already on the eBay listing whose bytes this app never
           // held (an imported listing). There is nothing to play — eBay
           // hosts it — and pretending otherwise is a dead player.
-          <span className="px-3 text-center text-[12px] text-ink-faint">
+          <span className="px-3 text-center text-12 text-ink-faint">
             <VideoIcon size={20} className="mx-auto mb-1" aria-hidden />
             This listing’s video is hosted by eBay
           </span>
         )}
-        <span className="absolute top-1.5 left-1.5 rounded-full bg-black/55 text-white text-[10.5px] font-bold px-1.5 py-0.5 pointer-events-none">
+        <span className="absolute top-1.5 left-1.5 rounded-full bg-black/55 text-white text-11 font-bold px-1.5 py-0.5 pointer-events-none">
           Video
         </span>
       </div>
@@ -399,7 +399,7 @@ function VideoTile({ w }) {
           e.target.value = "";
         }}
       />
-      <span className="flex flex-col items-center gap-1 text-[12px] font-semibold">
+      <span className="flex flex-col items-center gap-1 text-12 font-semibold">
         {w.addingVideo
           ? <Loader2 size={20} className="animate-spin" aria-hidden />
           : <VideoIcon size={20} aria-hidden />}
@@ -420,7 +420,7 @@ function VideoCaption({ w, onRemove }) {
     <div className="mt-3 flex flex-col gap-2" data-video-caption>
       {videos.map((v) => (
         <div key={v.file || v.status}
-          className="flex flex-wrap items-start gap-x-3 gap-y-1 text-[13px]">
+          className="flex flex-wrap items-start gap-x-3 gap-y-1 text-13">
           <VideoIcon size={15} className="text-ink-faint shrink-0 mt-0.5" aria-hidden />
           <span className="flex-1 min-w-0">
             <span className="text-ink">{v.note}</span>
@@ -428,10 +428,10 @@ function VideoCaption({ w, onRemove }) {
                 other way to learn why, because the refusal lands days
                 after they stopped looking. */}
             {v.message && (
-              <span className="block mt-0.5 text-[12.5px] text-ink-secondary">{v.message}</span>
+              <span className="block mt-0.5 text-13 text-ink-secondary">{v.message}</span>
             )}
             {v.size ? (
-              <span className="block text-[12px] text-ink-faint">{videoSize(v.size)}</span>
+              <span className="block text-12 text-ink-faint">{videoSize(v.size)}</span>
             ) : null}
           </span>
           <Button
@@ -474,7 +474,7 @@ function RiskyWordNotes({ text, field }) {
             size={15} aria-hidden
             className={cn("shrink-0 mt-0.5",
               h.severity === "high" ? "text-warning" : "text-ink-faint")} />
-          <span className="text-[12.5px] text-ink flex-1 min-w-0">
+          <span className="text-13 text-ink flex-1 min-w-0">
             <strong className="font-bold">
               {h.severity === "high"
                 ? `eBay is likely to refuse “${h.match}” in your ${field}`
@@ -489,7 +489,7 @@ function RiskyWordNotes({ text, field }) {
       ))}
       {/* Said once, under the flags, because the alternative is a seller
           deleting an accurate word they were entitled to keep. */}
-      <p className="text-[11.5px] text-ink-faint">You can publish anyway.</p>
+      <p className="text-12 text-ink-faint">You can publish anyway.</p>
     </div>
   );
 }
@@ -531,7 +531,7 @@ export function TitleCard({ w }) {
       <div className="flex flex-col gap-4">
         <RefusalNotes issues={refused}>
           {culprit && (
-            <p className="text-[13px] text-ink border-t border-error/25 pt-2.5">
+            <p className="text-13 text-ink border-t border-error/25 pt-2.5">
               <strong className="font-bold">Most likely: </strong>{culprit}
             </p>
           )}
@@ -744,7 +744,7 @@ export function CategoryCard({ w }) {
             aria-label="Search eBay categories"
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={runSearch}
-            className="h-10 text-[14px] mb-1"
+            className="h-10 text-14 mb-1"
           />
         </CategorySuggestList>
       ) : (
@@ -762,7 +762,7 @@ export function CategoryCard({ w }) {
                 : "border-line",
           )}
         >
-          <span className={cn("min-w-0 flex-1 text-[14px] leading-snug",
+          <span className={cn("min-w-0 flex-1 text-14 leading-snug",
             missing ? "text-warning font-semibold" : "text-ink")}>
             {missing ? (
               "No category yet — pick one"
@@ -877,7 +877,7 @@ export function PricingCard({ w }) {
             listing to Buy It Now. The heading is drawn the way Field draws
             one, over a named group. */}
         <div className="flex flex-col gap-1.5 min-w-0">
-          <span className="text-[13px] font-semibold text-ink flex items-center gap-1.5">
+          <span className="text-13 font-semibold text-ink flex items-center gap-1.5">
             Selling format
             <InfoTip text={settled ? settledWhy : FORMAT_HELP[fmt]} />
           </span>
@@ -892,7 +892,7 @@ export function PricingCard({ w }) {
                 disabled={settled}
                 title={settled ? settledWhy : FORMAT_HELP[val]}
                 className={cn(
-                  "flex-1 sm:flex-none px-3.5 h-9 rounded-[9px] text-[13px] font-semibold",
+                  "flex-1 sm:flex-none px-3.5 h-9 rounded-[9px] text-13 font-semibold",
                   "whitespace-nowrap transition-colors duration-150",
                   settled ? "cursor-not-allowed" : "cursor-pointer",
                   fmt === val ? "bg-card text-ink shadow-card" : "text-ink-secondary",
@@ -984,7 +984,7 @@ export function PricingCard({ w }) {
             the colour here means the same thing the note there does. */}
         {w.form.retail_price !== "" && Number(w.form.retail_price) > 0
           && Number(w.form.price) > 0 && (
-          <p className="text-[13px] text-ink-secondary -mt-1">
+          <p className="text-13 text-ink-secondary -mt-1">
             That is{" "}
             <strong className={Number(w.form.price)
               < Number(w.form.retail_price) * RETAIL_FLOOR
@@ -998,7 +998,7 @@ export function PricingCard({ w }) {
             (SoldArchive), which does the same sum against what it actually
             went for. */}
         {w.form.purchase_price !== "" && Number(w.form.price) > 0 && (
-          <p className="text-[13px] text-ink-secondary -mt-1">
+          <p className="text-13 text-ink-secondary -mt-1">
             Potential profit at this price:{" "}
             <strong className={Number(w.form.price) - Number(w.form.purchase_price) >= 0
               ? "text-success" : "text-warning"}>
@@ -1017,7 +1017,7 @@ export function PricingCard({ w }) {
             onClick={toggleComps}
             aria-expanded={compsOpen}
             className={cn(
-              "inline-flex items-center gap-1.5 self-start text-[13px] font-semibold cursor-pointer",
+              "inline-flex items-center gap-1.5 self-start text-13 font-semibold cursor-pointer",
               "text-blue hover:underline underline-offset-2",
             )}
           >
@@ -1130,7 +1130,7 @@ export function PricingCard({ w }) {
                 )}
                 <button
                   type="button" onClick={w.checkMarketPrice}
-                  className="self-start text-[12px] font-semibold text-ink-secondary hover:text-ink cursor-pointer underline underline-offset-2"
+                  className="self-start text-12 font-semibold text-ink-secondary hover:text-ink cursor-pointer underline underline-offset-2"
                 >
                   Check again
                 </button>
@@ -1221,7 +1221,7 @@ function ShippingLine({ w }) {
 
   return (
     <div className="flex flex-col gap-3" data-shipping-line>
-      <p className="text-[13.5px] text-ink flex flex-wrap items-center gap-x-1.5 gap-y-1">
+      <p className="text-14 text-ink flex flex-wrap items-center gap-x-1.5 gap-y-1">
         <Truck size={15} className="text-ink-faint shrink-0" aria-hidden />
         <span>
           Ships with{" "}
@@ -1258,21 +1258,21 @@ function ShippingLine({ w }) {
           <button
             type="button"
             onClick={() => openSettings("shipping")}
-            className="self-start text-[13px] font-semibold text-blue cursor-pointer hover:underline"
+            className="self-start text-13 font-semibold text-blue cursor-pointer hover:underline"
           >
             Edit your policies in Settings
           </button>
         </div>
       )}
       {orphaned && (
-        <p className="text-[13px] font-medium text-warning flex gap-1.5" role="alert">
+        <p className="text-13 font-medium text-warning flex gap-1.5" role="alert">
           <AlertTriangle size={15} className="shrink-0 mt-0.5" aria-hidden />
           This shipping policy isn’t on your eBay account — pick another, or
           Default.
         </p>
       )}
       {capIssue && (
-        <p className="text-[13px] font-medium text-warning flex gap-1.5" role="alert">
+        <p className="text-13 font-medium text-warning flex gap-1.5" role="alert">
           <AlertTriangle size={15} className="shrink-0 mt-0.5" aria-hidden /> {capIssue}
         </p>
       )}
@@ -1361,13 +1361,13 @@ export function DescriptionCard({ w }) {
         <div className="flex flex-col gap-2.5">
           {text.trim() ? (
             <p
-              className="text-[14px] text-ink-secondary leading-relaxed whitespace-pre-line line-clamp-3"
+              className="text-14 text-ink-secondary leading-relaxed whitespace-pre-line line-clamp-3"
               data-description-preview
             >
               {text}
             </p>
           ) : (
-            <p className="text-[14px] text-ink-faint">No description yet.</p>
+            <p className="text-14 text-ink-faint">No description yet.</p>
           )}
           <Button variant="ghost" size="sm" className="self-start" onClick={() => setOpen(true)}
             aria-label={text.trim() ? "Edit the description" : "Write a description"}>
@@ -1412,7 +1412,7 @@ function PromoteOptions({ w }) {
     <div className="flex flex-col gap-4" data-promote>
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0">
-          <p className="font-semibold text-ink text-[14px]">Promote this listing</p>
+          <p className="font-semibold text-ink text-14">Promote this listing</p>
         </div>
         <button
           type="button" role="switch" aria-checked={on} onClick={toggle}
@@ -1438,8 +1438,8 @@ function PromoteOptions({ w }) {
         >
           <div className="flex items-end justify-between gap-4">
             <div>
-              <p className="text-[13px] font-medium text-ink-secondary">Ad rate</p>
-              <p className="font-display text-[30px] font-bold text-ink tabular-nums leading-none mt-1">
+              <p className="text-13 font-medium text-ink-secondary">Ad rate</p>
+              <p className="font-display text-30 font-bold text-ink tabular-nums leading-none mt-1">
                 {/* Fredoka has no tabular figures, so the digits change width
                     as the slider steps. Reserve the widest value's box
                     ("20.0") to keep the % from dancing mid-drag. */}
@@ -1450,11 +1450,11 @@ function PromoteOptions({ w }) {
             <div className="text-right">
               {fee > 0 ? (
                 <>
-                  <p className="text-[13px] font-medium text-ink-secondary">Fee if it sells</p>
+                  <p className="text-13 font-medium text-ink-secondary">Fee if it sells</p>
                   <p className="font-display text-lg font-bold text-blue tabular-nums mt-1">≈ {formatMoney(fee, currency)}</p>
                 </>
               ) : (
-                <p className="text-[13px] text-ink-faint">Set a price to preview the fee</p>
+                <p className="text-13 text-ink-faint">Set a price to preview the fee</p>
               )}
             </div>
           </div>
@@ -1466,7 +1466,7 @@ function PromoteOptions({ w }) {
               className="w-full accent-blue cursor-pointer h-2"
               aria-label="Ad rate percentage"
             />
-            <div className="flex justify-between items-center text-[11px] text-ink-faint mt-1 tabular-nums">
+            <div className="flex justify-between items-center text-11 text-ink-faint mt-1 tabular-nums">
               <span>{PROMO_MIN}%</span>
               <button
                 type="button" onClick={() => w.set("ad_rate_percent", PROMO_SUGGESTED)}
@@ -1479,7 +1479,7 @@ function PromoteOptions({ w }) {
           </div>
 
           {!ebay.connected && (
-            <p className="text-[13px] font-medium text-warning flex gap-1.5" role="note">
+            <p className="text-13 font-medium text-warning flex gap-1.5" role="note">
               <AlertTriangle size={15} className="shrink-0 mt-0.5" aria-hidden />
               Connect eBay to run the promotion.
             </p>
@@ -1606,7 +1606,7 @@ export function MoreOptions({ w }) {
         <PromoteOptions w={w} />
 
         {f.category_id && (
-          <p className="text-[12.5px] text-ink-faint" data-category-id>
+          <p className="text-13 text-ink-faint" data-category-id>
             eBay category <span className="font-display font-semibold tabular-nums">#{f.category_id}</span>
           </p>
         )}

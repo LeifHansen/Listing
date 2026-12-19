@@ -204,7 +204,7 @@ function EtsyDefaults() {
   if (!data) return <div className="ai-shimmer h-16 rounded-tile mt-4" aria-hidden />;
   if (data.error) {
     return (
-      <p className="text-[13px] text-ink-secondary mt-3">
+      <p className="text-13 text-ink-secondary mt-3">
         Couldn’t load your Etsy shop options — try reconnecting Etsy.
       </p>
     );

@@ -22,7 +22,7 @@ function MetricsRow({ views, watchers, className }) {
   if (views == null && watchers == null) return null;
   return (
     <div className={cn(
-      "flex items-center gap-3.5 text-[12px] font-medium text-ink-secondary", className)}>
+      "flex items-center gap-3.5 text-12 font-medium text-ink-secondary", className)}>
       {views != null && (
         <span className="inline-flex items-center gap-1" title="Views (last 90 days)">
           <Eye size={13} aria-hidden /> {views}
@@ -69,7 +69,7 @@ function MarketplaceChips({ listing, status = "", showEbay = false }) {
           key={key}
           title={st.error ? `${label(key)}: ${st.error}` : `${label(key)}: ${st.status}${note(key, st)}`}
           className={cn(
-            "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold",
+            "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-11 font-bold",
             st.error
               ? "bg-warning-soft border-warning/40 text-warning"
               : st.status === "published"
@@ -91,7 +91,7 @@ function StaleChip({ className }) {
     <span
       className={cn(
         "inline-flex items-center gap-1 rounded-full bg-yellow-soft border border-warning/30",
-        "px-2 py-0.5 text-[11px] font-bold text-warning", className)}
+        "px-2 py-0.5 text-11 font-bold text-warning", className)}
       title="Live for 60+ days — old listings sink in eBay search. Open it and relist fresh for a placement boost."
     >
       <Clock size={11} aria-hidden /> stale
@@ -130,7 +130,7 @@ function OfferChip({ count, top, currency, expiresAt, className }) {
     <span
       className={cn(
         "inline-flex items-center gap-1 rounded-full bg-blue border border-blue",
-        "px-2 py-0.5 text-[11px] font-bold text-on-accent tabular-nums", className)}
+        "px-2 py-0.5 text-11 font-bold text-on-accent tabular-nums", className)}
       title={`${worth} Accept, counter or decline it in eBay — `
         + (soon ? `the first one expires ${soon}.` : "offers expire after 48 hours.")}
     >
@@ -206,7 +206,7 @@ function AuctionChip({ bids, bidsKnown, high, currency, endsAt, className }) {
         // max-w-full so a narrow tile wraps the chip's words rather than
         // running it off the photo's edge; the gavel holds its place.
         "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 max-w-full",
-        "text-[11px] font-bold tabular-nums", tone, className)}
+        "text-11 font-bold tabular-nums", tone, className)}
       title={[worth, timing].filter(Boolean).join(" ")}
     >
       <Gavel size={11} className="shrink-0" aria-hidden />
@@ -228,7 +228,7 @@ function NeedsInfoChip({ className, title }) {
     <span
       className={cn(
         "inline-flex items-center gap-1 rounded-full bg-card border border-warning/50",
-        "px-2 py-0.5 text-[11px] font-bold text-warning", className)}
+        "px-2 py-0.5 text-11 font-bold text-warning", className)}
       title={title || NEEDS_INFO_LABEL}
     >
       <AlertTriangle size={11} aria-hidden /> needs info
@@ -250,14 +250,14 @@ function SaleLine({ sale, listing: l, className }) {
   const title = `In “${sale.name}”${pct != null ? ` — ${pct}% off` : ""}, ${saleWhen(sale)}.`
     + (running && pct != null ? " Buyers see about this price, with yours struck through." : "");
   return (
-    <p className={cn("flex flex-wrap items-center gap-1.5 text-[12px] font-semibold text-ink-secondary", className)}
+    <p className={cn("flex flex-wrap items-center gap-1.5 text-12 font-semibold text-ink-secondary", className)}
       title={title}>
       {running && pct != null && l.price > 0 && (
         <span className="line-through text-ink-faint tabular-nums">
           {formatMoney(l.price, l.currency)}
         </span>
       )}
-      <span className={cn("rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums",
+      <span className={cn("rounded-full px-1.5 py-0.5 text-11 font-bold tabular-nums",
         running ? "bg-success-soft text-success" : "bg-blue-soft text-blue")}>
         {pct != null ? `−${Math.round(pct)}%` : "Sale"} · {saleWhen(sale)}
       </span>
@@ -275,12 +275,12 @@ function SoldLines({ listing: l, soldFor, knownSale, discount, className }) {
   return (
     <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-1", className)}>
       {discount && (
-        <p className="flex items-center gap-1.5 text-[12px] font-semibold text-ink-secondary"
+        <p className="flex items-center gap-1.5 text-12 font-semibold text-ink-secondary"
           title={`Sold for ${formatMoney(soldFor, l.currency)} — ${formatMoney(discount.amount, l.currency)} (${discount.percent}%) under the ${formatMoney(l.price, l.currency)} asking price.`}>
           <span className="line-through text-ink-faint tabular-nums">
             {formatMoney(l.price, l.currency)}
           </span>
-          <span className="rounded-full bg-blue-soft px-1.5 py-0.5 text-[11px] font-bold text-blue tabular-nums">
+          <span className="rounded-full bg-blue-soft px-1.5 py-0.5 text-11 font-bold text-blue tabular-nums">
             −{discount.percent}%
           </span>
         </p>
@@ -288,7 +288,7 @@ function SoldLines({ listing: l, soldFor, knownSale, discount, className }) {
       {/* Profit framework: a sold item with a recorded cost basis shows what
           it made (sale price − what you paid, before fees). */}
       {paid != null && soldFor > 0 && (
-        <p className="text-[12px] font-semibold"
+        <p className="text-12 font-semibold"
           title={`Sold ${knownSale ? "" : "~"}${formatMoney(soldFor, l.currency)} − paid ${formatMoney(paid, l.currency)}, before fees & shipping`}>
           <span className={soldFor - Number(paid) >= 0 ? "text-success" : "text-warning"}>
             {soldFor - Number(paid) >= 0 ? "+" : "−"}
@@ -609,7 +609,7 @@ export const ListingCard = memo(function ListingCard({
       {...quickEditProps}
       className={cn(
         "inline-flex items-center justify-center gap-1.5 h-8 rounded-full cursor-pointer",
-        "w-8 sm:w-auto sm:px-3 text-[12px] font-semibold",
+        "w-8 sm:w-auto sm:px-3 text-12 font-semibold",
         "backdrop-blur border shadow-card transition-colors",
         quickEditOpen
           ? "bg-blue border-blue text-on-accent"
@@ -802,7 +802,7 @@ export const ListingCard = memo(function ListingCard({
         {/* The row has the width the tile does not: where the listing sits in
             the seller's own Store, beside whatever the grid is sorted by. */}
         {(meta || l.store_category_name) && (
-          <span className="text-[12px] text-ink-faint truncate">
+          <span className="text-12 text-ink-faint truncate">
             {[meta, l.store_category_name].filter(Boolean).join(" · ")}
           </span>
         )}
@@ -899,7 +899,7 @@ export const ListingCard = memo(function ListingCard({
         <p className="font-semibold text-sm text-ink line-clamp-2">
           {l.title || item.title || "(untitled)"}
         </p>
-        {meta && <p className="text-[12px] text-ink-faint -mt-1">{meta}</p>}
+        {meta && <p className="text-12 text-ink-faint -mt-1">{meta}</p>}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden">
           {(hasMetrics || watchers != null) && (
             <MetricsRow views={hasMetrics ? metrics.views : null} watchers={watchers} />
@@ -954,7 +954,7 @@ export const ListingCard = memo(function ListingCard({
           className={cn(
             "absolute inset-x-px bottom-px z-10 h-10 flex items-center gap-1.5 px-4",
             "rounded-b-[calc(var(--radius-card)-1px)] border-t border-line/70",
-            "text-[12px] font-semibold cursor-pointer transition-colors duration-150",
+            "text-12 font-semibold cursor-pointer transition-colors duration-150",
             quickEditOpen
               ? "text-blue bg-blue-soft/60"
               : "text-ink-secondary hover:text-blue hover:bg-bg-sunken/70",

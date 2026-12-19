@@ -48,7 +48,7 @@ export function FormatQuickPick({ listing, onPick, saving, className }) {
       <Gavel size={14} className="shrink-0 text-ink-faint" aria-hidden />
       <Select
         aria-label="Selling format"
-        className="h-9 text-[13px]"
+        className="h-9 text-13"
         disabled={saving}
         value={fmt}
         onChange={(e) => pickFormat(e.target.value)}

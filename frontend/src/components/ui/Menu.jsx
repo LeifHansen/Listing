@@ -122,7 +122,7 @@ export function Menu({ items, label = "More actions", className,
                   title={item.title}
                   onClick={() => choose(item)}
                   className={cn(
-                    "w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-[14px] font-semibold",
+                    "w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-14 font-semibold",
                     "cursor-pointer transition-colors duration-100 outline-none",
                     "[&_svg]:size-4 [&_svg]:shrink-0",
                     item.danger ? "text-error hover:bg-error-soft focus-visible:bg-error-soft"
@@ -133,7 +133,7 @@ export function Menu({ items, label = "More actions", className,
                   {item.icon}
                   <span className="flex-1 min-w-0 truncate">{item.label}</span>
                   {item.hint && (
-                    <span className="shrink-0 text-[11.5px] font-medium text-ink-faint">{item.hint}</span>
+                    <span className="shrink-0 text-12 font-medium text-ink-faint">{item.hint}</span>
                   )}
                   {item.checked != null && (
                     <Check aria-hidden className={cn("text-blue", !item.checked && "invisible")} />

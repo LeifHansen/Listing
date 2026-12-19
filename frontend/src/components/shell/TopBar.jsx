@@ -63,7 +63,7 @@ export function TopBar({ onSearch, onManageEbay }) {
           // from under them; the filter applies once they close it.
           onFocus={() => { if (!session) setView("manage"); }}
           className={cn(
-            "w-full h-11 pl-11 pr-4 bg-card border border-line rounded-full text-[15px]",
+            "w-full h-11 pl-11 pr-4 bg-card border border-line rounded-full text-15",
             "placeholder:text-ink-faint shadow-card transition-all duration-150",
             "hover:border-line-strong focus:border-blue focus:outline-none focus:ring-2 focus:ring-blue/25",
           )}

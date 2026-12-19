@@ -53,7 +53,7 @@ function Chips({ items }) {
     <span className="flex flex-wrap items-center gap-1.5 mt-1">
       {items.map((b) => (
         <span key={b.key} title={b.why}
-          className="inline-flex items-center rounded-full bg-warning-soft border border-warning/40 px-2 py-0.5 text-[12px] font-bold text-warning">
+          className="inline-flex items-center rounded-full bg-warning-soft border border-warning/40 px-2 py-0.5 text-12 font-bold text-warning">
           {b.label}
         </span>
       ))}
@@ -178,9 +178,9 @@ export function CrosspostWizard({ items, onClose }) {
                   {item.listing?.title || item.title || "Untitled"}
                 </p>
                 {skip ? (
-                  <p className="text-[13px] text-ink-faint mt-0.5" data-skip>{skip}</p>
+                  <p className="text-13 text-ink-faint mt-0.5" data-skip>{skip}</p>
                 ) : ready ? (
-                  <p className="text-[13px] text-success mt-0.5 flex items-center gap-1" data-ready>
+                  <p className="text-13 text-success mt-0.5 flex items-center gap-1" data-ready>
                     <CheckCircle2 size={14} aria-hidden /> Ready for Etsy
                   </p>
                 ) : <Chips items={blockers} />}
@@ -266,7 +266,7 @@ export function CrosspostWizard({ items, onClose }) {
               <button key={value} type="button" onClick={() => setMode(value)}
                 aria-pressed={mode === value}
                 className={cn(
-                  "inline-flex items-center h-9 px-3.5 rounded-full text-[13px] font-semibold",
+                  "inline-flex items-center h-9 px-3.5 rounded-full text-13 font-semibold",
                   "cursor-pointer transition-colors border",
                   mode === value
                     ? "bg-blue text-on-accent border-blue"
@@ -308,11 +308,11 @@ export function CrosspostWizard({ items, onClose }) {
                     onClick={() => suggestFor(row)}>
                     <Sparkles aria-hidden /> Suggest
                   </Button>
-                  <span className="text-[12px] text-ink-faint truncate">
+                  <span className="text-12 text-ink-faint truncate">
                     {row.taxonomy?.path || "no category yet"}
                   </span>
                 </div>
-                <p className="text-[12px] text-ink-faint">
+                <p className="text-12 text-ink-faint">
                   {row.who_made === "i_did" ? "I made it" : "Someone else made it"}
                   {row.when_made ? ` · ${row.when_made.replace(/_/g, "–")}` : ""}
                   {row.when_made_source === "details" ? " (from its details)" : ""}
@@ -320,7 +320,7 @@ export function CrosspostWizard({ items, onClose }) {
                   {row.materials?.length ? ` · ${row.materials.join(", ")}` : ""}
                 </p>
                 {row.policy_flag && (
-                  <p className="text-[12px] text-warning flex items-start gap-1">
+                  <p className="text-12 text-warning flex items-start gap-1">
                     <AlertTriangle size={13} className="shrink-0 mt-0.5" aria-hidden />
                     Etsy doesn't allow resale of items under {ETSY_VINTAGE_YEARS} years
                     old unless you made them.
@@ -329,7 +329,7 @@ export function CrosspostWizard({ items, onClose }) {
                 {!row.ready && <Chips items={blockersOf(row).map((b) => ({
                   key: b.target, label: b.title, why: b.fix }))} />}
               </div>
-              <label className="flex items-center gap-2 text-[13px] text-ink-secondary cursor-pointer">
+              <label className="flex items-center gap-2 text-13 text-ink-secondary cursor-pointer">
                 <input type="checkbox" checked={!!row.skip}
                   onChange={(e) => setRow(row.id, { skip: e.target.checked })}
                   className="size-4 accent-blue" />
@@ -338,7 +338,7 @@ export function CrosspostWizard({ items, onClose }) {
             </Row>
           ))}
         </ul>
-        <p className="text-[13px] text-ink-secondary" data-review-tally>
+        <p className="text-13 text-ink-secondary" data-review-tally>
           {sendable.length} ready to send
           {aiCalls > 0 ? ` · the AI picked ${aiCalls} categor${aiCalls === 1 ? "y" : "ies"}` : ""}
           {skippedRows.length ? ` · ${skippedRows.length} skipped` : ""}
@@ -362,7 +362,7 @@ export function CrosspostWizard({ items, onClose }) {
               <Row key={row.id}>
                 <div className="min-w-0 flex-1">
                   <p className="font-semibold text-ink truncate">{row.title}</p>
-                  <p className={cn("text-[13px] mt-0.5",
+                  <p className={cn("text-13 mt-0.5",
                     meta.tone === "success" ? "text-success"
                       : meta.tone === "warning" ? "text-warning" : "text-ink-faint")}>
                     {meta.label}{row.message ? ` — ${row.message}` : ""}
@@ -370,7 +370,7 @@ export function CrosspostWizard({ items, onClose }) {
                 </div>
                 {row.url && (
                   <a href={row.url} target="_blank" rel="noreferrer"
-                    className="text-[13px] font-semibold text-blue hover:underline">
+                    className="text-13 font-semibold text-blue hover:underline">
                     View on Etsy
                   </a>
                 )}
@@ -378,7 +378,7 @@ export function CrosspostWizard({ items, onClose }) {
             );
           })}
         </ul>
-        <p className="text-[12px] text-ink-faint">
+        <p className="text-12 text-ink-faint">
           Sold on Etsy? End it here too — that doesn&apos;t sync yet.
         </p>
       </div>
@@ -388,7 +388,7 @@ export function CrosspostWizard({ items, onClose }) {
   const footer = {
     pick: (
       <>
-        <p className="text-[13px] text-ink-secondary tabular-nums" data-tally>
+        <p className="text-13 text-ink-secondary tabular-nums" data-tally>
           {t.ready} ready · {t.needing} need something · {t.skipped} skipped
         </p>
         <div className="flex items-center gap-2">
@@ -405,7 +405,7 @@ export function CrosspostWizard({ items, onClose }) {
         {/* What it costs, in the footer where the button is, rather than in
             the picker's tooltip: a listing fee per listing is the one thing
             a seller crossposting a whole store must not find out after. */}
-        <p className="text-[13px] text-ink-secondary">
+        <p className="text-13 text-ink-secondary">
           {mode === "live"
             ? `Etsy charges its listing fee for each one that goes live — that's ${goable.length} listing${goable.length === 1 ? "" : "s"}.`
             : "Etsy drafts — no fee until you publish them."}
@@ -421,7 +421,7 @@ export function CrosspostWizard({ items, onClose }) {
     ),
     review: (
       <>
-        <p className="text-[13px] text-ink-secondary">
+        <p className="text-13 text-ink-secondary">
           {mode === "live"
             ? "Publishing live — Etsy charges its listing fee per listing."
             : "Sending as Etsy drafts."}
@@ -436,7 +436,7 @@ export function CrosspostWizard({ items, onClose }) {
     ),
     run: (
       <>
-        <p className="text-[13px] text-ink-secondary">
+        <p className="text-13 text-ink-secondary">
           {progress?.cancelled ? "Stopped." : busy ? "Sending one at a time…" : "Finished."}
         </p>
         <div className="flex items-center gap-2">
@@ -451,7 +451,7 @@ export function CrosspostWizard({ items, onClose }) {
 
   return (
     <Dialog open onClose={onClose} title="Crosspost to Etsy" wide>
-      <p className="text-[12px] font-semibold text-ink-faint mb-3 flex items-center gap-1.5">
+      <p className="text-12 font-semibold text-ink-faint mb-3 flex items-center gap-1.5">
         {STEPS.map((id, i) => (
           <span key={id} className={cn("uppercase tracking-wide",
             step === id ? "text-blue" : "text-ink-faint")}>

@@ -47,7 +47,7 @@ export function MessageThread({ conversation, thread, onBack, onOpenListing }) {
   if (!conversation) {
     return (
       <div className="grid place-items-center h-full p-8 text-center">
-        <p className="text-[13px] text-ink-secondary">
+        <p className="text-13 text-ink-secondary">
           Pick a conversation to read it.
         </p>
       </div>
@@ -78,21 +78,21 @@ export function MessageThread({ conversation, thread, onBack, onOpenListing }) {
           <ChevronLeft aria-hidden />
         </Button>
         <div className="min-w-0">
-          <p className="font-bold text-[15px] text-ink truncate">
+          <p className="font-bold text-15 text-ink truncate">
             {conversation.counterparty || "Unknown buyer"}
           </p>
           {conversation.title && (
             <button
               type="button"
               onClick={() => onOpenListing?.(conversation)}
-              className="text-[12px] text-blue truncate hover:underline cursor-pointer"
+              className="text-12 text-blue truncate hover:underline cursor-pointer"
             >
               {conversation.title}
             </button>
           )}
         </div>
         {conversation.marketplace_label && (
-          <span className="ml-auto shrink-0 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">
+          <span className="ml-auto shrink-0 text-11 font-semibold uppercase tracking-wide text-ink-faint">
             {conversation.marketplace_label}
           </span>
         )}
@@ -100,13 +100,13 @@ export function MessageThread({ conversation, thread, onBack, onOpenListing }) {
 
       <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto px-4 py-3">
         {thread?.loading && !count && (
-          <p className="text-center text-[13px] text-ink-faint py-8">Loading…</p>
+          <p className="text-center text-13 text-ink-faint py-8">Loading…</p>
         )}
         {thread?.error && !count && (
-          <p className="text-center text-[13px] text-error py-8">{thread.error}</p>
+          <p className="text-center text-13 text-error py-8">{thread.error}</p>
         )}
         {!thread?.loading && !thread?.error && !count && (
-          <p className="text-center text-[13px] text-ink-secondary py-8">
+          <p className="text-center text-13 text-ink-secondary py-8">
             No messages in this conversation yet.
           </p>
         )}
@@ -116,7 +116,7 @@ export function MessageThread({ conversation, thread, onBack, onOpenListing }) {
           {rows.map(({ m, showDay, day, endsRun }, i) => (
               <li key={m.id || i} className="contents">
                 {showDay && (
-                  <div className="text-center text-[11px] text-ink-faint py-2">
+                  <div className="text-center text-11 text-ink-faint py-2">
                     {day}
                   </div>
                 )}
@@ -126,7 +126,7 @@ export function MessageThread({ conversation, thread, onBack, onOpenListing }) {
                     {m.from_me ? "You:" : `${m.author || "Buyer"}:`}
                   </span>
                   <div className={cn(
-                    "max-w-[75%] px-3.5 py-2 text-[14px] whitespace-pre-wrap break-words",
+                    "max-w-[75%] px-3.5 py-2 text-14 whitespace-pre-wrap break-words",
                     "rounded-[18px]",
                     m.from_me
                       ? "bg-blue text-on-accent rounded-br-[6px]"
@@ -137,12 +137,12 @@ export function MessageThread({ conversation, thread, onBack, onOpenListing }) {
                     {m.text}
                   </div>
                   {m.failed && (
-                    <span className="inline-flex items-center gap-1 text-[11px] text-error mt-0.5">
+                    <span className="inline-flex items-center gap-1 text-11 text-error mt-0.5">
                       <AlertCircle size={11} aria-hidden /> Not sent
                     </span>
                   )}
                   {endsRun && !m.pending && !m.failed && m.sent_at && (
-                    <span className="text-[10px] text-ink-faint mt-0.5 mb-1">
+                    <span className="text-11 text-ink-faint mt-0.5 mb-1">
                       {clockTime(m.sent_at)}
                     </span>
                   )}

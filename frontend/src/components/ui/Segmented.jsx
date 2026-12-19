@@ -21,13 +21,13 @@ export function Segmented({ options, value, onChange, label, size = "sm", classN
           className={cn(
             "inline-flex items-center gap-1.5 rounded-full font-semibold cursor-pointer",
             "transition-colors duration-150",
-            size === "md" ? "h-9 px-4 text-[13.5px]" : "h-8 px-3 text-[12px]",
+            size === "md" ? "h-9 px-4 text-14" : "h-8 px-3 text-12",
             value === o.id ? "bg-bg-sunken text-ink" : "text-ink-secondary hover:text-ink",
           )}
         >
           {o.label}
           {o.count != null && o.count > 0 && (
-            <span className="font-display tabular-nums text-[11px] font-bold rounded-full bg-blue text-on-accent px-1.5 min-w-5 h-5 grid place-items-center">
+            <span className="font-display tabular-nums text-11 font-bold rounded-full bg-blue text-on-accent px-1.5 min-w-5 h-5 grid place-items-center">
               {o.count}
             </span>
           )}

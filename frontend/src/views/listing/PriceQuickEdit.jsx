@@ -62,10 +62,10 @@ function MoneyField({ label, value, onCommit, disabled, flagged }) {
 
   return (
     <label className="flex min-w-0 flex-1 flex-col gap-1">
-      <span className="text-[11px] font-semibold text-ink-faint">{label}</span>
+      <span className="text-11 font-semibold text-ink-faint">{label}</span>
       <Input
         type="number" step="0.01" min="0" inputMode="decimal"
-        className="h-9 text-[13px]"
+        className="h-9 text-13"
         aria-label={label}
         placeholder="0.00"
         disabled={disabled}
@@ -104,7 +104,7 @@ function priceFields(listing) {
  */
 function SuggestionPanel({ data, fields, currency, onApply, applied }) {
   const say = (text) => (
-    <p className="px-1 text-[12px] leading-snug text-ink-secondary">{text}</p>
+    <p className="px-1 text-12 leading-snug text-ink-secondary">{text}</p>
   );
   // Something this screen knows without asking eBay (there was no title to
   // search on). Answered before priceView, whose job is to report what a
@@ -146,7 +146,7 @@ function SuggestionPanel({ data, fields, currency, onApply, applied }) {
           title={row.why}
           className={cn(
             "w-full flex items-center justify-between gap-2 text-left rounded-input border",
-            "px-2.5 py-1.5 text-[12px] cursor-pointer transition-colors duration-150",
+            "px-2.5 py-1.5 text-12 cursor-pointer transition-colors duration-150",
             applied[row.key] === row.amount
               ? "border-blue bg-blue-soft"
               : "border-line bg-card hover:border-line-strong",
@@ -160,7 +160,7 @@ function SuggestionPanel({ data, fields, currency, onApply, applied }) {
       ))}
       {/* The basis, once, under the rows it explains — a number a seller can
           overrule on purpose is one whose evidence is on screen beside it. */}
-      <p className="px-1 text-[11px] leading-snug text-ink-faint">{rows[0].why}</p>
+      <p className="px-1 text-11 leading-snug text-ink-faint">{rows[0].why}</p>
     </div>
   );
 }
@@ -244,7 +244,7 @@ export function PriceQuickEdit({ listing, onPick, saving, className }) {
           disabled={saving || !!market?.loading}
           className={cn(
             "inline-flex items-center gap-1.5 self-start rounded-input px-1 py-1",
-            "text-[12px] font-semibold cursor-pointer transition-colors duration-150",
+            "text-12 font-semibold cursor-pointer transition-colors duration-150",
             "text-blue hover:bg-bg-sunken disabled:opacity-60",
           )}
         >

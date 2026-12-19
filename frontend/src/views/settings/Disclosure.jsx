@@ -42,9 +42,9 @@ export function Disclosure({ id, icon: Icon, title, summary, defaultOpen = false
           </span>
         )}
         <span className="flex-1 min-w-0">
-          <span className="block font-bold text-[15px] text-ink truncate">{title}</span>
+          <span className="block font-bold text-15 text-ink truncate">{title}</span>
           {summary && (
-            <span className="block text-[13px] text-ink-secondary truncate">{summary}</span>
+            <span className="block text-13 text-ink-secondary truncate">{summary}</span>
           )}
         </span>
         <motion.span

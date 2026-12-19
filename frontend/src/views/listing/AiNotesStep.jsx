@@ -215,7 +215,7 @@ export function GooglePanel({ entry, compact = false }) {
     return (
       <div role="status"
         className="flex items-center gap-2.5 rounded-[12px] border border-line
-          bg-bg-sunken px-3.5 py-3 text-[13px] text-ink-secondary">
+          bg-bg-sunken px-3.5 py-3 text-13 text-ink-secondary">
         <Loader2 size={15} className="animate-spin text-blue shrink-0" aria-hidden />
         {entry?.hint ? "Looking it up again…" : "Looking up what this is…"}
       </div>
@@ -224,7 +224,7 @@ export function GooglePanel({ entry, compact = false }) {
   if (status !== "done") {
     return (
       <div className="flex flex-col gap-2 rounded-[12px] border border-warning/40
-        bg-warning-soft px-3.5 py-3 text-[13px] text-ink">
+        bg-warning-soft px-3.5 py-3 text-13 text-ink">
         <p className="flex items-start gap-2">
           <AlertTriangle size={15} className="text-warning shrink-0 mt-0.5" aria-hidden />
           <span>
@@ -239,15 +239,15 @@ export function GooglePanel({ entry, compact = false }) {
   const summary = (entry.summary || "").trim();
   const sources = (entry.sources || []).filter((s) => /^https?:\/\//.test(s?.link || ""));
   const noPrice = !priced && (
-    <p className="text-[12.5px] text-ink-secondary">{NO_PRICE}</p>
+    <p className="text-13 text-ink-secondary">{NO_PRICE}</p>
   );
   const ifNew = priced?.ifNew && (
-    <p className="text-[12.5px] text-ink-secondary">{IF_NEW}</p>
+    <p className="text-13 text-ink-secondary">{IF_NEW}</p>
   );
   const toggle = (summary || sources.length > 0) && (
     <button type="button" onClick={() => setOpen((v) => !v)}
       aria-expanded={open}
-      className="self-start inline-flex items-center gap-1 text-[12.5px]
+      className="self-start inline-flex items-center gap-1 text-13
         font-semibold text-blue cursor-pointer hover:underline">
       {open ? "Hide details" : compact ? "What we found" : "Details"}
       <ChevronDown size={13} aria-hidden
@@ -262,34 +262,34 @@ export function GooglePanel({ entry, compact = false }) {
     <section aria-label="What we found"
       className="flex flex-col gap-2 rounded-[12px] border border-blue/25
         bg-blue-soft/60 px-3.5 py-3">
-      <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase
+      <p className="flex items-center gap-1.5 text-11 font-bold uppercase
         tracking-wide text-blue">
         <Search size={12} aria-hidden /> What we found
       </p>
       {!compact && entry.identified && (
-        <p className="text-[15px] font-bold text-ink leading-snug">{entry.identified}</p>
+        <p className="text-15 font-bold text-ink leading-snug">{entry.identified}</p>
       )}
       {priced && !compact && (
-        <p className="text-[13px] text-ink-secondary">
+        <p className="text-13 text-ink-secondary">
           Price{" "}
-          <span className="ml-0.5 text-[15px] font-bold text-ink">{dollars(priced.price)}</span>
+          <span className="ml-0.5 text-15 font-bold text-ink">{dollars(priced.price)}</span>
           {priced.ifNew && " if it's new"}
         </p>
       )}
       {noPrice}
       {ifNew}
       {entry.confidence === "low" && (
-        <p className="flex items-center gap-1.5 text-[12.5px] text-ink">
+        <p className="flex items-center gap-1.5 text-13 text-ink">
           <AlertTriangle size={13} className="text-warning shrink-0" aria-hidden />
           We&apos;re not sure — check this one.
         </p>
       )}
       {toggle}
       {open && summary && (
-        <p className="text-[13px] text-ink-secondary whitespace-pre-line">{summary}</p>
+        <p className="text-13 text-ink-secondary whitespace-pre-line">{summary}</p>
       )}
       {open && sources.length > 0 && (
-        <p className="text-[12px] text-ink-faint">
+        <p className="text-12 text-ink-faint">
           From:{" "}
           {sources.map((src, i) => (
             <span key={src.link}>
@@ -355,14 +355,14 @@ function PriceBox({ index, typed, auto, locked, onChange }) {
           disabled={locked}
           aria-invalid={invalid || undefined}
           onChange={(e) => onChange(e.target.value)}
-          className="min-w-0 w-full bg-transparent text-right text-[15px] font-bold
+          className="min-w-0 w-full bg-transparent text-right text-15 font-bold
             text-ink outline-none placeholder:font-semibold placeholder:text-ink-faint"
         />
       </div>
       {invalid ? (
-        <span className="text-[11.5px] font-semibold text-error">Not a price</span>
+        <span className="text-12 font-semibold text-error">Not a price</span>
       ) : edited ? (
-        <span className="text-[11.5px] text-ink-secondary">
+        <span className="text-12 text-ink-secondary">
           Your price
           {auto && (
             <>
@@ -375,7 +375,7 @@ function PriceBox({ index, typed, auto, locked, onChange }) {
           )}
         </span>
       ) : auto?.ifNew ? (
-        <span className="text-[11.5px] text-ink-faint" title={IF_NEW}>if new</span>
+        <span className="text-12 text-ink-faint" title={IF_NEW}>if new</span>
       ) : null}
     </div>
   );
@@ -449,7 +449,7 @@ function ItemRow({ item, index, thumb, entry, googleOn, note, open, collapsible,
           {title}
         </span>
         {line && (
-          <span className="mt-0.5 text-[12.5px] text-ink-secondary leading-snug
+          <span className="mt-0.5 text-13 text-ink-secondary leading-snug
             line-clamp-2">
             {line}
           </span>
@@ -513,7 +513,7 @@ function RetryDialog({ open, title, googleOn, value, onChange, onCancel, onSend 
       title={googleOn ? "Retry this item" : "Notes for the AI"}>
       <div className="flex flex-col gap-4">
         {title && (
-          <p className="text-[13px] text-ink-secondary">
+          <p className="text-13 text-ink-secondary">
             {googleOn ? "Identified as: " : ""}
             <strong className="text-ink">{title}</strong>
           </p>
@@ -873,7 +873,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
           <div className="flex items-start gap-2.5">
             <MessageSquareText size={18} className="text-blue shrink-0 mt-0.5" aria-hidden />
             <div className="min-w-0">
-              <h2 className="text-[15px] font-bold text-ink">
+              <h2 className="text-15 font-bold text-ink">
                 {googleOn
                   ? `Sorted into ${rows.length} items — check each one`
                   : `Sorted into ${rows.length} items — anything the photos don't show?`}
@@ -900,7 +900,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
           <Card key={key}
             className={cn("p-0", isPicked && "border-blue ring-2 ring-blue/25")}>
             {single && (
-              <h2 className="px-4 pt-3.5 -mb-1 text-[15px] font-bold text-ink">
+              <h2 className="px-4 pt-3.5 -mb-1 text-15 font-bold text-ink">
                 {googleOn ? "Is this right?" : "Anything the photos don't show?"}
               </h2>
             )}
@@ -981,7 +981,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
                 />
                 {googleOn && <GooglePanel entry={entry} compact />}
                 {(notes[key] || "").trim() && (
-                  <p className="text-[12.5px] text-ink-secondary">
+                  <p className="text-13 text-ink-secondary">
                     <span className="font-semibold text-ink">You told the AI: </span>
                     {notes[key].trim()}
                   </p>
@@ -1027,7 +1027,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
             {/* Its own line above the buttons on a phone, where beside them
                 it was squeezed to a word per line. */}
             {pickedRows.length === 1 && (
-              <p className="text-[13px] text-ink-secondary min-w-0 basis-full order-first
+              <p className="text-13 text-ink-secondary min-w-0 basis-full order-first
                 sm:basis-0 sm:flex-1 sm:order-none">
                 Now tick the other line that&apos;s the same thing.
               </p>
@@ -1060,7 +1060,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
             </Button>
           )}
           {(waitingCount > 0 || badPrices > 0) && (
-            <p className="text-[13px] text-ink-secondary min-w-0">
+            <p className="text-13 text-ink-secondary min-w-0">
               {waitingCount > 0
                 && `Still looking up ${waitingCount} ${waitingCount === 1 ? "item" : "items"}…`}
               {waitingCount > 0 && badPrices > 0 && " · "}

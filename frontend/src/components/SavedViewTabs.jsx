@@ -58,7 +58,7 @@ export function SavedViewTabs() {
               title={`Show “${v.name}”`}
               className={cn(
                 "inline-flex items-center gap-1.5 h-9 pl-3 rounded-full",
-                "text-[13px] font-semibold cursor-pointer max-w-52",
+                "text-13 font-semibold cursor-pointer max-w-52",
                 showing ? "pr-1.5 rounded-r-none text-ink" : "pr-3.5 text-ink-secondary hover:text-ink",
               )}
             >

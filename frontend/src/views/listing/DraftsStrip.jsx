@@ -76,7 +76,7 @@ function DraftShipping({ item, className }) {
       title="Shipping policy for this draft">
       <Truck size={14} className="shrink-0 text-ink-faint" aria-hidden />
       <ShippingPolicySelect
-        className="h-9 text-[13px]"
+        className="h-9 text-13"
         value={value}
         onChange={save}
       />
@@ -579,7 +579,7 @@ export function DraftsStrip({ search = "", only = null, publishAll = false }) {
       {selectedDrafts.length > 0 && (
         <div className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-card
           border border-blue/35 bg-blue-soft/90 backdrop-blur px-3 py-2.5 shadow-card">
-          <label className="flex items-center gap-2 text-[13px] font-semibold text-ink cursor-pointer select-none mr-1">
+          <label className="flex items-center gap-2 text-13 font-semibold text-ink cursor-pointer select-none mr-1">
             <input
               type="checkbox"
               checked={allSelected}
@@ -737,7 +737,7 @@ export function DraftsStrip({ search = "", only = null, publishAll = false }) {
                       where it reads as the reason Publish is disabled. */}
                   {(blockers.length > 0 || refusal) && (
                     <p className={cn(
-                      "flex items-start gap-1.5 text-[12px] font-semibold text-warning",
+                      "flex items-start gap-1.5 text-12 font-semibold text-warning",
                       list ? "w-full order-last" : "mt-1.5")}
                       title={blockers.length
                         ? blockers.map((b) => `${b.label}: ${b.why}`).join("\n")

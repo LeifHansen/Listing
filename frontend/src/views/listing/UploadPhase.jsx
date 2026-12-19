@@ -733,7 +733,7 @@ export function UploadPhase({ defaultOpen = false }) {
             <span className="grid place-items-center size-10 rounded-[13px] bg-blue-soft text-blue shrink-0">
               <ImagePlus size={19} strokeWidth={2} aria-hidden />
             </span>
-            <span className="flex-1 min-w-0 font-bold text-[16px] text-ink">Add photos</span>
+            <span className="flex-1 min-w-0 font-bold text-16 text-ink">Add photos</span>
             <ChevronDown
               size={19} aria-hidden
               className="shrink-0 text-ink-faint group-hover:text-ink transition-colors duration-150"

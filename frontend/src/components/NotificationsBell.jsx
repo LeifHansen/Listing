@@ -53,7 +53,7 @@ export function NotificationsBell() {
         {unread > 0 && (
           <span
             aria-hidden
-            className="absolute top-1.5 right-1.5 grid place-items-center min-w-[18px] h-[18px] px-1 rounded-full bg-error text-white font-display text-[10px] font-bold tabular-nums"
+            className="absolute top-1.5 right-1.5 grid place-items-center min-w-[18px] h-[18px] px-1 rounded-full bg-error text-white font-display text-11 font-bold tabular-nums"
           >
             {unread > 9 ? "9+" : unread}
           </span>
@@ -78,7 +78,7 @@ export function NotificationsBell() {
                 <button
                   type="button"
                   onClick={() => markNotificationsRead()}
-                  className="text-[12px] font-semibold text-blue cursor-pointer hover:underline"
+                  className="text-12 font-semibold text-blue cursor-pointer hover:underline"
                 >
                   Mark all read
                 </button>
@@ -89,7 +89,7 @@ export function NotificationsBell() {
               // "Nothing yet" is a claim about the seller's SALES, on the
               // surface they check to find out whether they owe a buyer a
               // parcel. A read that failed underneath a 200 must not make it.
-              <p className="px-4 py-8 text-center text-[13px] text-ink-secondary">
+              <p className="px-4 py-8 text-center text-13 text-ink-secondary">
                 {notifications.checked === false
                   ? "Couldn’t load notifications — trying again shortly."
                   : "Nothing yet."}
@@ -116,15 +116,15 @@ export function NotificationsBell() {
                           if (n.listing_id) { openListing(n.listing_id); setOpen(false); }
                         }}
                       >
-                        <span className="block font-semibold text-[13px] text-ink truncate">
+                        <span className="block font-semibold text-13 text-ink truncate">
                           {n.title}
                         </span>
-                        <span className="block text-[12px] text-ink-secondary leading-snug mt-0.5">
+                        <span className="block text-12 text-ink-secondary leading-snug mt-0.5">
                           {n.body}
                         </span>
                       </button>
                       <div className="mt-1.5 flex items-center gap-2">
-                        <span className="text-[11px] text-ink-faint"
+                        <span className="text-11 text-ink-faint"
                           title={n.created_at || undefined}>
                           {timeAgo(n.created_at)}
                         </span>

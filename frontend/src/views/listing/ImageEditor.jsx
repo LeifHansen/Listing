@@ -49,7 +49,7 @@ function Tool({ icon: Icon, label, active, className, ...props }) {
       type="button"
       aria-pressed={active}
       className={cn(
-        "inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] text-[13px] font-semibold",
+        "inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] text-13 font-semibold",
         "cursor-pointer transition-colors duration-150 shrink-0",
         "disabled:opacity-40 disabled:pointer-events-none",
         active
@@ -817,7 +817,7 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
         {lastCut && lastCut.name === name && !lastCut.cloud && (
           <>
             <label className={cn(
-              "inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] text-[13px] font-semibold",
+              "inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] text-13 font-semibold",
               "text-ink-secondary hover:bg-card hover:text-ink cursor-pointer shrink-0",
               aiBusy && "opacity-40 pointer-events-none")}
               title="Put the cutout on another colour">
@@ -888,7 +888,7 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
         </div>
       </div>
 
-      <div className="mt-3 min-h-5 text-[13px]" aria-live="polite">
+      <div className="mt-3 min-h-5 text-13" aria-live="polite">
         {aiBusy && <AIStatusInline message={aiBusy} />}
       </div>
 

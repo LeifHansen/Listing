@@ -305,9 +305,9 @@ export function ShopMode() {
                       <span className="font-semibold text-sm text-ink">{it.name}</span>
                       <ConfidenceBadge level={it.confidence} />
                     </div>
-                    {it.reason && <p className="text-[13px] text-ink-secondary mt-1">{it.reason}</p>}
+                    {it.reason && <p className="text-13 text-ink-secondary mt-1">{it.reason}</p>}
                     {it.location && (
-                      <p className="text-[13px] text-ink-secondary mt-1 inline-flex items-center gap-1">
+                      <p className="text-13 text-ink-secondary mt-1 inline-flex items-center gap-1">
                         <MapPin size={12} aria-hidden /> {it.location}
                       </p>
                     )}

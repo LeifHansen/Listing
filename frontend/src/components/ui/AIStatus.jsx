@@ -43,7 +43,7 @@ export function AIStatusCard({ messages, className }) {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.25 }}
-            className="ai-shimmer-text font-semibold text-[15px] truncate"
+            className="ai-shimmer-text font-semibold text-15 truncate"
           >
             {message}
           </motion.p>

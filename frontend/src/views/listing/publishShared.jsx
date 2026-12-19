@@ -242,7 +242,7 @@ function RefusalNote({ issue }) {
   return (
     <div className="flex items-start gap-2.5">
       <AlertTriangle size={16} className="text-error shrink-0 mt-0.5" aria-hidden />
-      <span className="text-[13px] text-ink flex-1 min-w-0">
+      <span className="text-13 text-ink flex-1 min-w-0">
         <strong className="font-bold">{issue.title}</strong>
         {issue.fix && (
           <>
@@ -320,7 +320,7 @@ export function MarketTargetChips({ selected, toggle, otherConnected }) {
     ...otherConnected.map((m) => ({ key: m.key, label: m.label }))];
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-[12px] font-semibold text-ink-faint mr-1">Post to</span>
+      <span className="text-12 font-semibold text-ink-faint mr-1">Post to</span>
       {options.map((m) => {
         const on = selected.includes(m.key);
         return (
@@ -328,7 +328,7 @@ export function MarketTargetChips({ selected, toggle, otherConnected }) {
             key={m.key} type="button" onClick={() => toggle(m.key)}
             aria-pressed={on}
             className={cn(
-              "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[12px] font-bold cursor-pointer transition-colors",
+              "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-12 font-bold cursor-pointer transition-colors",
               on ? "bg-blue-soft border-blue/45 text-blue"
                 : "bg-transparent border-line text-ink-faint hover:border-ink-faint",
             )}
