@@ -9650,10 +9650,12 @@ def _draft_one_bulk_item(job_id: str, gi: int, ctx: _BulkContext,
     spent = (tokens.spend(ctx.uid, "identify")
              if ctx.billing and not charged else None)
     if spent is not None and not spent.get("ok"):
+        # Neutral wording: this note is saved into the draft and read on
+        # every device the seller uses, a store build of the app included.
         stub = Listing(images=item_names, missing_info=[
             "Out of AI tokens when this item's turn came — your photos "
-            "are safe. Top up (or wait for the monthly reset), then "
-            "use Start over to run the AI."])
+            "are safe. When you have tokens again, use Start over to run "
+            "the AI."])
         storage.save_listing(sid, stub)
         db.upsert_listing(sid, stub.model_dump(), status="draft", user_id=ctx.uid)
         item.update({"status": "error", "listing": stub.model_dump(),

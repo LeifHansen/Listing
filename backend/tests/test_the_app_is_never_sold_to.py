@@ -179,3 +179,123 @@ def test_the_switch_reads_only_the_platforms_it_knows(fresh_config):
     assert cfg.NATIVE_TOKEN_SALES == frozenset({"ios", "android"})
     # Unset is the default, and the default sells to no store build.
     assert fresh_config(NATIVE_TOKEN_SALES="").NATIVE_TOKEN_SALES == frozenset()
+
+
+# --- running out (OA-04) --------------------------------------------------------
+#
+# The 402 for an empty balance ended "-- or buy a token pack to keep going
+# now." The app strips that clause from a 402 itself, but the same sentence
+# also reached it by routes that are not a 402: the error on a bulk item, the
+# background-removal note on a batch, and the note saved into a stub draft
+# ("Top up (or wait for the monthly reset)"), which syncs to every device.
+# Only a caller that can actually buy -- the website, with sales configured --
+# is invited to; everything stored is neutral, because it is read later on
+# devices other than the one that ran out.
+
+BROKE = {"ok": False, "free_remaining": 0, "purchased": 0}
+# The pattern the app uses to strip the invitation from a 402 (lib/api.js
+# withoutPurchasePrompt): the neutral sentence is exactly what it leaves.
+CLIENT_STRIP = r"\s*[—-]+\s*or buy\b[^.]*\."
+
+
+def _invites_a_purchase(text: str) -> bool:
+    low = (text or "").lower()
+    return any(w in low for w in ("buy", "pack", "top up", "purchase"))
+
+
+def _out_of_tokens(origin, monkeypatch):
+    """The 402 an AI route raises for a seller with nothing left."""
+    from fastapi import HTTPException
+    from starlette.requests import Request
+    monkeypatch.setattr(main.config, "TOKENS_ENABLED", True)
+    monkeypatch.setattr(main.tokens, "spend", lambda uid, kind, units=1: dict(BROKE))
+    monkeypatch.setattr(main.deps, "uid", lambda request: "seller-1")
+    headers = [(b"origin", origin.encode())] if origin else []
+    request = Request({"type": "http", "method": "POST", "path": "/api/identify",
+                       "query_string": b"", "headers": headers})
+    with pytest.raises(HTTPException) as refused:
+        main.deps.charge_ai(request, "identify")
+    assert refused.value.status_code == 402
+    return refused.value.detail
+
+
+@pytest.mark.parametrize("origin", [IOS, ANDROID, OLD_ANDROID])
+def test_running_out_in_the_app_is_not_an_invitation_to_buy(shop, origin, monkeypatch):
+    detail = _out_of_tokens(origin, monkeypatch)
+    assert not _invites_a_purchase(detail), detail
+    # The app opens its tokens dialog for a 402 that names tokens.
+    assert "token" in detail.lower()
+
+
+@pytest.mark.parametrize("origin", [None, WEB])
+def test_the_website_with_sales_on_is_still_offered_a_pack(shop, origin, monkeypatch):
+    detail = _out_of_tokens(origin, monkeypatch)
+    assert "buy a token pack" in detail
+
+
+def test_a_server_that_cannot_sell_invites_nobody(shop, monkeypatch):
+    monkeypatch.setattr(main.config, "STRIPE_SECRET_KEY", "")
+    detail = _out_of_tokens(WEB, monkeypatch)
+    assert not _invites_a_purchase(detail), detail
+
+
+def test_the_neutral_sentence_is_the_one_the_app_already_shows(shop):
+    """Two builds in testers' hands strip the clause themselves; a new
+    server must not leave them a different sentence than it writes."""
+    import re
+    buying = main.tokens.insufficient_message(BROKE, can_buy=True)
+    neutral = main.tokens.insufficient_message(BROKE)
+    assert re.sub(CLIENT_STRIP, ".", buying, flags=re.I) == neutral
+    assert not _invites_a_purchase(neutral)
+
+
+def test_a_batch_that_runs_out_stores_no_invitation(shop, monkeypatch, tmp_path):
+    """The stub draft's note is saved into the listing and syncs to every
+    device; the item's error is shown on whichever device watches the batch.
+    Neither may tell an app user to buy anything."""
+    from PIL import Image
+    from backend import storage
+    from backend.services import jobstore
+
+    monkeypatch.setattr(main.config, "DATA_DIR", tmp_path)
+    jobstore.reset()
+    staging = storage.new_session_id()
+    pile = storage.optimized_dir(staging)
+    pile.mkdir(parents=True, exist_ok=True)
+    names = []
+    for i in range(2):
+        Image.new("RGB", (60, 60), (240, 240, 240)).save(pile / f"p{i}.jpg", "JPEG")
+        names.append(f"p{i}.jpg")
+    monkeypatch.setattr(main.tokens, "enabled", lambda: True)
+    monkeypatch.setattr(main.tokens, "spend", lambda uid, kind, units=1: dict(BROKE))
+    monkeypatch.setattr(main, "_load_prefs", lambda uid: {})
+    monkeypatch.setattr(main, "_auto_promote_enabled", lambda uid: False)
+    monkeypatch.setattr(main.objstore, "upload_optimized", lambda *a, **k: None)
+    monkeypatch.setattr(main.db, "upsert_listing", lambda *a, **k: True)
+    monkeypatch.setattr(main.claude_ai, "warm_identify_cache", lambda: True)
+    jobstore.register("job-1", {"phase": "identifying", "done": False,
+                                "items": []}, uid="seller-1")
+    try:
+        main._run_bulk_job("job-1", staging, False, "seller-1", resumed=True,
+                           resume_from={"names": names,
+                                        "groups": [{"name": "item", "indices": [0, 1]}],
+                                        "done": [], "precharged": {},
+                                        "remaining": [0]})
+        (item,) = jobstore.snapshot("job-1", "seller-1")["items"]
+    finally:
+        jobstore.update("job-1", done=True)
+        jobstore.reset()
+
+    assert item["status"] == "error"
+    assert "token" in item["error"].lower()
+    assert not _invites_a_purchase(item["error"]), item["error"]
+    (note,) = storage.load_listing(item["session_id"])["missing_info"]
+    assert "Start over" in note
+    assert not _invites_a_purchase(note), note
+
+
+def test_the_background_removal_note_is_neutral_too():
+    """The batch's bg_error is this sentence after "Not enough tokens for
+    background removal -- photos were kept as shot.", built where nothing
+    knows which device will read it."""
+    assert not _invites_a_purchase(main.tokens.insufficient_message(BROKE))

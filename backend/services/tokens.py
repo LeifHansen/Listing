@@ -259,14 +259,24 @@ def refund_all(receipt_list: Optional[list]) -> int:
     return done
 
 
-def insufficient_message(res: dict) -> str:
-    """The 402 detail. The word 'token' is load-bearing: the frontend opens
-    the buy-tokens dialog for 402s that mention tokens (and must NOT for the
-    unrelated 402 the AI layer maps Anthropic credit exhaustion to)."""
+def insufficient_message(res: dict, *, can_buy: bool = False) -> str:
+    """The sentence for an empty balance. The word 'token' is load-bearing:
+    the frontend opens the tokens dialog for 402s that mention tokens (and
+    must NOT for the unrelated 402 the AI layer maps Anthropic credit
+    exhaustion to).
+
+    Only a caller who can actually buy is invited to (`can_buy`, from
+    can_buy(origin): the website, with sales configured). Neutral is the
+    default because most of these sentences are stored or shown later -- on
+    a bulk item, a batch, a stub draft -- and read on whatever device looks,
+    a store build of the app included. The neutral sentence is exactly what
+    the app's own lib/api.js withoutPurchasePrompt leaves of the other one."""
     left = res.get("free_remaining", 0) + res.get("purchased", 0)
-    return (f"Out of AI tokens ({left} left). Your free "
-            f"{config.FREE_TOKENS_PER_MONTH} reset on {next_reset()} — or buy "
-            "a token pack to keep going now.")
+    neutral = (f"Out of AI tokens ({left} left). Your free "
+               f"{config.FREE_TOKENS_PER_MONTH} reset on {next_reset()}")
+    if not can_buy:
+        return neutral + "."
+    return neutral + " — or buy a token pack to keep going now."
 
 
 # --- Stripe (raw HTTPS via httpx; no SDK dependency) ------------------------
