@@ -15,7 +15,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-const CSS = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "tokens.css"), "utf8")
+const CSS = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../styles/tokens.css"), "utf8")
   // Comments say things like "border-radius" in prose; rules are what count.
   .replace(/\/\*[\s\S]*?\*\//g, "");
 
