@@ -17,7 +17,7 @@ export function RecentSales({ sales, onViewAll, className }) {
         title="Recent sales"
         className="mb-3"
         action={(
-          <Button variant="ghost" size="sm" onClick={onViewAll} className="shrink-0">
+          <Button variant="ghost" size="sm" onClick={onViewAll} className="shrink-0 touch:text-15">
             View sales <ArrowRight aria-hidden />
           </Button>
         )}

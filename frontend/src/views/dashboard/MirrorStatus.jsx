@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 // one tap away here. The partial-mirror explanation was a `title` tooltip,
 // which nothing with a touch screen can open; it is on the line now.
 const LINE = "inline-flex items-center gap-1.5 text-14 font-medium";
-const BUTTON = cn(LINE, "min-h-11 touch:min-h-12 -my-1 font-semibold text-blue-ink",
+const BUTTON = cn(LINE, "min-h-11 touch:min-h-12 touch:text-15 -my-1 font-semibold text-blue-ink",
   "cursor-pointer hover:underline underline-offset-2 text-left");
 // A status line can wrap onto two or three lines at a large text size; its
 // icon stays beside the first of them rather than floating to the middle.

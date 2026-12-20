@@ -117,6 +117,94 @@ function longRowTitles() {
   return out;
 }
 
+/** Words squeezed into a column so narrow that they stack one or two to a
+ *  line, and names cut off to almost nothing by what sits beside them. */
+function squeezedText() {
+  const out = [];
+  for (const el of document.querySelectorAll("main p, main span")) {
+    if (el.children.length) continue;
+    const text = (el.textContent || "").trim();
+    const r = el.getBoundingClientRect();
+    if (!text || !r.width || !r.height) continue;
+    const cs = getComputedStyle(el);
+    const words = text.split(/\s+/).length;
+    const lines = Math.round(r.height / (parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.4));
+    if (words >= 4 && lines >= 3 && lines >= words - 1) {
+      out.push(`"${text.slice(0, 30)}": ${words} words on ${lines} lines`);
+    }
+    if (cs.textOverflow === "ellipsis" && el.scrollWidth > el.clientWidth + 1 && el.clientWidth < 64) {
+      out.push(`"${text.slice(0, 30)}" is cut to ${Math.round(el.clientWidth)}px`);
+    }
+  }
+  return out;
+}
+
+/** Anything drawn past the edge of the card it is in. */
+function outOfCards() {
+  const out = [];
+  for (const card of document.querySelectorAll("main .rounded-card")) {
+    const c = card.getBoundingClientRect();
+    for (const el of card.querySelectorAll("*")) {
+      const r = el.getBoundingClientRect();
+      if (r.width <= 1 || r.height <= 1) continue; // sr-only text
+      if (r.right > c.right + 1 || r.left < c.left - 1) {
+        out.push(`"${(el.textContent || el.tagName).trim().slice(0, 24)}" runs ${
+          Math.round(Math.max(r.right - c.right, c.left - r.left))}px out of its card`);
+      }
+    }
+  }
+  return [...new Set(out)];
+}
+
+/** Small controls (56px tall or less) whose label is under 16px. */
+function smallChipText() {
+  return [...document.querySelectorAll("main button, main a[href], main select")]
+    .filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && r.height <= 56;
+    })
+    .map((el) => ({
+      name: (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 30),
+      font: parseFloat(getComputedStyle(el).fontSize),
+    }))
+    .filter((c) => c.font < 16)
+    .map((c) => `"${c.name}" is ${c.font}px`);
+}
+
+/** Open Insights, Suggestions and every suggestion group, then check the
+ *  whole page the way the first leg checks the folded one. */
+async function everythingOpen(t, textScale) {
+  const { page } = await t.open({ api: busy(t), textScale });
+  const at = textScale === 1 ? "" : ` at ${textScale * 100}%`;
+  for (const title of ["Insights", "Suggestions"]) {
+    await page.locator("main h2 > button", { hasText: title }).click();
+    await page.waitForTimeout(250);
+  }
+  // And every suggestion group, so its rows' buttons are on the page.
+  const region = await page.locator("main h2 > button", { hasText: "Suggestions" })
+    .getAttribute("aria-controls");
+  const closed = page.locator(`[id="${region}"] button[aria-expanded="false"]`);
+  for (let i = 0; i < 8 && await closed.count(); i++) {
+    await closed.first().click();
+    await page.waitForTimeout(200);
+  }
+  t.expect(await page.locator("main button", { hasText: "Enrich all" }).count() === 1,
+    "the suggestions' group button is not on the page");
+  t.expect(await page.locator("main button", { hasText: "Fill in details" }).count() === 3,
+    "the suggestion rows' buttons are not on the page");
+  t.expect(await page.locator("main button", { hasText: "Top:" }).count() === 1,
+    "the traffic strip's top listing is not on the page");
+  await sweep(t, page, async (y) => {
+    t.none(await page.evaluate(() => window.__phone.tapTargets({ scope: "main" })),
+      `controls too small or covered with the folds open${at}, scroll ${y}`);
+  });
+  t.none(await page.evaluate(smallChipText), `chips with a label under 16px${at}`);
+  t.none(await page.evaluate(squeezedText), `text squeezed out of shape${at}`);
+  t.none(await page.evaluate(outOfCards), `text or controls out past a card's edge${at}`);
+  t.none(await page.evaluate(tileOverlaps), `boxes overlapping inside a stat tile${at}`);
+  await t.shot(page, `everything-open${textScale === 1 ? "" : "-200"}`);
+}
+
 export const legs = [
   {
     name: "Home fits the screen and every control on it is finger-sized, top to bottom",
@@ -137,6 +225,8 @@ export const legs = [
         t.none(await page.evaluate(() => window.__phone.unnamed({ scope: "main" })),
           `${state}: controls with no name`);
         t.none(await page.evaluate(longRowTitles), `${state}: "Needs you" titles past two lines`);
+        t.none(await page.evaluate(smallChipText), `${state}: chips with a label under 16px`);
+        t.none(await page.evaluate(outOfCards), `${state}: text or controls out past a card's edge`);
         const h1 = await page.evaluate(() => window.__phone.headings());
         t.expect(h1.length === 1, `${state}: ${h1.length} <h1> on Home`);
         if (!errors) t.expect(!app.errors.length, `${state}: the page logged errors: ${app.errors.slice(0, 3)}`);
@@ -216,6 +306,13 @@ export const legs = [
     },
   },
   {
+    name: "with every fold open, at 100% and 200% text, nothing is squeezed and every chip is 48px with a 16px label",
+    devices: ["se", "iphone"],
+    async run(t) {
+      for (const textScale of [1, 2]) await everythingOpen(t, textScale);
+    },
+  },
+  {
     name: "axe finds nothing on Home in any state, light or dark",
     devices: ["iphone"],
     themes: ["light", "dark"],
@@ -249,6 +346,7 @@ export const legs = [
         });
         t.none(await page.evaluate(tileOverlaps), `${state}: boxes overlapping inside a stat tile at 200%`);
         t.none(await page.evaluate(longRowTitles), `${state}: "Needs you" titles past two lines at 200%`);
+        t.none(await page.evaluate(outOfCards), `${state}: text or controls out past a card's edge at 200%`);
         const spill = await page.evaluate(() => [...document.querySelectorAll("main .font-display.text-28")]
           .filter((v) => v.scrollWidth > v.clientWidth + 1).map((v) => v.textContent));
         t.none(spill, `${state}: totals running out of their tile at 200%`);

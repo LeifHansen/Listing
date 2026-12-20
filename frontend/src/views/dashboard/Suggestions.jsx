@@ -41,6 +41,11 @@ function remember(user, shape, answer) {
 // The signed-out / no-suggestions list. A shared frozen constant so clearing
 // it during render is a no-op state write when it is already empty, instead of
 // a fresh [] that re-renders the whole dashboard. Never mutated.
+// The small buttons on a suggestion are drawn at 44px with a 48px target
+// (Button's sm size); under a finger their label is 16px like every other
+// control on Home, not the 15px a 13 steps up to.
+const CHIP_TEXT = "touch:text-15";
+
 const NO_INSIGHTS = Object.freeze([]);
 // Per-run caps from /api/insights, keyed by rec type (see main._bulk_caps).
 // Empty until the fetch lands, and empty is "no cap known" — the group then
@@ -123,17 +128,22 @@ const REC_GROUP_LABEL = {
 // done. Hiding a row would only put back the thing that made the counter
 // meaningless — a number that says how much is left while quietly not
 // counting the parts the seller waved away.
+//
+// On the desktop the row is one line: icon, words, button. In the phone
+// shell the button goes under the words. Side by side at 320px the button
+// took 151 of the row's 256px and left the reason 37px, one word a line.
 function RecRow({ rec, openListing, onAct, ActIcon }) {
   const Icon = REC_ICON[rec.type] || Lightbulb;
   return (
-    <div className="flex items-center gap-3.5 p-4">
+    <div className={cn("grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3.5 gap-y-2.5 p-4",
+      "desk:grid-cols-[auto_minmax(0,1fr)_auto]")}>
       <span className={cn(
         "grid place-items-center size-10 rounded-[13px] shrink-0",
         REC_TONE[rec.type] || "bg-blue-soft text-blue-ink",
       )}>
         <Icon size={19} strokeWidth={2} aria-hidden />
       </span>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0">
         <p className="font-semibold text-sm text-ink truncate">{rec.listing_title}</p>
         <p className="text-13 text-ink-secondary">{rec.reason}</p>
       </div>
@@ -143,7 +153,8 @@ function RecRow({ rec, openListing, onAct, ActIcon }) {
           an offer to this listing's watchers is a call to eBay and there is
           nothing in the editor to press, so that row does the thing instead
           of walking the seller to a screen that cannot. See BULK_ACTIONS. */}
-      <Button variant="soft" size="sm" className="shrink-0 -mr-1"
+      <Button variant="soft" size="sm"
+        className={cn("col-start-2 justify-self-start desk:col-start-3 desk:-mr-1", CHIP_TEXT)}
         onClick={() => (onAct ? onAct(rec) : openListing(rec.listing_id))}>
         {rec.label} {onAct && ActIcon ? <ActIcon aria-hidden /> : <ArrowRight aria-hidden />}
       </Button>
@@ -223,7 +234,7 @@ function GroupHead({ group, Icon }) {
       )}>
         <Icon size={19} strokeWidth={2} aria-hidden />
       </span>
-      <span className="font-semibold text-sm text-ink truncate">
+      <span className="min-w-0 font-semibold text-sm text-ink break-words desk:truncate">
         {REC_GROUP_LABEL[group.type] || group.recs[0].label}
       </span>
       {/* The group's real size, not the number of rows that came down the
@@ -265,9 +276,12 @@ function RecGroup({ group, cap, openListing, sendOffers, finishEverything,
   const one = amountFor && amountFor !== group;
   const panelCount = one ? 1 : perRun;
   const panelTotal = one ? 1 : total;
+  // The header is one row on the desktop. In the phone shell the group's
+  // button goes on a line of its own under the name: beside it, at 320px,
+  // "Enrich all" left the name no room at all.
   return (
     <div>
-      <div className="flex items-center gap-2 pr-4">
+      <div className="flex flex-wrap items-center gap-x-2 pr-4 desk:flex-nowrap">
         {/* Every group opens. The fill used to render its header as plain
             text — its button was the whole point, and there was nothing to
             choose between — but the two groups it is now one half of pull in
@@ -278,7 +292,7 @@ function RecGroup({ group, cap, openListing, sendOffers, finishEverything,
           type="button"
           onClick={() => setOpen((o) => !o)}
           aria-expanded={open}
-          className="flex-1 min-w-0 flex items-center gap-3.5 p-4 text-left cursor-pointer"
+          className="w-full desk:w-auto desk:flex-1 min-w-0 flex items-center gap-3.5 p-4 text-left cursor-pointer"
         >
           <GroupHead group={group} Icon={Icon} />
           <motion.span
@@ -291,7 +305,8 @@ function RecGroup({ group, cap, openListing, sendOffers, finishEverything,
         </button>
         {/* Sibling of the toggle, never nested inside it (invalid HTML). */}
         {action && (
-          <Button variant="soft" size="sm" className="shrink-0"
+          <Button variant="soft" size="sm"
+            className={cn("shrink-0 ml-[4.375rem] -mt-1 mb-4 desk:m-0", CHIP_TEXT)}
             loading={busy} disabled={busy}
             aria-expanded={action.amount ? amountFor === group : undefined}
             onClick={() => (action.amount

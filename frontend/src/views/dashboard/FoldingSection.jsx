@@ -54,8 +54,10 @@ export function FoldingSection({ id, title, icon: Icon, count, summary, children
             </span>
           )}
           <span className="flex-1 min-w-0">
-            <span className="flex items-center gap-2">
-              <span className="text-17 font-bold leading-tight text-ink">{title}</span>
+            {/* Wraps, so at a large text size on a small phone the count goes
+                under the name instead of out past the card's edge. */}
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="min-w-0 break-words text-17 font-bold leading-tight text-ink">{title}</span>
               {count > 0 && (
                 <span className="grid place-items-center font-display tabular-nums text-15 font-bold rounded-full bg-bg-sunken px-2 min-w-7 h-7 text-ink-secondary">
                   {count}

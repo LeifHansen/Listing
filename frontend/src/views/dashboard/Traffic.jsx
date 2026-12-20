@@ -13,8 +13,8 @@ import { cn } from "@/lib/utils";
 
    The two controls on the strip were 20px-tall text links — under even the
    24px floor for a target a mouse can manage — and are full-height buttons
-   under a finger now. */
-const LINK = cn("inline-flex items-center gap-1 min-w-0 max-w-full min-h-6 touch:min-h-12",
+   under a finger now, with a 16px label. */
+const LINK = cn("inline-flex items-center gap-1 min-w-0 max-w-full min-h-6 touch:min-h-12 touch:text-15",
   "text-blue-ink font-semibold cursor-pointer hover:underline underline-offset-2 text-left");
 
 export function trafficView({ live, metricsById, metricsStatus, ebayConnected, watcherTotal }) {
