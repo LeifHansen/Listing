@@ -112,7 +112,7 @@ def auth_logout(request: Request, response: Response) -> dict:
     if claims and claims.get("sub"):
         try:
             db.revoke_session(str(claims["sub"]), auth.session_id(claims),
-                              auth.session_ends(claims))
+                              auth.logged_out_until(claims))
         except Exception as exc:  # noqa: BLE001 - the device still signs out
             log.warning("logout: the session's end was not recorded: %s",
                         _why(exc))

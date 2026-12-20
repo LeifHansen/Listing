@@ -1633,8 +1633,8 @@ def revoke_session(user_id: str, sid: str, until: int) -> None:
     """End ONE session of an account: the one a logout came from.
 
     Records [sid, until] on the row, where `until` is the epoch second after
-    which no token of the session can be valid anyway (auth.session_ends),
-    and drops entries already past theirs. A session already listed keeps
+    which no token of the session can be valid anyway
+    (auth.logged_out_until), and drops entries already past theirs. A session already listed keeps
     the later of its two ends. When the list would pass
     REVOKED_SESSIONS_KEPT, the account moves to a new generation instead,
     which ends EVERY session -- failing closed, so the row read on every

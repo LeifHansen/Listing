@@ -154,6 +154,41 @@ def test_a_logout_that_cannot_be_recorded_still_signs_this_device_out(
     assert not client.cookies.get(auth.COOKIE_NAME)
 
 
+def test_a_logout_is_remembered_only_while_a_token_could_outlive_it(
+        client, dbmod):
+    """The record rides on the account's row, and past fifty live ones every
+    session ends. It was kept to the session's 180-day cap, so fifty
+    sign-outs on a shared computer over half a year signed the seller out
+    of their phone as well. No token outlives its 30 days and none is minted
+    after the logout, so a record that lasts that long (and a day for a
+    renewal racing it) is enough."""
+    uid = _signup(client)["user"]["id"]
+    before = int(_dt.datetime.now(_dt.timezone.utc).timestamp())
+
+    assert _logout(client, _login(client)).status_code == 200
+
+    after = int(_dt.datetime.now(_dt.timezone.utc).timestamp())
+    [[_sid, until]] = dbmod.get_user_by_id(uid)["revoked_sids"]
+    day = 86400
+    assert before + auth.TOKEN_TTL_DAYS * day <= until
+    assert until <= after + (auth.TOKEN_TTL_DAYS + 1) * day
+
+
+def test_a_logout_record_never_outlasts_the_sessions_cap(client, dbmod):
+    """A session near its 180-day cap has no token past the cap."""
+    uid = _signup(client)["user"]["id"]
+    now = int(_dt.datetime.now(_dt.timezone.utc).timestamp())
+    started = now - (auth.SESSION_MAX_DAYS - 2) * 86400
+    token = auth.make_token(uid, sid="old-session", auth_time=started,
+                            expires=started + auth.SESSION_MAX_DAYS * 86400)
+
+    assert _logout(client, token).status_code == 200
+
+    assert dbmod.get_user_by_id(uid)["revoked_sids"] == [
+        ["old-session", started + auth.SESSION_MAX_DAYS * 86400]]
+    assert _me(client, token) is None
+
+
 def test_the_list_never_reaches_the_client(client):
     token = _signup(client)["token"]
     _logout(client, _login(client))

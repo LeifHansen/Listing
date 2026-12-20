@@ -262,9 +262,25 @@ def _started(claims: dict) -> int:
 
 def session_ends(claims: dict) -> int:
     """The latest moment any token of this session can be valid: the cap,
-    counted from its sign-in. A logout's record lasts this long, so no
-    renewed copy outlives it."""
+    counted from its sign-in."""
     return _started(claims) + SESSION_MAX_DAYS * _DAY
+
+
+def logged_out_until(claims: dict) -> int:
+    """How long a logout's record of this session has to last: until no
+    token of it can be valid anyway.
+
+    Every token a session is given lasts at most TOKEN_TTL_DAYS from when it
+    was minted, and none is minted once the logout is recorded (a renewal
+    needs a session current_user accepted), so the record outlives every
+    copy by lasting TOKEN_TTL_DAYS from now -- plus a day for a renewal
+    racing the logout -- and never needs to pass the session's cap. It used
+    to last to the cap, 180 days from the sign-in: the record rides on the
+    account's row, and past db.REVOKED_SESSIONS_KEPT live ones every
+    session ends, so fifty sign-outs on a shared computer over half a year
+    also signed the seller out of their phone."""
+    now = int(_dt.datetime.now(_dt.timezone.utc).timestamp())
+    return min(now + (TOKEN_TTL_DAYS + 1) * _DAY, session_ends(claims))
 
 
 def renewed_token(request: Request) -> Optional[tuple[str, int]]:
