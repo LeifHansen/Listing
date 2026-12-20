@@ -41,16 +41,19 @@ from __future__ import annotations
 
 import copy
 import datetime as _dt
+import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from fastapi import Request
+from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
 
 from .. import db as _db
 from .. import storage
 from ..models import Listing
 from .dirty_fields import comparable_field
+
+log = logging.getLogger(__name__)
 
 # The status a save never moves a row off (see the module note).
 SOLD = "sold"
@@ -216,6 +219,14 @@ def save_changes(listing_id: str, base: Optional[dict], new: dict, *,
     return new if landed else None
 
 
+def revision_of_record(record: Any) -> dict:
+    """`rev` and `updated_at` of a record read back, for the answer; empty
+    when it carries no revision."""
+    if not isinstance(record, dict) or not isinstance(record.get("rev"), int):
+        return {}
+    return {"rev": record["rev"], "updated_at": record.get("updated_at")}
+
+
 def as_listing(saved: Any, fallback: Listing) -> Listing:
     """The copy to mirror to disk after a write: the document the database
     persisted when it answered with one (it carries what other writers saved
@@ -257,6 +268,33 @@ def save_fill(listing_id: str, base: Optional[dict], listing: Listing, *,
         return False
     storage.save_listing(listing_id, as_listing(saved, listing))
     return True
+
+
+def append_images(listing_id: str, names: list[str], *,
+                  user_id: Optional[str] = None, store: Any = None):
+    """Append `names` to the stored listing's `images`, under the row lock,
+    each name once, and mirror the result to disk. Returns the persisted
+    document, or None when there is no database or no row yet (a first
+    upload's photos are written onto the draft its identify job creates)."""
+    store = store if store is not None else _db
+    if not names or not store.enabled():
+        return None
+
+    def _append(stored: dict) -> dict:
+        have = [str(n) for n in (stored.get("images") or [])]
+        stored["images"] = have + [n for n in names if n not in have]
+        return stored
+
+    saved = store.mutate_listing_data(listing_id, _append, status=None,
+                                      user_id=user_id)
+    if not saved:
+        return None
+    try:
+        storage.save_listing(listing_id, Listing(**{
+            k: v for k, v in saved.items() if k in Listing.model_fields}))
+    except Exception as exc:  # noqa: BLE001 - the DB row is the truth
+        log.warning("photos: disk mirror not updated for %s: %s", listing_id, exc)
+    return saved
 
 
 class StatusMoved:
@@ -457,6 +495,10 @@ async def precondition(request: Request) -> Precondition:
     if not isinstance(stamp, str) or _instant(stamp) is None:
         return _UNREADABLE
     return Precondition(updated_at=stamp)
+
+
+# The route parameter default: `pre: Precondition = PRECONDITION`.
+PRECONDITION = Depends(precondition)
 
 
 def _instant(text: Optional[str]) -> Optional[_dt.datetime]:

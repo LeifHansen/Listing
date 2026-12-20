@@ -966,6 +966,11 @@ async def health() -> dict:
         # measures against rather than a hardcoded month that drifts the day
         # an operator changes it. It names no secret and no variable.
         "ended_grace_days": listing_sync.ENDED_GRACE_DAYS,
+        # PATCH /api/listings/{id} takes `_base`, the value the client
+        # believes is stored for each field it changes, and reports a field
+        # that moved instead of writing over it (listing_writes.base_conflicts).
+        # A capability the editor reads before it sends the key.
+        "patch_base": True,
     }
 
 
@@ -6206,12 +6211,22 @@ def _run_upload_more_job(job_id: str, session_id: str,
     deps.in_background(objstore.upload_optimized, session_id, opt_dir, new_names,
                        what="R2 push (upload-more)")
     log.info("upload-more: session=%s added=%d", session_id, len(new_names))
+    # The new photos go onto the listing HERE, under the row lock, appended
+    # once each. The client used to attach them itself with a save of its
+    # whole copy when it saw this job end -- so a phone that slept through
+    # the job left processed photos on no listing, and one that didn't put
+    # its minutes-old copy over whatever changed meanwhile. The answer
+    # carries the list as stored, and the revision, for the client to adopt.
+    attached = listing_writes.append_images(session_id, new_names,
+                                            user_id=uid, store=db)
     # optimize_results carries each photo's bg_error, exactly as /api/upload
     # returns it: a photo that kept its background has to be SAID, or the
     # seller is left wondering why two photos look nothing like the others.
     # And its turn, for the same reason the other way round: a photo the
     # orientation pass turned is a photo the seller did not see change.
     _bulk_set(job_id, done=True, phase="done", result={
+        **({"images": list(attached.get("images") or []),
+            **listing_writes.revision_of(attached)} if attached else {}),
         "added": new_names, "optimized": storage.list_optimized(session_id),
         "optimize_results": [
             {"file": f"img_{idx:03d}.jpg", "bg_error": res.get("bg_error"),
@@ -7464,8 +7479,14 @@ def refine(req: RefineRequest, request: Request) -> dict:
 
 
 @app.post("/api/save/{session_id}")
-def save_listing(session_id: str, listing: Listing, request: Request) -> dict:
+def save_listing(session_id: str, listing: Listing, request: Request,
+                 pre: listing_writes.Precondition = listing_writes.PRECONDITION,
+                 ) -> dict:
     deps.assert_session_owner(session_id, request)
+    if pre.invalid:
+        return listing_writes.bad_precondition()
+    if db.enabled():
+        return _save_listing_locked(session_id, listing, deps.uid(request), pre)
     prev = _restore_server_state(session_id, listing)
     storage.save_listing(session_id, listing)
     # Checked, like the PATCH route directly below: `db.upsert_listing`
@@ -7481,6 +7502,65 @@ def save_listing(session_id: str, listing: Listing, request: Request) -> dict:
             "Couldn't save your changes just now. They're still on screen — "
             "try again in a moment.")
     return {"saved": True}
+
+
+def _save_listing_locked(session_id: str, listing: Listing, uid: Optional[str],
+                         pre: "listing_writes.Precondition"):
+    """POST /api/save with a database: the client's copy, with what the server
+    owns restored from the row AS IT IS UNDER THE LOCK, and the stage kept by
+    the same rule (_sticky_status) judged on that row.
+
+    Restoring from a read taken before the write let a sale recorded in
+    between come back as a live listing, and the stage computed from that
+    read went with it. And the copy itself may be older than the row: a
+    client that says which revision it loaded (If-Match, or the weaker
+    base_updated_at) is answered 409 listing_changed, with the listing as it
+    is now, when the row has moved since -- nothing is written. A client
+    that says nothing (every installed app build) is saved as before."""
+    expect = None
+    if pre.given:
+        try:
+            expect = listing_writes.expected_rev(pre, db.get_listing(session_id))
+        except listing_writes.ListingChanged as exc:
+            return exc.response()
+
+    def _apply(stored: dict) -> dict:
+        mine = listing.model_copy(deep=True)
+        _restore_server_state(session_id, mine, {"listing": stored})
+        return mine.model_dump()
+
+    def _stage(current: Optional[str]) -> str:
+        return _sticky_status({"status": current})
+
+    saved = db.mutate_listing_data(
+        session_id, _apply, status=_stage, user_id=uid,
+        **({"expect_rev": expect} if expect is not None else {}))
+    if listing_writes.is_conflict(saved, db):
+        return listing_writes.changed_response(saved.record)
+    if saved is None:
+        if db.get_listing_strict(session_id) is not None:
+            raise errors.StorageUnavailable(
+                "Couldn't save your changes just now. They're still on "
+                "screen — try again in a moment.")
+        if expect:
+            # Written from a revision of a listing deleted since.
+            return listing_writes.changed_response(None)
+        # A first save: nothing stored to restore from, and the row is
+        # created exactly as it always was.
+        prev = _restore_server_state(session_id, listing, {})
+        if not db.upsert_listing(session_id, listing.model_dump(),
+                                 status=_sticky_status(prev), user_id=uid):
+            raise errors.StorageUnavailable(
+                "Couldn't save your changes just now. They're still on "
+                "screen — try again in a moment.")
+        storage.save_listing(session_id, listing)
+        return {"saved": True, **listing_writes.revision_of_record(
+            db.get_listing_strict(session_id))}
+    try:
+        storage.save_listing(session_id, listing_writes.as_listing(saved, listing))
+    except Exception as exc:  # noqa: BLE001 - the DB row is the truth
+        log.warning("save: disk mirror not updated for %s: %s", session_id, exc)
+    return {"saved": True, **listing_writes.revision_of(saved)}
 
 
 # What a card-level control may change without opening the editor, on a
@@ -7557,8 +7637,17 @@ def patch_listing(session_id: str, payload: dict, request: Request) -> dict:
     deps.assert_session_owner(session_id, request)
     rec = _owned_listing(session_id, request)
 
+    # `_base`: the value the client believes is stored for each field it is
+    # changing (listing-editor.md 5.4). Out before the allow-list, judged in
+    # _apply under the row lock; a patch without it is unchanged.
+    payload = dict(payload or {})
+    base = payload.pop("_base", None)
+    if base is not None and not isinstance(base, dict):
+        return listing_writes.refusal(
+            400, "bad_base", "This change couldn't be checked against the "
+                             "saved listing. Reload the listing and try again.")
     allowed = _PATCHABLE + _EDITOR_PATCHABLE
-    changes = {k: v for k, v in (payload or {}).items() if k in allowed}
+    changes = {k: v for k, v in payload.items() if k in allowed}
     if not changes:
         raise HTTPException(
             400, "Nothing to change. Send one of: " + ", ".join(allowed) + ".")
@@ -7585,11 +7674,21 @@ def patch_listing(session_id: str, payload: dict, request: Request) -> dict:
                      "of: " + ", ".join(LISTING_FORMATS) + ".")
         changes["listing_format"] = fmt
 
+    conflicts: list[dict] = []
+
     def _apply(stored: dict) -> dict:
-        """Lay `changes` over the listing as stored, and nothing else."""
+        """Lay `changes` over the listing as stored, and nothing else -- less
+        any field whose stored value is not the one the client believed
+        (`_base`). Runs more than once (the check below, then under the
+        lock), so the conflicts are worked out afresh on every run."""
+        conflicts[:] = listing_writes.base_conflicts(stored, base or {}, changes)
+        moved = {c["field"] for c in conflicts}
+        mine = {k: v for k, v in changes.items() if k not in moved}
+        if not mine:
+            return stored
         merged = dict(stored or {})
-        merged.update(changes)
-        if "price" in changes:
+        merged.update(mine)
+        if "price" in mine:
             # A markdown typed on a card counts exactly as much as one made
             # in the editor or by the bulk button: it is the advice taken,
             # and the suggestion has to stop asking for it. (Unconditional
@@ -7606,7 +7705,7 @@ def patch_listing(session_id: str, payload: dict, request: Request) -> dict:
         # Marked so the next revise actually carries it: a live listing's
         # shipping policy changed from a card has to reach eBay, and a
         # revise only sends fields the seller is known to have edited.
-        listing.mark_dirty(*changes)
+        listing.mark_dirty(*mine)
         return listing.model_dump()
 
     # Validated against the copy just read, so a bad value is a 400 with the
@@ -7637,7 +7736,11 @@ def patch_listing(session_id: str, payload: dict, request: Request) -> dict:
         storage.save_listing(session_id, Listing(**data))
     except Exception as exc:  # noqa: BLE001 - the DB row is the truth
         log.warning("patch: disk mirror not updated for %s: %s", session_id, exc)
-    return {"ok": True, "listing": data}
+    moved = {c["field"] for c in conflicts}
+    return {"ok": True, "listing": data,
+            "applied": [k for k in changes if k not in moved],
+            "conflicts": list(conflicts),
+            **listing_writes.revision_of(data)}
 
 
 # What a card's "Quick edit" panel may change, on a listing at any stage the
@@ -14118,7 +14221,9 @@ def _publish_body(outcomes: dict, mode: str) -> dict:
 
 
 @app.post("/api/publish")
-def publish(req: PublishRequest, request: Request) -> JSONResponse:
+def publish(req: PublishRequest, request: Request,
+            pre: listing_writes.Precondition = listing_writes.PRECONDITION,
+            ) -> JSONResponse:
     """Publish orchestrator.
 
     No `marketplaces` in the request (every pre-multi client) → the legacy
@@ -14136,6 +14241,15 @@ def publish(req: PublishRequest, request: Request) -> JSONResponse:
     deps.assert_session_owner(req.session_id, request)
     uid = deps.uid(request)
     prev_rec = db.get_listing(req.session_id) or {}
+    # The client's precondition (If-Match: <rev>, or base_updated_at), before
+    # anything is sent anywhere: a publish made from a copy older than the
+    # row would put that copy on the marketplace. None sent: as before.
+    if pre.invalid:
+        return listing_writes.bad_precondition()
+    try:
+        listing_writes.check(pre, prev_rec or None)
+    except listing_writes.ListingChanged as exc:
+        return exc.response()
     # A sold listing is an archive record, not a draft: it says what one
     # finished sale was, and republishing it in place would overwrite that
     # history with a second listing's life (and, for an imported item, ask
