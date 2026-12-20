@@ -250,7 +250,7 @@ export function ListingsView({ search = "" }) {
     ebay, loadListings, loadMoreListings, metricsById, skippedDraftIds,
     listingsTab, setListingsTab,
     listingFilters, clearListingFilters, listingsSort,
-    saleEvents, saleByListing, adoptSaleEvents,
+    saleEvents, saleByListing, adoptSaleEvents, loadSaleEvents,
     health,
     listingsMarket, setListingsMarket, liveSelection, setLiveSelection,
     marketplaces, connectedMarketplaces,
@@ -438,6 +438,21 @@ export function ListingsView({ search = "" }) {
   const [openPanel, setOpenPanel] = useState(null);
   const togglePanel = (key) => setOpenPanel((cur) => (cur === key ? null : key));
 
+  /* A write whose answer was lost on the way back (lib/api.js marks it
+     unknownOutcome: a timeout, a dropped connection) is not a failure: the
+     request left, and the server very likely carried on with it. "Couldn't
+     end and relist" would invite a second press, and the server only joins
+     a run that is still going: one pressed after the first finished runs
+     again. So the toast is api.js's own sentence (it may have gone through,
+     check before trying again), the caller reads back what the run would
+     have changed, and the ticks stay, so a run that really did not start
+     needs nothing picked again. True when that is what happened. */
+  const lostAnswer = (e) => {
+    if (!e?.unknownOutcome) return false;
+    toast(e.message, { kind: "warning" });
+    return true;
+  };
+
   /* Start a bulk job over the ticks and see it through: POST, poll, toast
      the report, clear the ticks, reload. `did(n, res)` words the changed
      ones; `fail` is the sentence for a run that could not start or finish.
@@ -461,7 +476,7 @@ export function ListingsView({ search = "" }) {
       if (!only) clearLive();
       await loadListings({ quiet: true });
     } catch (e) {
-      toast(`${fail}: ${e.message}`, { kind: "error" });
+      if (!lostAnswer(e)) toast(`${fail}: ${e.message}`, { kind: "error" });
       // Some may have gone through before the failure: show what is true.
       loadListings({ quiet: true });
     } finally {
@@ -593,7 +608,8 @@ export function ListingsView({ search = "" }) {
       if ((res.report || {}).changed) clearLive();
       return true;
     } catch (e) {
-      toast(`${fail}: ${e.message}`, { kind: "error" });
+      if (lostAnswer(e)) loadSaleEvents({ force: true, quiet: true });
+      else toast(`${fail}: ${e.message}`, { kind: "error" });
       return false;
     } finally {
       setRunning(null);
@@ -643,6 +659,12 @@ export function ListingsView({ search = "" }) {
       if (res.event) clearLive();
       return !!res.event;
     } catch (e) {
+      // The dialog closes on a lost answer: the sale may exist already, and
+      // the same form pressed again would make a second one.
+      if (lostAnswer(e)) {
+        loadSaleEvents({ force: true, quiet: true });
+        return true;
+      }
       toast(`Couldn't start the sale: ${e.message}`, { kind: "error" });
       return false;
     }
