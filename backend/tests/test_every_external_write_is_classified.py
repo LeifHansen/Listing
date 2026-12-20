@@ -124,6 +124,12 @@ SAFE_TO_REPEAT = {
         "listing, charge the seller twice, or leave the item in two states. "
         "That is why _send_with_retries retries 429s and 5xx and deliberately "
         "does NOT retry a 401, a 402 or a 403.",
+    "backend.services.mailer._post":
+        "sends one mail (a reset link or a changed-password notice) through "
+        "the mail provider. Never retried here; a lost answer is logged as "
+        "not sent though it may have gone, and a seller who asks again gets "
+        "a second link -- each works once, the per-account cap bounds them, "
+        "and nothing of the seller's changes.",
 }
 
 _VERBS = {"post", "put", "patch", "delete", "request"}

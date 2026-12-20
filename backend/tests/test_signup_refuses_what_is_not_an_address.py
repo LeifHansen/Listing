@@ -165,11 +165,16 @@ def test_a_signup_race_is_a_taken_address_not_an_outage(client, monkeypatch):
     assert _signup(client, "race@example.com").status_code == 200
 
     real_select = main.db.select
+    calls = []
 
-    def _blind(*entities):
-        # The check that ran before the other request's insert committed.
-        return real_select(*entities).where(main.db.User.email == "\x00")
+    def _blind_once(*entities):
+        # The first check ran before the other request's insert committed;
+        # anything after the unique index refused this one sees it.
+        calls.append(entities)
+        if len(calls) == 1:
+            return real_select(*entities).where(main.db.User.email == "\x00")
+        return real_select(*entities)
 
-    monkeypatch.setattr(main.db, "select", _blind)
+    monkeypatch.setattr(main.db, "select", _blind_once)
     res = _signup(client, "race@example.com")
     assert res.status_code == 409, res.text
