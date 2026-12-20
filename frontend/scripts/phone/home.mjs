@@ -207,6 +207,8 @@ async function everythingOpen(t, textScale) {
     "the suggestion rows' buttons are not on the page");
   t.expect(await page.locator("main button", { hasText: "Top:" }).count() === 1,
     "the traffic strip's top listing is not on the page");
+  const over = await page.evaluate(() => window.__phone.overflow());
+  t.expect(!over, `Home with the folds open is wider than the screen${at}: ${JSON.stringify(over)}`);
   await sweep(t, page, async (y) => {
     t.none(await page.evaluate(() => window.__phone.tapTargets({ scope: "main" })),
       `controls too small or covered with the folds open${at}, scroll ${y}`);
