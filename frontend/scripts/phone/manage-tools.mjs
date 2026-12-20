@@ -554,6 +554,37 @@ export const legs = [
     },
   },
   {
+    name: "on a touch tablet a More row that says why it cannot run keeps its name",
+    devices: ["tablet"],
+    async run(t) {
+      const { page } = await manage(t);
+      // 104 and 105 are in no sale, so Remove from sale cannot run for them.
+      for (const n of [104, 105]) {
+        await page.locator(`input[type=checkbox][aria-label^="Select \\"Vintage item number ${n} "]`).first().check();
+      }
+      await page.waitForSelector("[data-bulk-bar]");
+      await page.locator('[data-bulk-bar] button[aria-label="More bulk actions"]').click();
+      await settle(page, 300);
+      // The reason is written on the row (a finger cannot raise its
+      // tooltip), and the row's name is still drawn: beside the name the
+      // reason took the row and "Remove from sale" was 2px wide.
+      const rows = await page.evaluate(() => [...document.querySelectorAll('[role="menu"] [role="menuitem"]')]
+        .filter((b) => b.getBoundingClientRect().width > 0)
+        .map((b) => {
+          const box = document.createTreeWalker(b, NodeFilter.SHOW_TEXT).nextNode()?.parentElement;
+          return { text: b.textContent.trim(), disabled: b.disabled,
+                   named: !!box && box.scrollWidth <= box.clientWidth + 1 && box.getBoundingClientRect().width >= 60 };
+        }));
+      const remove = rows.find((r) => r.text.startsWith("Remove from sale"));
+      t.expect(remove?.disabled && remove.text.includes("None of these is in a sale."),
+        `Remove from sale reads "${remove?.text}"`);
+      t.expect(rows.length > 2 && rows.every((r) => r.named),
+        `rows drawn without their name: ${rows.filter((r) => !r.named).map((r) => r.text).join(" | ")}`);
+      await flat(t, page, "with More open the page scrolls sideways");
+      await t.shot(page, "tablet-more");
+    },
+  },
+  {
     name: "the selection bar holds together at 200% text",
     devices: ["se", "iphone"],
     async run(t) {

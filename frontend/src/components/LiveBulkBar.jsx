@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Menu } from "@/components/ui/Menu";
 import { BulkSheetContext, PHONE_SHEET } from "@/components/bulk/sheet";
+import { StackedLabel } from "@/components/bulk/StackedLabel";
 import { useNarrowScreen, useTouchScreen } from "@/components/bulk/useScreen";
 import { cn } from "@/lib/utils";
 
@@ -101,8 +102,9 @@ function WideBar({
     key: a.key, label: a.label, icon: a.icon, onSelect: a.onClick,
     disabled: a.disabled, danger: a.danger, divider: a.divider,
     title: a.title, className: a.className,
-    // A finger cannot raise the tooltip: the reason is written on the row.
-    hint: touch && a.disabled && a.title ? a.title : undefined,
+    // A finger cannot raise the tooltip: the reason is written on the row,
+    // under the name (StackedLabel says why not beside it).
+    ...(touch && a.disabled && a.title ? { label: <StackedLabel label={a.label} note={a.title} /> } : {}),
   }));
   // More alone in the last half-row of the phone's grid spans it instead.
   const moreSpans = (phoneBar.length + 1) % 2 === 1;

@@ -1,21 +1,8 @@
 import { ArrowUpDown } from "lucide-react";
 import { useApp } from "@/store";
 import { Menu } from "@/components/ui/Menu";
+import { StackedLabel } from "@/components/bulk/StackedLabel";
 import { DEFAULT_SORT, SORTS, sortLabel } from "@/lib/listingSort";
-
-/* An order's name with what it means under it. Beside the name, as the
- * menu's own hint, "Buyers waiting first, then newest changes" took the
- * whole row: "Recommended" was drawn 0px wide, and the hint ran past the
- * menu's edge and made a 320px page 370px wide (audit MG-07). Under the
- * name it wraps, whatever the menu does with hints. */
-function Hinted({ label, hint }) {
-  return (
-    <span className="block whitespace-normal">
-      {label}{" "}
-      <span className="block text-12 font-medium text-ink-secondary">{hint}</span>
-    </span>
-  );
-}
 
 /* The Manage grid's order (lib/listingSort). The button always says which
  * order is on: "Sort: Newest listed" from small screens up, and the order's
@@ -40,7 +27,8 @@ export function SortMenu() {
       triggerClassName="min-w-0 max-w-full"
       items={SORTS.map((s) => ({
         key: s.id,
-        label: s.hint ? <Hinted label={s.label} hint={s.hint} /> : s.label,
+        // The hint under the name, not beside it (StackedLabel says why).
+        label: s.hint ? <StackedLabel label={s.label} note={s.hint} /> : s.label,
         checked: s.id === listingsSort,
         onSelect: () => setListingsSort(s.id),
       }))}
