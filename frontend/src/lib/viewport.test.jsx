@@ -319,4 +319,18 @@ describe("a full-screen flow", () => {
     view.unmount();
     expect(root().hasAttribute("data-nav")).toBe(false);
   });
+
+  it("keeps the bars aside until every flow that asked has closed", () => {
+    // The shell asks for the editor and a screen may ask for a flow of its
+    // own (a conversation): the first to close must not bring the bars back
+    // over the other.
+    const shell = render(<Flow open />);
+    const screen = render(<Flow open />);
+    shell.rerender(<Flow open={false} />);
+    expect(root().getAttribute("data-nav")).toBe("hidden");
+    screen.unmount();
+    expect(root().hasAttribute("data-nav")).toBe(false);
+    shell.unmount();
+    expect(root().hasAttribute("data-nav")).toBe(false);
+  });
 });

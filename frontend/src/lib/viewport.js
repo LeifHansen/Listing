@@ -225,16 +225,26 @@ export function useTopBar(ref) {
   }, [ref]);
 }
 
+// How many full-screen flows are open right now. More than one screen can
+// ask (the shell for the editor, a screen for its own flow), and the first to
+// close must not bring the bars back over one that is still open.
+let immersiveFlows = 0;
+
 /** A full-screen flow is open: on a phone the tab bar and the app bar step
  *  aside (`immersive:` in styles/tokens.css) and give their space back. One
  *  flag on <html>, so it is the stylesheet that decides what "aside" means
- *  in each shell -- the desktop's sidebar ignores it. */
+ *  in each shell -- the desktop's sidebar ignores it. The flag stays while
+ *  any flow that asked for it is open. */
 export function useImmersive(active) {
   useEffect(() => {
     if (!active) return undefined;
     const root = document.documentElement;
+    immersiveFlows += 1;
     root.setAttribute("data-nav", "hidden");
-    return () => root.removeAttribute("data-nav");
+    return () => {
+      immersiveFlows = Math.max(0, immersiveFlows - 1);
+      if (immersiveFlows === 0) root.removeAttribute("data-nav");
+    };
   }, [active]);
 }
 
