@@ -984,7 +984,13 @@ def upsert_listing(
             rec.title = (listing.get("title") or "")[:255]
             rec.data = listing
             rec.updated_at = when or now
-            rec.rev = int(rec.rev or 0) + 1
+            # Counted by the database against the row as the UPDATE finds
+            # it. Without `expect_rev` the read above is not locked, and a
+            # locked write landing between it and this one used to leave
+            # both writes at the same number -- two documents under one
+            # revision, which If-Match cannot tell apart.
+            rec.rev = (1 if rec in s.new
+                       else func.coalesce(ListingRecord.rev, 0) + 1)
             s.commit()
             return True
     except Exception as exc:  # noqa: BLE001 - DB must never break a request

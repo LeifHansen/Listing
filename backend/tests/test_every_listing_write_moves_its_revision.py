@@ -145,3 +145,36 @@ def test_lists_carry_the_revision_too(dbmod):
     assert rows == {"s1": 1, "s2": 2}
     picked = dbmod.get_listings(["s2"], "u1")
     assert picked[0]["rev"] == 2
+
+
+def test_a_plain_write_racing_a_locked_one_still_moves_the_revision(
+        dbmod, monkeypatch):
+    """A write with no `expect_rev` reads the row without the lock. When a
+    locked write lands between that read and its own, both used to write
+    the revision read plus one: two different documents under one revision,
+    and a client holding the first passed If-Match against the second and
+    put its copy over it. The increment is made by the database, against
+    the row as it is when the write lands."""
+    assert dbmod.upsert_listing("s1", DOC, user_id="u1")
+    start = _rev(dbmod, "s1")
+    real_now = dbmod._now
+    between: list = []
+
+    def _now():
+        # upsert_listing reads the row, then takes the time to write it.
+        if not between:
+            between.append(None)  # once: the locked write takes the time too
+            between[0] = dbmod.mutate_listing_data(
+                "s1", lambda d: d | {"title": "Blue lamp, retitled"},
+                user_id="u1")
+        return real_now()
+    monkeypatch.setattr(dbmod, "_now", _now)
+
+    assert dbmod.upsert_listing("s1", {**DOC, "price": 12.0},
+                                status="published", user_id="u1")
+
+    [locked] = between
+    assert locked.rev == start + 1
+    row = dbmod.get_listing("s1")
+    assert row["listing"]["price"] == 12.0
+    assert row["rev"] == start + 2
