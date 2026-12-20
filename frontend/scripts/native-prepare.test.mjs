@@ -14,8 +14,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  IOS_PLIST, NOT_IN_THE_APP, addPrivacyManifestToProject, buildNumber,
-  configureGradle, configureProject, privacyManifest, pruneBundle, setPlistValue,
+  CONNECT_HOST, IOS_PLIST, NOT_IN_THE_APP, URL_SCHEME, addDeepLinkFilter,
+  addPrivacyManifestToProject, buildNumber, bundleEnv, configureGradle,
+  configureProject, privacyManifest, pruneBundle, setPlistValue, setUrlScheme,
 } from "./native-prepare.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -174,4 +175,112 @@ test("everything left out of the app is something the app does not reference", (
   for (const name of NOT_IN_THE_APP) {
     assert.ok(!texts.some((t) => t.includes(name)), `${name} is still referenced by the app`);
   }
+});
+
+
+// --- the way back from a marketplace sign-in ---------------------------------
+//
+// The sign-in runs in the system browser and returns to the app through
+// com.thryftshop.app://connect?result=..., written by the server's callback.
+// Neither platform delivers that link to the app unless the project says the
+// app opens it, and the projects are generated, so this script is the only
+// place that can say so.
+
+test("the app's URL scheme lands in the template's Info.plist, once", () => {
+  const plist = Object.entries(IOS_PLIST)
+    .reduce((acc, [k, v]) => setPlistValue(acc, k, v), read(ios, "App/App/Info.plist"));
+  const xml = setUrlScheme(plist, URL_SCHEME);
+  assert.equal(count(xml, "<key>CFBundleURLTypes</key>"), 1);
+  assert.match(xml, new RegExp(
+    "<key>CFBundleURLTypes</key>\\s*<array>\\s*<dict>\\s*<key>CFBundleURLName</key>\\s*"
+    + `<string>${URL_SCHEME}</string>\\s*<key>CFBundleURLSchemes</key>\\s*<array>\\s*`
+    + `<string>${URL_SCHEME}</string>\\s*</array>\\s*</dict>\\s*</array>`));
+  assert.equal(setUrlScheme(xml, URL_SCHEME), xml, "a second run changes nothing");
+  assert.ok(balanced(xml));
+  assert.match(xml, /<\/dict>\s*<\/plist>\s*$/);
+  for (const key of Object.keys(IOS_PLIST)) assert.equal(count(xml, `<key>${key}</key>`), 1, key);
+});
+
+test("a URL type list that is already there keeps its entries and gains ours", () => {
+  const other = "<plist><dict>\n\t<key>CFBundleURLTypes</key>\n\t<array>\n\t\t<dict>\n"
+    + "\t\t\t<key>CFBundleURLSchemes</key>\n\t\t\t<array>\n\t\t\t\t<string>fb123</string>\n"
+    + "\t\t\t</array>\n\t\t</dict>\n\t</array>\n\t<key>After</key>\n\t<string>x</string>\n</dict></plist>";
+  const xml = setUrlScheme(other, URL_SCHEME);
+  assert.equal(count(xml, "<key>CFBundleURLTypes</key>"), 1);
+  assert.ok(xml.includes("<string>fb123</string>"));
+  assert.equal(count(xml, `<string>${URL_SCHEME}</string>`), 2);
+  assert.ok(balanced(xml));
+  assert.equal(setUrlScheme(xml, URL_SCHEME), xml);
+  // An empty list is filled rather than joined by a second key.
+  const empty = setUrlScheme("<plist><dict>\n\t<key>CFBundleURLTypes</key>\n\t<array/>\n</dict></plist>", URL_SCHEME);
+  assert.equal(count(empty, "<key>CFBundleURLTypes</key>"), 1);
+  assert.ok(balanced(empty) && empty.includes(`<string>${URL_SCHEME}</string>`));
+  assert.throws(() => setUrlScheme(other, "Not A Scheme"), /not a URL scheme/);
+});
+
+test("Android's launcher activity opens the connect link, and still launches", () => {
+  const manifest = read(android, "app/src/main/AndroidManifest.xml");
+  const out = addDeepLinkFilter(manifest, { scheme: URL_SCHEME, host: CONNECT_HOST });
+  const activity = out.match(/<activity\b[\s\S]*?<\/activity>/)[0];
+  assert.match(activity, /android\.intent\.action\.MAIN[\s\S]*android\.intent\.category\.LAUNCHER/);
+  assert.match(activity, new RegExp(
+    "<intent-filter>\\s*<action android:name=\"android\\.intent\\.action\\.VIEW\" />\\s*"
+    + "<category android:name=\"android\\.intent\\.category\\.DEFAULT\" />\\s*"
+    + "<category android:name=\"android\\.intent\\.category\\.BROWSABLE\" />\\s*"
+    + `<data android:scheme="${URL_SCHEME.replace(/\./g, "\\.")}" android:host="${CONNECT_HOST}" />\\s*`
+    + "</intent-filter>"));
+  assert.match(activity, /android:launchMode="singleTask"/, "a link must not start a second copy");
+  assert.equal(count(out, "<intent-filter>"), count(manifest, "<intent-filter>") + 1);
+  assert.equal(count(out, "<intent-filter>"), count(out, "</intent-filter>"));
+  assert.equal(addDeepLinkFilter(out, { scheme: URL_SCHEME, host: CONNECT_HOST }), out,
+    "a second run changes nothing");
+  assert.equal(out.replace(
+    /( {12})<intent-filter>\n {16}<action android:name="android\.intent\.action\.VIEW"[\s\S]*?<\/intent-filter>\n\n/, ""),
+  manifest, "nothing else in the manifest changes");
+});
+
+test("a manifest with no launcher activity is refused, not guessed at", () => {
+  assert.throws(() => addDeepLinkFilter("<manifest><application></application></manifest>",
+    { scheme: URL_SCHEME, host: CONNECT_HOST }), /launcher activity/);
+  assert.throws(() => addDeepLinkFilter("", { scheme: "bad scheme", host: CONNECT_HOST }), /not a URL scheme/);
+});
+
+test("the scheme is the app id, and the one the server sends the browser to", () => {
+  const config = JSON.parse(read(ROOT, "capacitor.config.json"));
+  assert.equal(URL_SCHEME, config.appId);
+  const server = readFileSync(path.join(ROOT, "..", "backend", "config.py"), "utf8");
+  assert.match(server, new RegExp(`_DEFAULT_APP_URL_SCHEME = "${URL_SCHEME.replace(/\./g, "\\.")}"`));
+});
+
+// --- a store build sells nothing unless it was built to ------------------------
+
+test("a store build offers no purchases, whatever the build machine has set", () => {
+  const machine = { PATH: "/bin", VITE_NATIVE_PURCHASES: "1", VITE_ANDROID_EXTERNAL_PURCHASES: "1" };
+  for (const platform of ["ios", "android"]) {
+    const { env, purchases, dropped } = bundleEnv(machine, { platform, apiBase: "https://api.example", sha: "abc" });
+    assert.equal(purchases, false);
+    assert.ok(!("VITE_NATIVE_PURCHASES" in env) && !("VITE_ANDROID_EXTERNAL_PURCHASES" in env), platform);
+    assert.deepEqual(dropped.sort(), ["VITE_ANDROID_EXTERNAL_PURCHASES", "VITE_NATIVE_PURCHASES"]);
+    assert.equal(env.VITE_NATIVE, "1");
+    assert.equal(env.VITE_API_BASE, "https://api.example");
+    assert.equal(env.VITE_BUILD_SHA, "abc");
+    assert.equal(env.PATH, "/bin");
+  }
+  assert.equal(machine.VITE_NATIVE_PURCHASES, "1", "the caller's environment is not changed");
+  for (const value of ["", "0", "true", "yes", "ios"]) {
+    const { env, purchases } = bundleEnv({ THRYFT_NATIVE_PURCHASES: value }, { platform: "ios", apiBase: "x", sha: "" });
+    assert.equal(purchases, false, value);
+    assert.ok(!("VITE_NATIVE_PURCHASES" in env), value);
+  }
+});
+
+test("a build asked for purchases says so in the bundle", () => {
+  const ios = bundleEnv({ THRYFT_NATIVE_PURCHASES: "1" }, { platform: "ios", apiBase: "x", sha: "" });
+  assert.equal(ios.purchases, true);
+  assert.equal(ios.env.VITE_NATIVE_PURCHASES, "1");
+  assert.ok(!("VITE_ANDROID_EXTERNAL_PURCHASES" in ios.env));
+  // Android also gets the flag lib/platform.js reads today.
+  const android = bundleEnv({ THRYFT_NATIVE_PURCHASES: "1" }, { platform: "android", apiBase: "x", sha: "" });
+  assert.equal(android.env.VITE_NATIVE_PURCHASES, "1");
+  assert.equal(android.env.VITE_ANDROID_EXTERNAL_PURCHASES, "1");
 });
