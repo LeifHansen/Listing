@@ -3,8 +3,8 @@
 Optional and resilient: with no credentials configured everything is a no-op
 and images are served from local disk. When configured, optimized photos are
 uploaded to R2 so they survive restarts and are reliably fetchable by eBay —
-served from the bucket's public URL when R2_PUBLIC_BASE_URL is set, otherwise
-via short-lived presigned GETs handed out by the /media route.
+served through short-lived presigned GETs handed out by the /media route,
+never a public bucket URL, whatever R2_PUBLIC_BASE_URL says (see public_url).
 
 The bucket is ensured lazily on first use (created if absent). If that fails —
 wrong credentials, an unreachable endpoint — a latch flips the whole module
@@ -160,17 +160,38 @@ def video_key_for(session_id: str, name: str) -> str:
                    kind=storage.VIDEO_SUBDIR)
 
 
+# The one folder of the bucket a public URL may name: nothing lives there
+# today. Everything else in the bucket is private -- a listing's photos and
+# videos (sessions/, a draft's included, pushed there at upload) and the
+# error archive (ops/) -- and a public URL to any of it is a permanent copy
+# that anyone can fetch and no check in the app can take back. So
+# R2_PUBLIC_BASE_URL applies under this prefix only; anything meant for the
+# public belongs here or, better, in a bucket of its own.
+PUBLIC_PREFIX = "public/"
+
+
+def _publishable(key: str) -> bool:
+    parts = key.split("/")
+    return (key.startswith(PUBLIC_PREFIX) and len(parts) > 1
+            and all(part not in ("", ".", "..") for part in parts))
+
+
 def public_url(key: str) -> str:
+    """The bucket's public URL for a key under PUBLIC_PREFIX. Raises
+    ValueError for any other key: a listing's media must never get one."""
+    if not _publishable(key):
+        raise ValueError(f"only keys under {PUBLIC_PREFIX} have a public URL")
     return f"{config.R2_PUBLIC_BASE_URL}/{key}"
 
 
 def url_for(key: str, expires: int = 3600) -> Optional[str]:
-    """A browser/eBay-fetchable URL for an object: the bucket's public URL
-    when one is configured, else a presigned GET. None when disabled or the
-    presign fails."""
+    """A browser/eBay-fetchable URL for an object: a presigned GET good for
+    `expires` seconds -- or, when R2_PUBLIC_BASE_URL is set, the public URL
+    of a key under PUBLIC_PREFIX, and of nothing else. None when disabled or
+    the presign fails."""
     if not enabled():
         return None
-    if config.r2_public_urls():
+    if config.r2_public_urls() and _publishable(key):
         return public_url(key)
     try:
         return presigned_get(key, expires)

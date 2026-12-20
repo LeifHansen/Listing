@@ -13,7 +13,9 @@ eBay's ingestion reads 404 as "there is no such photo" and drops or rejects it,
 while a 5xx is something it will come back for.
 
 Everything else about the route is unchanged: no local file and no object
-store really is a 404, and public-URL mode never signs anything.
+store really is a 404. Public-URL mode signs like presigned mode: it used to
+redirect to the bucket's public URL, a permanent copy of a draft's photo for
+anyone (ME-02 in the media audit), and a listing photo never gets one now.
 """
 from __future__ import annotations
 
@@ -66,13 +68,23 @@ def test_a_signed_url_still_redirects(client, monkeypatch):
     assert res.headers["location"].startswith("https://r2.test/")
 
 
-def test_public_url_mode_never_signs_and_still_redirects(client, monkeypatch):
+def test_public_url_mode_signs_and_never_hands_out_the_public_url(
+        client, monkeypatch):
+    """This was `public_url_mode_never_signs_and_still_redirects`, and pinned
+    the redirect to the bucket's public URL that ME-02 removes."""
     main, api = client
-    _r2(main, monkeypatch, public=True, url=None)
+    _r2(main, monkeypatch, public=True,
+        url="https://r2.test/s1/img_000.jpg?sig=abc")
+
+    def no_public_url(key):
+        raise AssertionError(f"a listing photo was given a public URL: {key}")
+
+    monkeypatch.setattr(main.objstore, "public_url", no_public_url)
     res = api.get("/media/s1/optimized/img_000.jpg?v=abc123",
                   follow_redirects=False)
-    assert res.status_code in (302, 307)
-    assert res.headers["location"].startswith("https://cdn.test/")
+    assert res.status_code in (302, 307), res.text
+    # Signed as it stands: nothing is bolted onto a presigned URL.
+    assert res.headers["location"] == "https://r2.test/s1/img_000.jpg?sig=abc"
 
 
 def test_a_local_file_still_wins(client, monkeypatch, tmp_path):

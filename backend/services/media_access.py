@@ -568,9 +568,14 @@ def _headers(grant: Grant) -> dict:
 
 
 def photo_response(request: Optional[Request], session_id: str, name: str,
-                   path: Path, grant: Grant, v: str = "") -> Response:
+                   path: Path, grant: Grant) -> Response:
     """The photo itself: the local file (answering conditional requests), or
-    a redirect to the bucket once the reclaim pass has freed the local copy."""
+    a redirect to the bucket once the reclaim pass has freed the local copy.
+
+    The redirect is always to a presigned URL that expires within the hour,
+    never to the bucket's public one, even with R2_PUBLIC_BASE_URL set
+    (objstore.url_for): a public bucket URL for a draft's photo would be a
+    permanent copy for anyone, out of reach of every rule in this module."""
     if path.is_file():
         st = path.stat()
         etag = _file_etag(st)
@@ -584,19 +589,10 @@ def photo_response(request: Optional[Request], session_id: str, name: str,
     # Local file gone (e.g. freed by the R2 offload) -- fall back to R2.
     if objstore.enabled():
         key = objstore.key_for(session_id, name)
-        if config.r2_public_urls():
-            # Carry the client's cache-bust version onto the public URL,
-            # otherwise the CDN can keep serving a pre-edit copy (e.g. a
-            # photo rotated after upload).
-            url = objstore.public_url(key)
-            safe_v = "".join(c for c in v if c.isalnum())[:24]
-            if safe_v:
-                url += ("&" if "?" in url else "?") + "v=" + safe_v
-            return RedirectResponse(url)
-        # Presigned mode: never bolt extra params onto the URL (they'd break
-        # the signature), and cap how long browsers may cache the redirect --
-        # a longer policy could outlive the signature and strand clients on
-        # an expired URL.
+        # Never bolt extra params onto the presigned URL (they'd break the
+        # signature), and cap how long browsers may cache the redirect -- a
+        # longer policy could outlive the signature and strand clients on an
+        # expired URL.
         url = objstore.url_for(key, expires=3600)
         if url:
             return RedirectResponse(

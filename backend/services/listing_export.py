@@ -42,7 +42,6 @@ import math
 import re
 from typing import Iterable, Iterator, Sequence
 
-from .. import config, objstore
 from . import media_access
 
 # Columns, in the order they appear. Chosen to be the record as the SELLER
@@ -168,14 +167,15 @@ def image_links(listing_id: str, listing: dict, base_url: str = "",
         holds eBay's own absolute URLs. They are used as they stand -- and
         never signed: they are whatever the record holds, and signing a URL
         the record merely names would hand out a key to whatever it names.
-      - created here: `images` holds filenames, and the URL for one is either
-        the R2 bucket (when a public base URL is configured) or this app's own
-        /media route, which is stable across restarts and redirects to the
-        bucket when R2 is in presigned mode. For a listing in one of the
-        public states (`status`, see media_access.PUBLIC_STATUSES) that is the
-        plain URL, which works for as long as the listing is public; for any
-        other, including a record whose status is not given, a signed one,
-        because those photos are the seller's own.
+      - created here: `images` holds filenames, and the URL for one is this
+        app's own /media route, which is stable across restarts and redirects
+        to the bucket once the local copy is offloaded -- never the bucket's
+        public URL, even with R2_PUBLIC_BASE_URL set (objstore.public_url).
+        For a listing in one of the public states (`status`, see
+        media_access.PUBLIC_STATUSES) that is the plain URL, which works for
+        as long as the listing is public; for any other, including a record
+        whose status is not given, a signed one, because those photos are the
+        seller's own.
 
     The signed form is the one eBay is handed at publish
     (services/ebay._image_urls), and links minted on the same day are the
@@ -193,8 +193,6 @@ def image_links(listing_id: str, listing: dict, base_url: str = "",
     names = [str(n).strip() for n in (listing.get("images") or []) if str(n).strip()]
     if not names:
         return []
-    if objstore.enabled() and config.r2_public_urls():
-        return [objstore.public_url(objstore.key_for(listing_id, n)) for n in names]
     # An argument rather than module state, and deliberately: this runs on a
     # worker thread inside a streaming response, so a "current base URL"
     # stashed anywhere shared would be one export's origin appearing in

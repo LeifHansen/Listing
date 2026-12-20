@@ -14961,8 +14961,7 @@ def bg_removal_deactivate(request: Request) -> dict:
 
 
 @app.get("/media/{session_id}/optimized/{name}")
-def media(session_id: str, name: str, request: Request = None, v: str = "",
-          sig: str = ""):
+def media(session_id: str, name: str, request: Request = None, sig: str = ""):
     """A listing photo, for whoever services/media_access says may have it:
     the owner (cookie or bearer token), anyone holding a signed link (`sig`,
     what a publish hands eBay), anyone at all for a published listing's
@@ -14980,8 +14979,7 @@ def media(session_id: str, name: str, request: Request = None, v: str = "",
         identity=lambda: deps.uid(request))
     if grant.refusal is not None:
         return grant.refusal
-    return media_access.photo_response(request, session_id, name, path, grant,
-                                       v=v)
+    return media_access.photo_response(request, session_id, name, path, grant)
 
 
 @app.get("/media/{session_id}/video/{name}")

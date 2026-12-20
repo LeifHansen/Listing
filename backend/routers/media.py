@@ -48,7 +48,7 @@ def media_ticket(request: Request):
 
 @router.get("/media/t/{ticket}/{session_id}/optimized/{name}")
 def media_photo_by_ticket(ticket: str, session_id: str, name: str,
-                          request: Request, v: str = ""):
+                          request: Request):
     """A listing photo, for the holder of its owner's media ticket -- or for
     anyone the plain route would serve it to (a published listing's photo
     is public at either address)."""
@@ -60,8 +60,7 @@ def media_photo_by_ticket(ticket: str, session_id: str, name: str,
         identity=lambda: deps.uid(request))
     if grant.refusal is not None:
         return grant.refusal
-    return media_access.photo_response(request, session_id, name, path, grant,
-                                       v=v)
+    return media_access.photo_response(request, session_id, name, path, grant)
 
 
 @router.get("/media/t/{ticket}/{session_id}/video/{name}")
