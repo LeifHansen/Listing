@@ -409,6 +409,26 @@ function whenOnScreen() {
   });
 }
 
+// A refresh that several signals start at once asks one request at a time.
+// Coming back to the app is announced by the page, the window and the native
+// shell (lib/appLifecycle turns the page's own signal into one of them), all
+// in the same moment, while the freshness stamps below are written only when
+// an answer lands. So each signal of one return used to ask again: the bell,
+// the inbox and the balance twice, the listings page (up to a few MB) three
+// times. `refresh` returns the request's promise when it starts one and
+// nothing when it had no reason to ask.
+function oneAtATime(refresh) {
+  let asking = false;
+  return () => {
+    if (asking) return;
+    const out = refresh();
+    if (!out || typeof out.then !== "function") return;
+    asking = true;
+    const done = () => { asking = false; };
+    out.then(done, done);
+  };
+}
+
 // A poll that has read this recently is not re-read by the app coming back
 // to the screen: coming back is announced several times over (the page, the
 // window, the native shell), and a glance at another app is not news.
@@ -1218,11 +1238,11 @@ export function AppProvider({ children }) {
     // that has gone stale, since every return is announced more than once.
     loadNotifications();
     if (!user) return undefined;
-    const tick = () => {
-      if (appAway()) return;
-      if (Date.now() - notificationsReadAt.current < POLL_FRESH_MS) return;
-      loadNotifications();
-    };
+    const tick = oneAtATime(() => {
+      if (appAway()) return undefined;
+      if (Date.now() - notificationsReadAt.current < POLL_FRESH_MS) return undefined;
+      return loadNotifications();
+    });
     const t = setInterval(tick, 60000);
     document.addEventListener("visibilitychange", tick);
     const offForeground = onForeground(tick);
@@ -1295,11 +1315,11 @@ export function AppProvider({ children }) {
     // Away and stale mean what they mean for the bell above.
     loadMessages();
     if (!messagingOn) return undefined;
-    const tick = () => {
-      if (appAway()) return;
-      if (Date.now() - messagesReadAt.current < POLL_FRESH_MS) return;
-      loadMessages();
-    };
+    const tick = oneAtATime(() => {
+      if (appAway()) return undefined;
+      if (Date.now() - messagesReadAt.current < POLL_FRESH_MS) return undefined;
+      return loadMessages();
+    });
     const t = setInterval(tick, 60000);
     document.addEventListener("visibilitychange", tick);
     const offForeground = onForeground(tick);
@@ -1707,11 +1727,11 @@ export function AppProvider({ children }) {
   // app switcher shows no page becoming visible.
   useEffect(() => {
     if (!user) return undefined;
-    const refreshIfStale = () => {
-      if (appAway()) return;
-      if (Date.now() < listingsFreshUntil.current) return;
-      loadListings({ quiet: true });
-    };
+    const refreshIfStale = oneAtATime(() => {
+      if (appAway()) return undefined;
+      if (Date.now() < listingsFreshUntil.current) return undefined;
+      return loadListings({ quiet: true });
+    });
     document.addEventListener("visibilitychange", refreshIfStale);
     window.addEventListener("focus", refreshIfStale);
     const offForeground = onForeground(refreshIfStale);
@@ -2941,11 +2961,11 @@ export function AppProvider({ children }) {
   // keeps a long-lived tab honest. Not on every flick between apps, though:
   // a balance read in the last half minute is still the balance.
   useEffect(() => {
-    const refresh = () => {
-      if (appAway()) return;
-      if (Date.now() - tokensReadAt.current < TOKENS_FRESH_MS) return;
-      loadTokens();
-    };
+    const refresh = oneAtATime(() => {
+      if (appAway()) return undefined;
+      if (Date.now() - tokensReadAt.current < TOKENS_FRESH_MS) return undefined;
+      return loadTokens();
+    });
     document.addEventListener("visibilitychange", refresh);
     const offForeground = onForeground(refresh);
     return () => {
