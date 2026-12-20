@@ -73,7 +73,12 @@ export function TopBar({ onSearch, onManageEbay }) {
         />
       </div>
 
-      <div className="ml-auto flex items-center gap-2">
+      {/* min-w-0: without it the row's floor is the full width of
+          everything in it, and with tokens and messaging on and a long
+          eBay name it ran 88px off the side of a 1024px window. With it,
+          only the eBay name gives way (truncated, below); every other
+          control keeps its size. */}
+      <div className="ml-auto flex min-w-0 items-center gap-2">
         <MessagesInbox />
         <NotificationsBell />
         {tokens.enabled && (

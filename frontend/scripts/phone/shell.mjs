@@ -308,7 +308,7 @@ export const legs = [
   },
   {
     name: "Back puts a screen back where it was, and a tab tapped to starts at the top",
-    devices: ["se", "iphone"],
+    devices: ["se", "iphone", "landscape", "tablet"],
     async run(t) {
       const { page } = await t.open({ api: t.makeApi({ drafts: 2, live: 30 }) });
       t.expect(await page.evaluate(() => history.scrollRestoration) === "manual",
@@ -676,6 +676,191 @@ export const legs = [
       t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the page is wider than the screen with the strip up");
       await t.shot(page, "offline-200");
       await context.setOffline(false);
+    },
+  },
+  {
+    // SH-01, fixed by the foundation: verified here on the built app.
+    name: "the AI review's Approve and Continue sits above the tab bar, not behind it",
+    devices: ["se", "android", "iphone"],
+    async run(t) {
+      const pending = Array.from({ length: 6 }, (_, i) => ({
+        gi: i, key: `k${i}`, photos: ["/media/p.png"], photo_count: 1, name: `Item ${i + 1}`,
+      }));
+      const { page } = await t.open({
+        api: t.makeApi({
+          drafts: 0,
+          extra: {
+            "/api/bulk/status/j1/brief": { phase: "awaiting_notes", done: false },
+            "/api/bulk/status/j1": { phase: "awaiting_notes", done: false, pending_items: pending,
+                                     items: [], google: {}, google_enabled: false },
+          },
+        }),
+        storage: { "thryft-bulk": JSON.stringify({ jobId: "j1" }) },
+      });
+      await t.tab(page, "List");
+      await page.getByRole("button", { name: /Approve and Continue/ }).first().waitFor({ timeout: 8000 });
+      for (const y of [0, 300]) {
+        await page.evaluate((v) => window.scrollTo(0, v), y);
+        await settle(page, 400);
+        const hit = await page.evaluate(() => {
+          const b = [...document.querySelectorAll("button")].find((x) => /Approve and Continue/.test(x.textContent));
+          const r = b.getBoundingClientRect();
+          const bar = document.querySelector('nav[data-shell="tabbar"]').getBoundingClientRect();
+          const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return { onTop: b.contains(at), bottom: Math.round(r.bottom), barTop: Math.round(bar.top), hit: at?.closest("nav")?.getAttribute("aria-label") || at?.tagName };
+        });
+        t.expect(hit.onTop && hit.bottom <= hit.barTop,
+          `at scrollY ${y} Approve and Continue (bottom ${hit.bottom}) is under the tab bar (top ${hit.barTop}); a tap lands on ${hit.hit}`);
+      }
+      await t.shot(page, "ai-review");
+    },
+  },
+  {
+    // SH-02, fixed by the foundation: verified here on the built app.
+    name: "the notifications sheet fits every phone and Back closes it; Messages opens its screen",
+    devices: ["se", "android", "iphone", "max"],
+    async run(t) {
+      const notifications = [1, 2].map((i) => ({
+        id: i, kind: "info", title: `Sold: Vintage item number ${i}`, body: "Ship it by Friday.",
+        read: false, listing_id: `l${i}`, created_at: "2026-08-30T10:00:00Z",
+      }));
+      const { page } = await t.open({ api: t.makeApi({ drafts: 2, live: 4, unread: 2, notifications, messaging: true, msgUnread: 1 }) });
+      await t.tab(page, "Manage");
+      await page.getByRole("button", { name: /^Notifications/ }).click();
+      await settle(page, 450);
+      const sheet = await page.evaluate(() => {
+        const d = document.querySelector("[role=dialog]");
+        const r = d?.getBoundingClientRect();
+        return d ? { left: Math.round(r.left), right: Math.round(r.right), width: innerWidth } : null;
+      });
+      t.expect(sheet && sheet.left >= 0 && sheet.right <= sheet.width,
+        `the notifications sheet is at ${JSON.stringify(sheet)}, not inside the screen`);
+      await page.evaluate(() => history.back());
+      await settle(page, 700);
+      t.expect(!(await page.evaluate(() => !!document.querySelector("[role=dialog]"))), "Back left the notifications sheet open");
+      t.expect(await screenNow(page) === "manage", `Back with the sheet open went to ${await screenNow(page)}`);
+      await page.getByRole("button", { name: /^Messages/ }).first().click();
+      await settle(page, 700);
+      t.expect(await screenNow(page) === "messages", `the Messages button opened ${await screenNow(page)}, not the Messages screen`);
+      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the Messages screen is wider than the screen");
+    },
+  },
+  {
+    // SH-03, fixed by the foundation: verified here with every flag on.
+    name: "the app bar fits with tokens, messaging and a long eBay name, on phones and on small tablets",
+    devices: ["se", "android", "mini", "iphone", "max", "landscape", "tablet"],
+    async run(t) {
+      const api = t.makeApi({
+        drafts: 3, live: 6, unread: 12, messaging: true, msgUnread: 3,
+        extra: {
+          "/api/tokens": { enabled: true, total: 12500, packs: [], costs: {} },
+          "/api/ebay/status": { connected: true, env: "production", username: "a_really_long_ebay_seller_name1",
+                                oauth_ready: true, messaging_enabled: true },
+        },
+      });
+      const { page } = await t.open({ api });
+      // Measured against the device's own width: once a page is wider than
+      // the screen, a phone browser widens the layout viewport to match,
+      // and innerWidth (what __phone.overflow() compares with) grows with
+      // it. List is left out here: at 320px its drafts grid, not the app
+      // bar, is 16px too wide (handed to the drafts package).
+      for (const name of TABS.filter((n) => n !== "List")) {
+        await t.tab(page, name);
+        const fit = await page.evaluate(() => {
+          const bar = document.querySelector('nav[data-shell="tabbar"]')?.getBoundingClientRect();
+          const head = document.querySelector('[data-shell="appbar"]');
+          const controls = head ? [...head.querySelectorAll("button, a, input")].map((c) => c.getBoundingClientRect())
+            .filter((r) => r.width > 0).map((r) => Math.round(r.right)) : [];
+          return { page: document.documentElement.scrollWidth, screen: screen.width, layout: innerWidth,
+                   barBottom: bar ? Math.round(bar.bottom) : null, rightmost: Math.max(0, ...controls) };
+        });
+        t.expect(fit.page <= fit.screen && fit.layout <= fit.screen,
+          `${name} is ${fit.page}px wide (layout ${fit.layout}px) on a ${fit.screen}px screen`);
+        t.expect(fit.rightmost <= fit.screen, `on ${name} an app bar control ends at ${fit.rightmost}, off the ${fit.screen}px screen`);
+        t.expect(fit.barBottom !== null && fit.barBottom <= t.screen.height, `on ${name} the tab bar ends at ${fit.barBottom}, below the screen`);
+      }
+      for (const width of [820, 834, 900, 1024]) {
+        const wide = await t.open({ api, device: { width, height: 1000, touch: false } });
+        for (const name of ["Home", "Manage", "Account"]) {
+          await wide.page.evaluate((l) => [...document.querySelectorAll("nav button")]
+            .find((b) => (b.getAttribute("aria-label") || b.textContent || "").trim().startsWith(l))?.click(), name);
+          await settle(wide.page, 450);
+          const over = await wide.page.evaluate(() => window.__phone.overflow());
+          t.expect(!over, `${name} at ${width}px is wider than the window: ${JSON.stringify(over)}`);
+        }
+      }
+    },
+  },
+  {
+    // SH-04, fixed by the foundation: verified here with a 59px top inset.
+    name: "sticky bars stop under the app bar, clear of the status bar, and their buttons take a tap",
+    devices: ["iphone"],
+    async run(t) {
+      const { page } = await t.open({ api: t.makeApi({ drafts: 2, live: 20 }) });
+      const top = t.screen.insets.top;
+      const probe = (selector) => page.evaluate((sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        const b = el.querySelector("button, input");
+        const br = b?.getBoundingClientRect();
+        const at = br && document.elementFromPoint(br.left + br.width / 2, br.top + br.height / 2);
+        return { top: Math.round(r.top), takes: !!b && (b === at || b.contains(at) || at?.contains(b)) };
+      }, selector);
+
+      await t.tab(page, "Account");
+      await page.evaluate(() => window.scrollTo(0, 1500));
+      await settle(page, 500);
+      const jump = await probe('nav[aria-label="Settings sections"]');
+      t.expect(jump && jump.top >= top, `Settings' section bar sticks at ${jump?.top}, inside the ${top}px status bar`);
+      t.expect(jump?.takes, "Settings' section bar's first button does not take a tap");
+
+      await t.tab(page, "Manage");
+      await page.evaluate(() => document.querySelector('main input[type="checkbox"]')?.click());
+      await settle(page, 500);
+      await page.evaluate(() => window.scrollTo(0, 1800));
+      await settle(page, 500);
+      const bulk = await page.evaluate(() => {
+        const bar = [...document.querySelectorAll("main div")].find((d) => getComputedStyle(d).position === "sticky"
+          && /Select all/.test(d.textContent || ""));
+        if (!bar) return null;
+        const r = bar.getBoundingClientRect();
+        const b = bar.querySelector("input, button");
+        const br = b.getBoundingClientRect();
+        const at = document.elementFromPoint(br.left + br.width / 2, br.top + br.height / 2);
+        return { top: Math.round(r.top), takes: b === at || b.contains(at) || !!at?.closest("label")?.contains(b) };
+      });
+      t.expect(bulk && bulk.top >= top, `Manage's selection bar sticks at ${bulk?.top}, inside the ${top}px status bar`);
+      t.expect(bulk?.takes, "Manage's selection bar's first control does not take a tap");
+      await t.shot(page, "manage-selection-bar");
+    },
+  },
+  {
+    // MG-09: the phone's search is the app bar's own, full-width field.
+    name: "the search field is wide enough to read what was typed on the smallest phones",
+    devices: ["se", "android"],
+    async run(t) {
+      const { page } = await t.open({ api: t.makeApi({ drafts: 2, live: 6, messaging: true, msgUnread: 2, unread: 3 }) });
+      await t.tab(page, "Manage");
+      await page.getByRole("button", { name: "Search your listings" }).click();
+      await settle(page, 300);
+      await page.keyboard.type("nike");
+      await settle(page, 300);
+      const field = await page.evaluate(() => {
+        const i = document.querySelector('[data-shell="appbar"] input[type="search"]');
+        const cs = getComputedStyle(i);
+        // The drawn box less its borders and padding (an input's clientWidth
+        // is not the padding box in every engine).
+        const box = i.getBoundingClientRect().width;
+        const chrome = ["borderLeftWidth", "borderRightWidth", "paddingLeft", "paddingRight"]
+          .reduce((n, k) => n + parseFloat(cs[k]), 0);
+        return { text: Math.round(box - chrome),
+                 value: i.value, size: parseFloat(cs.fontSize) };
+      });
+      t.expect(field.value === "nike", `the field holds "${field.value}"`);
+      t.expect(field.text >= 150, `the field shows ${field.text}px of text, under 150`);
+      t.expect(field.size >= 16, `the field's text is ${field.size}px, under the 16px iOS zooms in below`);
+      await t.shot(page, "search-open");
     },
   },
 ];
