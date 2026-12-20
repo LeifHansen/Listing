@@ -13,16 +13,16 @@ primary_region = 'sjc'
 # from here). In that time the server lets open requests finish for up to
 # UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN seconds (default 3, see the Dockerfile),
 # writes the clean-stop marker, then waits up to SHUTDOWN_GRACE_S (default 10)
-# for drafting items still under way. Inside 5 seconds a drafting item still
-# running is cut off by the kill and drafted again at the next boot, and a
-# publish still running is cut off with its outcome unknown to the app; the
-# marker is written either way, so the batch keeps its second chance. A longer
-# kill_timeout lets that work land, at a price: the server takes no new
-# request from the moment the signal arrives, so the site is down for as long
-# as the slowest piece of work runs on (a stop with nothing in flight still
-# takes under a second). Keep the drain, plus the grace, plus 6 seconds of
-# error-log flushing inside kill_timeout. Sized for an eBay publish, whose one
-# Trading call may run 45 seconds:
+# for drafting items and eBay publishes still under way. Inside 5 seconds a
+# drafting item still running is cut off by the kill and drafted again at the
+# next boot, and a publish still running is cut off with its outcome unknown
+# to the app; the marker is written either way, so the batch keeps its second
+# chance. A longer kill_timeout lets that work land, at a price: the server
+# takes no new request from the moment the signal arrives, so the site is down
+# for as long as the slowest piece of work runs on (a stop with nothing in
+# flight still takes under a second). Keep the drain, plus the grace, plus 6
+# seconds of error-log flushing inside kill_timeout. Sized for an eBay
+# publish, whose one Trading call may run 45 seconds:
 # kill_timeout = '120s'
 # and under [env], in whole seconds with no unit (uvicorn refuses '75s' and
 # the machine would not start):

@@ -120,6 +120,10 @@ async def _lifespan(_app: FastAPI):
     # How old the oldest owed erasure and refund are, for /api/ready, kept
     # current off the request path.
     vitals.start()
+    # An eBay publish runs under its listing's publish lock, in code this does
+    # not wrap. Watched, the shutdown waits for it as it does for a drafting
+    # item, and the operator's diagnostics list it, so a merge can wait too.
+    lifecycle.watch("publish", lifecycle.ebay_publishes_under_way)
     # Know about a stop the moment it is asked for, not after the drain: the
     # clean-stop marker goes down then (so a kill mid-drain still finds it),
     # and a drafting batch starts no new item. A no-op off the main thread
@@ -151,7 +155,7 @@ async def _lifespan(_app: FastAPI):
     left = await lifecycle.settle(lifecycle.SHUTDOWN_GRACE_S)
     if left:
         log.warning("shutdown: %d unit(s) of work still running after %.0fs, "
-                    "left to the next boot: %s", len(left),
+                    "cut off by the stop: %s", len(left),
                     lifecycle.SHUTDOWN_GRACE_S,
                     "; ".join(f"{w['kind']} {w['label']}" for w in left[:10]))
     if busy:

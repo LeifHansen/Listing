@@ -10,10 +10,11 @@ abandoned and refunded.
 
 Three small things, deliberately independent of each other:
 
-  * `track()` marks a unit of work as in flight (a drafting item, a publish),
-    and `settle()` lets the shutdown wait for those -- bounded, because the
-    platform kills the machine at the end of its grace period whatever we are
-    doing;
+  * `track()` marks a unit of work as in flight (a drafting item), `watch()`
+    counts work that runs under somebody else's lock where `track()` cannot
+    reach it (an eBay publish, see `ebay_publishes_under_way`), and `settle()`
+    lets the shutdown wait for both -- bounded, because the platform kills the
+    machine at the end of its grace period whatever we are doing;
   * `install_signal_hook()` chains a hook in front of the server's own handler
     for the stop signal, so the stop is known the moment it is asked for:
     `stopping()` turns true and the callbacks run (the clean-stop marker is
@@ -36,16 +37,16 @@ import itertools
 import signal
 import threading
 import time
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 
 from .. import config
 from ..config import log
 
-# How long the shutdown waits for tracked work once the server has stopped
-# taking requests. The platform kills the machine at the end of its own grace
-# period whatever this says, so the two are set together: fly.toml's
-# kill_timeout has to cover uvicorn's graceful drain, this, and a few seconds
-# (docs/RUNBOOK.md, "Stopping and deploying").
+# How long the shutdown waits for tracked and watched work once the server
+# has stopped taking requests. The platform kills the machine at the end of
+# its own grace period whatever this says, so the two are set together:
+# fly.toml's kill_timeout has to cover uvicorn's graceful drain, this, and a
+# few seconds (docs/RUNBOOK.md, "Stopping and deploying").
 SHUTDOWN_GRACE_S = config.env_float("SHUTDOWN_GRACE_S", 10.0)
 
 _lock = threading.Lock()
@@ -55,6 +56,8 @@ _stop = threading.Event()        # a stop signal has arrived
 _released = threading.Event()    # parked workers may carry on (tests only)
 _callbacks: list[Callable[[], None]] = []
 _installed = False
+_watchers: dict[str, Callable[[], Iterable[str]]] = {}
+_failing_probes: set[str] = set()
 
 
 def stopping() -> bool:
@@ -75,13 +78,65 @@ def track(kind: str, label: str = "") -> Iterator[None]:
             _inflight.pop(token, None)
 
 
+def watch(kind: str, probe: Callable[[], Iterable[str]]) -> None:
+    """Count work this module cannot wrap in `track()`: `probe()` names the
+    units of `kind` running right now. One probe per kind; a second call
+    replaces the first."""
+    with _lock:
+        _watchers[kind] = probe
+
+
+def _watched() -> list[dict]:
+    """What the probes see. A probe that fails reports nothing -- it must
+    never stand in the way of a stop -- and is logged once, not on every
+    poll of a shutdown."""
+    with _lock:
+        probes = list(_watchers.items())
+    rows = []
+    for kind, probe in probes:
+        try:
+            labels = [str(label) for label in probe()]
+        except Exception as exc:  # noqa: BLE001 - see the docstring
+            if kind not in _failing_probes:
+                _failing_probes.add(kind)
+                log.warning("lifecycle: cannot see the %s work under way "
+                            "(%s: %s)", kind, type(exc).__name__, exc)
+            continue
+        _failing_probes.discard(kind)
+        # When it started is not known here, so no age is made up for it.
+        rows += [{"kind": kind, "label": label, "running_s": None}
+                 for label in labels]
+    return rows
+
+
 def in_flight() -> list[dict]:
-    """What is running now, oldest first."""
+    """What is running now: tracked work oldest first, then what the probes
+    see (whose age is not known, so `running_s` is None)."""
     now = time.monotonic()
     with _lock:
         rows = sorted(_inflight.values(), key=lambda row: row[2])
-    return [{"kind": kind, "label": label, "running_s": round(now - began, 1)}
-            for kind, label, began in rows]
+    tracked = [{"kind": kind, "label": label,
+                "running_s": round(now - began, 1)}
+               for kind, label, began in rows]
+    return tracked + _watched()
+
+
+def ebay_publishes_under_way() -> list[str]:
+    """The eBay publishes running now, one label per listing.
+
+    A publish holds publish_guard's lock for its listing from the moment it
+    reads the record to the moment it writes the outcome (see
+    EbayProvider.publish), which is exactly the stretch that must not be cut
+    in half: cut between eBay's answer and the write, it leaves a live
+    listing the app shows as a draft. So a held lock is a publish under way.
+    The guard keeps its locks to itself; read under its own registry lock,
+    and only `locked()`, which never blocks."""
+    from . import publish_guard
+
+    with publish_guard._registry_lock:
+        held = [key for key, lock in publish_guard._locks.items()
+                if lock.locked()]
+    return [f"listing {key}" for key in sorted(held)]
 
 
 def run_tracked(kind: str, label: str, fn: Callable[..., Any], *args,
@@ -172,5 +227,7 @@ def _reset() -> None:
     released.set()
     with _lock:
         _inflight.clear()
+        _watchers.clear()
+    _failing_probes.clear()
     _callbacks.clear()
     _installed = False

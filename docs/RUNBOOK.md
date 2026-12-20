@@ -109,7 +109,7 @@ warm-up", but that predates the removal of the on-server model. **Owner**:
 Before you merge:
 
 - **Check what is running.** `runtime.in_flight` on `/api/admin/diagnostics`
-  lists the drafting items under way now, oldest first.
+  lists the drafting items and eBay publishes under way now.
 - **A batch survives a deploy.** A photo batch interrupted by a deploy
   resumes at the next boot. Since this work, a deploy no longer counts
   against the batch's two resumes (`BULK_MAX_RESUMES`):
@@ -158,18 +158,27 @@ restart:
       were running.
    2. It flushes the error log, for at most 3 seconds.
    3. It waits up to `SHUTDOWN_GRACE_S` (default 10) for drafting items
-      under way.
+      and eBay publishes under way.
 
    From the signal on, no new drafting item starts; the rest of the batch
-   waits for the next boot. Anything still running after the wait is logged
-   as "shutdown: N unit(s) of work still running after ..., left to the next
-   boot".
+   waits for the next boot. A publish is seen through the lock it holds on
+   its listing, so the shutdown waits for it although nothing in the publish
+   code changed. Anything still running after the wait is logged by name as
+   "shutdown: N unit(s) of work still running after ..., cut off by the
+   stop".
+
+   **Verified here**, in a scratch server with a 1-second drain and a publish
+   holding its lock for 6 seconds. Before, after SIGTERM the process ended
+   about a second after the signal and cut the publish off; after SIGINT it
+   lingered for the publish, with no bound and only after its own shutdown
+   had run. Now the shutdown waits for the publish under either signal
+   (`test_a_stop_waits_for_an_ebay_publish_under_way.py`).
 4. **Fly kills whatever is left** `kill_timeout` after the signal: 5 seconds
    by default (not checked).
 
 With these defaults the marker is always written, because step 2 ends before
 the kill. But a drafting item or a publish that needs more than those 5
-seconds is cut off.
+seconds is still cut off by the kill.
 
 `fly.toml` carries a proposal for the owner to approve, change or decline. It
 is commented out and **not active**:
@@ -324,7 +333,9 @@ This endpoint needs `ADMIN_TOKEN`. The new fields are under `runtime`:
   - `errors`, when a read failed. The previous value is kept.
 - `database_timeouts`: the limits in force (section 8).
 - `object_storage`: the bucket's health since the boot (section 10).
-- `in_flight`: the work under way now, oldest first.
+- `in_flight`: the drafting items and eBay publishes under way now.
+  Drafting items come first, oldest first, with their age in `running_s`.
+  A publish has `running_s` null, because its start is not known.
 
 ### When the alarm fires
 
