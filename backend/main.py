@@ -6130,6 +6130,11 @@ async def upload_more(
                 507, "The server is out of storage space — try again shortly.") from exc
         staged.append((idx, src))
     uid = await run_in_threadpool(deps.uid, request)
+    if rec is None and uid:
+        # Photos added to an id with no listing row yet: the id is recorded as
+        # this seller's, so nobody else holding it can write to it before its
+        # first row exists (deps.assert_session_owner reads it back).
+        await run_in_threadpool(db.record_session_owner, session_id, uid)
     job_id = storage.new_session_id()
     # The background-removal charge is deliberately NOT written to the job
     # mirror: it can be refunded in PART (one photo's worth per failed

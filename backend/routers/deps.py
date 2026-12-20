@@ -89,6 +89,19 @@ def assert_session_owner(session_id: str, request: Request) -> None:
         raise HTTPException(404, "Listing not found")
     if rec and rec.get("user_id") and rec["user_id"] != uid(request):
         raise HTTPException(404, "Listing not found")
+    if rec is None and db.enabled():
+        # No listing row yet -- an upload whose first draft is still being
+        # written, or waiting on the seller's notes. Whoever the id was
+        # recorded for when it was put to work (db.SessionOwner) owns it in
+        # the meantime; an id nobody recorded is a logged-out one and passes.
+        lookup = getattr(db, "session_owner", None)
+        owner = lookup(session_id) if lookup is not None else None
+        if owner is db.UNAVAILABLE:
+            raise HTTPException(
+                503, "Can't verify who this listing belongs to right now — "
+                     "please try again in a moment.")
+        if owner and owner != uid(request):
+            raise HTTPException(404, "Listing not found")
 
 
 def ebay_creds_for(request: Request):

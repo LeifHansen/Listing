@@ -696,6 +696,23 @@ def _normalize_url(url: str) -> str:
     return url
 
 
+class SessionOwner(Base):
+    """Who a session id was put to work for, from the moment it was.
+
+    A listing row records its owner, but an upload's first row is only
+    written when its identify job ends -- or never, while the job waits for
+    the seller's notes -- and until then every session-scoped route's owner
+    check passed for anyone holding the id. deps.assert_session_owner reads
+    this whenever there is no listing row; once there is one, the row
+    decides. A logged-out upload records nothing.
+    """
+    __tablename__ = "session_owners"
+
+    session_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+
+
 # Lightweight migrations for databases created before a column existed. Each
 # statement is guarded separately in _get_engine so an already-applied one does
 # not skip the rest.
@@ -4595,3 +4612,62 @@ def _refused_for_owner(writer: str, listing_id: str) -> None:
     # The id only: never the document, and never either seller's id.
     log.warning("db: %s refused a write to listing %s: it belongs to "
                 "another seller", writer, listing_id)
+
+
+def record_session_owner(session_id: str, user_id: Optional[str]) -> bool:
+    """Record that `session_id` is `user_id`'s (see SessionOwner). Never moves
+    an id another account already holds, and records nothing for a
+    logged-out caller. True when the id is this account's afterwards."""
+    if not session_id or not user_id:
+        return False
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return False
+        with Session(eng) as s:
+            row = s.get(SessionOwner, session_id)
+            if row is not None:
+                return row.user_id == user_id
+            s.add(SessionOwner(session_id=session_id, user_id=user_id,
+                               created_at=_now()))
+            s.commit()
+            return True
+    except Exception as exc:  # noqa: BLE001 - two first writers: one wins
+        log.warning(f"db: record_session_owner failed: {exc}")
+        return False
+
+
+def session_owner(session_id: str):
+    """The account `session_id` was recorded for: its user id, None when
+    nobody was recorded (or there is no database), UNAVAILABLE when a
+    database is configured but the read failed -- the owner check fails
+    closed on that, as it does for the listing row."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return None
+        with Session(eng) as s:
+            row = s.get(SessionOwner, session_id)
+            return row.user_id if row is not None else None
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: session_owner failed: {exc}")
+        return UNAVAILABLE
+
+
+def forget_session_owners(user_id: str) -> int:
+    """Remove every id recorded for `user_id` (an account being deleted).
+    Returns how many went; 0 with no database or on a failure."""
+    if not user_id:
+        return 0
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return 0
+        with Session(eng) as s:
+            gone = s.execute(delete(SessionOwner)
+                             .where(SessionOwner.user_id == user_id)).rowcount
+            s.commit()
+            return int(gone or 0)
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: forget_session_owners failed: {exc}")
+        return 0
