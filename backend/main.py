@@ -8066,6 +8066,9 @@ def quick_edit_listing(session_id: str, payload: dict, request: Request) -> dict
                      "them. Edit it on eBay in Seller Hub. Nothing was saved.")
 
     data = listing.model_dump()
+    # The revision each answer below hands back with its copy, so the card
+    # that keeps the copy keeps a revision its next If-Match can use.
+    revision: dict = {}
     if db.enabled():
         # Only what this edit changed goes onto the row as it is now, and the
         # stage is not this edit's to move: a sale the sync recorded, or a
@@ -8079,6 +8082,7 @@ def quick_edit_listing(session_id: str, payload: dict, request: Request) -> dict
                 "again in a moment.")
         listing = listing_writes.as_listing(saved, listing)
         data = listing.model_dump()
+        revision = listing_writes.revision_of(saved)
     storage.save_listing(session_id, listing)
 
     if not targets:
@@ -8088,7 +8092,7 @@ def quick_edit_listing(session_id: str, payload: dict, request: Request) -> dict
                    else "Saved — what you paid stays here; it never goes to eBay."
                    if paid_only else "Nothing changed.")
         return {"ok": True, "saved": True, "listing": data, "status": status,
-                "pushed": [], "results": {}, "message": message}
+                **revision, "pushed": [], "results": {}, "message": message}
 
     prev = {**rec, "listing": data}
     base_url = _base_url(request)
@@ -8128,6 +8132,7 @@ def quick_edit_listing(session_id: str, payload: dict, request: Request) -> dict
         restored = _undo_quick_edit(session_id, stored, list(changes), uid)
         if restored is not None:
             return {"ok": False, "saved": False, "listing": restored,
+                    **listing_writes.revision_of(restored),
                     "status": status, "pushed": targets, "results": results,
                     "message": message}
         log.warning("quick edit: %s was refused and could not be put back", session_id)
@@ -8144,6 +8149,8 @@ def quick_edit_listing(session_id: str, payload: dict, request: Request) -> dict
     return {"ok": all(o.ok for o in outcomes.values()), "saved": True,
             "listing": (fresh or {}).get("listing") or data,
             "status": (fresh or {}).get("status") or status,
+            **(listing_writes.revision_of_record(fresh) if fresh
+               else revision),
             "pushed": targets, "results": results,
             "message": message}
 
@@ -13491,6 +13498,7 @@ def resolve_conflict(listing_id: str, payload: dict, request: Request) -> dict:
     # Only what the answer changed (the field, its base, the conflict and the
     # mark) goes onto the row as it is now: a price saved on another device
     # since the read above stays.
+    revision: dict = {}
     if db.enabled():
         saved = listing_writes.save_changes(
             listing_id, rec, data, fallback_status=rec.get("status"),
@@ -13500,8 +13508,12 @@ def resolve_conflict(listing_id: str, payload: dict, request: Request) -> dict:
                 "Couldn't save that choice just now. Try again in a moment.")
         listing = listing_writes.as_listing(saved, listing)
         data = listing.model_dump()
+        # The editor keeps the copy this answer hands back; without the
+        # revision it moved to, the editor's next If-Match save is refused
+        # over the seller's own answer.
+        revision = listing_writes.revision_of(saved)
     storage.save_listing(listing_id, listing)
-    return {"ok": True, "listing": data,
+    return {"ok": True, "listing": data, **revision,
             "conflicts": sync_merge.describe_conflicts(listing.conflicts),
             "message": ("Saved. It'll go to eBay the next time you update "
                         "this listing."
