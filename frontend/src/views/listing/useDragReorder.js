@@ -23,8 +23,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
  *  - The pointer is captured by the pressed tile, so the drag survives
  *    leaving the grid and ends on the release wherever that happens.
  *
- * Arrow keys move a focused tile one place, Home/End to either end: the
- * grid has no visible reorder controls, so this is the keyboard's way.
+ * Arrow keys move a focused tile one place, Home/End to either end. The
+ * same moves are buttons in each photo's options (PhotoOptionsDialog): a
+ * screen reader on a phone has neither a drag nor arrow keys.
  *
  * `onMove(from, to)` is called once, on the drop or the key, with slot
  * indices. `drag`, while a tile is lifted, is `{ from, over, rect, dx, dy }`:
@@ -143,6 +144,9 @@ export function useDragReorder({ count, onMove }) {
     onContextMenu: (e) => { if (g.current) e.preventDefault(); },
     onKeyDown: (e) => {
       if (count < 2) return;
+      // Keys pressed on the tile's own buttons (the bin, the options) are
+      // theirs: an arrow there is not an ask to move the photo.
+      if (e.target.closest?.("[data-no-drag]")) return;
       const to = {
         ArrowLeft: index - 1, ArrowUp: index - 1,
         ArrowRight: index + 1, ArrowDown: index + 1,
