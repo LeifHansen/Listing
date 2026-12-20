@@ -6,6 +6,23 @@
 app = 'listing-lfwjrg'
 primary_region = 'sjc'
 
+# PROPOSED, NOT ACTIVE: needs the owner's approval before it is uncommented
+# (docs/RUNBOOK.md, "Stopping and deploying"). With one machine, every deploy
+# is a stop, and Fly kills a stopping machine 5 seconds after the signal
+# unless kill_timeout says otherwise. In that time the server drains open
+# requests for up to UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN seconds (default 3, see
+# the Dockerfile), then waits up to SHUTDOWN_GRACE_S (default 10) for drafting
+# items and publishes already under way -- inside 5 seconds that second wait
+# is cut short by the kill, and the next boot redoes the item. A longer grace
+# lets more of that work land, at the price of a longer gap in service: the
+# server stops taking new requests the moment the signal arrives. Raise the
+# three together, the drain plus the wait plus a few seconds inside the
+# timeout, for example:
+# kill_timeout = '30s'
+# and under [env]:
+#   UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN = '10'
+#   SHUTDOWN_GRACE_S = '15'
+
 [build]
 
 [env]
