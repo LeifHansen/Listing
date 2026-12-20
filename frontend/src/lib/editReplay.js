@@ -20,7 +20,18 @@
  * A listing that is live (or sold) is never written here: what was typed
  * for it waits for the editor, which offers it back for Update Live
  * Listing. A listing that no longer exists is not dropped without a word:
- * its entry is marked and the seller told, once.
+ * its entry is marked and the seller told, once -- but only once the server
+ * has said the same account is still signed in. It answers 404 alike for a
+ * listing that is gone, for another account's, and for every listing once
+ * the session has expired or been signed out from another device
+ * (main.py _owned_listing will not say which), and none of those but the
+ * first is a reason to tell the seller their listing has gone.
+ *
+ * Whose run it is: the journal entry is read again after every request.
+ * A sign-out (clearJournalFor) or another account signing in on this
+ * device (adoptSession) takes the entry away while a request is out, and
+ * from then on the run neither writes it back nor tells whoever holds the
+ * device now anything about a listing that may not be theirs.
  *
  * One run at a time, one listing at a time. A request that gets no answer
  * at all ends the run (the next would fail the same way) with everything
@@ -29,7 +40,7 @@
 
 import { api } from "./api";
 import {
-  getEdit, markGone, markTold, pendingFor, putEdit, removeEdit,
+  GUEST, getEdit, markGone, markTold, pendingFor, putEdit, removeEdit,
 } from "./editJournal";
 import { same } from "./fieldDiff";
 
@@ -52,6 +63,20 @@ async function read(id) {
   } catch (e) {
     if (e?.status === 403 || e?.status === 404) return { gone: true };
     return { error: e };
+  }
+}
+
+/** Is the account this entry belongs to the one the server sees signed in?
+ *  Asked before a 404 is taken to mean the listing has gone (see the top
+ *  of this file). False when it cannot tell, too: an unconfirmed "gone" is
+ *  kept for the next run rather than said. */
+async function stillSignedIn(account) {
+  try {
+    const res = await api("/api/auth/me", { timeoutMs: REPLAY_TIMEOUT_MS });
+    const id = res?.user?.id;
+    return id == null ? account === GUEST : String(id) === account;
+  } catch (e) {
+    return false;
   }
 }
 
@@ -78,32 +103,49 @@ function forget(account, id, values) {
 // told a listing needs them is not helped by hearing it on every return. A
 // new edit to the listing clears the mark (lib/editJournal.markTold).
 function tellOnce(account, id, event, tell) {
-  if (getEdit(account, id)?.told === event.kind) return;
+  const entry = getEdit(account, id);
+  if (!entry || entry.told === event.kind) return;
   tell(event);
   markTold(account, id, event.kind);
 }
 
-async function replayOne(account, entry, tell) {
-  const id = entry.listing;
-  const title = entry.title || "";
+async function replayOne(account, id, isOpen, tell) {
+  // The entry as the journal holds it NOW, every time it is needed: an
+  // editor may have saved, discarded or added to it since the run began,
+  // and a sign-out or another account signing in takes it away (see the
+  // top of this file). Gone from the journal means not this run's to send,
+  // to write back or to tell anyone about.
+  const now = () => getEdit(account, id);
+  const first = now();
+  if (!first) return "skipped";
+  if (first.gone) return "gone";
+  const title = first.title || "";
   const discard = () => removeEdit(account, id);
-  if (entry.gone) return "gone";
-
-  const rec = await read(id);
-  if (rec.gone) {
+  const lost = async () => {
+    if (!(await stillSignedIn(account))) return "stop";
+    if (!now()) return "skipped";
     markGone(account, id);
     tell({ kind: "gone", listing: id, title, discard });
     return "gone";
-  }
-  if (rec.error) return rec.error.status == null || rec.error.status === 401 ? "stop" : "waiting";
-  if (!rec.listing) return "waiting";
-  if (LIVE_STAGES.has(rec.status)) {
+  };
+  const wentLive = (entry) => {
     if (!entry.live) {
       putEdit(account, id, { base: entry.base, mine: entry.mine, title, live: true });
       tell({ kind: "live", listing: id, title, discard });
     }
     return "live";
-  }
+  };
+
+  const rec = await read(id);
+  if (rec.error && (rec.error.status == null || rec.error.status === 401)) return "stop";
+  const entry = now();
+  if (!entry) return "skipped";
+  if (rec.gone) return lost();
+  if (rec.error || !rec.listing) return "waiting";
+  if (LIVE_STAGES.has(rec.status)) return wentLive(entry);
+  // Opened in an editor while the read was out: that editor has laid the
+  // entry back and sends it itself, and two writers would race.
+  if (isOpen(id)) return "skipped";
 
   const server = rec.listing;
   const already = {};
@@ -131,21 +173,21 @@ async function replayOne(account, entry, tell) {
       });
     } catch (e) {
       if (e?.status == null || e.status === 401) return "stop";
-      if (e.status === 403 || e.status === 404) {
-        markGone(account, id);
-        tell({ kind: "gone", listing: id, title, discard });
-        return "gone";
-      }
+      if (!now()) return "skipped";
+      if (e.status === 403 || e.status === 404) return lost();
       if (e.status === 409) {
         // Gone live since the read, or a server that checks `_base` saying
         // a field moved: either way nothing was written, and the editor
         // settles it when the listing is opened.
         const again = await read(id);
-        if (again.listing && LIVE_STAGES.has(again.status)) {
-          putEdit(account, id, { base: entry.base, mine: entry.mine, title, live: true });
-          tell({ kind: "live", listing: id, title, discard });
-          return "live";
-        }
+        if (again.error && (again.error.status == null || again.error.status === 401)) return "stop";
+        const still = now();
+        if (!still) return "skipped";
+        if (again.gone) return lost();
+        // Which of the two it was is not known without the listing: kept,
+        // and nothing said that may not be true.
+        if (!again.listing) return "waiting";
+        if (LIVE_STAGES.has(again.status)) return wentLive(still);
         tellOnce(account, id,
           { kind: "conflict", listing: id, title, fields: [...held, ...Object.keys(send)], sent: [] },
           tell);
@@ -158,6 +200,9 @@ async function replayOne(account, entry, tell) {
       }
       return "waiting";
     }
+    // Signed out, or the device taken over, while the save was out: what
+    // landed is the server's now, and nobody here is told about it.
+    if (!now()) return "skipped";
     // A server that checks `_base` answers 2xx with the fields it did NOT
     // write; everything else it took.
     const refused = new Set((Array.isArray(res?.conflicts) ? res.conflicts : [])
@@ -181,11 +226,11 @@ async function replayOne(account, entry, tell) {
 
 async function run({ account, isOpen, tell }) {
   const counts = nothing();
-  for (const entry of pendingFor(account)) {
-    if (isOpen(entry.listing)) continue;
+  for (const { listing } of pendingFor(account)) {
+    if (isOpen(listing)) continue;
     let outcome;
     try {
-      outcome = await replayOne(account, entry, tell);
+      outcome = await replayOne(account, listing, isOpen, tell);
     } catch (e) {
       outcome = "waiting";
     }
@@ -193,7 +238,8 @@ async function run({ account, isOpen, tell }) {
       counts.waiting += 1;
       break;
     }
-    counts[outcome] += 1;
+    // "skipped": no longer this run's (see replayOne), so in no count.
+    if (outcome in counts) counts[outcome] += 1;
   }
   return counts;
 }

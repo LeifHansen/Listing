@@ -8,12 +8,15 @@
  * expired. What this pins: a kept edit goes out with the value it was made
  * over and is forgotten once acknowledged; a field changed elsewhere since
  * is never written over; a live listing is never written to; a listing
- * that is gone is said, not silently dropped; the seller is told once, not
+ * that is gone is said, not silently dropped -- and only when the server
+ * says so to the account that kept the edit, since it answers 404 to a
+ * signed-out or different account too; an account that signs out while
+ * its edits are out is spoken of to nobody; the seller is told once, not
  * on every return to the app; and a dead connection ends the run with
  * everything kept.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getEdit, putEdit } from "./editJournal";
+import { adoptSession, clearJournalFor, getEdit, putEdit } from "./editJournal";
 import { replayMessage, replayPendingEdits } from "./editReplay";
 
 function answer(body, status = 200) {
@@ -138,7 +141,10 @@ describe("replaying what the device kept", () => {
 
   it("keeps an edit whose listing is gone, marked, and says so once", async () => {
     keep("s1", { title: "Old title" }, { title: "New title" });
-    serve(() => answer({ detail: "Listing not found." }, 404));
+    // The same seller is still signed in, so the 404 means what it says.
+    serve(({ path }) => (path === "/api/auth/me"
+      ? answer({ user: { id: "u1" } })
+      : answer({ detail: "Listing not found." }, 404)));
     const told = [];
     const tell = (e) => told.push(e);
 
@@ -288,6 +294,110 @@ describe("replaying what the device kept", () => {
     expect((await second).sent).toBe(1);
     expect(getEdit("u1", "s1")).toBe(null);
     expect(patches()).toHaveLength(1);
+  });
+
+  it("calls a listing gone only when the server says so to the account that kept the edit", async () => {
+    // The server answers 404 for a listing that is gone, for another
+    // account's, and for every listing once the session has expired or was
+    // signed out from another device. Only the first is a reason to tell
+    // the seller their listing has gone -- the others are a sign-in away
+    // from saving, and a seller told "gone" may throw the edit away.
+    keep("s1", { title: "Old title" }, { title: "New title" });
+    let me = { user: null };
+    serve(({ path }) => (path === "/api/auth/me"
+      ? answer(me)
+      : answer({ detail: "Listing not found." }, 404)));
+    const told = [];
+    const tell = (e) => told.push(e);
+
+    // Signed out from another device: nothing said, nothing marked.
+    expect(await replayPendingEdits({ account: "u1", tell })).toMatchObject({ gone: 0, waiting: 1 });
+    // Another seller now signed in on this device: the same.
+    me = { user: { id: "u2" } };
+    expect(await replayPendingEdits({ account: "u1", tell })).toMatchObject({ gone: 0, waiting: 1 });
+    expect(told).toEqual([]);
+    expect(getEdit("u1", "s1").gone).toBeFalsy();
+    expect(getEdit("u1", "s1").mine).toEqual({ title: "New title" });
+
+    // The seller who kept it, still signed in: it really has gone.
+    me = { user: { id: "u1" } };
+    expect((await replayPendingEdits({ account: "u1", tell })).gone).toBe(1);
+    expect(told.map((e) => e.kind)).toEqual(["gone"]);
+  });
+
+  it("tells nobody about the edits of an account that signed out while they were being read", async () => {
+    keep("s1", { title: "Old title" }, { title: "New title" }, "Wool coat");
+    keep("s2", { title: "Old" }, { title: "New" }, "Lamp");
+    let reached;
+    const out = new Promise((r) => { reached = r; });
+    let letGo;
+    const held = new Promise((r) => { letGo = r; });
+    serve(async ({ path }) => {
+      if (path === "/api/auth/me") return answer({ user: null });
+      reached();
+      await held;
+      // Signed out: the server answers as it does a stranger.
+      return answer({ detail: "Listing not found." }, 404);
+    });
+    const told = [];
+
+    const running = replayPendingEdits({ account: "u1", tell: (e) => told.push(e) });
+    await out;
+    clearJournalFor("u1");
+    letGo();
+    await running;
+
+    // Whoever holds the device now hears nothing of "Wool coat" or "Lamp",
+    // and nothing is written back for the account that left.
+    expect(told).toEqual([]);
+    expect(calls.filter((c) => c.path.startsWith("/api/listings/"))).toHaveLength(1);
+    expect(getEdit("u1", "s1")).toBe(null);
+    expect(getEdit("u1", "s2")).toBe(null);
+  });
+
+  it("says nothing of a save that landed after another seller signed in on the device", async () => {
+    keep("s1", { title: "Old title" }, { title: "New title" });
+    let reached;
+    const out = new Promise((r) => { reached = r; });
+    let letGo;
+    const held = new Promise((r) => { letGo = r; });
+    serve(async ({ method, body }) => {
+      if (method !== "PATCH") return draft({ title: "Old title" });
+      reached();
+      await held;
+      return answer({ ok: true, listing: { title: body.title } });
+    });
+    const told = [];
+
+    const running = replayPendingEdits({ account: "u1", tell: (e) => told.push(e) });
+    await out;
+    adoptSession("u2");
+    letGo();
+    await running;
+
+    expect(told).toEqual([]);
+    expect(getEdit("u1", "s1")).toBe(null);
+  });
+
+  it("says nothing it cannot know when a refused save cannot be checked", async () => {
+    // 409 is "went live" or "a field moved"; which one, only the listing
+    // says. Without it, nothing is told and everything is kept.
+    keep("s1", { title: "Old title" }, { title: "New title" });
+    let reads = 0;
+    serve(({ method }) => {
+      if (method === "PATCH") return answer({ detail: "Conflict." }, 409);
+      reads += 1;
+      if (reads > 1) throw new TypeError("Failed to fetch");
+      return draft({ title: "Old title" });
+    });
+    const told = [];
+
+    const result = await replayPendingEdits({ account: "u1", tell: (e) => told.push(e) });
+
+    expect(told).toEqual([]);
+    expect(result).toMatchObject({ conflicts: 0, waiting: 1 });
+    expect(getEdit("u1", "s1")).toMatchObject({ mine: { title: "New title" } });
+    expect(getEdit("u1", "s1").told).toBeUndefined();
   });
 
   it("does nothing without an account", async () => {
