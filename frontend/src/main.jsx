@@ -8,6 +8,7 @@ import { installAppLifecycle } from "@/lib/appLifecycle";
 import { installClientErrorReporting } from "@/lib/clientErrors";
 import { installConnectivity } from "@/lib/connectivity";
 import { installScreenHistory } from "@/lib/back";
+import { installScrollMemory } from "@/lib/scrollMemory";
 import { installNativeShell } from "@/lib/nativeShell";
 import { installStaleBuildReload } from "@/lib/staleBuild";
 import { installTextScale } from "@/lib/textScale";
@@ -21,6 +22,9 @@ import { installViewport } from "@/lib/viewport";
 installClientErrorReporting();
 // Back goes to the previous screen, not out of the app (lib/back).
 installScreenHistory();
+// Each screen's scroll position, kept by the app rather than the browser
+// (lib/scrollMemory).
+installScrollMemory();
 // The shell's links and Android's back button (a no-op on the web; see
 // lib/nativeShell).
 installNativeShell();

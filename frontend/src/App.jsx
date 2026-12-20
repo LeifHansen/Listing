@@ -1,13 +1,15 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { motion } from "framer-motion";
 import { AlertTriangle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useImmersive } from "@/lib/viewport";
+import { useScrollMemory } from "@/lib/scrollMemory";
 import { AppProvider, useApp, EDITOR_VIEWS } from "@/store";
 import { ToastProvider } from "@/components/ui/Toaster";
 import { Sidebar, BottomNav } from "@/components/shell/Sidebar";
 import { TopBar } from "@/components/shell/TopBar";
 import { MobileHeader } from "@/components/shell/MobileHeader";
+import { useReopenListing } from "@/components/shell/useReopenListing";
 import { AuthDialog } from "@/components/AuthDialog";
 import { BulkBanner } from "@/components/BulkBanner";
 import { CutoutQueueBanner } from "@/components/CutoutQueueBanner";
@@ -82,23 +84,27 @@ function SetupWarning({ children }) {
 function Main() {
   const {
     view, setView, openSettings, health, activeBulk, clearBulk, isSuperadmin, session,
+    listingsTab, manageSection,
   } = useApp();
   // Back — the browser's button or Android's — is not handled here. Once no
   // dialog or open listing took it, it goes to the previous screen, which
   // the store keeps in the browser's own history (see lib/back).
   const [search, setSearch] = useState("");
-  // Tapping a nav item means "take me to the top of that screen". Without
-  // this the browser keeps the scroll offset across the swap, so leaving a
-  // long listings page for the short dashboard lands you in the empty space
-  // past the end of it — with the bottom nav still floating there, because
-  // it is fixed. Blank, and nothing on screen to say why.
-  useEffect(() => {
-    try {
-      window.scrollTo({ top: 0, behavior: "auto" });
-    } catch {
-      window.scrollTo(0, 0);
-    }
-  }, [view]);
+  const editing = EDITOR_VIEWS.includes(view) && !!session;
+
+  // Where each screen is scrolled to (lib/scrollMemory). A screen tapped to
+  // starts at the top — leaving a long list for the short dashboard used to
+  // land in the empty space past its end — and the editor always opens at
+  // its first field. A screen Back put up, and the list a listing was
+  // opened from once it closes, go back where they were. A screen is the
+  // view plus what shows on it: Manage's section and tab, or the listing.
+  useScrollMemory(view, {
+    sub: view === "manage" ? `${manageSection}:${listingsTab}` : "",
+    listing: editing ? String(session.sessionId ?? "new") : null,
+  });
+  // The listing that was open before a reload or a restart, open again for
+  // the same account (see the hook).
+  useReopenListing();
 
   // A listing open in the editor is a full-screen flow on a phone: the tab
   // bar and the app bar step aside (`immersive:` in styles/tokens.css) and
@@ -106,7 +112,7 @@ function Main() {
   // With both bars and the publish bar on screen the form had 61% of an
   // iPhone and 35% of an Android phone with its keyboard up. The desktop
   // shell ignores the flag: its sidebar stays.
-  useImmersive(EDITOR_VIEWS.includes(view) && !!session);
+  useImmersive(editing);
 
   return (
     <div className="mx-auto flex max-w-[1600px] min-h-dvh">

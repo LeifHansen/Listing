@@ -5,6 +5,87 @@
 const TABS = ["Home", "Shop", "List", "Manage", "Account"];
 const busy = (t) => t.makeApi({ drafts: 3, live: 12, unread: 12, messaging: true, msgUnread: 3 });
 
+/* ── Helpers for the legs below ────────────────────────────────────────── */
+
+const settle = (page, ms = 450) => page.waitForTimeout(ms);
+const scrollY = (page) => page.evaluate(() => Math.round(window.scrollY));
+const screenNow = (page) => page.evaluate(() => history.state?.screen?.view || null);
+const editorOpen = (page) => page.evaluate(() => !!document.querySelector('button[aria-label="Close this listing"]'));
+
+/** A stand-in for the Capacitor shell, installed before the app's own
+ *  scripts on every load of the page from now on: enough of
+ *  window.Capacitor for the app to believe it runs inside the Android (or
+ *  iOS) app, and a record of what it asked the plugins. The page is
+ *  reloaded into it. The network is unchanged: the web build has no
+ *  API_BASE, so every request still goes to the pretend server. */
+async function asNative(app, platform = "android") {
+  await app.context.addInitScript((p) => {
+    const cap = { listeners: {}, minimized: 0, bars: [], statusBar: [] };
+    window.__cap = cap;
+    window.Capacitor = {
+      isNativePlatform: () => true,
+      getPlatform: () => p,
+      Plugins: {
+        App: {
+          addListener: (name, fn) => {
+            (cap.listeners[name] ||= []).push(fn);
+            return Promise.resolve({ remove() {} });
+          },
+          minimizeApp: () => { cap.minimized += 1; return Promise.resolve(); },
+        },
+        SystemBars: { setStyle: (o) => { cap.bars.push(o?.style); return Promise.resolve(); } },
+      },
+    };
+  }, platform);
+  await app.page.reload({ waitUntil: "networkidle" });
+  await settle(app.page, 350);
+}
+
+/** One press of Android's Back button, as the shell delivers it. */
+async function pressBack(page) {
+  await page.evaluate(() => (window.__cap.listeners.backButton || []).forEach((f) => f({ canGoBack: true })));
+  await settle(page, 600);
+}
+
+/** Tap the card whose title contains `title`, wherever the grid puts it. */
+async function tapCard(page, title) {
+  const ok = await page.evaluate((text) => {
+    const leaf = [...document.querySelectorAll("main *")]
+      .find((n) => n.children.length === 0 && n.textContent.includes(text));
+    if (!leaf) return false;
+    (leaf.closest("button, a, [role=button]") || leaf).click();
+    return true;
+  }, title);
+  if (!ok) throw new Error(`No card titled "${title}" on screen`);
+  await page.waitForSelector('button[aria-label="Close this listing"]', { timeout: 5000 });
+  await settle(page, 600);
+}
+
+/** Close the open listing the way a seller does: its own Back, and "Close"
+ *  when a live listing asks. */
+async function closeListing(page) {
+  await page.evaluate(() => document.querySelector('button[aria-label="Close this listing"]').click());
+  await settle(page, 500);
+  if (await page.evaluate(() => !!document.querySelector("[role=dialog], [role=alertdialog]"))) {
+    await settle(page, 700); // a confirm may not take a tap the instant it opens
+    await page.evaluate(() => {
+      const b = [...document.querySelectorAll("[role=dialog] button, [role=alertdialog] button")]
+        .find((x) => /^(Close|Leave|Discard|Yes)/i.test(x.textContent.trim()));
+      b?.click();
+    });
+  }
+  await page.waitForFunction(() => !document.querySelector('button[aria-label="Close this listing"]'),
+    null, { timeout: 5000 });
+  await settle(page, 900);
+}
+
+/** Where the card titled `title` sits on screen now, or null. */
+const cardTop = (page, title) => page.evaluate((text) => {
+  const leaf = [...document.querySelectorAll("main *")]
+    .find((n) => n.children.length === 0 && n.textContent.includes(text));
+  return leaf ? Math.round(leaf.getBoundingClientRect().top) : null;
+}, title);
+
 export const legs = [
   {
     name: "no tab makes the page scroll sideways",
@@ -148,6 +229,175 @@ export const legs = [
       t.none(await page.evaluate(() => window.__phone.tapTargets({ scope: 'nav[data-shell="tabbar"]' })),
         "tabs that cannot be tapped cleanly at 200% text");
       await t.shot(page, "home-200");
+    },
+  },
+
+  /* ── Scroll memory, Back, and coming back after a reload ─────────────── */
+  {
+    name: "a listing opens at its first field, and closing it puts the list back where it was",
+    devices: ["iphone", "android"],
+    async run(t) {
+      const { page } = await t.open({ api: t.makeApi({ drafts: 2, live: 30 }) });
+      await t.tab(page, "Manage");
+      await settle(page, 800);
+      // Well down the list: the card nearest the middle of the screen once
+      // the page is scrolled to 45% of its length.
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight * 0.45));
+      await settle(page, 500);
+      const picked = await page.evaluate(() => {
+        const leaves = [...document.querySelectorAll("main *")]
+          .filter((n) => n.children.length === 0 && /Vintage item number \d+/.test(n.textContent));
+        let best = null;
+        for (const n of leaves) {
+          const r = n.getBoundingClientRect();
+          const d = Math.abs(r.top - innerHeight / 2);
+          if (!best || d < best.d) best = { d, title: n.textContent.match(/Vintage item number \d+/)[0] + " ", top: Math.round(r.top) };
+        }
+        return best;
+      });
+      t.expect(picked, "no listing card on Manage");
+      if (!picked) return;
+      const before = await scrollY(page);
+      t.expect(before > 1000, `the list only scrolled to ${before}`);
+      await tapCard(page, picked.title);
+      t.expect(await scrollY(page) <= 2, `the editor opened scrolled to ${await scrollY(page)}, not at its first field`);
+      await t.shot(page, "editor-opened");
+      await closeListing(page);
+      const after = await scrollY(page);
+      const top = await cardTop(page, picked.title);
+      t.expect(Math.abs(after - before) <= 4, `the list came back at ${after}, it was left at ${before}`);
+      t.expect(top !== null && Math.abs(top - picked.top) <= 8,
+        `the card that was tapped is at ${top}, it was at ${picked.top}`);
+      await t.shot(page, "list-after-close");
+    },
+  },
+  {
+    name: "Back puts a screen back where it was, and a tab tapped to starts at the top",
+    devices: ["se", "iphone"],
+    async run(t) {
+      const { page } = await t.open({ api: t.makeApi({ drafts: 2, live: 30 }) });
+      t.expect(await page.evaluate(() => history.scrollRestoration) === "manual",
+        "the browser still restores scroll positions itself");
+      await t.tab(page, "Manage");
+      await settle(page, 600);
+      await page.evaluate(() => window.scrollTo(0, 3000));
+      await settle(page, 400);
+      const left = await scrollY(page);
+      await t.tab(page, "Account");
+      t.expect(await scrollY(page) <= 2, `Account opened scrolled to ${await scrollY(page)}`);
+      await page.evaluate(() => history.back());
+      await settle(page, 1000);
+      t.expect(await screenNow(page) === "manage", `Back went to ${await screenNow(page)}`);
+      const back = await scrollY(page);
+      t.expect(Math.abs(back - left) <= 4, `Back put Manage at ${back}, it was left at ${left}`);
+      await t.shot(page, "manage-after-back");
+      await t.tab(page, "Home");
+      await t.tab(page, "Manage");
+      t.expect(await scrollY(page) <= 2, `a tap on Manage opened it at ${await scrollY(page)}, not the top`);
+    },
+  },
+  {
+    name: "a listing open before a reload is open again after it, for the same account only",
+    devices: ["iphone"],
+    async run(t) {
+      let who = 7;
+      const api = () => t.makeApi({ drafts: 3, extra: {
+        "/api/auth/me": () => ({ body: { user: { id: who, email: "seller@example.com" } } }),
+      } });
+      // Same account: the listing comes back.
+      const a = await t.open({ api: api() });
+      await t.tab(a.page, "List");
+      await tapCard(a.page, "Vintage item number 2 ");
+      const named = await a.page.evaluate(() => history.state?.screen?.listing || null);
+      t.expect(named && named.id === "d2" && String(named.user) === "7",
+        `the history entry names ${JSON.stringify(named)} as the open listing`);
+      const sent = a.requests.length;
+      await a.page.reload({ waitUntil: "networkidle" });
+      await a.page.waitForSelector('button[aria-label="Close this listing"]', { timeout: 5000 }).catch(() => {});
+      await settle(a.page, 600);
+      t.expect(await editorOpen(a.page), "after the reload the listing is closed");
+      t.expect(a.requests.slice(sent).some((r) => r.path === "/api/listings/d2"),
+        "after the reload the listing that was open was not asked for");
+      await t.shot(a.page, "reopened-after-reload");
+
+      // Another account on the same browser: nothing of the first one opens.
+      const b = await t.open({ api: api() });
+      await t.tab(b.page, "List");
+      await tapCard(b.page, "Vintage item number 2 ");
+      who = 8;
+      const sentB = b.requests.length;
+      await b.page.reload({ waitUntil: "networkidle" });
+      await settle(b.page, 1500);
+      t.expect(!(await editorOpen(b.page)), "another account's listing opened after the reload");
+      t.expect(!b.requests.slice(sentB).some((r) => r.path === "/api/listings/d2"),
+        "another account's listing was asked for after the reload");
+    },
+  },
+  {
+    name: "in the Android app Back closes what is open, then goes Home, then leaves",
+    devices: ["android"],
+    async run(t) {
+      const app = await t.open({ api: busy(t) });
+      const { page } = app;
+      await asNative(app, "android");
+      // The tabs are not a trail: three tabs deep is one press from Home.
+      await t.tab(page, "Manage");
+      await t.tab(page, "Shop");
+      await t.tab(page, "Account");
+      await pressBack(page);
+      t.expect(await screenNow(page) === "dashboard", `one Back from a tab went to ${await screenNow(page)}`);
+      t.expect(await page.evaluate(() => window.__cap.minimized) === 0, "the app left too early");
+      // An open sheet takes the press first, and costs no screen.
+      await page.getByRole("button", { name: /^Notifications/ }).click();
+      await settle(page, 450);
+      t.expect(await page.evaluate(() => !!document.querySelector("[role=dialog]")), "the notifications sheet did not open");
+      await pressBack(page);
+      t.expect(!(await page.evaluate(() => !!document.querySelector("[role=dialog]"))), "Back left the sheet open");
+      t.expect(await screenNow(page) === "dashboard", `Back from the sheet went to ${await screenNow(page)}`);
+      // Then the screen's own Back: the open listing closes first.
+      await t.tab(page, "List");
+      await tapCard(page, "Vintage item number 1 ");
+      await pressBack(page);
+      t.expect(!(await editorOpen(page)), "Back did not close the open listing");
+      t.expect(await screenNow(page) === "new", `closing the listing went to ${await screenNow(page)}`);
+      await pressBack(page);
+      t.expect(await screenNow(page) === "dashboard", `Back from List went to ${await screenNow(page)}`);
+      await pressBack(page);
+      t.expect(await page.evaluate(() => window.__cap.minimized) === 1, "Back from Home did not leave the app");
+    },
+  },
+  {
+    name: "after Android restarts the app it opens on the listing that was open, with Home behind it",
+    devices: ["android"],
+    async run(t) {
+      const app = await t.open({ api: t.makeApi({ drafts: 3 }) });
+      const { page } = app;
+      await asNative(app, "android");
+      await t.tab(page, "List");
+      await tapCard(page, "Vintage item number 2 ");
+      const kept = await page.evaluate(() => JSON.parse(localStorage.getItem("thryft-last-screen") || "null"));
+      t.expect(kept?.listing?.id === "d2" && kept?.view === "new", `the device kept ${JSON.stringify(kept)}`);
+      // The system destroyed the activity: the app starts again at its page,
+      // with no history at all.
+      await page.goto(new URL(page.url()).origin + "/", { waitUntil: "networkidle" });
+      await page.waitForSelector('button[aria-label="Close this listing"]', { timeout: 5000 }).catch(() => {});
+      await settle(page, 600);
+      t.expect(await editorOpen(page), "the restarted app did not reopen the listing");
+      await t.shot(page, "reopened-after-restart");
+      await pressBack(page);
+      t.expect(await screenNow(page) === "new", `Back from the listing went to ${await screenNow(page)}`);
+      await pressBack(page);
+      t.expect(await screenNow(page) === "dashboard", `Back from List went to ${await screenNow(page)}`);
+      await pressBack(page);
+      t.expect(await page.evaluate(() => window.__cap.minimized) === 1, "Back from Home did not leave the app");
+      // A day later is a fresh start on Home.
+      await page.evaluate(() => localStorage.setItem("thryft-last-screen", JSON.stringify({
+        view: "new", listing: { id: "d2", user: 7 }, at: Date.now() - 24 * 3600 * 1000,
+      })));
+      await page.goto(new URL(page.url()).origin + "/", { waitUntil: "networkidle" });
+      await settle(page, 1200);
+      t.expect(await screenNow(page) === "dashboard", `a start a day later opened ${await screenNow(page)}`);
+      t.expect(!(await editorOpen(page)), "a start a day later reopened an old listing");
     },
   },
 ];
