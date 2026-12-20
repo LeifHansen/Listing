@@ -152,4 +152,26 @@ describe("what the controls do", () => {
     expect(document.activeElement)
       .toBe(host.querySelectorAll('input[inputmode="decimal"]')[1]);
   });
+
+  it("goes to that price at once rather than by an animated scroll", async () => {
+    // A seller who has asked the phone for less motion gets none here.
+    const before = Element.prototype.scrollIntoView;
+    const scrolled = [];
+    Element.prototype.scrollIntoView = function (how) { scrolled.push([this, how]); };
+    try {
+      await mount({ items: [item(0, "a bowl"), item(1, "a jacket")],
+                    google: { 0: answer("high"), 1: answer("high") } });
+
+      await typePrice(1, "forty");
+      const way = [...host.querySelectorAll("button")]
+        .find((b) => b.textContent.trim() === "1 price isn't a number");
+      scrolled.length = 0;
+      await act(async () => { way.click(); });
+
+      const box = host.querySelectorAll('input[inputmode="decimal"]')[1];
+      expect(scrolled).toEqual([[box, { block: "center" }]]);
+    } finally {
+      Element.prototype.scrollIntoView = before;
+    }
+  });
 });

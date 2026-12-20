@@ -786,7 +786,9 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
     const input = row && document.getElementById(priceIdFor(idOf(row)));
     if (!input) return;
     input.focus({ preventScroll: true });
-    input.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    // Straight there, not animated: a seller who has asked the phone for
+    // less motion gets none, and nobody waits on a scroll to start typing.
+    input.scrollIntoView?.({ block: "center" });
   };
 
   // What holds Approve and Continue up: a line Google is still answering, a
