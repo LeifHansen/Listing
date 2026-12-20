@@ -2484,14 +2484,21 @@ def _ebay_store_held_elsewhere(uid: str, ebay_user_id: str) -> bool:
     `uid`? Never, with the switch off (today's behaviour), and never for an
     identity eBay would not tell us: there is nothing to compare. Raises
     StorageUnavailable when the lookup could not run, so the connect saves
-    nothing rather than letting through the one it was asked to stop."""
+    nothing rather than letting through the one it was asked to stop.
+
+    Connected means what it means everywhere else in the app: the link is
+    live. Disconnecting blanks the token but keeps the eBay user id on the
+    row, so that reconnecting the same store restores its preferences; a
+    login that has let the store go does not still hold it."""
     ebay_user_id = (ebay_user_id or "").strip()
     if not config.EBAY_ONE_LOGIN_PER_STORE or not ebay_user_id:
         return False
     holders = db.find_users_by_ebay_user_id(ebay_user_id)
     if holders is db.UNAVAILABLE:
         raise db.StorageUnavailable("could not look up who holds this eBay account")
-    return any(holder != uid for holder in holders)
+    return any(holder != uid
+               and (db.get_ebay_account(holder) or {}).get("refresh_token")
+               for holder in holders)
 
 
 def _browser_account(request: Request) -> Optional[dict]:

@@ -406,6 +406,46 @@ def test_with_the_switch_on_a_second_login_is_turned_away(shop, monkeypatch):
     assert alice["refresh_token"] == "r" and alice["ebay_user_id"] == "EBAY-1"
 
 
+def test_with_the_switch_on_a_login_that_disconnected_lets_the_store_go(
+        shop, monkeypatch):
+    """Disconnecting ends the link but keeps the eBay user id on the row, so
+    that reconnecting the same store restores its saved preferences. A login
+    that has let the store go must not keep every other login away from it
+    for ever, telling them it is "already connected" when it is not. The
+    store is held by whichever login's link is live."""
+    db, uids, _ex = shop
+    monkeypatch.setattr(main.config, "EBAY_ONE_LOGIN_PER_STORE", True)
+    alice = browser("alice")
+    assert _connect_the_store(alice) == "/?ebay=connected&as=the-store"
+    assert alice.post("/api/ebay/disconnect").status_code == 200
+    assert db.get_ebay_account(uids["alice"])["ebay_user_id"] == "EBAY-1"
+
+    assert _connect_the_store(browser("bob")) == "/?ebay=connected&as=the-store"
+    assert db.get_ebay_account(uids["bob"])["refresh_token"] == "r"
+
+    # Now bob holds it, so alice coming back is the second login.
+    assert _connect_the_store(alice) == "/?ebay=error&why=store_taken"
+    assert not db.get_ebay_account(uids["alice"])["refresh_token"]
+
+
+def test_with_the_switch_on_an_unreadable_holder_saves_nothing(shop, monkeypatch):
+    """Whether the other login's link is live is part of the question. If it
+    cannot be read, the connect stops as it does when the lookup fails."""
+    db, uids, _ex = shop
+    monkeypatch.setattr(main.config, "EBAY_ONE_LOGIN_PER_STORE", True)
+    assert _connect_the_store(browser("alice")) == "/?ebay=connected&as=the-store"
+    real = db.get_ebay_account
+
+    def _alice_unreadable(uid):
+        if uid == uids["alice"]:
+            raise db.StorageUnavailable("down")
+        return real(uid)
+    monkeypatch.setattr(db, "get_ebay_account", _alice_unreadable)
+
+    assert _connect_the_store(browser("bob")) == "/?ebay=error&why=storage"
+    assert not (real(uids["bob"]) or {}).get("refresh_token")
+
+
 def test_with_the_switch_on_the_same_login_can_still_reconnect(shop, monkeypatch):
     monkeypatch.setattr(main.config, "EBAY_ONE_LOGIN_PER_STORE", True)
     b = browser("alice")
