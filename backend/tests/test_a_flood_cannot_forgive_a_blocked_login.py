@@ -12,10 +12,13 @@ What has to be true instead, and is pinned here:
 
 - each bucket (the text before the first ':' of a key) has its own room, so a
   flood of crash reports or lookups can only ever crowd out its own kind;
-- inside a bucket, a key at its limit is never the one dropped to make room:
+- inside a bucket, a key at its limit is the last one dropped to make room:
   idle keys go first, then the coldest keys still under their limit;
-- a bucket whose every key is at its limit refuses a newcomer rather than
-  forgive one of them -- the room comes back when the window moves on;
+- a bucket whose every key is at its limit lets go of the few whose blocks
+  end soonest rather than turn a newcomer away. Turning newcomers away was a
+  lockout of everyone new for the price of cheap requests from enough
+  addresses (test_a_flood_of_blocked_addresses_cannot_lock_everyone_out);
+  only a strict bucket, meant for keys an attacker cannot mint, still does;
 - memory stays bounded per bucket, and `forget` clears exactly one key.
 
 Time is injected, as in test_ratelimit.py, and it ADVANCES here: with one
@@ -104,29 +107,55 @@ def test_the_caller_being_counted_survives_with_a_clock_that_moves():
         "the flood bought the attacker a clean slate"
 
 
-def test_a_bucket_full_of_blocked_keys_turns_a_newcomer_away():
-    """Nothing in it can be dropped without forgiving somebody, so the new
-    key is refused instead -- and the bucket does not grow past its room."""
+def test_a_bucket_full_of_blocked_keys_lets_the_soonest_free_go_first():
+    """Nothing in it can be dropped without forgiving somebody. Turning the
+    newcomer away instead was a lockout anyone with enough addresses could
+    buy, so the newcomer gets in, the key let go is the one whose block was
+    going to end first anyway, and the bucket does not grow past its room."""
     t = 1000.0
     cap = 64
     ratelimit.configure("studio", cap=cap)
     try:
         for i in range(cap):
+            t += 1
             for _ in range(4):
                 ratelimit.check(f"studio:{_ip(i)}", now=t, max_attempts=3)
         assert len(ratelimit._members["studio"]) == cap
 
-        assert not ratelimit.check("studio:10.99.0.1", now=t + 1, max_attempts=3)
-        assert len(ratelimit._members["studio"]) == cap
-        for i in range(cap):
+        assert ratelimit.check("studio:10.99.0.1", now=t + 1, max_attempts=3)
+        assert len(ratelimit._members["studio"]) <= cap
+        assert f"studio:{_ip(0)}" not in ratelimit._hits, \
+            "the key let go was not the one whose block ends first"
+        for i in range(1, cap):
             assert not ratelimit.check(f"studio:{_ip(i)}", now=t + 2,
                                        max_attempts=3), i
-
-        # Once the window has moved on there is room again.
-        later = t + ratelimit.WINDOW_SECONDS + 5
-        assert ratelimit.check("studio:10.99.0.1", now=later, max_attempts=3)
     finally:
         ratelimit.configure("studio", cap=None)
+
+
+def test_a_strict_bucket_full_of_blocked_keys_still_turns_a_newcomer_away():
+    """A strict bucket forgives nothing it has counted, so there the newcomer
+    waits -- until the window has moved on."""
+    t = 1000.0
+    cap = 16
+    ratelimit.configure("strict-test", cap=cap, strict=True)
+    try:
+        for i in range(cap):
+            for _ in range(4):
+                ratelimit.check(f"strict-test:{_ip(i)}", now=t,
+                                max_attempts=3)
+        assert not ratelimit.check("strict-test:newcomer", now=t + 1,
+                                   max_attempts=3)
+        assert len(ratelimit._members["strict-test"]) == cap
+        for i in range(cap):
+            assert not ratelimit.check(f"strict-test:{_ip(i)}", now=t + 2,
+                                       max_attempts=3), i
+
+        later = t + ratelimit.WINDOW_SECONDS + 5
+        assert ratelimit.check("strict-test:newcomer", now=later,
+                               max_attempts=3)
+    finally:
+        ratelimit.configure("strict-test", cap=None, strict=False)
 
 
 def test_room_is_made_from_idle_and_unblocked_keys_first():

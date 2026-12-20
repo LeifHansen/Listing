@@ -19,6 +19,7 @@ stack (CI installs only the light dependencies).
 from __future__ import annotations
 
 import bisect
+import heapq
 import logging
 import math
 import threading
@@ -95,19 +96,29 @@ _SWEEP_SECONDS = 60.0
 # - inside a bucket, the keys dropped to make room are the idle ones first,
 #   then the coldest of those still UNDER their limit, in a batch down to 7/8
 #   of the room so a spray does not rescan the bucket on every request;
-# - a key AT its limit is never dropped. When everything left is at its
-#   limit, the newcomer is turned away instead (check answers False, take
-#   says how long to wait) until the earliest of them ages out -- a refusal
-#   is recoverable, a forgiven block is not;
+# - a key AT its limit goes last. Only when everything left is at its limit
+#   are some of those dropped: the few whose blocks end soonest, so the
+#   least is forgiven and the newcomer still gets in;
 # - a STRICT bucket (configure(..., strict=True), for limits that guard
 #   money) drops only keys with nothing left in the window, so nothing it
-#   has counted is ever forgiven, at the price of turning newcomers away
-#   sooner under a spray. Size its room to the number of accounts.
+#   has counted is ever forgiven. When that leaves no room the newcomer is
+#   turned away instead (check answers False, take says how long to wait)
+#   until the earliest key ages out.
 #
-# Reaching the refusal needs every key in the bucket at its limit at once:
-# for login that is 2,048 clients times ten bcrypt-checked guesses inside one
-# window, more CPU than the machine has. For the cheap buckets it is the
-# documented cost of an attack on that one feature, and it ends by itself.
+# Why an ordinary bucket lets a blocked key go rather than turn a newcomer
+# away: it once turned newcomers away, and a full bucket of blocked keys is
+# cheap to make. For login it took ten requests from each of 2,048 addresses
+# with not one bcrypt among them -- naming an account that is resting gets a
+# 429 before the password is looked at -- and a single IPv6 /48 holds 65,536
+# /64s. After that no seller who had not already tried within the window
+# could sign in, for as long as the flood was kept up
+# (tests/test_a_flood_of_blocked_addresses_cannot_lock_everyone_out). What
+# forgiving gives such an attacker instead is a few more attempts per
+# address than a pool that size already has; the ceiling that matters at
+# that size is the per-account one (ACCOUNT_MAX_FAILURES), whose keys fill
+# only with bcrypt-checked failures. A strict bucket keeps the refusal, so
+# it is only for keys an attacker cannot mint by the thousand -- never an
+# address -- and its room has to be sized to the number of accounts.
 
 _hits: dict[str, list[float]] = {}     # key -> its newest attempts, ascending
 _limits: dict[str, int] = {}           # key -> the limit it was last counted with
@@ -116,6 +127,7 @@ _full_until: dict[str, float] = {}     # bucket -> no room before this time
 _next_sweep: dict[str, float] = {}     # bucket -> drop idle keys after this
 _caps: dict[str, int] = {}             # bucket -> room, when not _MAX_KEYS
 _strict: set[str] = set()              # buckets that never drop a live key
+_next_warning: dict[str, float] = {}   # bucket -> say it forgives again after
 _lock = threading.Lock()
 
 
@@ -165,14 +177,14 @@ def _at_limit(hits: list[float], limit: int, now: float) -> bool:
 
 
 def _make_room(bucket: str, members: set[str], now: float) -> bool:
-    """Free room in a full bucket without forgiving anyone (see "Room").
-    Caller holds the lock. False when there is none to be had; the bucket
-    then turns newcomers away until _full_until."""
+    """Free room in a full bucket, forgiving as little as it can (see
+    "Room"). Caller holds the lock. False only for a strict bucket with no
+    room to be had; it then turns newcomers away until _full_until."""
     cap = _cap(bucket)
     strict = bucket in _strict
     idle: list[str] = []
     under: list[tuple[float, str]] = []
-    soonest = float("inf")
+    blocked: list[tuple[float, str]] = []   # (when its block ends, key)
     for k in members:
         hits = _hits.get(k)
         if _idle(hits, now):
@@ -180,9 +192,9 @@ def _make_room(bucket: str, members: set[str], now: float) -> bool:
             continue
         limit = _limits.get(k, MAX_ATTEMPTS)
         if strict or limit <= 0:
-            soonest = min(soonest, hits[-1] + WINDOW_SECONDS)
+            blocked.append((hits[-1] + WINDOW_SECONDS, k))
         elif _at_limit(hits, limit, now):
-            soonest = min(soonest, hits[-limit] + WINDOW_SECONDS)
+            blocked.append((hits[-limit] + WINDOW_SECONDS, k))
         else:
             under.append((hits[-1], k))
     for k in idle:
@@ -195,16 +207,29 @@ def _make_room(bucket: str, members: set[str], now: float) -> bool:
     if len(members) < cap:
         _full_until.pop(bucket, None)
         return True
-    if bucket not in _full_until:
-        log.warning("ratelimit: every %s key is at its limit; new clients "
-                    "wait %.0fs", bucket, soonest - now)
-    _full_until[bucket] = soonest
-    return False
+    # Everything left is blocked (or, strict, still counting).
+    if strict:
+        soonest = min(blocked)[0]
+        if bucket not in _full_until:
+            log.warning("ratelimit: every %s key is still counting; new "
+                        "clients wait %.0fs", bucket, soonest - now)
+        _full_until[bucket] = soonest
+        return False
+    # A small batch, so a spray of newcomers does not rescan the bucket on
+    # every request; the blocks that end soonest, so the least is forgiven.
+    batch = heapq.nsmallest(max(1, cap // 64), blocked)
+    for _ends, k in batch:
+        _drop(k)
+    if now >= _next_warning.get(bucket, float("-inf")):
+        _next_warning[bucket] = now + WINDOW_SECONDS
+        log.warning("ratelimit: every %s key is at its limit; letting the "
+                    "%d whose blocks end soonest go early", bucket, len(batch))
+    return True
 
 
 def _admit(key: str, now: float) -> bool:
-    """Make `key` a member of its bucket, or say there is no room. Caller
-    holds the lock."""
+    """Make `key` a member of its bucket, or say there is no room (a strict
+    bucket, see "Room"). Caller holds the lock."""
     bucket = _bucket(key)
     members = _members.setdefault(bucket, set())
     if key in members:
@@ -242,8 +267,9 @@ def check(key: str, now: float | None = None,
     `max_attempts` overrides the default for callers whose traffic is
     legitimately chattier than an auth endpoint (see STUDIO_MAX_CALLS).
 
-    False also when `key` is new and its bucket has no room it can free
-    without forgiving somebody (see "Room"); nothing is recorded then.
+    False also when `key` is new and its bucket is a strict one with no room
+    it can free without forgiving somebody (see "Room"); nothing is recorded
+    then.
     """
     now = time.time() if now is None else now
     limit = MAX_ATTEMPTS if max_attempts is None else max_attempts
@@ -273,8 +299,9 @@ def allowed(key: str, now: float | None = None,
 
     For a limit that counts only some outcomes (ACCOUNT_MAX_FAILURES counts
     failed logins): ask here first, then `check` the key once the attempt
-    turns out to be one that counts. A key its bucket could not take on right
-    now is not under its allowance either: its failures could not be counted.
+    turns out to be one that counts. A key a strict bucket could not take on
+    right now is not under its allowance either: its failures could not be
+    counted.
     """
     now = time.time() if now is None else now
     limit = MAX_ATTEMPTS if max_attempts is None else max_attempts
@@ -359,3 +386,4 @@ def reset() -> None:
         _members.clear()
         _full_until.clear()
         _next_sweep.clear()
+        _next_warning.clear()
