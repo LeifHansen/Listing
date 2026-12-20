@@ -1,3 +1,75 @@
+/* The request layer: every call the app makes to its server goes through here.
+ *
+ * WHAT A FAILURE SAYS. Every request that fails — in api(), postJson(),
+ * patchJson(), uploadForm() and pollJob()'s status reads — throws an error
+ * with a sentence for the seller as its `message` and, beside it, what the
+ * code needs to decide what to do next:
+ *
+ *   err.kind            "offline"      the device has no network
+ *                       "unreachable"  the device has one, but no answer came
+ *                       "timeout"      our own deadline ended the wait
+ *                       "aborted"      the caller's signal (name AbortError)
+ *                       "http"         the server answered with an error;
+ *                                      err.status is its status, and the
+ *                                      server's own sentence is the message
+ *   err.unknownOutcome  true when a WRITE may have gone through although no
+ *                       answer came (lost, timed out, cancelled after it was
+ *                       sent, cut off by a suspension). Check before trying
+ *                       again. Only ever set, never false.
+ *   err.sent            false when the request cannot have reached the server
+ *                       whole (refused offline before it left, cancelled
+ *                       first, an upload whose body did not finish). It can be
+ *                       sent again exactly as it was.
+ *   err.interrupted     true when the app was off screen while it was in
+ *                       flight: the OS suspending the app, not the server.
+ *   err.retryAfterMs    the server's Retry-After, when it sent one.
+ *   err.bytesSent       uploadForm only: how much of the body had left.
+ *   err.stalled         pollJob only: it stopped waiting on a job that stopped
+ *                       moving (kind "timeout", unknownOutcome).
+ *
+ * Older callers that read only `message` and `status` see what they always
+ * did; nothing here removes a field. Two failures are not requests and carry
+ * no kind: a job that failed on the server (pollJob throws the job's own
+ * error) and a seller who said no to the AI-consent question.
+ *
+ * WHAT THE APP HEARS. This layer is what feeds lib/connectivity: any answer
+ * at all, an error status included, reports the server reachable; a request
+ * that ended with no answer reports it unreachable — except one the app
+ * cancelled, one made while the device has no network, and one the OS cut
+ * off by suspending the app. A request is refused before it leaves while the
+ * device says it has no network.
+ *
+ * NOTHING IS SENT TWICE BY ITSELF. api(path, { retry }) asks a READ again
+ * (GET/HEAD/OPTIONS) after no answer, a suspension or a 429/502/503/504,
+ * with doubling backoff and jitter, never past a half-minute Retry-After:
+ * `retry: true` is two more tries, a number is that many (at most five). A
+ * write is never repeated whatever the caller passes, and neither is a
+ * timeout, which has already made the seller wait the whole deadline.
+ *
+ * api(path, opts)          fetch options, plus timeoutMs (default 90 s, 0 for
+ *                          none), signal, retry, and as: "response" for the
+ *                          raw Response
+ * postJson / patchJson     JSON bodies, same options
+ * uploadForm(path, body, { onProgress, signal, method = "POST",
+ *                          idleTimeoutMs = 60 s, answerTimeoutMs = 180 s })
+ *                          A FormData body with byte progress. onProgress
+ *                          gets { loaded, total, fraction, sent } as bytes
+ *                          leave; `sent` turns true once the whole body is
+ *                          out and the server is working on it. No wall-clock
+ *                          deadline: it ends when nothing has moved for
+ *                          idleTimeoutMs, or when the answer takes longer than
+ *                          answerTimeoutMs after the last byte. Same consent
+ *                          gate, bearer token and error mapping as api().
+ * pollJob(jobId, { intervalMs, timeoutMs, onUpdate, stopWhen, signal,
+ *                  stalledMessage })
+ *                          Waits on a server job. Does not ask while the app
+ *                          is off screen or offline, asks at once on the way
+ *                          back, and does not count that time against the
+ *                          job. STALLED_MESSAGE is its default sentence;
+ *                          IDENTIFY_STALLED_MESSAGE is the identify flows'.
+ * startConnect(path)       a marketplace OAuth connect (native: ticket and
+ *                          shell=ios|android, see connectUrl)
+ */
 import {
   ensureAiConsent, grantAiConsent, hasAiConsent,
 } from "@/lib/aiConsent";
@@ -10,6 +82,7 @@ import {
   connectivity, onConnectivityChange, reportReachable, reportUnreachable,
 } from "@/lib/connectivity";
 import { backgroundCount, isBackground, onForeground } from "@/lib/appLifecycle";
+import { sendWithProgress } from "@/lib/upload";
 import {
   decodeAppliesOrientation, drawOriented, fileHead, isJpeg, jpegOrientation,
   orientedSize,
@@ -178,6 +251,16 @@ const SAY = {
   cancelled: "Cancelled.",
   cancelledWrite: "Cancelled before we heard back, so it may still have gone "
     + "through. Check before trying again.",
+  // An upload whose body did not finish leaving: the server reads a whole
+  // form before it acts on any of it, so these can say "it wasn't sent".
+  uploadStalled: (s) => `The upload stalled — nothing moved for ${s}s — so we `
+    + "stopped it. It wasn't sent; try again.",
+  uploadDropped: "The connection dropped before the upload finished, so it "
+    + "wasn't sent. Try again.",
+  uploadOffline: "You went offline before the upload finished, so it wasn't "
+    + "sent. Connect to the internet and try again.",
+  uploadInterrupted: "Thryft Shop went to the background before the upload "
+    + "finished, so it wasn't sent. Try again.",
 };
 
 // Refused before anything is sent when the device says it has no network —
@@ -477,6 +560,89 @@ export async function api(path, opts = {}) {
       await pause(wait, sendOpts.signal, method);
     }
   }
+}
+
+// --- uploads ------------------------------------------------------------------
+// A body large enough that the seller should see it go: photos. See the top
+// of this file for the contract, and lib/upload.js for the transport.
+//
+// No wall-clock deadline: a 200-photo batch on a slow uplink takes as long as
+// it takes, and the old five-minute one threw away everything sent so far
+// however steadily it was moving. Instead the upload ends when no byte has
+// moved for UPLOAD_IDLE_TIMEOUT_MS, and once the last byte is out the server
+// has UPLOAD_ANSWER_TIMEOUT_MS to answer (it writes every photo to disk
+// before it does — on the order of a gigabyte for the largest batch).
+export const UPLOAD_IDLE_TIMEOUT_MS = 60000;
+export const UPLOAD_ANSWER_TIMEOUT_MS = 180000;
+
+function answerFrom(reply) {
+  return {
+    ok: reply.status >= 200 && reply.status < 300,
+    status: reply.status,
+    statusText: reply.statusText,
+    headers: { get: (name) => reply.header(name) },
+    json: async () => JSON.parse(reply.text),
+  };
+}
+
+function uploadLost(e, { method, idleTimeoutMs, answerTimeoutMs, interrupted }) {
+  const whole = !!e?.bodySent;
+  let err;
+  if (e?.why === "aborted") {
+    err = cancelled(method, { sent: whole, cause: e });
+  } else if (whole) {
+    // The server has the whole request, so this is the lost answer of any
+    // write: it may have gone through.
+    err = lostAnswer(e, {
+      method, timeoutMs: answerTimeoutMs,
+      why: e?.why === "answer" ? "timeout" : null, interrupted,
+    });
+  } else {
+    const offline = connectivity() === "offline";
+    if (!interrupted && !offline) reportUnreachable();
+    const kind = e?.why === "idle" ? "timeout" : offline ? "offline" : "unreachable";
+    let message = offline ? SAY.uploadOffline : SAY.uploadDropped;
+    if (e?.why === "idle") message = SAY.uploadStalled(Math.round(idleTimeoutMs / 1000));
+    if (interrupted) message = SAY.uploadInterrupted;
+    err = requestError(message, { kind, sent: false, interrupted, cause: e });
+  }
+  err.bytesSent = e?.bytesSent ?? 0;
+  return err;
+}
+
+export async function uploadForm(path, body, {
+  method = "POST", headers, signal, onProgress,
+  idleTimeoutMs = UPLOAD_IDLE_TIMEOUT_MS, answerTimeoutMs = UPLOAD_ANSWER_TIMEOUT_MS,
+} = {}) {
+  const verb = String(method).toUpperCase();
+  // The same way in as api(): a cancel or no network says so before anything
+  // else, photos go to the AI only with the seller's OK, and the native
+  // shell's session rides as a bearer token once the Keychain has been read.
+  if (signal?.aborted) throw cancelled(verb, { sent: false });
+  if (connectivity() === "offline") throw offlineRefusal(verb);
+  if (AI_PHOTO_RE.test(path)) await ensureAiConsent();
+  await tokenReady();
+  if (signal?.aborted) throw cancelled(verb, { sent: false });
+  if (connectivity() === "offline") throw offlineRefusal(verb);
+  const bearer = withBearer({ headers });
+  const departuresAtStart = backgroundCount();
+  const awayAtStart = isBackground();
+  let reply;
+  try {
+    reply = await sendWithProgress(apiUrl(path), {
+      method: verb, body, headers: bearer.opts.headers, signal,
+      idleTimeoutMs, answerTimeoutMs, onProgress,
+    });
+  } catch (e) {
+    throw uploadLost(e, {
+      method: verb, idleTimeoutMs, answerTimeoutMs,
+      interrupted: awayAtStart || isBackground()
+        || backgroundCount() !== departuresAtStart,
+    });
+  }
+  return readAnswer(answerFrom(reply), {
+    path, opts: {}, method: verb, sentToken: bearer.sentToken, lost: (e) => e,
+  });
 }
 
 // `opts` reaches api() untouched, which is how a caller with genuinely long
