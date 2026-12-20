@@ -49,6 +49,11 @@
   --text: #17284a;
   --text-secondary: #4f5871;
   --text-faint: #69695e;
+  /* The Select's chevron, drawn in --text-secondary. A data URI cannot read
+     a variable, so the colour is copied into it here, beside the token, once
+     per theme; tokensFollowTheThemeAndTheCorners.test.js holds the copy to
+     the token. */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%234f5871' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --text-on-accent: #ffffff;
 
   /* Semantic — coral = bad, teal = good, gold = caution (on-brand).
@@ -212,6 +217,7 @@
   --text: #eef2f8;
   --text-secondary: #a2adc1;
   --text-faint: #8b96a9;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a2adc1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --text-on-accent: #0d1117;
 
   --success: #3fbfa9;

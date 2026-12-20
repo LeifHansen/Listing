@@ -243,6 +243,17 @@ describe("Field", () => {
   });
 });
 
+describe("Select", () => {
+  it("draws its chevron in the theme's secondary ink, not one fixed grey", () => {
+    mount(<Select aria-label="Duration"><option>7 days</option></Select>);
+    const select = host.querySelector("select");
+    expect(select.className).toContain("bg-[image:var(--select-chevron)]");
+    // No colour written into the control itself: a data URI with a hex in
+    // it is the same grey on the cream page and on the navy one.
+    expect(select.className).not.toMatch(/%23[0-9a-f]{6}|#[0-9a-f]{6}/i);
+  });
+});
+
 describe("Toggle", () => {
   it("is a switch, described by what turning it on does", () => {
     mount(<Toggle checked={false} onChange={() => {}} label="Allow offers"

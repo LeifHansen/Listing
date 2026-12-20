@@ -58,6 +58,21 @@ describe("native controls", () => {
   });
 });
 
+describe("the Select chevron", () => {
+  /** `--name`'s value inside a rule's declarations. */
+  const token = (declarations, name) => new RegExp(`${name}:\\s*([^;]+);`).exec(declarations)?.[1];
+  const stroke = (url) => /stroke='%23([0-9a-f]{6})'/i.exec(url || "")?.[1].toLowerCase();
+
+  it("is drawn in the secondary ink of the theme it is in", () => {
+    for (const theme of [":root", ".dark"]) {
+      const declarations = rule(theme);
+      const ink = token(declarations, "--text-secondary")?.replace("#", "").toLowerCase();
+      expect(ink, `${theme} has no --text-secondary`).toMatch(/^[0-9a-f]{6}$/);
+      expect(stroke(token(declarations, "--select-chevron")), theme).toBe(ink);
+    }
+  });
+});
+
 describe("reduced motion", () => {
   it("slows the spinners down instead of leaving them at full speed", () => {
     const block = media("(prefers-reduced-motion: reduce)");
