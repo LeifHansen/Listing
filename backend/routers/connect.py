@@ -14,9 +14,10 @@ the status endpoint says what is connected NOW, which is what the app shows.
 """
 from __future__ import annotations
 
+import json
 from typing import Any
 
-from fastapi import APIRouter, Body, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from .. import errors
@@ -31,8 +32,23 @@ def _connect_result_refusal(status: int, code: str, detail: str) -> JSONResponse
     return JSONResponse(status_code=status, content={"code": code, "detail": detail})
 
 
+async def _json_body(request: Request) -> Any:
+    """The body as JSON, or None when there is none or it is not JSON.
+
+    FastAPI's Body() answers a body it cannot parse itself, with its codeless
+    422, before the route runs and so before the sign-in is checked. Read
+    here instead, every body reaches the route."""
+    raw = await request.body()
+    if not raw:
+        return None
+    try:
+        return json.loads(raw)
+    except (ValueError, RecursionError):  # UnicodeDecodeError is a ValueError
+        return None
+
+
 @router.post("/api/auth/connect-result")
-def redeem_connect_result(request: Request, payload: Any = Body(default=None)):
+def redeem_connect_result(request: Request, payload: Any = Depends(_json_body)):
     """Spend a connect note for the signed-in account.
 
     200 {"marketplace", "status", "why"}; 401 login_required; 400

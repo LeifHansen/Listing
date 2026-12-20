@@ -310,6 +310,23 @@ def test_a_body_that_holds_no_note_is_refused_the_same_way(world, body):
     assert anonymous.json()["code"] == "login_required"
 
 
+@pytest.mark.parametrize("raw", [b'{"result": ', b"result=a-note", b"\xff\xfe\xfa",
+                                 b"[" * 100_000])
+def test_a_body_that_is_not_json_is_refused_the_same_way(world, raw):
+    """A body FastAPI cannot parse used to stop before the route ran, with
+    the codeless 422 -- for a caller with no sign-in too."""
+    alice = world.seller("alice@example.com")
+    send = {"content": raw, "headers": {"Content-Type": "application/json"}}
+
+    res = alice.app.post("/api/auth/connect-result", **send)
+    assert res.status_code == 400, res.text
+    assert res.json()["code"] == "connect_result_invalid"
+
+    anonymous = _browser().post("/api/auth/connect-result", **send)
+    assert anonymous.status_code == 401
+    assert anonymous.json()["code"] == "login_required"
+
+
 def test_a_note_is_neither_a_session_nor_a_ticket(world):
     """Signed with a key of its own, so none of the three can stand in for
     another."""
