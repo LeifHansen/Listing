@@ -62,6 +62,8 @@ describe("signing out of the native shell", () => {
   let plugin;
 
   beforeEach(() => {
+    // An install that has been used: someone signed in on it before.
+    localStorage.setItem("thryft-installed", "1");
     calls = [];
     plugin = {
       set: vi.fn((a) => { calls.push(["set", a]); return Promise.resolve(); }),
@@ -337,5 +339,90 @@ describe("how the session is kept", () => {
     expect(reports[0].message).toMatch(/android/);
     // The report names the failure, never the credential.
     expect(reports[0].message).not.toMatch(/fresh-token|another-token/);
+  });
+});
+
+/* A reinstall starts signed out.
+ *
+ * iOS keeps Keychain items after the app is deleted, so a reinstall inside
+ * the token's 30 days opened signed in as whoever used the phone last: on a
+ * phone that changed hands, somebody else's store. localStorage goes with
+ * the app, so a launch that finds none of the app's own keys there is a
+ * fresh install, and the Keychain's entry belongs to a previous one. An
+ * install that has run before must keep its session, including the first
+ * launch of the update that brings this in.
+ */
+describe("the first launch of an install", () => {
+  function keychainHolding(value) {
+    return {
+      get: vi.fn(() => Promise.resolve({ value })),
+      set: vi.fn(() => Promise.resolve()),
+      remove: vi.fn(() => Promise.resolve()),
+    };
+  }
+
+  for (const platform of ["ios", "android"]) {
+    it(`forgets what the secure store kept from a previous install on ${platform}`, async () => {
+      const plugin = keychainHolding("previous-owner-token");
+      nativeShell(plugin, platform);
+      const p = await freshPlatform();
+
+      await p.tokenReady();
+
+      expect(p.storedToken()).toBe(null);
+      expect(plugin.remove).toHaveBeenCalledWith({ key: CLEAR_TEXT_KEY });
+    });
+  }
+
+  it("blanks the entry when the store refuses to remove it", async () => {
+    const plugin = keychainHolding("previous-owner-token");
+    plugin.remove = vi.fn(() => Promise.reject(new Error("keychain error -25300")));
+    nativeShell(plugin);
+    const p = await freshPlatform();
+
+    await p.tokenReady();
+
+    expect(p.storedToken()).toBe(null);
+    expect(plugin.set).toHaveBeenCalledWith({ key: CLEAR_TEXT_KEY, value: "" });
+  });
+
+  it("keeps the session of an install that has run before", async () => {
+    localStorage.setItem("thryft-installed", "1");
+    const plugin = keychainHolding("my-token");
+    nativeShell(plugin);
+    const p = await freshPlatform();
+
+    await p.tokenReady();
+
+    expect(p.storedToken()).toBe("my-token");
+    expect(plugin.remove).not.toHaveBeenCalled();
+  });
+
+  it("keeps the session of an install updating from a build that had no marker", async () => {
+    localStorage.setItem("thryft-theme", "dark");
+    const plugin = keychainHolding("my-token");
+    nativeShell(plugin);
+    const p = await freshPlatform();
+
+    await p.tokenReady();
+
+    expect(p.storedToken()).toBe("my-token");
+    expect(plugin.remove).not.toHaveBeenCalled();
+    expect(localStorage.getItem("thryft-installed")).toBeTruthy();
+  });
+
+  it("is not mistaken for a fresh install on the next launch", async () => {
+    nativeShell(keychainHolding(""));
+    const first = await freshPlatform();
+    await first.tokenReady();
+    await first.storeToken("new-sign-in");
+
+    const plugin = keychainHolding("new-sign-in");
+    nativeShell(plugin);
+    const next = await freshPlatform();
+    await next.tokenReady();
+
+    expect(next.storedToken()).toBe("new-sign-in");
+    expect(plugin.remove).not.toHaveBeenCalled();
   });
 });

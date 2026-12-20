@@ -146,8 +146,54 @@ function reportDegraded(reason) {
     .catch(() => { /* the report is a courtesy; the app is already safe */ });
 }
 
+// --- a reinstall starts signed out ------------------------------------------
+// iOS keeps Keychain items after the app is deleted. Reinstalled inside the
+// token's 30 days, the app used to open signed in as whoever used it last —
+// on a phone that changed hands, somebody else's store, with nothing to say
+// why. localStorage, unlike the Keychain, is deleted with the app, so a
+// launch that finds none of this app's own keys there is a fresh install, and
+// whatever the Keychain still holds was left by a previous one.
+//
+// Read once, when this module loads, before anything this launch writes. An
+// install that has run before — the marker below, or any key of this app's
+// (including the pre-rename "quickflip-" ones) — keeps its session, so the
+// update that brings this in signs nobody out. The marker is a device key:
+// it holds no seller data and must survive a sign-out.
+const INSTALLED_KEY = "thryft-installed";
+
+function readFreshInstall() {
+  if (!API_BASE) return false;
+  try {
+    if (localStorage.getItem(INSTALLED_KEY)) return false;
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = String(localStorage.key(i) || "");
+      if (key.startsWith("thryft-") || key.startsWith("quickflip-")) return false;
+    }
+    return true;
+  } catch (e) {
+    // Storage that cannot be read proves nothing: never purge on a guess.
+    return false;
+  }
+}
+
+const freshInstall = readFreshInstall();
+
+function markInstalled() {
+  try { localStorage.setItem(INSTALLED_KEY, "1"); } catch (e) { /* asked again next launch */ }
+}
+
+// Make the stored entry unusable: remove it, or, when the store refuses the
+// removal, overwrite it with an empty value (which loadToken reads as
+// "nothing stored"). Never throws.
+function eraseSecureEntry(secure) {
+  return attempt(() => secure.remove({ key: TOKEN_KEY }))
+    .catch(() => attempt(() => secure.set({ key: TOKEN_KEY, value: "" })))
+    .catch(() => {});
+}
+
 async function loadToken() {
   const secure = securePlugin();
+  if (isNative()) markInstalled();
   if (!secure) {
     if (insecureStoreAllowed()) {
       memoryToken = localToken();
@@ -158,6 +204,11 @@ async function loadToken() {
     // wrote it, and it is the copy a backup would carry off the phone.
     dropClearTextCopy();
     reportDegraded("is missing");
+    return;
+  }
+  if (freshInstall) {
+    // Nothing this install wrote can be in there yet.
+    await eraseSecureEntry(secure);
     return;
   }
   try {
@@ -234,9 +285,7 @@ export function storeToken(token) {
     // value as "nothing stored", which turns an unremovable credential into
     // an unusable one. If even that fails there is nothing further to try
     // from here, and it must still not raise into the logout that called it.
-    return attempt(() => secure.remove({ key: TOKEN_KEY }))
-      .catch(() => attempt(() => secure.set({ key: TOKEN_KEY, value: "" })))
-      .catch(() => {});
+    return eraseSecureEntry(secure);
   }
   if (insecureStoreAllowed()) {
     try {
