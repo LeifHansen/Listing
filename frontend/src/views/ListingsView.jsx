@@ -357,9 +357,11 @@ export function ListingsView({ search = "" }) {
 
   /* Start a bulk job over the ticks and see it through: POST, poll, toast
      the report, clear the ticks, reload. `did(n, res)` words the changed
-     ones; `fail` is the sentence for a run that could not start or finish. */
-  const runJob = async ({ verb, url, body = {}, did, empty, fail }) => {
-    const picked = selectedLive;
+     ones; `fail` is the sentence for a run that could not start or finish.
+     `only` runs it over one card's listing instead (the card menu's End and
+     relist), and leaves the seller's ticks as they were. */
+  const runJob = async ({ verb, url, body = {}, did, empty, fail, only }) => {
+    const picked = only ? [only] : selectedLive;
     if (!picked.length || running) return;
     setOpenPanel(null);
     setRunning({ verb, done: 0, total: picked.length, title: "" });
@@ -373,7 +375,7 @@ export function ListingsView({ search = "" }) {
         }),
       });
       toast(...bulkToast(res, { did, empty }));
-      clearLive();
+      if (!only) clearLive();
       await loadListings({ quiet: true });
     } catch (e) {
       toast(`${fail}: ${e.message}`, { kind: "error" });
@@ -407,6 +409,31 @@ export function ListingsView({ search = "" }) {
       empty: "Nothing to relist.", fail: "Couldn't end and relist",
     });
   };
+
+  // The same, for one listing, from its card's menu on a phone: the dialog
+  // names it, and the run leaves any ticks on other cards alone. Handed to
+  // the cards through a stable wrapper (the grid and every card are memo'd,
+  // and this closes over the running job), which always calls the latest.
+  const relistOne = async (item) => {
+    if (running) return;
+    const name = item.listing?.title || item.title || "this listing";
+    if (!(await confirm({
+      title: "End and relist this listing?",
+      message: `"${name}" comes off eBay and goes back up as a new listing with `
+        + "fresh AI copy. Views, watchers and sales history start over.",
+      confirmLabel: "End & relist",
+      danger: true,
+    }))) return;
+    toast(`Relisting "${name}"…`);
+    await runJob({
+      only: item, verb: "Relisting", url: "/api/ebay/end-and-relist",
+      did: () => `Relisted "${name}" with fresh copy`,
+      empty: "Nothing to relist.", fail: "Couldn't end and relist",
+    });
+  };
+  const relistLatest = useRef(relistOne);
+  useEffect(() => { relistLatest.current = relistOne; });
+  const onRelist = useCallback((item) => relistLatest.current(item), []);
 
   // Lower prices: every ticked listing's price cut by one percentage and
   // pushed to eBay, as a job this polls. It used to be a suggestion on the
@@ -649,7 +676,8 @@ export function ListingsView({ search = "" }) {
     body = (
       <ListingGrid items={items} layout={listingsLayout} className={gridClass}
         windowKey={windowKey} openListing={openListing} askDelete={askDelete}
-        askEnd={askEnd} endingId={endingId} duplicateListing={duplicateListing}
+        askEnd={askEnd} onRelist={ebay.connected ? onRelist : undefined}
+        endingId={endingId} duplicateListing={duplicateListing}
         rotateListingPhoto={rotateListingPhoto} skippedDraftIds={skippedDraftIds}
         listingsSort={listingsSort} saleByListing={saleByListing}
         metricsById={metricsById} otherMarketplaces={otherMarketplaces}
@@ -888,7 +916,7 @@ const ENTRANCE = 12;
    (a bell badge, a sync tick) skips the grid when nothing it shows changed. */
 const ListingGrid = memo(function ListingGrid({
   items, layout, className, windowKey,
-  openListing, askDelete, askEnd, endingId, duplicateListing, rotateListingPhoto,
+  openListing, askDelete, askEnd, onRelist, endingId, duplicateListing, rotateListingPhoto,
   skippedDraftIds, listingsSort, saleByListing, metricsById, otherMarketplaces,
   selectable, liveSelection, toggleLive, quickEditing, toggleQuickEdit,
 }) {
@@ -942,6 +970,7 @@ const ListingGrid = memo(function ListingGrid({
               <ListingCard className={list ? undefined : "h-full"} layout={layout}
                 item={item} onOpen={openListing} onDelete={askDelete}
                 onEnd={isLive(item) ? askEnd : undefined}
+                onRelist={isLive(item) ? onRelist : undefined}
                 ending={endingId === item.id}
                 /* Draft and live cards: a sold record offers Relist from its
                    archive instead, and a find was never a listing to copy. */
