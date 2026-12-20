@@ -50,6 +50,13 @@ describe("BrandProgress", () => {
     expect(inside.textContent).toBe("50%");
     act(() => root.unmount()); host.remove();
 
+    // On its own pill in the page's colours, so it reads over whichever
+    // stop of the gradient is under it -- not white with a shadow, which
+    // was 2:1 over the gold.
+    expect(inside.className).toContain("bg-bg/85");
+    expect(inside.className).toContain("text-ink");
+    expect(inside.className).not.toContain("text-white");
+
     const over = await render(140);
     expect(over.bar.getAttribute("aria-valuenow")).toBe("100");
     expect(over.fill.style.width).toBe("100%");

@@ -255,6 +255,13 @@ describe("Select", () => {
 });
 
 describe("Toggle", () => {
+  it("draws its knob in the accent's own colour, not a white that vanishes on the dark track", () => {
+    mount(<Toggle checked={false} onChange={() => {}} label="Allow offers" />);
+    const knob = [...host.querySelectorAll("span[aria-hidden]")].find((s) => s.className.includes("size-5"));
+    expect(knob.className).toContain("bg-on-accent");
+    expect(knob.className).not.toContain("bg-white");
+  });
+
   it("is a switch, described by what turning it on does", () => {
     mount(<Toggle checked={false} onChange={() => {}} label="Allow offers"
       note="Fixed-price only, not auctions." help="Buyers can propose a price." />);

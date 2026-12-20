@@ -38,7 +38,10 @@ export function BrandProgress({ value, caption, label, className }) {
           style={{ width: `${pct}%` }}
         >
           {labelInside ? (
-            <span className="absolute inset-y-0 right-2.5 inline-flex items-center font-display text-xs font-bold tabular-nums text-white [text-shadow:0_1px_2px_rgb(23_40_74/0.55)]">
+            // On a pill of its own, in the page's colours: white with a
+            // shadow was 2:1 over the gold stop of the gradient, and which
+            // stop is under the number changes as the bar fills.
+            <span className="absolute inset-y-0 right-2.5 my-auto h-fit inline-flex items-center rounded-full bg-bg/85 px-1.5 font-display text-xs font-bold leading-tight tabular-nums text-ink">
               {pct}%
             </span>
           ) : (
