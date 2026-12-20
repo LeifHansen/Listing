@@ -9543,7 +9543,10 @@ def _draft_bulk_items(job_id: str, remaining: list, ctx: _BulkContext,
         # only becomes readable once the request that wrote it starts answering
         # -- so workers started together would every one of them MISS it and
         # each write its own copy. One cheap prefill first, and they all read.
-        claude_ai.warm_identify_cache()
+        # Not while the server is stopping: no worker starts below, and the
+        # boot that carries the batch on buys its own.
+        if not lifecycle.stopping():
+            claude_ai.warm_identify_cache()
         pending: dict = {}
         stopped = False
         with ThreadPoolExecutor(max_workers=workers,

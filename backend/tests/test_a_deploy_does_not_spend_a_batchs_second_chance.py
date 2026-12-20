@@ -329,3 +329,44 @@ def test_a_stopping_server_starts_no_new_item(monkeypatch, workers):
     batch.join(5)
     assert not batch.is_alive()
     assert sorted(started) == list(range(6)), "the parked batch did not carry on"
+
+
+def test_a_batch_that_starts_drafting_during_a_stop_buys_no_warm_up(
+        monkeypatch):
+    """The warm-up is a paid AI call too. A batch whose photo pass ends after
+    the stop was asked for parks before its first item, so it must not buy
+    the prefill for workers this process will never start."""
+    monkeypatch.setattr(main, "BULK_DRAFT_WORKERS", 3)
+    warmed: list[bool] = []
+    monkeypatch.setattr(main.claude_ai, "warm_identify_cache",
+                        lambda: warmed.append(True))
+    started: list[int] = []
+
+    def _draft(job_id, gi, ctx, progress):
+        started.append(gi)
+        return {"gi": gi}
+
+    monkeypatch.setattr(main, "_draft_one_bulk_item", _draft)
+    parked = threading.Event()
+    real_park = lifecycle.park
+
+    def _park():
+        parked.set()
+        real_park()
+
+    monkeypatch.setattr(lifecycle, "park", _park)
+    jobstore.register("job-1", {"id": "job-1", "done": False})
+    lifecycle._stop.set()                 # what the signal hook does
+    batch = threading.Thread(target=main._draft_bulk_items,
+                             args=("job-1", list(range(6)), None, None),
+                             daemon=True)
+    batch.start()
+    try:
+        assert parked.wait(5), "the batch did not park"
+        assert warmed == [] and started == [], (
+            f"paid for after the stop: warm-up {warmed}, items {started}")
+    finally:
+        lifecycle._reset()                 # a stop that never came (tests)
+        batch.join(5)
+    assert not batch.is_alive()
+    assert sorted(started) == list(range(6)), "the parked batch did not carry on"
