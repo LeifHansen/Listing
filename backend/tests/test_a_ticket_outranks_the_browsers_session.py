@@ -485,7 +485,14 @@ def test_the_app_is_told_why_in_words(shop):
     assert "eBay" in sentence
 
 
-def test_the_switch_reads_like_every_other(fresh_config):
-    for raw, on in (("", False), ("0", False), ("no", False), ("1", True),
-                    ("true", True), (" ON ", True)):
-        assert fresh_config(EBAY_ONE_LOGIN_PER_STORE=raw).EBAY_ONE_LOGIN_PER_STORE is on, raw
+def test_the_switch_reads_like_every_other(fresh_config, monkeypatch):
+    try:
+        for raw, on in (("", False), ("0", False), ("no", False), ("1", True),
+                        ("true", True), (" ON ", True)):
+            assert fresh_config(EBAY_ONE_LOGIN_PER_STORE=raw).EBAY_ONE_LOGIN_PER_STORE is on, raw
+    finally:
+        # fresh_config reloads the settings on its way out, BEFORE monkeypatch
+        # puts the environment back, and this variable is not one it scrubs:
+        # left set, the reload would keep the switch on for every later test
+        # in this process. Unset, the reload restores the default.
+        monkeypatch.delenv("EBAY_ONE_LOGIN_PER_STORE", raising=False)

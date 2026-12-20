@@ -607,6 +607,26 @@ def test_a_website_connect_clears_an_app_flow_left_in_the_browser(world):
     assert end.headers["location"] == "/?ebay=connected&as=alice-store"
 
 
+def test_the_return_link_is_written_in_a_real_url_scheme(fresh_config, monkeypatch):
+    """Every link back into the app is written in APP_URL_SCHEME. A value
+    that is not a URL scheme would go into every one of them and no build
+    would open it, so it falls back to the scheme the builds register."""
+    try:
+        for raw, scheme in (("", "com.thryftshop.app"),
+                            ("com.example.Seller", "com.example.seller"),
+                            (" thryft-dev:// ", "thryft-dev"),
+                            ("not a scheme", "com.thryftshop.app"),
+                            ("1abc", "com.thryftshop.app"),
+                            ("https://x", "com.thryftshop.app"),
+                            ("thr\u00fdft", "com.thryftshop.app")):
+            assert fresh_config(APP_URL_SCHEME=raw).APP_URL_SCHEME == scheme, raw
+            assert connect_result.link() == f"{scheme}://connect", raw
+    finally:
+        # Unset before fresh_config's closing reload, which does not scrub
+        # this variable and would otherwise keep the last value set here.
+        monkeypatch.delenv("APP_URL_SCHEME", raising=False)
+
+
 def test_the_hop_to_the_oauth_origin_keeps_the_link_flag(monkeypatch):
     app_origin, oauth_origin = "https://app.thryftshop.com", "https://listing-lfwjrg.fly.dev"
     monkeypatch.setattr(main.config, "OAUTH_ORIGIN", oauth_origin)
