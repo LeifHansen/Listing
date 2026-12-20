@@ -2,8 +2,10 @@ import { Component } from "react";
 import { reportClientError } from "@/lib/clientErrors";
 
 // The only React API for catching a render crash is a class component, so
-// this is the one class in the codebase. No new dependency: react-error-
-// boundary would be a package to carry for forty lines.
+// this is one of the two classes in the codebase (the other is lib/lazyRoute's
+// RouteBoundary, which catches a screen that failed to load or draw in place
+// of that screen, inside the bars; this one catches everything else). No new
+// dependency: react-error-boundary would be a package to carry for forty lines.
 //
 // Before this, a throw during render unmounted the whole tree and left a white
 // screen. The seller saw nothing, could do nothing, and the server never

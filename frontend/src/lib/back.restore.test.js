@@ -27,7 +27,13 @@ async function fresh() {
   return import("./back");
 }
 
-const settle = () => new Promise((r) => setTimeout(r, 20));
+// Inside act(), so the screen a popstate set is drawn before the test looks:
+// a bare timer could fire in the same turn as jsdom's traversal on a busy
+// machine, before React had drawn anything.
+const settle = async () => {
+  const { act } = await import("react");
+  await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+};
 
 function nativeShell(platform = "android") {
   window.Capacitor = { isNativePlatform: () => true, getPlatform: () => platform, Plugins: {} };

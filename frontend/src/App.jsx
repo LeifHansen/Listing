@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { AlertTriangle } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -16,18 +16,28 @@ import { CutoutQueueBanner } from "@/components/CutoutQueueBanner";
 import { TokensDialog } from "@/components/TokensDialog";
 import { AiConsentDialog } from "@/components/AiConsentDialog";
 import { Dashboard } from "@/views/Dashboard";
-import { NewListing } from "@/views/NewListing";
-import { ManageView } from "@/views/ManageView";
-import { ShopMode } from "@/views/ShopMode";
-import { SettingsView } from "@/views/SettingsView";
 import { AdminView } from "@/views/AdminView";
-import { Skeleton } from "@/components/ui/Skeleton";
+import { lazyRoute, preloadWhenIdle, RouteBoundary, RouteLoading } from "@/lib/lazyRoute";
 
-// The buyer inbox is fetched the first time it is opened, not with the app:
-// it is behind a deployment flag that is off by default, and its nav entry
-// only appears once eBay messaging is switched on.
-const MessagesView = lazy(() => import("@/views/MessagesView")
-  .then((m) => ({ default: m.MessagesView })));
+// Home is in the app's first file: it is the landing screen and the screen
+// any unknown view falls back to. Admin is too, because it is 2 kB (its
+// panels load on their own). The other screens are files of their own,
+// fetched in the background once the app is idle (see Main), so the editor,
+// the manager and Settings are no longer parsed before Home can draw. See
+// lib/lazyRoute for why a fetched screen never flashes or remounts.
+export const ROUTES = {
+  NewListing: lazyRoute(() => import("@/views/NewListing"), (m) => m.NewListing),
+  ManageView: lazyRoute(() => import("@/views/ManageView"), (m) => m.ManageView),
+  ShopMode: lazyRoute(() => import("@/views/ShopMode"), (m) => m.ShopMode),
+  SettingsView: lazyRoute(() => import("@/views/SettingsView"), (m) => m.SettingsView),
+  // The buyer inbox is behind a deployment flag that is off by default, and
+  // its way in only appears once eBay messaging is switched on: it is not
+  // fetched ahead of time.
+  MessagesView: lazyRoute(() => import("@/views/MessagesView"), (m) => m.MessagesView),
+};
+const { NewListing, ManageView, ShopMode, SettingsView, MessagesView } = ROUTES;
+// What is fetched as soon as the app is idle: every tab's screen.
+const TAB_ROUTES = [NewListing, ManageView, SettingsView, ShopMode];
 
 // Every screen the nav can reach. A `view` that is not in here renders the
 // dashboard rather than nothing: the main area used to be a chain of
@@ -71,6 +81,13 @@ export function screenFor(view, isSuperadmin, props = {}) {
   return <Component {...props} />;
 }
 
+/** What "Try again" fetches for a screen that failed: its file, when it
+ *  has one of its own; nothing to fetch for the screens in the first file. */
+function retryFor(view) {
+  const Component = VIEWS[view];
+  return Component?.preload || (() => Promise.resolve());
+}
+
 // The amber strip above the screen when the server is missing a key.
 function SetupWarning({ children }) {
   return (
@@ -105,6 +122,9 @@ function Main() {
   // The listing that was open before a reload or a restart, open again for
   // the same account (see the hook).
   useReopenListing();
+  // The tabs' screens, fetched once Home has drawn and the app is quiet (or
+  // at the first touch), so a tap normally finds its screen already here.
+  useEffect(() => preloadWhenIdle(TAB_ROUTES), []);
 
   // A listing open in the editor is a full-screen flow on a phone: the tab
   // bar and the app bar step aside (`immersive:` in styles/tokens.css) and
@@ -187,12 +207,16 @@ function Main() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.18, ease: "easeOut" }}
         >
-          {/* Only a screen fetched on first use (the inbox) ever waits here,
-              and only once; every nav-bar screen is in the main bundle and
-              mounts on the commit that asks for it. */}
-          <Suspense fallback={<Skeleton className="h-40 w-full" />}>
-            {screenFor(view, isSuperadmin, { search })}
-          </Suspense>
+          {/* A screen whose file is already here (fetched while the app was
+              idle) mounts on the commit that asks for it. One tapped before
+              its file arrived shows a loading status, with words in it, for
+              the moment that takes; one whose file cannot be fetched shows
+              Try again in place of the screen, with the bars still there. */}
+          <RouteBoundary retry={retryFor(view)}>
+            <Suspense fallback={<RouteLoading />}>
+              {screenFor(view, isSuperadmin, { search })}
+            </Suspense>
+          </RouteBoundary>
         </motion.main>
       </div>
       <BottomNav />

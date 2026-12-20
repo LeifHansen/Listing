@@ -24,16 +24,24 @@
  * The assertions below deliberately do NOT wait: "the screen is there on the
  * next commit" is the property that broke, so a test that retries for a
  * second would pass against the bug.
+ *
+ * The tab screens are files of their own now (lib/lazyRoute), fetched while
+ * the app is idle. A screen already fetched is on the page in the commit
+ * that asked for it; one tapped before its file arrived shows a loading
+ * status WITH WORDS in it, which is still not an empty main area. The first
+ * is pinned below on the whole app, the second in lib/lazyRoute.test.jsx;
+ * the view-name map is checked against the routes and the screens they load.
  */
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import App, { screenFor } from "@/App";
+import App, { ROUTES, screenFor } from "@/App";
 import { Dashboard } from "@/views/Dashboard";
 import { SettingsView } from "@/views/SettingsView";
 import { AdminView } from "@/views/AdminView";
 import { NewListing } from "@/views/NewListing";
 import { ManageView } from "@/views/ManageView";
+import { ShopMode } from "@/views/ShopMode";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -129,6 +137,25 @@ describe("the screen under the nav bar", () => {
     await act(async () => { root.unmount(); });
   });
 
+  it("puts a screen whose file is already here up in the same commit as the tap", async () => {
+    // The tabs' files are fetched while the app is idle (lib/lazyRoute); once
+    // they are here, a tap must draw the screen as it did when everything
+    // was one file. A plain act() flushes the tap's render and nothing that
+    // comes after it: a screen that suspended would be a loading status.
+    await Promise.all([ROUTES.ManageView.preload(), ROUTES.SettingsView.preload()]);
+    const { root, host } = await mount();
+    const headings = () => [...main(host).querySelectorAll("h1, h2")].map((h) => h.textContent.trim());
+
+    act(() => { navButton(host, "Manage").click(); });
+    expect(main(host).querySelector("[data-route-loading]")).toBeNull();
+    expect(headings()).toContain("Manage");
+
+    act(() => { navButton(host, "Account").click(); });
+    expect(main(host).querySelector("[data-route-loading]")).toBeNull();
+    expect(headings()).toContain("Account & settings");
+    await act(async () => { root.unmount(); });
+  });
+
   it("keeps its content while moving between other screens too", async () => {
     const { root, host } = await mount();
 
@@ -145,6 +172,14 @@ const screenType = (view, isSuperadmin = false) =>
   screenFor(view, isSuperadmin).type;
 
 describe("the screen a view name maps to", () => {
+  it("is a route that loads the screen it is named after", async () => {
+    // screenFor hands back the route; these are what the routes load.
+    expect(await ROUTES.NewListing.preload()).toEqual({ default: NewListing });
+    expect(await ROUTES.ManageView.preload()).toEqual({ default: ManageView });
+    expect(await ROUTES.SettingsView.preload()).toEqual({ default: SettingsView });
+    expect(await ROUTES.ShopMode.preload()).toEqual({ default: ShopMode });
+  });
+
   it("is Home for anything nobody thought of", () => {
     // A stale value written by an older build, a name that has since been
     // renamed. Neither is a crash, so nothing reports it — the seller just
@@ -163,8 +198,8 @@ describe("the screen a view name maps to", () => {
   it("still lands an old ebay link on Settings", () => {
     // The account mirror was folded into Settings; a bookmark to it must not
     // be the one thing that reaches a blank page.
-    expect(screenType("ebay")).toBe(SettingsView);
-    expect(screenType("settings")).toBe(SettingsView);
+    expect(screenType("ebay")).toBe(ROUTES.SettingsView);
+    expect(screenType("settings")).toBe(ROUTES.SettingsView);
   });
 
   it("gives List and Manage each their own screen", () => {
@@ -172,8 +207,8 @@ describe("the screen a view name maps to", () => {
     // meant "start a listing" — and `list` says the same thing out loud, so
     // whichever one a caller reaches for lands on the uploader rather than
     // silently falling through to Home.
-    expect(screenType("new")).toBe(NewListing);
-    expect(screenType("list")).toBe(NewListing);
-    expect(screenType("manage")).toBe(ManageView);
+    expect(screenType("new")).toBe(ROUTES.NewListing);
+    expect(screenType("list")).toBe(ROUTES.NewListing);
+    expect(screenType("manage")).toBe(ROUTES.ManageView);
   });
 });

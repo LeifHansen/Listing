@@ -1,4 +1,6 @@
-/* A screen's chunk missing after a deploy reloads the page once, and only once. */
+/* A screen's chunk missing after a deploy reloads the page once, and only
+ * once; and never while the phone is offline, where a reload would put the
+ * browser's offline page in place of the app. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installStaleBuildReload } from "./staleBuild";
 
@@ -39,6 +41,18 @@ describe("a lazily loaded screen whose file is gone", () => {
     expect(win.location.reload).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(61_000);
     expect(chunkMissing(win)).toBe(true);
+  });
+
+  it("does not reload with the phone offline, and lets the screen say it didn't load", () => {
+    const win = fakeWindow();
+    win.navigator = { onLine: false };
+    installStaleBuildReload(win);
+    expect(chunkMissing(win)).toBe(false);
+    expect(win.location.reload).not.toHaveBeenCalled();
+    // Back online, a missing file is a new build again.
+    win.navigator.onLine = true;
+    expect(chunkMissing(win)).toBe(true);
+    expect(win.location.reload).toHaveBeenCalledTimes(1);
   });
 
   it("does nothing clever without session storage", () => {

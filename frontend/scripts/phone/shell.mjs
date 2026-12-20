@@ -497,4 +497,77 @@ export const legs = [
       await t.shot(page, "notifications");
     },
   },
+  {
+    name: "the tabs' screens arrive while the app sits on Home, so a tap draws them at once",
+    devices: ["se", "iphone"],
+    async run(t) {
+      const { page } = await t.open({ api: busy(t) });
+      // The app has drawn Home and gone quiet (openApp waits for that).
+      const files = await page.evaluate(() => performance.getEntriesByType("resource")
+        .map((e) => e.name.split("/").pop()).filter((n) => n.endsWith(".js")));
+      for (const screen of ["NewListing", "ManageView", "SettingsView", "ShopMode"]) {
+        t.expect(files.some((f) => f.startsWith(`${screen}-`)), `${screen}'s file was not fetched while the app sat on Home`);
+      }
+      t.expect(!files.some((f) => f.startsWith("MessagesView-")), "the inbox's file was fetched although it was never opened");
+      await page.evaluate(() => {
+        window.__sawLoading = [];
+        new MutationObserver(() => {
+          if (document.querySelector("main [data-route-loading]")) window.__sawLoading.push(history.state?.screen?.view);
+        }).observe(document.body, { childList: true, subtree: true });
+      });
+      for (const name of ["List", "Manage", "Shop", "Account"]) await t.tab(page, name);
+      const saw = await page.evaluate(() => window.__sawLoading);
+      t.none(saw, "screens that showed a loading status although their file was already here");
+    },
+  },
+  {
+    name: "a screen whose file cannot be fetched says so inside the bars, and Try again brings it",
+    devices: ["iphone"],
+    themes: ["light", "dark"],
+    allowErrors: true, // the blocked file is logged, as it should be; anything else is checked below
+    async run(t) {
+      const app = await t.open({ api: busy(t) });
+      const { page } = app;
+      const blocked = "**/assets/ManageView-*.js";
+      await page.route(blocked, (r) => r.abort("failed"));
+      let loads = 0;
+      page.on("load", () => { loads += 1; });
+      await page.reload({ waitUntil: "networkidle" });
+      // The background fetch fails; lib/staleBuild takes that for a deploy
+      // and reloads onto "the new build" once, then lets the next failure
+      // through, as it does for any lazily loaded file.
+      for (let i = 0; i < 40 && loads < 2; i++) await settle(page, 200);
+      t.expect(loads === 2, `the page loaded ${loads} times after the file went missing; lib/staleBuild reloads once`);
+      await page.waitForLoadState("networkidle");
+      await settle(page, 1500);
+      await t.tab(page, "Manage");
+      await page.waitForSelector("main [role=alert]", { timeout: 8000 });
+      const shown = await page.evaluate(() => {
+        const bar = document.querySelector('nav[data-shell="tabbar"]');
+        return {
+          heading: document.querySelector("main [role=alert] h2")?.textContent,
+          buttons: [...document.querySelectorAll("main [role=alert] button")].map((b) => b.textContent.trim()),
+          tabbar: !!bar && bar.getBoundingClientRect().height > 40,
+          current: document.querySelector('nav[data-shell="tabbar"] [aria-current]')?.getAttribute("aria-label"),
+        };
+      });
+      t.expect(shown.heading === "This screen didn't load", `the screen says "${shown.heading}"`);
+      t.expect(shown.buttons.includes("Try again"), `the screen offers ${JSON.stringify(shown.buttons)}, not Try again`);
+      t.expect(shown.tabbar, "the tab bar went away with the screen");
+      t.expect(shown.current === "Manage", `the tab bar marks ${shown.current} as the screen`);
+      t.none(await page.evaluate(() => window.__phone.tapTargets({ scope: "main [role=alert]" })),
+        "controls on the didn't-load screen that cannot be tapped cleanly");
+      await t.shot(page, "manage-did-not-load");
+
+      await page.unroute(blocked);
+      await page.getByRole("button", { name: "Try again" }).click();
+      await page.waitForFunction(() => !document.querySelector("main [role=alert]"), null, { timeout: 8000 });
+      await settle(page, 600);
+      const headings = await page.evaluate(() => [...document.querySelectorAll("main h1, main h2")].map((h) => h.textContent.trim()));
+      t.expect(headings.includes("Manage"), `after Try again the screen's headings are ${JSON.stringify(headings)}`);
+      await t.shot(page, "manage-after-try-again");
+      const others = app.errors.filter((e) => !/ManageView|dynamically imported module|Failed to load resource/i.test(e));
+      t.none(others, "errors other than the blocked file");
+    },
+  },
 ];
