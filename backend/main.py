@@ -2794,6 +2794,25 @@ def _verified_account(request: Request) -> Optional[str]:
     return getattr(request.state, "connect_account", None)
 
 
+def _connect_flow_ends(request: Request, cookie: str) -> None:
+    """Record, for _finish_connect, that this callback ends the flow whose
+    nonce rides `cookie`, so the cookie is cleared however the flow ends --
+    refused, unreachable, unsaved or connected. Left in place, the same
+    signed state still worked in this browser, with any other code, for the
+    rest of the cookie's ten minutes (OA-09).
+
+    Only once the nonce has matched: a callback that is not this browser's
+    flow (a stray or forged one, or an older tab's) is refused without
+    cancelling the flow this browser does have running."""
+    request.state.connect_flow_cookie = cookie
+
+
+def _clear_ended_flow(request: Request, resp) -> None:
+    cookie = getattr(request.state, "connect_flow_cookie", None)
+    if cookie:
+        resp.delete_cookie(cookie)
+
+
 def _return_to_app(target: str, title: str, sentence: str) -> HTMLResponse:
     """The page that hands the seller back to the app: a script that goes
     there at once, and a visible button for a browser that will not follow a
@@ -2890,10 +2909,13 @@ def _finish_connect(request: Request, path: str, *, mode: Optional[str] = None):
         if config.oauth_return_ok(origin):
             resp = RedirectResponse(f"{origin}{path}")
             resp.delete_cookie(RETURN_ORIGIN_COOKIE)
-            return resp
-        return RedirectResponse(_landing_for_this_browser(request, path))
+        else:
+            resp = RedirectResponse(_landing_for_this_browser(request, path))
+        _clear_ended_flow(request, resp)
+        return resp
     resp.delete_cookie(NATIVE_RETURN_COOKIE)
     resp.delete_cookie(RETURN_ORIGIN_COOKIE)
+    _clear_ended_flow(request, resp)
     return resp
 
 
@@ -2962,6 +2984,7 @@ def ebay_callback(request: Request, code: str = "", state: str = ""):
         log.warning("ebay callback: nonce mismatch (uid=%s) — cookie %s", uid,
                     "missing" if not cookie_nonce else "did not match")
         return _finish_connect(request, f"/?ebay=error&why={stale}")
+    _connect_flow_ends(request, EBAY_NONCE_COOKIE)
     # A state outlives the account it names: one deleted or disabled while
     # its seller was at eBay must not have a store attached to it.
     try:
@@ -2975,9 +2998,7 @@ def ebay_callback(request: Request, code: str = "", state: str = ""):
     if not code:
         log.warning("ebay callback: no code (uid=%s, %s)", uid,
                     "declined" if declined else "no reason given")
-        resp = _finish_connect(request, f"/?ebay=error&why={stale}")
-        resp.delete_cookie(EBAY_NONCE_COOKIE)
-        return resp
+        return _finish_connect(request, f"/?ebay=error&why={stale}")
     try:
         # NOT `tokens` — that is the billing module, imported at the top of
         # this file. Shadowing it here left the handler one added
@@ -3078,9 +3099,7 @@ def ebay_callback(request: Request, code: str = "", state: str = ""):
         landing = "/?ebay=connected"
         if new_user:
             landing += "&as=" + quote(new_user, safe="")
-        resp = _finish_connect(request, landing)
-        resp.delete_cookie(EBAY_NONCE_COOKIE)
-        return resp
+        return _finish_connect(request, landing)
     except ebay_auth.OAuthError as exc:
         # eBay told us why. Pass the bucket to the UI so the seller is told
         # whether to try again or that it is not theirs to fix, and keep
@@ -15998,6 +16017,7 @@ def marketplace_callback(marketplace: str, request: Request,
     if not flow.get("nonce") or flow.get("nonce") != nonce:
         log.warning("%s callback: nonce mismatch (uid=%s)", marketplace, uid)
         return _finish_connect(request, failed)
+    _connect_flow_ends(request, _flow_cookie(marketplace))
     # As on eBay's callback: no store for an account deleted or disabled
     # while its seller was at the marketplace.
     try:
@@ -16010,9 +16030,7 @@ def marketplace_callback(marketplace: str, request: Request,
         return _finish_connect(request, f"/?connect_error={marketplace}&why=expired")
     _connect_verified(request, uid)
     if not code:
-        resp = _finish_connect(request, failed)
-        resp.delete_cookie(_flow_cookie(marketplace))
-        return resp
+        return _finish_connect(request, failed)
     try:
         fields = provider.exchange_code(code, flow)
     except Exception as exc:  # noqa: BLE001 - the redirect is the error surface
@@ -16034,9 +16052,7 @@ def marketplace_callback(marketplace: str, request: Request,
         forget(uid)
     # _finish_connect (not a bare RedirectResponse): the native shell needs the
     # ticket handoff this does.
-    resp = _finish_connect(request, f"/?connected={marketplace}")
-    resp.delete_cookie(_flow_cookie(marketplace))
-    return resp
+    return _finish_connect(request, f"/?connected={marketplace}")
 
 
 @app.get("/api/{marketplace}/status")

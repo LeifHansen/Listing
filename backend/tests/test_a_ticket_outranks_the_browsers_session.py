@@ -248,3 +248,125 @@ def test_the_other_marketplaces_say_so_too(shop, every_marketplace, monkeypatch)
     res = b.get("/api/depop/callback", params={"code": "c", "state": state})
 
     assert res.headers["location"] == "/?connect_error=depop&why=other_account"
+
+
+# --- a flow that has ended cannot be run again (OA-09) ------------------------
+#
+# The nonce cookie binds a flow to the browser that started it, for ten
+# minutes. It used to be cleared only when the flow succeeded or came back
+# with no code, so after eBay refused a code, the network failed or the save
+# did not commit, the same signed state still worked in that browser with
+# any other code for the rest of those ten minutes.
+
+def _ends(res, cookie: str) -> bool:
+    return any(h.startswith(f"{cookie}=") and "max-age=0" in h.lower()
+               for h in res.headers.get_list("set-cookie"))
+
+
+@pytest.mark.parametrize("how", ["refused", "network", "storage", "declined"])
+def test_a_flow_that_failed_cannot_be_finished_later(shop, monkeypatch, how):
+    import httpx
+
+    db, uids, exchanged = shop
+    record = main.ebay_auth.exchange_code
+
+    def _first_fails(code):
+        if code == "first" and how == "refused":
+            raise main.ebay_auth.OAuthError("refused", code="invalid_grant")
+        if code == "first" and how == "network":
+            raise httpx.ConnectError("unreachable")
+        return record(code)
+    monkeypatch.setattr(main.ebay_auth, "exchange_code", _first_fails)
+    if how == "storage":
+        real_save = db.save_ebay_account
+
+        def _save_once_fails(uid, **kw):
+            if not exchanged[1:]:
+                raise db.StorageUnavailable("down")
+            return real_save(uid, **kw)
+        monkeypatch.setattr(db, "save_ebay_account", _save_once_fails)
+    b = browser("alice")
+    state = _state(b.get("/api/ebay/connect"))
+
+    first = b.get("/api/ebay/callback", params=(
+        {"error": "access_denied", "state": state} if how == "declined"
+        else {"code": "first", "state": state}))
+    assert "ebay=error" in first.headers["location"]
+    assert _ends(first, main.EBAY_NONCE_COOKIE)
+
+    again = b.get("/api/ebay/callback", params={"code": "second", "state": state})
+
+    assert again.headers["location"] == "/?ebay=error&why=expired"
+    assert "second" not in exchanged
+    assert not (db.get_ebay_account(uids["alice"]) or {}).get("refresh_token")
+
+
+def test_a_flow_for_an_account_that_went_away_is_ended_too(shop):
+    db, uids, _ex = shop
+    b = browser("alice")
+    state = _state(b.get("/api/ebay/connect"))
+    db.set_user_disabled(uids["alice"], True)
+
+    res = b.get("/api/ebay/callback", params={"code": "c", "state": state})
+
+    assert res.headers["location"] == "/?ebay=error&why=expired"
+    assert _ends(res, main.EBAY_NONCE_COOKIE)
+
+
+def test_a_finished_flow_cannot_be_finished_twice(shop):
+    db, uids, exchanged = shop
+    b = browser("alice")
+    state = _state(b.get("/api/ebay/connect"))
+    assert b.get("/api/ebay/callback", params={"code": "c", "state": state}
+                 ).headers["location"] == "/?ebay=connected&as=the-store"
+
+    again = b.get("/api/ebay/callback", params={"code": "c2", "state": state})
+
+    assert again.headers["location"] == "/?ebay=error&why=expired"
+    assert exchanged == ["c"]
+
+
+def test_a_callback_that_is_not_this_browsers_flow_leaves_its_flow_alone(shop):
+    """A stray or forged callback (a state this browser did not start) is
+    refused, and does not cancel the flow this browser does have running:
+    two connects started in two tabs still let the later one finish."""
+    _db, uids, exchanged = shop
+    b = browser("alice")
+    state = _state(b.get("/api/ebay/connect"))
+
+    stray = b.get("/api/ebay/callback", params={
+        "code": "x", "state": auth.make_state(uids["alice"], "another-flow")})
+    assert stray.headers["location"] == "/?ebay=error&why=expired"
+    assert not _ends(stray, main.EBAY_NONCE_COOKIE)
+
+    res = b.get("/api/ebay/callback", params={"code": "c", "state": state})
+    assert res.headers["location"] == "/?ebay=connected&as=the-store"
+    assert exchanged == ["c"]
+
+
+def test_another_marketplaces_failed_flow_is_ended_too(shop, every_marketplace,
+                                                       monkeypatch):
+    from backend.marketplaces.depop_provider import DepopProvider
+    codes: list[str] = []
+
+    def _exchange(self, code, flow):
+        codes.append(code)
+        if code == "first":
+            raise RuntimeError("Depop refused the code")
+        return {"access_token": "a", "refresh_token": "r"}
+    monkeypatch.setattr(DepopProvider, "oauth_ready", lambda self: True)
+    monkeypatch.setattr(DepopProvider, "authorize_url",
+                        lambda self, state: (f"https://depop.example/auth?state={state}", {}))
+    monkeypatch.setattr(DepopProvider, "exchange_code", _exchange)
+    _db, _uids, _ex = shop
+    b = browser("alice")
+    state = _state(b.get("/api/depop/connect"))
+    flow = main._flow_cookie("depop")
+
+    first = b.get("/api/depop/callback", params={"code": "first", "state": state})
+    assert first.headers["location"] == "/?connect_error=depop"
+    assert _ends(first, flow)
+
+    again = b.get("/api/depop/callback", params={"code": "second", "state": state})
+    assert again.headers["location"] == "/?connect_error=depop"
+    assert codes == ["first"]
