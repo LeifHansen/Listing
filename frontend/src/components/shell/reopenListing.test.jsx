@@ -141,6 +141,18 @@ describe("reopening the listing that was open", () => {
     render();
     expect(app.openListing).not.toHaveBeenCalled();
   });
+
+  it("hands it to the store's quiet, account-checked restoreListing where the store has one", () => {
+    app.restoreListing = vi.fn();
+    arrival = { id: 99, user: 7 };
+    render();
+    signedIn(7);
+    app.listingsState.truncated = true;
+    render();
+    expect(app.restoreListing).toHaveBeenCalledTimes(1);
+    expect(app.restoreListing).toHaveBeenCalledWith(99, { account: 7 });
+    expect(app.openListing).not.toHaveBeenCalled();
+  });
 });
 
 describe("telling the history which listing is open", () => {

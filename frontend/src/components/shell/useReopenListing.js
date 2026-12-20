@@ -18,16 +18,20 @@
  *   - silently skipped when the listing is no longer among theirs (deleted
  *     since), rather than greeting them with "Couldn't open listing".
  *
- * Opening it goes through the store's own openListing, so it is exactly the
- * listing as the server has it now: anything typed and not yet sent is the
- * save engine's to bring back (its edit journal), not this.
+ * Opening it goes through the store, so it is exactly the listing as the
+ * server has it now: anything typed and not yet sent is the save engine's to
+ * bring back (its edit journal), not this. Where the store offers
+ * restoreListing(id, { account }) it is used: that opens quietly (no
+ * "Couldn't open listing" for one deleted from another device since), only
+ * once the server has confirmed this same seller, and not over a listing
+ * opened in the meantime. A store without it gets openListing(id).
  */
 import { useEffect, useRef } from "react";
 import { useApp, EDITOR_VIEWS } from "@/store";
 import { noteOpenListing, takeListingOnArrival } from "@/lib/back";
 
 export function useReopenListing() {
-  const { view, session, user, listingsState, openListing } = useApp();
+  const { view, session, user, listingsState, openListing, restoreListing } = useApp();
   const onEditorScreen = EDITOR_VIEWS.includes(view);
   const openId = onEditorScreen && session ? session.sessionId ?? null : null;
   const userId = user?.id ?? null;
@@ -58,8 +62,10 @@ export function useReopenListing() {
     const known = (items || []).some((i) => String(i.id) === String(want.id));
     // Not on the page the server sent: gone, unless the page is only the
     // newest part of a bigger store (then the server is asked; if it is
-    // gone after all, the store says so).
+    // gone after all, restoreListing says nothing and a plain openListing
+    // says it could not open it).
     if (!known && (error || !truncated)) return;
-    openListing(want.id);
-  }, [view, session, user, listingsState, openListing]);
+    if (restoreListing) restoreListing(want.id, { account: want.user });
+    else openListing(want.id);
+  }, [view, session, user, listingsState, openListing, restoreListing]);
 }
