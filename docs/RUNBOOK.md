@@ -550,9 +550,9 @@ All of them are optional. Left unset, the defaults below apply.
 | `R2_CONNECT_TIMEOUT` | 3 s (0.5 to 30) | connecting to the bucket |
 | `R2_READ_TIMEOUT` | 10 s (0.5 to 120) | waiting for the bucket's answer |
 | `R2_MAX_ATTEMPTS` | 3 (1 to 5) | tries per bucket call |
-| `DB_STATEMENT_TIMEOUT_MS` | 30000 | one SQL statement |
-| `DB_LOCK_TIMEOUT_MS` | 10000 | waiting for a lock |
-| `DB_IDLE_TX_TIMEOUT_MS` | 60000 | a transaction left open and idle |
+| `DB_STATEMENT_TIMEOUT_MS` | 30000 (0 to 2147483647) | one SQL statement |
+| `DB_LOCK_TIMEOUT_MS` | 10000 (0 to 2147483647) | waiting for a lock |
+| `DB_IDLE_TX_TIMEOUT_MS` | 60000 (0 to 2147483647) | a transaction left open and idle |
 | `DB_POOLED` | from the host name | set 1 for a pooler whose host name lacks `-pooler` |
 | `SHUTDOWN_GRACE_S` | 10 | waiting for drafting items at a stop |
 | `UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN` | 3 (whole seconds) | open requests at a stop |

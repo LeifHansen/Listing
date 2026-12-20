@@ -20,8 +20,8 @@ What is pinned here:
   * a pooled endpoint (Neon's "-pooler" host, or DB_POOLED) gets no startup
     options, which a pooler may refuse outright, and sets the same timeouts
     at the start of every transaction instead;
-  * the timeouts can be tuned, and a value that is not a number costs its
-    default;
+  * the timeouts can be tuned, a value that is not a number costs its
+    default, and one the server would refuse is held to its ceiling;
   * a SQLite engine gets none of it: it rejects every libpq keyword;
   * the boot's DDL waits a few seconds at most for a lock on PostgreSQL, and
     is never cut short by the statement timeout (an index build can be long).
@@ -147,6 +147,30 @@ def test_the_timeouts_can_be_tuned_and_nonsense_costs_the_default(
     assert _options(args) == {"statement_timeout": "120000",
                               "lock_timeout": "10000",
                               "idle_in_transaction_session_timeout": "0"}
+
+
+def test_a_value_the_server_would_refuse_cannot_cost_the_database(
+        dbmod, engine_for, monkeypatch):
+    """PostgreSQL takes at most 2147483647 ms for each of the three. Past
+    that, measured on PostgreSQL 16: 1e12 made the server refuse every
+    connection on a direct host and every transaction on a pooled one, and
+    "inf" stopped the engine being built at all. One mistyped knob cost the
+    whole database; now it is held to the ceiling, which is "no limit" in
+    practice."""
+    monkeypatch.delenv("DB_POOLED", raising=False)
+    monkeypatch.setenv("DB_STATEMENT_TIMEOUT_MS", "1e12")
+    monkeypatch.setenv("DB_LOCK_TIMEOUT_MS", "inf")
+    monkeypatch.setenv("DB_IDLE_TX_TIMEOUT_MS", "-5")
+    args, _engine = engine_for(DIRECT)
+    assert _options(args) == {"statement_timeout": "2147483647",
+                              "lock_timeout": "2147483647",
+                              "idle_in_transaction_session_timeout": "0"}
+
+    monkeypatch.setenv("DB_POOLED", "1")
+    engine_for(DIRECT)
+    sql = dbmod._per_transaction_sql
+    assert "set_config('statement_timeout', '2147483647', true)" in sql
+    assert "set_config('lock_timeout', '2147483647', true)" in sql
 
 
 def test_options_already_in_the_url_are_kept(engine_for, monkeypatch):

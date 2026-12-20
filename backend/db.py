@@ -4503,6 +4503,10 @@ _TIMEOUT_NAMES = ("statement_timeout", "lock_timeout",
                   "idle_in_transaction_session_timeout")
 _per_transaction_sql: Optional[str] = None
 _timeouts_seen: dict = {}
+# The largest value PostgreSQL takes for any of the three (an int of
+# milliseconds, about 24 days). Past it the server refuses the setting, which
+# on a direct host is every connection and on a pooled one every transaction.
+_PG_TIMEOUT_MAX_MS = 2147483647
 
 
 def _pg_timeouts() -> dict:
@@ -4510,13 +4514,18 @@ def _pg_timeouts() -> dict:
 
     30s for a statement is far above anything this app runs on purpose; 10s
     for a lock; a minute idle inside a transaction, which no code path here
-    does on purpose either. A value that is not a number costs its default.
+    does on purpose either. A value that is not a number costs its default,
+    and one past what the server accepts ("inf" among them) is held to that
+    ceiling: either would otherwise cost the database, not one knob.
     """
+    def ms(name: str, default: int) -> int:
+        return int(min(config.env_float(name, default), _PG_TIMEOUT_MAX_MS))
+
     return {
-        "statement_timeout": int(config.env_float("DB_STATEMENT_TIMEOUT_MS", 30000)),
-        "lock_timeout": int(config.env_float("DB_LOCK_TIMEOUT_MS", 10000)),
-        "idle_in_transaction_session_timeout": int(
-            config.env_float("DB_IDLE_TX_TIMEOUT_MS", 60000)),
+        "statement_timeout": ms("DB_STATEMENT_TIMEOUT_MS", 30000),
+        "lock_timeout": ms("DB_LOCK_TIMEOUT_MS", 10000),
+        "idle_in_transaction_session_timeout": ms("DB_IDLE_TX_TIMEOUT_MS",
+                                                  60000),
     }
 
 
