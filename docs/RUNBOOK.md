@@ -143,8 +143,10 @@ restart:
 
    **Verified here** in `test_the_server_hears_the_stop_signal.py`, with both
    signals and the Dockerfile's own command. Before the change, the server
-   was still running 30 seconds after SIGINT. After it, the server is gone in
-   0.2 to 1.0 seconds with its shutdown complete.
+   was still running 30 seconds after SIGINT. After it, the server is gone
+   within one to three seconds with its shutdown complete: 0.2 to 2.7
+   seconds across runs here, depending on the signal and the machine's load.
+   A server of the base commit, started without the shell, takes as long.
 2. **The server drains open requests.** It stops accepting connections and
    gives open requests up to `UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN` seconds to
    finish (default 3).
@@ -190,7 +192,8 @@ is commented out and **not active**:
 The size comes from one eBay Trading call, which may run 45 seconds. The cost
 is downtime: no new request is served from the signal on. A deploy that
 catches a slow publish keeps the site down for up to about two minutes. A
-deploy with nothing in flight still stops in under a second.
+deploy with nothing in flight still stops within a few seconds, as it does
+now.
 
 If you change any of these:
 
