@@ -138,6 +138,13 @@ def photo_signature_ok(session_id: str, name: str, sig: str,
     now = time.time() if now is None else now
     if expires is None or expires <= now:
         return False
+    # A link minted under a longer lifetime than today's, as for tickets:
+    # lowering MEDIA_LINK_TTL_DAYS retires it now rather than weeks from
+    # now, which makes that setting the owner's lever on links that went
+    # further than meant, short of a new SECRET_KEY. Five minutes' slack
+    # for a clock a little behind the one that minted the link.
+    if expires > link_expiry(now + 300):
+        return False
     return hmac.compare_digest(_token(_LINK, expires, PHOTO, session_id, name),
                                sig)
 

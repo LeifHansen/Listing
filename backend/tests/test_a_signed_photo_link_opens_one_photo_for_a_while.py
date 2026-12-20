@@ -124,6 +124,38 @@ def test_a_new_server_secret_retires_every_link(draft, monkeypatch):
     assert stranger.get(url).status_code == 404
 
 
+def test_a_shorter_lifetime_retires_the_longer_links_at_once(draft, monkeypatch):
+    """Lowering MEDIA_LINK_TTL_DAYS is the owner's lever on links that went
+    further than meant -- a CSV export forwarded on -- short of rotating
+    SECRET_KEY, which signs every seller out. A link minted under the old,
+    longer lifetime stops now, not weeks from now; one the new lifetime
+    could have minted keeps working."""
+    _db, sid, stranger = draft
+    monkeypatch.setattr(config, "MEDIA_LINK_TTL_DAYS", 90)
+    long_link = media_access.signed_photo_url("", sid, "img_000.jpg")
+    monkeypatch.setattr(config, "MEDIA_LINK_TTL_DAYS", 7)
+    three_days_old = media_access.signed_photo_url(
+        "", sid, "img_000.jpg", now=time.time() - 3 * 86400)
+    assert stranger.get(long_link).status_code == 404
+    assert stranger.get(three_days_old).status_code == 200
+    # Raising the lifetime again leaves the links minted meanwhile alone.
+    monkeypatch.setattr(config, "MEDIA_LINK_TTL_DAYS", 30)
+    assert stranger.get(three_days_old).status_code == 200
+
+
+def test_a_link_from_a_clock_a_little_ahead_still_opens(draft):
+    """Links are minted and checked on whichever machine takes the request,
+    and two clocks are never quite the same. One a minute ahead minted just
+    past a midnight; this one has not reached it yet."""
+    _db, sid, _stranger = draft
+    midnight = 20443 * 86400
+    ttl = config.MEDIA_LINK_TTL_DAYS * 86400
+    sig = media_access.photo_signature(sid, "img_000.jpg",
+                                       now=midnight - ttl + 30)
+    assert media_access.photo_signature_ok(sid, "img_000.jpg", sig,
+                                           now=midnight - ttl - 30)
+
+
 def test_a_good_link_works_while_the_database_cannot_answer(draft, monkeypatch):
     db, sid, stranger = draft
     url = media_access.signed_photo_url("", sid, "img_000.jpg")

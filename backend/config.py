@@ -1044,6 +1044,8 @@ if MEDIA_ACCESS_MODE not in MEDIA_ACCESS_MODES:
 # link minted on one day is the same link and eBay is not made to download an
 # unchanged photo again. A published listing's photos stay public after the
 # signature runs out, so this only bounds how long a link to a DRAFT works.
+# Lowering it retires every link minted under the longer lifetime at once:
+# the lever on links that went further than meant, short of a new SECRET_KEY.
 MEDIA_LINK_TTL_DAYS = min(90, max(1, _env_int("MEDIA_LINK_TTL_DAYS", 7)))
 # How long a media ticket (the native shell's key for its own photos and
 # videos) lasts: between this many hours and twice it. Deterministic within
