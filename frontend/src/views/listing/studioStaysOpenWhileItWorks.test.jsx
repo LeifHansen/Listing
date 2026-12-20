@@ -123,6 +123,13 @@ describe("a background removal in flight", () => {
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     });
+    // Once it has landed, Escape works again. The cut is an edit that has
+    // not been saved, so it asks before throwing it away
+    // (anEditIsNeverThrownAwayWithoutAsking.test.jsx).
+    const discard = [...document.body.querySelectorAll('[role="dialog"] button')]
+      .find((b) => (b.textContent || "").trim() === "Discard");
+    await act(async () => { discard.click(); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

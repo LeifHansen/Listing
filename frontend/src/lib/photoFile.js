@@ -88,3 +88,36 @@ export async function loadPhoto(sessionId, name) {
     return { img: await loadImage(`${mediaUrl(sessionId, name)}?v=${Date.now()}`), kind: "" };
   }
 }
+
+/** The photo, and the photo as shot beneath it when it differs: {img,
+    kind, shot}. `shot` is set only for a photo whose background was taken
+    off -- by the queue at upload, or by an earlier visit to the studio --
+    while the server still holds the faithful copy it was cut from; that is
+    the only time the two answers' bytes differ. It is what lets Restore
+    item bring back a strap the cutout ate on a photo cut before the studio
+    opened. The as-shot copy is a bonus: if it cannot be had, `shot` is
+    null and the photo opens as it always did. */
+export async function loadPhotoPair(sessionId, name) {
+  const asShot = fetchPhoto(sessionId, name, { which: "source" }).catch(() => null);
+  let working;
+  try {
+    working = await fetchPhoto(sessionId, name);
+  } catch (e) {
+    if (e?.status === 404) throw e;
+    const { img, kind } = await loadPhoto(sessionId, name);
+    return { img, kind, shot: null };
+  }
+  let img;
+  try {
+    img = await imageFromBlob(working.blob);
+  } catch (e) {
+    const fallback = await loadPhoto(sessionId, name);
+    return { ...fallback, shot: null };
+  }
+  const source = await asShot;
+  let shot = null;
+  if (source?.sha && working.sha && source.sha !== working.sha) {
+    try { shot = await imageFromBlob(source.blob); } catch (e) { shot = null; }
+  }
+  return { img, kind: working.kind, shot };
+}

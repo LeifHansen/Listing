@@ -14,15 +14,26 @@ import { ImageEditor } from "../ImageEditor";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-/** Every photo "loads" at 100x80 on the next tick. */
+/** Every photo "loads" on the next tick, at FakeImage.size (100x80 unless
+    a test needs a photo big enough to crop). */
 export class FakeImage {
+  static size = [100, 80];
   set src(v) {
     this._src = v;
-    this.naturalWidth = 100;
-    this.naturalHeight = 80;
+    [this.naturalWidth, this.naturalHeight] = FakeImage.size;
     setTimeout(() => this.onload?.(), 0);
   }
   get src() { return this._src; }
+}
+
+/** A phone, as matchMedia answers it: narrow (or on its side) and touch. */
+export function stubPhone(shape = "phone") {
+  vi.stubGlobal("matchMedia", (query) => ({
+    matches: query.includes("pointer: coarse")
+      ? (shape === "phone-wide" || !query.includes("orientation"))
+      : query.includes("max-width") && shape === "phone",
+    addEventListener() {}, removeEventListener() {},
+  }));
 }
 
 export function json(body, status = 200) {
@@ -121,25 +132,28 @@ export async function pressEscape() {
   await settle();
 }
 
-/* Fingers on the photo. Each touch lists every finger down, as a browser's
-   TouchEvent does. */
-function touch(type, fingers) {
-  const e = new Event(type, { bubbles: true, cancelable: true });
-  const list = fingers.map(([x, y]) => ({ clientX: x, clientY: y }));
-  Object.defineProperty(e, "touches", { value: list });
-  act(() => { canvas().dispatchEvent(e); });
+/* Pointers on the photo, as the browser sends them: each finger (or the
+   mouse) is its own pointer, with its own id. */
+export const stage = () => studio().querySelector("[data-studio-stage]");
+
+function pointer(type, id, [x, y] = [0, 0], target = null) {
+  const e = new PointerEvent(type, {
+    bubbles: true, cancelable: true, pointerId: id, clientX: x, clientY: y,
+    pointerType: "touch", isPrimary: id === 1, button: 0,
+  });
+  act(() => { (target || stage()).dispatchEvent(e); });
 }
 
 export const finger = {
-  down: (...fingers) => touch("touchstart", fingers.length ? fingers : [[10, 10]]),
-  move: (...fingers) => touch("touchmove", fingers.length ? fingers : [[20, 20]]),
-  up: () => touch("touchend", []),
-  cancel: () => touch("touchcancel", []),
+  down: (id, at = [10, 10], target) => pointer("pointerdown", id, at, target),
+  move: (id, at = [20, 20], target) => pointer("pointermove", id, at, target),
+  up: (id, at, target) => pointer("pointerup", id, at, target),
+  cancel: (id, at, target) => pointer("pointercancel", id, at, target),
 };
 
 /** One whole brush stroke with one finger. */
 export function stroke(from = [10, 10], to = [30, 30]) {
-  finger.down(from);
-  finger.move(to);
-  finger.up();
+  finger.down(1, from);
+  finger.move(1, to);
+  finger.up(1, to);
 }
