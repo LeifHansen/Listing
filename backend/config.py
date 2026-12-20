@@ -1293,11 +1293,25 @@ def config_warnings() -> list[str]:
                 "reset link: the request answers that it is unavailable.")
         if len(SECRET_KEY.encode()) < 32:
             warnings.append(
-                "SECRET_KEY is shorter than 32 bytes. It signs every session "
-                "and, while TOKEN_ENCRYPTION_KEY is unset, derives the key "
+                "SECRET_KEY is shorter than 32 bytes. The keys that sign "
+                "sessions, connect tickets and OAuth states are derived from "
+                "it, and so, while TOKEN_ENCRYPTION_KEY is unset, is the key "
                 "that encrypts stored marketplace tokens -- so do not just "
-                "replace it: that disconnects every marketplace account. "
-                "Follow the key-custody steps instead.")
+                "replace it: that signs everyone out and disconnects every "
+                "marketplace account. Follow the key-custody steps instead.")
+        token_key = (TOKEN_ENCRYPTION_KEY or "").strip()
+        if token_key:
+            import base64
+            try:
+                usable = len(base64.urlsafe_b64decode(token_key.encode())) == 32
+            except ValueError:
+                usable = False
+            if not usable:
+                warnings.append(
+                    "TOKEN_ENCRYPTION_KEY is not a Fernet key (32 url-safe "
+                    "base64-encoded bytes), so it is ignored and stored "
+                    "marketplace tokens stay under the key derived from "
+                    "SECRET_KEY. Generate one with Fernet.generate_key().")
     return warnings
 
 

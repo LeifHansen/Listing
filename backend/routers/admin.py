@@ -21,7 +21,7 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
 
-from .. import config, db, errors, objstore, storage
+from .. import config, crypto, db, errors, objstore, storage
 from ..services import cutout_api, deletion_queue, errorlog, owed_refunds
 from . import deps
 
@@ -122,6 +122,13 @@ def _diagnostics() -> dict:
         "mail_configured": mail["configured"],
         "mail_provider": mail["provider"] or None,
         "mail_missing": mail["missing"],
+        # Key custody (AU-13). SECRET_KEY is the root every signing key is
+        # derived from, so it should be a real key's length; and whether the
+        # stored marketplace tokens are under a key of their own
+        # (TOKEN_ENCRYPTION_KEY, set and usable) or still under one derived
+        # from SECRET_KEY.
+        "secret_key_long_enough": len(config.SECRET_KEY.encode()) >= 32,
+        "token_key_separate": crypto.explicit_key_in_use(),
         # Misconfigurations that look exactly like "not configured yet": a
         # secret set under a name one word off from the one the code reads, or
         # an on/off flag set to something that isn't on. Every `*_missing` list
