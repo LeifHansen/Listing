@@ -616,6 +616,12 @@ def verify_state(state: str) -> Optional[tuple[str, str]]:
     user_id, nonce, issued, sig = parts
     if not user_id or not nonce or not sig or not issued.isdigit():
         return None
+    # The state comes back in the callback's query string, so it can hold
+    # anything. compare_digest raises TypeError on a str that is not ASCII,
+    # and isdigit() is true of digits int() refuses ("²"): either was a 500
+    # for a garbled link instead of "start again".
+    if not (sig.isascii() and issued.isascii()):
+        return None
     if not hmac.compare_digest(sig, _state_sig(user_id, nonce, issued)):
         return None
     age = time.time() - int(issued)

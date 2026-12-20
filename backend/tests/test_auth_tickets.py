@@ -262,3 +262,14 @@ def test_a_tampered_state_is_refused():
     assert auth.verify_state(f"{uid}.{nonce}.{int(issued) + 1}.{sig}") is None
     assert auth.verify_state("") is None
     assert auth.verify_state("a.b.c.d.e") is None
+
+
+@pytest.mark.parametrize("state", [
+    "u1.nonce-1.1700000000.\u00e9",          # compare_digest raised TypeError
+    "u1.nonce-1.\u00b2.0123456789abcdef",    # isdigit() but not int()
+    "u1.nonce-1.\u0661\u0662.0123456789abcdef",
+])
+def test_a_garbled_state_is_refused_not_a_crash(state):
+    """It arrives in the callback's query string, so it can hold anything;
+    the eBay callback answered such a link with a 500."""
+    assert auth.verify_state(state) is None
