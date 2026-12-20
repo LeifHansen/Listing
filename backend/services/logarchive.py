@@ -20,15 +20,27 @@ the scope of somebody's right-to-erasure request — wrong in both directions.
 
 Best-effort throughout. R2 being unreachable is not a reason to fail anything;
 the table is still the live record and the next day's pass will run.
+
+What a day's object holds (package media-pipeline): the failures whose
+first..last sighting overlaps that day, and nothing that names a person. The
+read used to be "everything seen in the 48 hours before now", which filed
+three calendar days under one day's key. And an archived row kept the
+`user_id` of the seller who hit it, in a bucket no erasure reaches and
+nothing prunes; it is dropped here, and the route loses its query string and
+any ids in it. The live table keeps the id for triage until the account is
+deleted (db.delete_user blanks it).
 """
 from __future__ import annotations
 
 import datetime as _dt
 import gzip
 import json
+import math
+from typing import Optional
 
 from .. import objstore
 from ..config import log
+from ..redact import scrub
 
 PREFIX = "ops/errors"
 # One line per distinct failure, so a busy day is hundreds of lines rather
@@ -44,10 +56,48 @@ def key_for(day: _dt.date) -> str:
 
 def bundle(rows: list[dict]) -> bytes:
     """The rows as gzipped JSONL. One JSON object per line, so the archive can
-    be read a line at a time without parsing the whole file."""
-    body = "\n".join(json.dumps(row, separators=(",", ":"), default=str)
+    be read a line at a time without parsing the whole file. Each row as the
+    archive keeps it (see _for_archive)."""
+    body = "\n".join(json.dumps(_for_archive(row), separators=(",", ":"),
+                                default=str)
                      for row in rows[:MAX_ROWS])
     return gzip.compress(body.encode("utf-8"))
+
+
+def _for_archive(row: dict) -> dict:
+    """A row without what ties it to a person: no `user_id`, and a route
+    with its query string and fragment cut and ids replaced. Applied to the
+    rows an earlier write kept too, so rewriting a day cleans it."""
+    out = {k: v for k, v in row.items() if k != "user_id"}
+    if out.get("route"):
+        path = str(out["route"]).split("#", 1)[0].split("?", 1)[0]
+        out["route"] = scrub(path, max_len=200)[:200]
+    return out
+
+
+def _when(value) -> Optional[_dt.datetime]:
+    """A row's timestamp as an aware datetime, or None. The table hands
+    SQLite's back without a zone; they are UTC."""
+    if not value:
+        return None
+    try:
+        at = (value if isinstance(value, _dt.datetime)
+              else _dt.datetime.fromisoformat(str(value)))
+    except (TypeError, ValueError):
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=_dt.timezone.utc)
+
+
+def _on_day(row: dict, start: _dt.datetime, end: _dt.datetime) -> bool:
+    """Whether the row was seen during [start, end): its first..last span
+    overlaps the day. A failure seen on several days is in each day's file,
+    which is right. A row whose dates cannot be read is kept: filed under
+    the wrong day is better than lost."""
+    first, last = _when(row.get("first_seen")), _when(row.get("last_seen"))
+    if first is None and last is None:
+        return True
+    first, last = first or last, last or first
+    return first < end and last >= start
 
 
 def _with_what_is_there(key: str, rows: list[dict]) -> list[dict]:
@@ -77,7 +127,8 @@ def _with_what_is_there(key: str, rows: list[dict]) -> list[dict]:
 
 
 def archive_day(day: _dt.date | None = None) -> bool:
-    """Write yesterday's distinct failures to R2. Returns whether it landed.
+    """Write the distinct failures seen on `day` (yesterday, UTC, by
+    default) to R2. Returns whether it landed.
 
     NEVER raises: this runs from the error writer's daily tick, and a failure
     to archive must not take down the thread that is recording live failures.
@@ -87,9 +138,17 @@ def archive_day(day: _dt.date | None = None) -> bool:
     from .. import db
 
     try:
-        day = day or (_dt.datetime.now(_dt.timezone.utc).date()
-                      - _dt.timedelta(days=1))
-        rows = db.error_events_list(limit=MAX_ROWS, since_hours=48)
+        now = _dt.datetime.now(_dt.timezone.utc)
+        day = day or (now.date() - _dt.timedelta(days=1))
+        start = _dt.datetime(day.year, day.month, day.day,
+                             tzinfo=_dt.timezone.utc)
+        end = start + _dt.timedelta(days=1)
+        # Everything last seen since the day began, then only what the day
+        # itself saw: a row last seen since may have started after it.
+        since = max(1, math.ceil((now - start).total_seconds() / 3600))
+        rows = [row for row in db.error_events_list(limit=MAX_ROWS,
+                                                    since_hours=since)
+                if _on_day(row, start, end)]
         if not rows:
             return False
         rows = _with_what_is_there(key_for(day), rows)

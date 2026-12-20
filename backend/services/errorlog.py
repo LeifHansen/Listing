@@ -336,7 +336,7 @@ def record(*, kind: str = "backend", level: str = "ERROR",
             "exc_type": exc_type[:120],
             "message": scrub(text, max_len=2000),
             "traceback": scrub(trim_traceback(trace), max_len=8000),
-            "route": (route or ctx.get("path") or "")[:200],
+            "route": _route(route or ctx.get("path") or ""),
             "method": (method or ctx.get("method") or "")[:8],
             "status": status,
             "reference": (reference or ctx.get("reference") or "")[:16],
@@ -356,6 +356,16 @@ def record(*, kind: str = "backend", level: str = "ERROR",
         return None
     finally:
         _busy.on = False
+
+
+def _route(value: object) -> str:
+    """Where a failure happened, without what was secret in it. The query
+    string and fragment go (a browser report sends the page's whole address,
+    sign-in codes included), and the path is scrubbed like the message: a
+    media ticket in /media/t/<ticket>/... is a credential good for a day, and
+    it and a session id are both long hex runs (package media-pipeline)."""
+    path = str(value or "").split("#", 1)[0].split("?", 1)[0]
+    return scrub(path, max_len=200)[:200]
 
 
 def _bump_dropped() -> None:

@@ -2354,6 +2354,12 @@ def account_delete(request: Request, response: Response, payload: dict) -> dict:
             503, "Couldn't delete your account just now — nothing was changed. "
                  "Please try again in a moment.")
 
+    # What the volume holds about the account outside the database: its job
+    # records (a running one is stopped) and refunds no ledger can pay now.
+    # Both are local and quick, and neither raises.
+    jobstore.forget_user(uid)
+    owed_refunds.forget_user(uid)
+
     # Photos last, and only after the rows are really gone: one background
     # sweep for the whole account (a thread per listing would spawn thousands
     # on a synced store and exhaust the 1GB machine), so a slow R2 delete never

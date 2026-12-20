@@ -19,7 +19,9 @@ recoverable.
 What gets erased is everything keyed to the matched user: their listings and
 the photos behind them, their marketplace connections and stored tokens, and
 their account row. db.delete_user already does that in one transaction and
-hands back the listing ids so their media can be purged after.
+hands back the listing ids so their media can be purged after. The job
+records and owed refunds the volume holds for them go too (jobstore and
+owed_refunds .forget_user).
 """
 from __future__ import annotations
 
@@ -28,6 +30,7 @@ from typing import Callable, Optional
 
 from .. import db
 from ..config import log
+from . import jobstore, owed_refunds
 
 
 def payload_digest(raw_body: bytes) -> str:
@@ -82,6 +85,9 @@ def purge(ebay_user_id: str,
         if listing_ids is None:
             failures.append(uid)
             continue
+        # The volume's copies of the account: job records and owed refunds.
+        jobstore.forget_user(uid)
+        owed_refunds.forget_user(uid)
         listings += len(listing_ids)
         if purge_media:
             for lid in listing_ids:

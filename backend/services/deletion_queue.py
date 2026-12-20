@@ -42,7 +42,9 @@ How a pass reads the queue (package media-pipeline):
   - three purges in a row refused by the bucket itself end the photo half:
     an outage is not every row's failure, and the rest wait uncharged;
   - one pass at a time. A second caller while one runs stands down at once,
-    and the running pass goes round once more for it.
+    and the running pass goes round once more for it;
+  - last, notices carried out more than config.DELETION_NOTICE_TTL_DAYS ago
+    are removed. Nothing else ever deleted from that table.
 """
 from __future__ import annotations
 
@@ -199,6 +201,7 @@ def run_pending(purge_media: PurgeMedia, limit: int = 500) -> dict:
             out = _one_pass(purge_media, limit)
             total["media"] += out["media"]
             total["notices"] += out["notices"]
+            _prune_notices()
             with _STATE:
                 if not _again:
                     _running = False
@@ -214,6 +217,23 @@ def run_pending(purge_media: PurgeMedia, limit: int = 500) -> dict:
                  "left over from an earlier run", total["media"],
                  total["notices"])
     return total
+
+
+def _prune_notices() -> int:
+    """Remove the eBay deletion notices carried out long enough ago. Never
+    raises: a prune that fails is tried again on the next pass."""
+    days = config.DELETION_NOTICE_TTL_DAYS
+    if days <= 0:
+        return 0
+    try:
+        gone = db.prune_deletion_notices(days)
+    except Exception as exc:  # noqa: BLE001 - housekeeping, never the erasure
+        log.warning("deletion: couldn't prune finished notices: %s", exc)
+        return 0
+    if gone:
+        log.info("deletion: removed %d eBay deletion notice(s) carried out "
+                 "more than %d days ago", gone, days)
+    return gone
 
 
 def make_everything_due() -> bool:

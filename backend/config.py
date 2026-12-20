@@ -1073,6 +1073,10 @@ ERASURE_BUCKET_DOWN_AFTER = max(1, _env_int("ERASURE_BUCKET_DOWN_AFTER", 3))
 # An erasure still outstanding after this many hours is counted as overdue on
 # the console's Compliance tab.
 ERASURE_OVERDUE_HOURS = max(1, _env_int("ERASURE_OVERDUE_HOURS", 24))
+# Days a carried-out eBay deletion notice is kept (without the eBay id, which
+# goes the moment it is carried out) before the drain pass removes it. The
+# retention period is the owner's legal choice; 0 keeps them for ever.
+DELETION_NOTICE_TTL_DAYS = max(0, _env_int("DELETION_NOTICE_TTL_DAYS", 30))
 
 # --- Config warnings -------------------------------------------------------
 # The credentials an operator types by hand into `fly secrets`. Each is paired

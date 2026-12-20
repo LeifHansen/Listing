@@ -1794,6 +1794,13 @@ def delete_user(user_id: str) -> Optional[list[str]]:
             # commit there is a window — small, but the state it produces
             # (rows gone, debt unrecorded) is undetectable afterwards.
             _queue_media_purges(s, user_id, listing_ids)
+            # The error log keeps the bug and loses the person: the row
+            # outlives the account on purpose (see ErrorEvent), the id that
+            # ties it to someone does not.
+            s.execute(update(ErrorEvent).where(ErrorEvent.user_id == user_id)
+                      .values(user_id=""))
+            # Tables other packages keep per account (see the seam).
+            _erase_account_extras(s, user_id, listing_ids)
             s.commit()
             return listing_ids
     except Exception as exc:  # noqa: BLE001 - reported, not swallowed
@@ -2106,6 +2113,12 @@ def finish_deletion_notice(notification_id: str, state: str,
             row.last_error = (last_error or "")[:255]
             finished = state in ("done", "no_match")
             row.completed_at = _now() if finished else None
+            if finished:
+                # The notice is about a person who asked eBay to forget
+                # them. Carried out, the record that it happened keeps its
+                # digest and loses their id; a failed one keeps it, because
+                # the retry has to know whose data to look for.
+                row.ebay_user_id = ""
             # A notice still owed waits before its next try, like a purge.
             row.next_attempt_at = (None if finished else
                                    _now() + erasure_retry_delay(row.attempts))
@@ -4609,3 +4622,183 @@ def erasure_overdue(hours: int = 24) -> dict:
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: erasure_overdue failed: {exc}")
         raise StorageUnavailable("could not read how long the erasures have waited") from exc
+
+
+# The rest of the media pipeline's section: what an account deletion reaches
+# beyond the tables above, the queue's housekeeping, and the reads other
+# modules use instead of this module's private engine and models.
+
+# Tables other packages keep per account. Named, not imported: each arrives
+# with its own package at the merge, and delete_user has to reach it without
+# either package editing the other's lines. A name this build's schema does
+# not have is skipped.
+#
+# session_owners (package consistency) records who an upload session belongs
+# to before its first listing row exists. Those sessions hold photos -- an
+# unsaved upload's originals, GPS and all -- that no listing row names, so
+# their ids are queued for erasure with the account's listings before the
+# rows go (see _erase_account_extras).
+#
+# The AI-consent record (package ai-guard) belongs here too once its table
+# exists: add its name, keyed by `user_id`, to _ACCOUNT_TABLES_ELSEWHERE.
+# password_resets is cleared by its own line in delete_user.
+_UPLOAD_OWNER_TABLE = "session_owners"
+_ACCOUNT_TABLES_ELSEWHERE: tuple[str, ...] = (_UPLOAD_OWNER_TABLE,)
+
+
+def _erase_account_extras(session, user_id: str,
+                          listing_ids: list[str]) -> list[str]:
+    """Inside delete_user's transaction: queue the account's unsaved uploads
+    for erasure and clear the other packages' per-account rows. Returns the
+    upload session ids queued.
+
+    An upload session that a listing row still names is someone else's
+    listing (the account's own rows are already gone by now), so its photos
+    are never queued from here. Raises, like the rest of delete_user: a
+    deletion that cannot record what it owes does not happen."""
+    tables = Base.metadata.tables
+    queued: list[str] = []
+    owners = tables.get(_UPLOAD_OWNER_TABLE)
+    if (owners is not None and "user_id" in owners.c
+            and "session_id" in owners.c):
+        held = set(listing_ids)
+        sessions = [sid for sid in session.execute(
+            select(owners.c.session_id).where(owners.c.user_id == user_id)
+        ).scalars().all() if sid and sid not in held]
+        for start in range(0, len(sessions), _PURGE_BATCH):
+            batch = sessions[start:start + _PURGE_BATCH]
+            listed = set(session.execute(
+                select(ListingRecord.id).where(ListingRecord.id.in_(batch))
+            ).scalars().all())
+            queued.extend(sid for sid in batch if sid not in listed)
+        if queued:
+            _queue_media_purges(session, user_id, queued)
+    for name in _ACCOUNT_TABLES_ELSEWHERE:
+        table = tables.get(name)
+        if table is not None and "user_id" in table.c:
+            session.execute(delete(table).where(table.c.user_id == user_id))
+    return queued
+
+
+def queue_media_purges(listing_ids: list[str], user_id: str = "") -> int:
+    """Record that these sessions' photos are owed an erasure, so the
+    deletion queue's strict, retried pass owns them. Returns how many were
+    queued. RAISES StorageUnavailable: the caller is about to forget the
+    objects, and must not do so unless this landed.
+
+    For the orphan sweep (an abandoned upload's bucket copy, which no row
+    names once its directory is gone) and anything else that removes the
+    last record of stored photos. A row already queued is re-armed."""
+    ids = sorted({str(i) for i in listing_ids if i})
+    if not ids:
+        return 0
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return 0
+        with Session(eng) as s:
+            _queue_media_purges(s, user_id or "", ids)
+            s.commit()
+        return len(ids)
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: queue_media_purges failed: {exc}")
+        raise StorageUnavailable("could not record the photos still owed an "
+                                 "erasure") from exc
+
+
+def media_purge_pending(listing_id: str) -> bool:
+    """Whether this session's photos are owed an erasure (an account that
+    was deleted, an upload that was abandoned). False with no database.
+    RAISES StorageUnavailable: the media routes refuse to serve rather than
+    guess when they cannot tell."""
+    if not listing_id:
+        return False
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return False
+        with Session(eng) as s:
+            return s.get(MediaPurge, listing_id) is not None
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: media_purge_pending failed: {exc}")
+        raise StorageUnavailable("could not read the erasure queue") from exc
+
+
+# How many finished notices one prune statement removes. A batch, so the
+# first prune after this ships (a backlog of every notice eBay ever sent)
+# never holds one long delete on a table the notice endpoint writes to.
+_NOTICE_PRUNE_BATCH = 500
+
+
+def prune_deletion_notices(days: int) -> int:
+    """Remove eBay deletion notices finished more than `days` ago. Returns
+    how many went. RAISES StorageUnavailable.
+
+    Only `done` and `no_match`: a notice still pending or failed is a promise
+    not yet kept, at any age. A redelivery of a pruned notice is recorded
+    afresh and carried out again, which is harmless: the purge is idempotent
+    and finds nothing left to erase."""
+    if days <= 0:
+        return 0
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return 0
+        cutoff = _now() - _dt.timedelta(days=int(days))
+        gone = 0
+        with Session(eng) as s:
+            while True:
+                ids = s.execute(
+                    select(DeletionNotice.notification_id)
+                    .where(DeletionNotice.state.in_(("done", "no_match")),
+                           DeletionNotice.completed_at.is_not(None),
+                           DeletionNotice.completed_at < cutoff)
+                    .limit(_NOTICE_PRUNE_BATCH)).scalars().all()
+                if not ids:
+                    return gone
+                s.execute(delete(DeletionNotice)
+                          .where(DeletionNotice.notification_id.in_(ids)))
+                s.commit()
+                gone += len(ids)
+                if len(ids) < _NOTICE_PRUNE_BATCH:
+                    return gone
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: prune_deletion_notices failed: {exc}")
+        raise StorageUnavailable("could not prune the finished deletion "
+                                 "notices") from exc
+
+
+def owed_refund_state(user_id: str, entry_id: str) -> str:
+    """What the ledger says about a refund that could not be paid.
+
+    "payable": the spend is there and has not all come back, so the failure
+    was the write and the debt stands. "already_settled": everything the
+    spend cost has been given back. "gone": no such spend for this account
+    (deleted with the account, or never its own). "unavailable": there is no
+    database to ask.
+
+    RAISES StorageUnavailable when the ledger could not be read. Only an
+    answer from the ledger itself may write a debt off: calling a transient
+    failure "gone" would drop money a seller is owed."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return "unavailable"
+        with Session(eng) as s:
+            entry = s.get(TokenLedger, entry_id)
+            if (entry is None or entry.kind != "spend"
+                    or entry.user_id != user_id):
+                return "gone"
+            total = (entry.free_part or 0) + (entry.paid_part or 0)
+            # The same sum token_refund clamps against.
+            back = int(s.execute(
+                select(func.coalesce(func.sum(TokenLedger.tokens), 0))
+                .where(TokenLedger.kind == "refund",
+                       TokenLedger.user_id == user_id,
+                       or_(TokenLedger.ref == entry_id,
+                           TokenLedger.ref.like(f"{entry_id}:%")))
+            ).scalar() or 0)
+            return "already_settled" if back >= total else "payable"
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: owed_refund_state failed: {exc}")
+        raise StorageUnavailable("could not read the token ledger") from exc
