@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
-import { Plus, X, Loader2, Video as VideoIcon } from "lucide-react";
+import { Plus, X, Loader2, Scissors, Video as VideoIcon } from "lucide-react";
 import { cn, mediaUrl } from "@/lib/utils";
 import { api, isPhotoFile, isVideoFile, PHOTO_ACCEPT, VIDEO_ACCEPT } from "@/lib/api";
+import { useApp } from "@/store";
 import { useToast } from "@/components/ui/Toaster";
 import { Button } from "@/components/ui/Button";
 import { Section } from "./Section";
@@ -41,6 +42,9 @@ function EbayPhotos({ urls }) {
 // would be two bugs.
 const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes("Files");
 
+const NO_QUEUE = () => () => {};
+const NO_OUTCOMES = {};
+
 // What a move says, to a screen reader and in the options dialog. A move
 // nobody announces is, for someone who cannot see the grid, a button that
 // did nothing.
@@ -51,6 +55,18 @@ const movedMessage = (to, total) => (to === 0
 export function PhotosCard({ w, onEdit, onDelete, onRemoveVideo }) {
   const formImages = w.form.images || [];
   const { toast } = useToast();
+  // Which photos the device queue cut this session (lib/bgRemoval/queue). A
+  // cutout is only ever judged by eye, so the cut ones carry a mark and
+  // their options offer the photo as shot. Only cuts made by this app since
+  // it opened are known: the server does not say which stored photos are
+  // cutouts (yet).
+  const { cutoutQueue } = useApp() || {};
+  const outcomes = useSyncExternalStore(
+    cutoutQueue?.subscribe || NO_QUEUE,
+    () => cutoutQueue?.getState?.().outcomes || NO_OUTCOMES,
+    () => NO_OUTCOMES,
+  );
+  const isCut = (name) => outcomes[`${w.sessionId}/${name}`]?.state === "cut";
 
   // What the last move (or the options dialog) said. Saying the same words
   // twice in a row has to change the text, or a live region stays silent.
@@ -117,6 +133,7 @@ export function PhotosCard({ w, onEdit, onDelete, onRemoveVideo }) {
       fd.append("name", name);
       await api("/api/image/restore-original", { method: "POST", body: fd });
       w.bumpImageVersion?.(name);
+      cutoutQueue?.noteRestored?.(w.sessionId, name);
       say("Back to the photo as shot.");
     } catch (e) {
       say(`Couldn't go back to the photo as shot: ${e.message}`);
@@ -260,6 +277,7 @@ export function PhotosCard({ w, onEdit, onDelete, onRemoveVideo }) {
               dragProps={tileProps(slot)}
               lifted={!!drag && name === formImages[drag.from]}
               wasDrag={wasDrag}
+              cut={isCut(name)}
             />
           </motion.div>
         ))}
@@ -318,6 +336,14 @@ export function PhotosCard({ w, onEdit, onDelete, onRemoveVideo }) {
         // card's hover tip only, which a phone never shows.
         <p className="mt-3 text-13 text-ink-secondary">
           Tap a photo to edit it. Press and hold to drag it, or use ⋯ to move it.
+          {formImages.some(isCut) && (
+            <>
+              {" "}
+              <Scissors size={13} className="inline -mt-0.5" aria-hidden />
+              {" "}marks a photo whose background was removed on this device: check
+              it, and use ⋯ to go back to the photo as shot.
+            </>
+          )}
         </p>
       )}
       {!fromEbay && <VideoCaption w={w} onRemove={onRemoveVideo} />}
@@ -335,6 +361,7 @@ export function PhotosCard({ w, onEdit, onDelete, onRemoveVideo }) {
         index={Math.max(0, optionsAt)}
         total={formImages.length}
         status={said}
+        cut={optionsAt >= 0 && isCut(options.name)}
         restoring={restoring}
         onMove={(to) => moveTo(optionsAt, to)}
         onEdit={() => { const { name } = options; closeOptions(); onEdit(name); }}

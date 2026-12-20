@@ -5,7 +5,14 @@
  * the studio waits its turn at the back. A photo the device could not cut is
  * given up on WITH its reason (so it is not offered forever); a device that
  * cannot cut at all ends the run and leaves the rest pending for one that
- * can. Stop and sign-out let go of everything.
+ * can. Stop cancels the photo in hand and lets go of the rest; sign-out
+ * forgets everything.
+ *
+ * And it says what it did: which photos it cut and which it kept as shot
+ * (the grid marks the cut ones), and, once a run ends, a summary that stays
+ * until it is dismissed. Stop used to leave the photo in hand being cut and
+ * SAVED with the answer dropped on the floor, so the tile showed the photo
+ * as shot over a server copy that was the cutout.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -165,7 +172,34 @@ describe("the device queue", () => {
     expect(cutPhoto).toHaveBeenCalledTimes(1);
   });
 
-  it("lets go of everything when stopped or signed out", async () => {
+  it("cancels the photo in hand on Stop, and starts no other", async () => {
+    let signal;
+    cutPhoto.mockImplementation((args) => {
+      signal = args.signal;
+      return new Promise((resolve, reject) => {
+        args.signal.addEventListener("abort", () => reject(new LocalCutoutError("cancelled")));
+      });
+    });
+    const done = vi.fn();
+    const q = createCutoutQueue({ onPhotoDone: done });
+    q.add([photo("img_000.jpg"), photo("img_001.jpg"), photo("img_002.jpg")]);
+    await tick();
+    expect(signal.aborted).toBe(false);
+    q.stop();
+    expect(signal.aborted).toBe(true);
+    await tick();
+    expect(done).not.toHaveBeenCalled();
+    expect(cutPhoto).toHaveBeenCalledTimes(1);
+    expect(posts).toHaveLength(0);   // nothing given up on: all three wait
+    // The two never reached, and the one cancelled in hand, wait for next time.
+    expect(q.getState()).toMatchObject({
+      running: false, stopped: true, finished: true, done: 0, notStarted: 3,
+    });
+  });
+
+  it("still tells the screen about a photo whose cutout was saved as Stop was pressed", async () => {
+    // The save had gone out: the server holds the cutout, so the tile must
+    // stop showing the photo as shot.
     let release;
     cutPhoto.mockImplementation(() => new Promise((r) => { release = r; }));
     const done = vi.fn();
@@ -173,13 +207,66 @@ describe("the device queue", () => {
     q.add([photo("img_000.jpg"), photo("img_001.jpg")]);
     await tick();
     q.stop();
+    release({ version: 1, provider: "ios" });
+    await tick();
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(done.mock.calls[0][0].name).toBe("img_000.jpg");
+    expect(cutPhoto).toHaveBeenCalledTimes(1);
+    expect(q.getState()).toMatchObject({ running: false, stopped: true, done: 1, notStarted: 1 });
+    expect(q.outcomeOf("s1", "img_000.jpg")).toMatchObject({ state: "cut", provider: "ios" });
+  });
+
+  it("forgets everything on sign-out, a save that comes back afterwards included", async () => {
+    let release;
+    cutPhoto.mockImplementation(() => new Promise((r) => { release = r; }));
+    const done = vi.fn();
+    const q = createCutoutQueue({ onPhotoDone: done });
+    q.add([photo("img_000.jpg"), photo("img_001.jpg")]);
+    await tick();
+    q.reset();
     release({ version: 1 });
     await tick();
     expect(done).not.toHaveBeenCalled();
-    expect(cutPhoto).toHaveBeenCalledTimes(1);
-    expect(q.getState()).toMatchObject({ running: false, stopped: true });
-    q.reset();
-    expect(q.getState()).toMatchObject({ running: false, total: 0, done: 0 });
+    expect(q.getState()).toMatchObject({ running: false, total: 0, done: 0, finished: false, outcomes: {} });
+  });
+
+  it("keeps an honest summary of the run until it is dismissed", async () => {
+    cutPhoto.mockImplementation(async ({ name }) => {
+      if (name === "img_001.jpg") throw new LocalCutoutError("nothing_found");
+      return { version: 1, provider: "ios" };
+    });
+    const q = createCutoutQueue({ cloudAllowed: () => false });
+    q.add([photo("img_000.jpg"), photo("img_001.jpg"), photo("img_002.jpg")]);
+    await settle(q);
+    expect(q.getState()).toMatchObject({
+      running: false, finished: true, stopped: false, done: 2, failed: 1, notStarted: 0,
+      firstCut: { name: "img_000.jpg" },
+    });
+    expect(q.getState().kept).toEqual([
+      { session_id: "s1", name: "img_001.jpg", reason: "No item was found in this photo — it was kept as shot." },
+    ]);
+    // What the grid reads: which were cut, which were kept and why.
+    expect(q.outcomeOf("s1", "img_000.jpg")).toMatchObject({ state: "cut" });
+    expect(q.outcomeOf("s1", "img_001.jpg")).toMatchObject({ state: "kept" });
+    expect(q.outcomeOf("s1", "img_009.jpg")).toBeUndefined();
+
+    q.dismiss();
+    expect(q.getState().finished).toBe(false);
+    // Dismissing the summary is not forgetting what was cut.
+    expect(q.outcomeOf("s1", "img_000.jpg")).toMatchObject({ state: "cut" });
+    q.noteRestored("s1", "img_000.jpg");
+    expect(q.outcomeOf("s1", "img_000.jpg")).toBeUndefined();
+  });
+
+  it("ends the run with the reason, and the count left waiting, when the device cannot cut", async () => {
+    cutPhoto.mockImplementation(async () => { throw new LocalCutoutError("model_unavailable"); });
+    const q = createCutoutQueue({ cloudAllowed: () => false });
+    q.add([photo("img_000.jpg"), photo("img_001.jpg")]);
+    await settle(q);
+    expect(q.getState()).toMatchObject({
+      running: false, finished: true, done: 0, failed: 0, notStarted: 2,
+      message: "The background remover is still downloading on this device.",
+    });
   });
 
   it("waits while the app is in the background", async () => {

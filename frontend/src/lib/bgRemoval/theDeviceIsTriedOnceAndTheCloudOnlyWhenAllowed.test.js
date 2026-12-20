@@ -223,3 +223,39 @@ describe("the studio's preview", () => {
     expect(hits("/api/image/remove-bg")).toHaveLength(1);
   });
 });
+
+// The queue's Stop reaches the cut through an AbortSignal. Once it has fired
+// nothing new goes out -- but a save already sent is let finish, because the
+// server may have done it, and aborting it would only stop the screen hearing
+// that the photo it shows as shot is now a cutout.
+describe("a Stop", () => {
+  it("sends nothing once it has fired: no save, no cloud cut", async () => {
+    const stop = new AbortController();
+    plugin.segment.mockImplementation(async () => {
+      stop.abort();
+      return { mask: btoa("png"), width: 4, height: 3 };
+    });
+    await expect(cutPhoto({ sessionId: "s1", name: "img_000.jpg", allowCloud: true, signal: stop.signal }))
+      .rejects.toMatchObject({ code: "cancelled" });
+    expect(hits("/api/cutout/apply")).toHaveLength(0);
+    expect(hits("/api/cutout/cloud")).toHaveLength(0);
+  });
+
+  it("lets a save that has already gone out finish, and answers with it", async () => {
+    const stop = new AbortController();
+    const fetchBefore = globalThis.fetch;
+    let applySignal = null;
+    vi.stubGlobal("fetch", vi.fn((url, opts = {}) => {
+      if (String(url).includes("/api/cutout/apply")) {
+        applySignal = opts.signal;
+        stop.abort();   // Stop pressed while the save is on its way
+      }
+      return fetchBefore(url, opts);
+    }));
+    const saved = await cutPhoto({ sessionId: "s1", name: "img_000.jpg", signal: stop.signal });
+    expect(saved).toMatchObject({ version: 1, updated_at: "now" });
+    // The save's request did not go down with the Stop.
+    expect(stop.signal.aborted).toBe(true);
+    expect(applySignal?.aborted ?? false).toBe(false);
+  });
+});
