@@ -400,7 +400,7 @@ export function joinItemNotes(parts) {
 
 export function AiNotesStep({ items, values, onChange, onSubmit,
                               onDeletePhoto, onDeleteItem, onMergeItems,
-                              onSplit, google, googleEnabled, onAskGoogle,
+                              onSplit, onDiscard, google, googleEnabled, onAskGoogle,
                               prices: pricesProp, onPriceChange }) {
   const notes = values || {};
   const googleOn = !!googleEnabled;
@@ -741,6 +741,39 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
     }
   };
 
+  // Throwing the whole upload away. Bigger than any removal on the screen and
+  // not one the server can take back, so it asks first, and says what goes.
+  // What was waiting on an Undo is let go rather than sent: there is no job
+  // left for it to change. If the discard itself fails, it is sent after all
+  // -- the step is still here, and those removals were meant.
+  const [discarding, setDiscarding] = useState(false);
+  const discard = async () => {
+    const photoCount = rows.reduce((n, it) => n + Math.max(0,
+      (it.photo_count || it.photos?.length || 0)
+        - (it.photos || []).filter((p) => deleted.has(p)).length), 0);
+    const photos = `${photoCount} ${photoCount === 1 ? "photo" : "photos"}`;
+    const yes = await confirm({
+      title: single ? "Discard this upload?" : "Discard this batch?",
+      message: `The ${photos}, how they were sorted and anything you typed `
+        + "here will go. Nothing is drafted or charged. To list "
+        + `${photoCount === 1 ? "it" : "them"} later you'll upload `
+        + `${photoCount === 1 ? "it" : "them"} again — this can't be undone.`,
+      confirmLabel: single ? "Discard upload" : "Discard batch",
+      cancelLabel: "Keep it",
+      danger: true,
+    });
+    if (!yes) return;
+    const parked = removals.release();
+    setDiscarding(true);
+    try {
+      await onDiscard();
+    } catch {
+      parked.forEach((sendIt) => sendIt());
+    } finally {
+      setDiscarding(false);
+    }
+  };
+
   // The first line whose price is not a price, focused and brought into
   // view: the status under Approve and Continue says one is holding it up,
   // and a tap on that goes straight to it.
@@ -1030,6 +1063,18 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
         </div>
       </div>
 
+      {/* Throwing the upload away, apart from the button that keeps it and
+          never pinned with it: a step this far from Approve and Continue is
+          one a thumb does not take by accident. It asks first (`discard`). */}
+      {onDiscard && (
+        <div className="flex">
+          <Button variant="ghost" onClick={discard} loading={discarding}
+            disabled={submitting}>
+            <Trash2 aria-hidden />
+            {single ? "Discard this upload" : "Discard this batch"}
+          </Button>
+        </div>
+      )}
     </motion.div>
   );
 }

@@ -68,6 +68,18 @@ export function useDeferredRemovals() {
     return Promise.all(ids.map((id) => send(id))).then((oks) => oks.every(Boolean));
   }, [send]);
 
+  // Let go of everything held without sending it, because what it was for
+  // has gone (the whole upload was discarded). Returns the senders, so a
+  // discard that fails can still send them.
+  const release = useCallback(() => {
+    const senders = [...held.current.values()].map((entry) => {
+      clearTimeout(entry.timer);
+      return entry.send;
+    });
+    held.current.clear();
+    return senders;
+  }, []);
+
   useEffect(() => {
     const onHide = () => {
       if (document.visibilityState === "hidden") flush();
@@ -79,5 +91,5 @@ export function useDeferredRemovals() {
     };
   }, [flush]);
 
-  return { hold, takeBack, flush };
+  return { hold, takeBack, flush, release };
 }
