@@ -129,6 +129,28 @@ describe("InfoTip", () => {
     delete document.documentElement.clientWidth;
   });
 
+  it("stays on the part of a too-wide page that is on the glass", () => {
+    // At 200% text the editor is 447px wide on a 320px phone and the glass
+    // shows 52px to 372px of it; a fixed bubble is placed in the 447px page.
+    Object.defineProperty(window, "visualViewport", {
+      value: { offsetLeft: 52, offsetTop: 0, width: 320, height: 568, scale: 1,
+               addEventListener() {}, removeEventListener() {} },
+      configurable: true,
+    });
+    try {
+      mount(<InfoTip text="The AI couldn't pin this item down from the photos." label="AI" />);
+      const tip = tipButton();
+      tip.getBoundingClientRect = () => ({ left: 60, top: 100, bottom: 120, width: 20, height: 20 });
+      press(tip);
+      const left = parseFloat(bubble().style.left);
+      const width = parseFloat(bubble().style.width);
+      expect(left).toBeGreaterThanOrEqual(52 + 12);
+      expect(left + width).toBeLessThanOrEqual(52 + 320 - 12);
+    } finally {
+      delete window.visualViewport;
+    }
+  });
+
   it("does not press the field it shares a label with", () => {
     const changed = vi.fn();
     mount(

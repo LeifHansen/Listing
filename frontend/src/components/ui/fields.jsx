@@ -64,19 +64,28 @@ export function useTip(text) {
   // screen's edges, and flipped above when there is no room below (the
   // keyboard, the tab bar and the bottom of a short phone all take that room
   // away).
+  //
+  // "The screen" is the visual viewport -- the part of the page that is on
+  // the glass -- in the layout viewport's coordinates, which is what a fixed
+  // bubble is placed in. They differ when a page is wider than the phone (at
+  // 200% text the editor is 447px wide on a 320px SE, and the glass shows
+  // 52px to 372px of it): clamped to the layout viewport, the bubble started
+  // 40px off the left of the screen.
   useLayoutEffect(() => {
     if (!open || !trigger.current) { setPlace(null); return; }
     const at = trigger.current.getBoundingClientRect();
     const view = window.visualViewport;
-    const viewWidth = document.documentElement.clientWidth || window.innerWidth;
-    const viewHeight = view ? view.height + view.offsetTop : window.innerHeight;
+    const viewLeft = view ? view.offsetLeft : 0;
+    const viewTop = view ? view.offsetTop : 0;
+    const viewWidth = view ? view.width : (document.documentElement.clientWidth || window.innerWidth);
+    const viewBottom = view ? view.height + view.offsetTop : window.innerHeight;
     const width = Math.min(TIP_WIDTH, viewWidth - TIP_MARGIN * 2);
-    const left = Math.max(TIP_MARGIN,
-      Math.min(at.left + at.width / 2 - width / 2, viewWidth - TIP_MARGIN - width));
+    const left = Math.max(viewLeft + TIP_MARGIN,
+      Math.min(at.left + at.width / 2 - width / 2, viewLeft + viewWidth - TIP_MARGIN - width));
     const height = bubble.current?.offsetHeight || 0;
     const below = at.bottom + TIP_GAP;
-    const fitsBelow = below + height <= viewHeight - TIP_MARGIN;
-    const top = fitsBelow || at.top - TIP_GAP - height < TIP_MARGIN
+    const fitsBelow = below + height <= viewBottom - TIP_MARGIN;
+    const top = fitsBelow || at.top - TIP_GAP - height < viewTop + TIP_MARGIN
       ? below : at.top - TIP_GAP - height;
     setPlace((was) => (was && was.left === left && was.top === top && was.width === width
       ? was : { left, top, width }));

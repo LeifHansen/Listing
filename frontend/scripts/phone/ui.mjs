@@ -5,7 +5,12 @@
  *
  * The double-tap leg presses with real touches, because the defect it holds
  * shut (MG-01) only existed between two real taps: the first opened "Delete
- * this listing?" and the second, 150-400 ms later, pressed its Delete. */
+ * this listing?" and the second, 150-400 ms later, pressed its Delete.
+ *
+ * The later legs hold the rest of the shared layer: the segmented control's
+ * chosen option (Segmented.jsx), the focus ring and the theme's native
+ * controls (tokens.css), and a chip and a field that say what they mean
+ * without colour (badges.jsx, fields.jsx). */
 
 const drafts = (t) => t.makeApi({ drafts: 6 });
 const deletes = (app) => app.requests.filter((q) => q.method === "DELETE").length;
@@ -23,6 +28,32 @@ async function firstDraftDelete(t, page) {
   await page.waitForTimeout(250);
   return del;
 }
+
+/** WCAG contrast of two computed rgb()/rgba() colours, the second taken
+ *  as opaque (what a translucent first one sits on). */
+function contrast(a, b) {
+  const rgb = (c) => (c.match(/[\d.]+/g) || []).map(Number);
+  const [r1, g1, b1, a1 = 1] = rgb(a);
+  const [r2, g2, b2] = rgb(b);
+  const mix = [r1 * a1 + r2 * (1 - a1), g1 * a1 + g2 * (1 - a1), b1 * a1 + b2 * (1 - a1)];
+  const lum = ([r, g, bl]) => {
+    const f = (v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; };
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(bl);
+  };
+  const [hi, lo] = [lum(mix), lum([r2, g2, b2])].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** A draft the AI was unsure of, with no price yet: the editor shows the
+ *  confidence badge and flags the price as needed to publish. */
+const unsureDraft = (t) => {
+  const record = { id: "d1", status: "draft", updated_at: "2026-08-30T10:00:00Z", title: "Draft 1",
+    conflicts: [], listing: t.listing(1, { price: null, ai_confidence: "low" }) };
+  return t.makeApi({ drafts: 1, extra: {
+    "/api/listings/d1": record,
+    "/api/listings": { authed: true, db: { configured: true, connected: true }, listings: [record] },
+  } });
+};
 
 const NOTES = Array.from({ length: 16 }, (_, i) => ({
   id: `n${i}`, kind: "sold", listing_id: `l${i}`, read: i > 3,
@@ -298,14 +329,17 @@ export const legs = [
             return cs.position === "fixed" && cs.zIndex === "80" && cs.visibility !== "hidden";
           });
           const r = panel?.getBoundingClientRect();
+          // The glass, in the same (layout viewport) coordinates as the
+          // bubble: a page wider than the phone is panned, not shrunk.
+          const glass = { left: visualViewport.offsetLeft, right: visualViewport.offsetLeft + visualViewport.width };
           return { expanded: !!open, panel: r && { left: r.left, right: r.right, top: r.top, bottom: r.bottom },
-                   font: panel ? parseFloat(getComputedStyle(panel).fontSize) : 0 };
+                   glass, font: panel ? parseFloat(getComputedStyle(panel).fontSize) : 0 };
         });
         t.expect(bubble.expanded, `${at} tapping the tip did not open it`);
         t.expect(!!bubble.panel, `${at} no tip bubble on screen`);
         if (bubble.panel) {
-          t.expect(bubble.panel.left >= -0.5 && bubble.panel.right <= t.screen.width + 0.5,
-            `${at} the tip spans ${Math.round(bubble.panel.left)}-${Math.round(bubble.panel.right)} on a ${t.screen.width}px screen`);
+          t.expect(bubble.panel.left >= bubble.glass.left - 0.5 && bubble.panel.right <= bubble.glass.right + 0.5,
+            `${at} the tip spans ${Math.round(bubble.panel.left)}-${Math.round(bubble.panel.right)} where the screen shows ${Math.round(bubble.glass.left)}-${Math.round(bubble.glass.right)}`);
           t.expect(bubble.font >= 12, `${at} the tip is ${bubble.font}px`);
         }
         const over = await page.evaluate(() => window.__phone.overflow());
@@ -334,6 +368,128 @@ export const legs = [
         await page.waitForTimeout(250);
         t.expect(await page.locator('button[aria-label^="About "][aria-expanded="true"]').count() === 0,
           `${at} a tap elsewhere did not close the tip`);
+      }
+    },
+  },
+  {
+    name: "the chosen half of Manage is filled, finger-sized, and the row fits at 200% text",
+    devices: ["se", "iphone"],
+    themes: ["light", "dark"],
+    async run(t) {
+      for (const scale of [1, 2]) {
+        const { page } = await t.open({ api: t.makeApi({ drafts: 1, live: 2 }), textScale: scale });
+        const at = `at ${scale * 100}% text`;
+        await t.tab(page, "Manage");
+        const group = page.locator('[role="group"][aria-label="Manage"]');
+        await group.waitFor();
+        const seen = await group.evaluate((g) => {
+          const card = getComputedStyle(g).backgroundColor;
+          return [...g.querySelectorAll("button")].map((b) => {
+            const cs = getComputedStyle(b);
+            return { label: b.textContent.trim(), pressed: b.getAttribute("aria-pressed") === "true",
+                     bg: cs.backgroundColor, fg: cs.color, card };
+          });
+        });
+        const chosen = seen.find((o) => o.pressed);
+        t.expect(!!chosen, `${at} no option of Listings / Sales is pressed`);
+        if (chosen) {
+          const fill = contrast(chosen.bg, chosen.card);
+          t.expect(fill >= 3, `${at} the chosen option's fill is ${fill.toFixed(2)}:1 against the card`);
+          const words = contrast(chosen.fg, chosen.bg);
+          t.expect(words >= 4.5, `${at} the chosen option's words are ${words.toFixed(2)}:1 on its fill`);
+        }
+        for (const o of seen.filter((x) => !x.pressed)) {
+          t.expect(o.bg === "rgba(0, 0, 0, 0)", `${at} "${o.label}" is filled without being chosen`);
+        }
+        t.none(await page.evaluate(() => window.__phone.tapTargets({ scope: '[role="group"][aria-label="Manage"]' })),
+          `${at} Listings / Sales options that cannot be tapped cleanly`);
+        const over = await page.evaluate(() => window.__phone.overflow());
+        t.expect(!over, `${at} the page is wider than the screen: ${JSON.stringify(over)}`);
+        await group.evaluate((g) => g.scrollIntoView({ block: "center" }));
+        await t.shot(page, `segmented-${scale * 100}`);
+      }
+    },
+  },
+  {
+    name: "a focused field keeps its corners, and native controls take the theme",
+    devices: ["iphone"],
+    themes: ["light", "dark"],
+    async run(t) {
+      const { page } = await t.open({ api: drafts(t) });
+      await t.tab(page, "List");
+      await page.getByRole("button", { name: /Review & List/ }).first().click();
+      const field = page.locator("main input[type=text], main input:not([type])").first();
+      await field.waitFor();
+      await field.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      const corners = await field.evaluate((el) => getComputedStyle(el).borderTopLeftRadius);
+      // Into the field from the keyboard, so :focus-visible is what draws.
+      await field.evaluate((el) => {
+        const all = [...document.querySelectorAll("button, input, select, textarea, a[href]")];
+        all[all.indexOf(el) - 1]?.focus();
+      });
+      await page.keyboard.press("Tab");
+      const focused = await field.evaluate((el) => ({
+        is: document.activeElement === el,
+        visible: el.matches(":focus-visible"),
+        radius: getComputedStyle(el).borderTopLeftRadius,
+      }));
+      t.expect(focused.is && focused.visible, "Tab did not land on the field with a visible focus");
+      t.expect(focused.radius === corners,
+        `a focused field's corners went from ${corners} to ${focused.radius}`);
+      const scheme = await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+      t.expect(scheme === t.theme, `native controls draw in the ${scheme} scheme on the ${t.theme} theme`);
+      await t.shot(page, "focused-field");
+    },
+  },
+  {
+    name: "the editor's AI badge opens its meaning on a tap, and a needed field says so without colour",
+    devices: ["se", "iphone"],
+    themes: ["light", "dark"],
+    async run(t) {
+      for (const scale of [1, 2]) {
+        const { page } = await t.open({ api: unsureDraft(t), textScale: scale });
+        const at = `at ${scale * 100}% text`;
+        await t.tab(page, "List");
+        await page.getByRole("button", { name: /Review & List/ }).first().click();
+        const badge = page.getByRole("button", { name: "AI confidence: low" });
+        await badge.waitFor();
+        t.none(await page.evaluate(() => {
+          const b = [...document.querySelectorAll("button")].find((x) => x.textContent.trim() === "AI confidence: low");
+          b.setAttribute("data-probe", "");
+          return window.__phone.tapTargets({ scope: "[data-probe]" });
+        }), `${at} the AI badge cannot be tapped cleanly`);
+        const [x, y] = await centre(badge);
+        await page.touchscreen.tap(x, y);
+        await page.waitForTimeout(300);
+        const bubble = await page.evaluate(() => {
+          const el = document.querySelector("[data-info-tip]");
+          const r = el?.getBoundingClientRect();
+          return el && { text: el.textContent, left: r.left, right: r.right,
+                         glassLeft: visualViewport.offsetLeft,
+                         glassRight: visualViewport.offsetLeft + visualViewport.width };
+        });
+        t.expect(!!bubble && /check the title, brand and price/.test(bubble.text),
+          `${at} tapping the AI badge showed ${JSON.stringify(bubble?.text)}`);
+        if (bubble) {
+          t.expect(bubble.left >= bubble.glassLeft - 0.5 && bubble.right <= bubble.glassRight + 0.5,
+            `${at} the badge's bubble spans ${Math.round(bubble.left)}-${Math.round(bubble.right)} where the screen shows ${Math.round(bubble.glassLeft)}-${Math.round(bubble.glassRight)}`);
+        }
+        await t.shot(page, `ai-badge-${scale * 100}`);
+        await page.keyboard.press("Escape");
+
+        const flag = await page.evaluate(() => {
+          const input = [...document.querySelectorAll("input")].find((el) => el.getAttribute("data-fix") === "warn");
+          if (!input) return null;
+          const said = (input.getAttribute("aria-describedby") || "").split(" ")
+            .map((id) => document.getElementById(id)?.textContent || "").join(" ");
+          const mark = document.querySelector('[id$="-fix"] svg');
+          return { said, mark: !!mark };
+        });
+        t.expect(!!flag, `${at} no field is flagged as needed on a draft with no price`);
+        if (flag) {
+          t.expect(flag.mark, `${at} the needed field is marked by its border colour alone`);
+          t.expect(flag.said.includes("Needed to publish"), `${at} the needed field is described as "${flag.said}"`);
+        }
       }
     },
   },
