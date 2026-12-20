@@ -231,6 +231,84 @@ def r2_public_urls() -> bool:
 NATIVE_APP_ORIGIN = os.getenv("NATIVE_APP_ORIGIN", "capacitor://localhost").strip().rstrip("/")
 
 
+# --- The app shell: its way back in, and what it may sell (package oauth) ---
+#
+# A marketplace sign-in started from the iOS or Android app runs in the
+# system browser (SFSafariViewController / a Custom Tab), not in the app's own
+# webview, so the eBay or Etsy page never shares a window with the native
+# bridge. The flow comes back to the app through a link in the app's own URL
+# scheme: <APP_URL_SCHEME>://connect?result=... . The builds register that
+# scheme (frontend/scripts/native-prepare.mjs writes it into Info.plist and
+# the Android manifest), so the two must name the same one; change it here and
+# every installed build's return trip stops working. One scheme serves both
+# platforms, which is what NATIVE_APP_ORIGIN could never do (an iOS origin is
+# meaningless to Android and the other way round).
+_DEFAULT_APP_URL_SCHEME = "com.thryftshop.app"
+
+
+def _url_scheme(raw: str) -> str:
+    """A URL scheme as RFC 3986 spells one, or the default. A typo here would
+    otherwise be written into every return link the server hands out."""
+    value = (raw or "").strip().lower().rstrip(":/")
+    allowed = set("abcdefghijklmnopqrstuvwxyz0123456789+.-")
+    if (value and value.isascii() and value[0].isalpha()
+            and all(c in allowed for c in value)):
+        return value
+    if value:
+        log.warning("APP_URL_SCHEME=%r is not a URL scheme; using %s",
+                    raw, _DEFAULT_APP_URL_SCHEME)
+    return _DEFAULT_APP_URL_SCHEME
+
+
+APP_URL_SCHEME = _url_scheme(os.getenv("APP_URL_SCHEME", ""))
+
+# The origins the bundled app's pages live on, and which store build each one
+# is: Capacitor serves iOS from capacitor://localhost and Android from
+# https://localhost (http://localhost on builds older than Capacitor 6). The
+# same list CORS admits. A configured NATIVE_APP_ORIGIN that is none of these
+# is still the app, of a platform nobody can name, and is treated as such.
+_APP_SHELL_PLATFORMS = {
+    "capacitor://localhost": "ios",
+    "https://localhost": "android",
+    "http://localhost": "android",
+}
+
+# Which store builds may be offered token packs at all. Empty by default, and
+# that default is the point: a request from the app shell is answered as if
+# billing could not sell -- no packs, no checkout, no invitation to buy --
+# whatever TOKENS_ENABLED and STRIPE_SECRET_KEY say. Switching billing on can
+# then meter AI in an approved binary, but never put a price in front of an
+# App Store or Play reviewer. A build that is meant to sell needs this AND a
+# binary built for it (THRYFT_NATIVE_PURCHASES in native-prepare.mjs).
+# Comma-separated platforms: "ios", "android". The web is never affected.
+NATIVE_TOKEN_SALES = frozenset(
+    p.strip().lower() for p in os.getenv("NATIVE_TOKEN_SALES", "").split(",")
+    if p.strip().lower() in ("ios", "android"))
+
+
+def app_shell_platform(origin: str) -> str:
+    """"ios" or "android" when `origin` is the bundled app's, "app" for the
+    configured app origin of a platform nobody can name, "" for anything else
+    (the website, a script, a request that sent no Origin)."""
+    origin = (origin or "").strip().rstrip("/").lower()
+    if not origin:
+        return ""
+    if origin in _APP_SHELL_PLATFORMS:
+        return _APP_SHELL_PLATFORMS[origin]
+    return "app" if origin == NATIVE_APP_ORIGIN.lower() else ""
+
+
+def app_shell_may_buy(origin: str) -> bool:
+    """May a request from `origin` be offered something to buy? Always yes for
+    the website; for the app shell only when its platform is in
+    NATIVE_TOKEN_SALES. An app origin whose platform cannot be named is never
+    sold to: the switch has to say which store it is talking about."""
+    platform = app_shell_platform(origin)
+    return not platform or platform in NATIVE_TOKEN_SALES
+
+# --- end of package oauth's block --------------------------------------------
+
+
 # --- The hostnames this app answers on -------------------------------------
 # The app is reachable on more than one origin (app.thryftshop.com and its
 # listing-*.fly.dev host). That is invisible to almost everything -- URLs are

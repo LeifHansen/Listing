@@ -119,16 +119,41 @@ def next_reset(now: Optional[_dt.datetime] = None) -> str:
 # free to drift apart without a single test failing.
 
 
-def status(user_id: Optional[str]) -> dict:
-    """Balance + catalog for the UI. Safe for anonymous callers (no balance)."""
+def may_sell_to(origin: str) -> bool:
+    """May the caller whose request carried this Origin be offered a token
+    pack at all? Yes for the website; for the bundled app only when
+    NATIVE_TOKEN_SALES names its platform (config.app_shell_may_buy).
+
+    Decided on the server, per request, because the binary cannot be trusted
+    to decide it: an approved iOS build showed whatever this catalog listed,
+    so switching billing on put prices in front of a store reviewer."""
+    return config.app_shell_may_buy(origin)
+
+
+def can_buy(origin: str) -> bool:
+    """May a sentence written for this caller invite a purchase? Only when
+    there is something to buy with (Stripe is configured) AND this caller may
+    be sold to. Anything less and the invitation is a dead end at best, and
+    in a store build an instruction to buy outside the store."""
+    return config.stripe_ready() and may_sell_to(origin)
+
+
+def status(user_id: Optional[str], *, may_buy: bool = True) -> dict:
+    """Balance + catalog for the UI. Safe for anonymous callers (no balance).
+
+    `may_buy=False` is the answer for a caller that must not be offered a
+    purchase (see may_sell_to): the same balance, costs and reset date, with
+    no packs and `stripe: false` -- the state every client already renders as
+    "nothing to buy here". With the default the answer is exactly what it
+    always was, which is what keeps the website's pricing untouched."""
     out = {
         "enabled": enabled(),
-        "stripe": config.stripe_ready(),
+        "stripe": config.stripe_ready() and may_buy,
         "free_quota": config.FREE_TOKENS_PER_MONTH,
         "resets_on": next_reset(),
         "costs": dict(COSTS),
         "packs": [{k: p[k] for k in ("id", "tokens", "usd_cents", "label")}
-                  for p in PACKS],
+                  for p in PACKS] if may_buy else [],
     }
     if not enabled() or not user_id:
         return out

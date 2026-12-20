@@ -2169,8 +2169,15 @@ app.include_router(auth_routes.router)
 def tokens_status(request: Request) -> dict:
     """Balance, feature costs, packs, and the next free reset — everything the
     balance chip and the buy dialog render. Anonymous callers get the catalog
-    without a balance."""
-    return tokens.status(deps.uid(request))
+    without a balance.
+
+    A store build of the app gets no packs and no payment method unless the
+    owner has named its platform (config.NATIVE_TOKEN_SALES): an approved
+    binary shows whatever this lists, so the server, not the binary, is what
+    keeps prices away from a build that must not sell. The website's answer
+    is unchanged."""
+    may_buy = tokens.may_sell_to(request.headers.get("origin", ""))
+    return tokens.status(deps.uid(request), may_buy=may_buy)
 
 
 @app.get("/api/tokens/history")
@@ -2184,6 +2191,14 @@ def tokens_history(request: Request) -> dict:
 @app.post("/api/tokens/checkout")
 def tokens_checkout(request: Request, payload: dict) -> dict:
     """Start a Stripe Checkout for a token pack; returns the payment URL."""
+    # Before anything else, the app shell's answer: a build that must not
+    # sell is refused whatever billing says, so not even "billing isn't
+    # enabled" reaches it. Only a stale catalog or a hand-made request gets
+    # here -- the catalog this build was served had no packs in it.
+    if not tokens.may_sell_to(request.headers.get("origin", "")):
+        return JSONResponse(status_code=403, content={
+            "code": "purchase_unavailable",
+            "detail": "That isn't available in the app."})
     if not tokens.enabled():
         raise HTTPException(400, "Token billing isn't enabled on this server.")
     uid = deps.uid(request)
