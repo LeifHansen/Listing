@@ -157,6 +157,51 @@ function sameIds(a, b) {
   return x.length === y.length && x.every((id, i) => id === y[i]);
 }
 
+// A listing's content as text, remembered per object: a refresh compares
+// each listing it read against the copy on screen, and the copy on screen is
+// usually the one compared last time.
+const contentOf = new WeakMap();
+function listingContent(item) {
+  let text = contentOf.get(item);
+  if (text === undefined) {
+    try { text = JSON.stringify(item); } catch (e) { text = null; }
+    contentOf.set(item, text);
+  }
+  return text;
+}
+
+// The listings a refresh read, with every one whose content did not change
+// replaced by the object already on screen -- and the very same array when
+// nothing changed at all. Every write and every return to the app re-reads
+// the page, and a fresh object for each of 300 unchanged listings re-rendered
+// all 300 cards to show the one that changed. Compared by content, not by
+// `updated_at`: a server write that does not bump it (a status sweep, a sale
+// landing) must still reach its card.
+function keepUnchanged(prev, next) {
+  if (!prev || !prev.length) return next;
+  const onScreen = new Map(prev.map((item) => [item.id, item]));
+  const out = next.map((item) => {
+    const old = onScreen.get(item.id);
+    if (!old) return item;
+    const was = listingContent(old);
+    return was !== null && was === listingContent(item) ? old : item;
+  });
+  return out.length === prev.length && out.every((item, i) => item === prev[i]) ? prev : out;
+}
+
+// The layout a seller who never chose one starts on: the dense list on a
+// phone-width screen, where the grid is one card per screen under the page's
+// chrome (a 300-listing store was 137,000 px of scrolling), and the grid
+// everywhere else. Only the default: a seller who picked either keeps it.
+const PHONE_WIDTH = "(max-width: 639px)";
+function defaultListingsLayout() {
+  try {
+    return window.matchMedia?.(PHONE_WIDTH)?.matches ? "list" : "grid";
+  } catch (e) {
+    return "grid";
+  }
+}
+
 // Per user, so connecting a different eBay account (or a different person on
 // a shared device) still gets the first-run import rather than inheriting
 // someone else's "recently synced".
@@ -231,9 +276,9 @@ function assumedAccount() {
   return { id, email, display_name, role, created_at };
 }
 
-// The same account, with nothing about it changed? Compared field by field:
-// the server's user is a flat record of plain values.
-function sameAccount(a, b) {
+// The same record, with nothing about it changed? Compared field by field,
+// for flat records of plain values (the server's user, the listings state).
+function sameFields(a, b) {
   const ka = Object.keys(a || {});
   const kb = Object.keys(b || {});
   return ka.length === kb.length && ka.every((k) => Object.is(a[k], b[k]));
@@ -499,9 +544,10 @@ export function AppProvider({ children }) {
   // localStorage next to the theme rather than the server.
   const [listingsLayout, setLayout] = useState(() => {
     try {
-      return readLocal("listings-layout") === "list"
-        ? "list" : "grid";
-    } catch (e) { return "grid"; }
+      const chosen = readLocal("listings-layout");
+      if (chosen === "list" || chosen === "grid") return chosen;
+    } catch (e) { /* nothing chosen that can be read: the default */ }
+    return defaultListingsLayout();
   });
   const setListingsLayout = useCallback((next) => {
     const mode = next === "list" ? "list" : "grid";
@@ -928,7 +974,7 @@ export function AppProvider({ children }) {
         // seller on each return to the app would reload all of them. An
         // account that was only ASSUMED gets the server's copy, which is
         // exactly what reloads everything that failed meanwhile.
-        setUserState((cur) => (cur && was === "ready" && sameAccount(cur, next) ? cur : next));
+        setUserState((cur) => (cur && was === "ready" && sameFields(cur, next) ? cur : next));
       };
       try {
         let res = null;
@@ -1421,7 +1467,13 @@ export function AppProvider({ children }) {
     // skeletons never rendered and every visit flashed "No listings yet"
     // before the store appeared. A load that has nothing to show yet always
     // counts as loading.
-    setListingsState((s) => ({ ...s, loading: !quiet || !s.loaded }));
+    // The same state when the spinner is not changing: a quiet refresh of a
+    // loaded store would otherwise re-render every reader of the store as it
+    // starts, for nothing.
+    setListingsState((s) => {
+      const loading = !quiet || !s.loaded;
+      return s.loading === loading ? s : { ...s, loading };
+    });
     try {
       const res = await api("/api/listings");
       if (seq !== listingsRequest.current) return null;   // superseded: a newer answer is coming
@@ -1437,14 +1489,16 @@ export function AppProvider({ children }) {
         const older = res.truncated
           ? s.items.filter((i) => olderIds.has(i.id) && !onPage.has(i.id)) : [];
         const keep = older.length > 0;
-        return {
+        const olderNow = older.map((i) => i.id);
+        const next = {
           loaded: true,
           loading: false,
           error: "",
           authed: !!res.authed,
           dbConfigured: !!(res.db && res.db.configured),
-          items: keep ? [...page, ...older] : page,
-          olderIds: older.map((i) => i.id),
+          // Unchanged listings keep the objects on screen (keepUnchanged).
+          items: keepUnchanged(s.items, keep ? [...page, ...older] : page),
+          olderIds: sameIds(s.olderIds, olderNow) && s.olderIds ? s.olderIds : olderNow,
           // The server says when the page is not the whole store. Every count,
           // tab, dashboard group and bulk checkbox below is built on `items`,
           // so this is what stops them reading as complete. See
@@ -1463,6 +1517,9 @@ export function AppProvider({ children }) {
           // the button go here would ask for that same page again.
           loadingMore: !!s.loadingMore,
         };
+        // A refresh that changed nothing is the state already held, so
+        // nothing re-renders at all.
+        return sameFields(s, next) ? s : next;
       });
       listingsFreshUntil.current = Date.now() + LISTINGS_FRESH_MS;
       // Whose page it was: the boot read is waited on rather than repeated
