@@ -4,9 +4,10 @@
  * shell from https://localhost, but the server sent every native connect
  * flow back to one configured origin. On the platform that origin was not,
  * the seller finished eBay's sign-in and was left on "All done — heading
- * back to the app…" with a button that did nothing. The server can only
- * pick the right way home if the request says which shell it came from
- * (it maps the value to a fixed origin and never echoes it back).
+ * back to the app…" with a button that did nothing. Saying which shell the
+ * request came from lets the server pick the right way home without
+ * guessing (a server that reads it must map the value to a fixed origin
+ * and never echo it back).
  *
  * jsdom cannot navigate, so this reads the address startConnect sends the
  * webview to rather than watching it go there.

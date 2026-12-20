@@ -30,7 +30,11 @@
  * Older callers that read only `message` and `status` see what they always
  * did; nothing here removes a field. Two failures are not requests and carry
  * no kind: a job that failed on the server (pollJob throws the job's own
- * error) and a seller who said no to the AI-consent question.
+ * error) and a seller who said no to the AI-consent question. One request
+ * failure has none either: an answer with a success status whose body is not
+ * JSON (a hotel wifi's sign-in page, say) is thrown as the parser's own
+ * SyntaxError, as api.timeout.test pins — and it has already counted as an
+ * answer for lib/connectivity.
  *
  * WHAT THE APP HEARS. This layer is what feeds lib/connectivity: any answer
  * at all, an error status included, reports the server reachable; a request
@@ -102,12 +106,13 @@ import {
 // native=1 tells the callback to steer the webview back into the app.
 //
 // shell= says WHICH app. The two shells serve their pages from different
-// origins (iOS capacitor://localhost, Android https://localhost) and the
-// server used to send every native flow back to one configured origin, so on
-// one of the two platforms the seller was left on "heading back to the app…"
-// with a button that did nothing. The server picks the origin from a fixed
-// map keyed by this value; it never echoes it, so it cannot become a
-// redirect target.
+// origins (iOS capacitor://localhost, Android https://localhost), and a
+// server that sends every native flow back to one configured origin leaves
+// one of the two platforms on "heading back to the app…" with a button that
+// does nothing. A server that reads this must map it to an origin from a
+// fixed list and never echo it, or it becomes a redirect target. One that
+// tells the shells apart another way (the webview's user agent, say) is
+// unaffected: to it this is one more parameter it does not read.
 export async function startConnect(path) {
   if (!API_BASE) {
     window.location.href = path;
