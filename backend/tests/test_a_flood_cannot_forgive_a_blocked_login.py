@@ -59,6 +59,27 @@ def test_a_flood_of_crash_reports_cannot_forgive_a_blocked_login():
         "a flood in another bucket bought a blocked login a fresh allowance"
 
 
+def test_a_flood_of_blocked_crash_reports_cannot_forgive_a_blocked_login():
+    """The same flood with each of its own keys blocked as well. A bucket
+    full of blocked keys lets the ones whose blocks end soonest go (see
+    "Room" in ratelimit.py), so it matters that the blocked login is not in
+    the crash reports' bucket: in one table shared by every limit it would
+    be the first to go."""
+    t = 1000.0
+    blocked = "login:2001:db8:1:1::/64"
+    for _ in range(ratelimit.MAX_ATTEMPTS + 1):
+        ratelimit.check(blocked, now=t)
+
+    for i in range(ratelimit._MAX_KEYS + 64):
+        t += 0.005
+        key = f"clienterr:2001:db8:aa:{i:x}::/64"
+        for _ in range(21):
+            ratelimit.check(key, now=t, max_attempts=20)
+
+    assert not ratelimit.check(blocked, now=t), \
+        "a flood of blocked keys in another bucket forgave a blocked login"
+
+
 def test_a_flood_cannot_reopen_an_account_that_is_resting():
     t = 1000.0
     key = "login-account:victim@example.com"
