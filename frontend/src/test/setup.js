@@ -1,4 +1,5 @@
 import { beforeEach } from "vitest";
+import { clearAll as clearEditJournal } from "@/lib/editJournal";
 
 /* A recording 2D context.
  *
@@ -76,4 +77,14 @@ beforeEach(() => {
   } catch (e) {
     // A file that replaced `history` with a stub: nothing to clear.
   }
+});
+
+/* Each test is also its own device as far as unsent edits go. The editor
+ * writes every edit to a journal in localStorage until the server has it
+ * (lib/editJournal), and puts back whatever it finds there when a listing
+ * opens -- which is the point on a phone, and wrong between tests: many
+ * files open the same listing id, and an edit one test left unsent would
+ * reappear in the next test's form. */
+beforeEach(() => {
+  clearEditJournal();
 });
