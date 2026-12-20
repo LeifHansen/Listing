@@ -130,6 +130,37 @@ describe("an AI-drafted listing", () => {
   });
 });
 
+describe("whose listing a check belongs to", () => {
+  it("is the editor's session, which is the saved record's id", () => {
+    // In the editor the record id is the session id and the listing body
+    // carries none: keyed by the body's id, every draft shared one key and
+    // checking one draft's title cleared the mark on all of them.
+    const a = stub({ id: undefined }, { sessionId: nextId() });
+    render(<TitleCard w={a} />);
+    act(() => [...mark("title").querySelectorAll("button")][0].click());
+    act(() => root.unmount());
+    host.remove();
+    render(<TitleCard w={stub({ id: undefined }, { sessionId: nextId() })} />);
+    expect(mark("title")).not.toBeNull();
+    act(() => root.unmount());
+    host.remove();
+    render(<TitleCard w={{ ...a }} />);
+    expect(mark("title")).toBeNull();
+  });
+
+  it("stays on this screen when the listing has no id at all", () => {
+    const sets = [];
+    const loose = stub({ id: undefined }, { set: (f, v) => sets.push([f, v]) });
+    render(<TitleCard w={loose} />);
+    type(host.querySelector("input"), "Levi's 501 Jeans 32x30 W");
+    expect(mark("title")).toBeNull();
+    act(() => root.unmount());
+    host.remove();
+    render(<TitleCard w={stub({ id: undefined })} />);
+    expect(mark("title")).not.toBeNull();
+  });
+});
+
 describe("no mark", () => {
   it("on a listing the AI did not draft", () => {
     render(<TitleCard w={stub({ ai_confidence: "" })} />);

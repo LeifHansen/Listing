@@ -115,9 +115,15 @@ function aiHasValue(form, field) {
  *  `level(field)` is null (nothing to say), "ai" or "unsure"; `seen(field)`
  *  records that the seller has edited or confirmed it. */
 export function useAiSuggestions(w) {
-  const listingId = String(w.form?.id ?? "");
-  const checked = useSyncExternalStore(aiSubscribe,
-    () => aiCheckedFields(listingId), () => AI_NONE);
+  // The editor's session id is the saved record's id (useListingForm opens a
+  // draft with sessionId = rec.id); a bare form may carry its own. With
+  // neither, what the seller checked is kept for this screen only: a shared
+  // "" key would let one draft's check clear another draft's mark.
+  const listingId = String(w.sessionId ?? w.form?.id ?? "");
+  const stored = useSyncExternalStore(aiSubscribe,
+    () => (listingId ? aiCheckedFields(listingId) : AI_NONE), () => AI_NONE);
+  const [here, setHere] = useState(AI_NONE);
+  const checked = here.length ? [...stored, ...here] : stored;
   // The server writes the identify result's confidence onto the listing it
   // drafts (main.py), so a fresh draft carries it as well as a saved one.
   const confidence = String(w.form?.ai_confidence || "").toLowerCase();
@@ -128,7 +134,9 @@ export function useAiSuggestions(w) {
       return confidence === "low" && AI_UNSURE_FIELDS.has(field) ? "unsure" : "ai";
     },
     seen(field) {
-      if (active) aiMarkChecked(listingId, field);
+      if (!active) return;
+      if (listingId) aiMarkChecked(listingId, field);
+      else setHere((h) => (h.includes(field) ? h : [...h, field]));
     },
   };
 }
