@@ -2478,6 +2478,22 @@ def _connect_account_live(uid: str) -> bool:
     return bool(user) and not user.get("disabled_at")
 
 
+def _ebay_store_held_elsewhere(uid: str, ebay_user_id: str) -> bool:
+    """With EBAY_ONE_LOGIN_PER_STORE on: is this eBay account (by eBay's
+    immutable user id) already connected to a Thryft Shop login other than
+    `uid`? Never, with the switch off (today's behaviour), and never for an
+    identity eBay would not tell us: there is nothing to compare. Raises
+    StorageUnavailable when the lookup could not run, so the connect saves
+    nothing rather than letting through the one it was asked to stop."""
+    ebay_user_id = (ebay_user_id or "").strip()
+    if not config.EBAY_ONE_LOGIN_PER_STORE or not ebay_user_id:
+        return False
+    holders = db.find_users_by_ebay_user_id(ebay_user_id)
+    if holders is db.UNAVAILABLE:
+        raise db.StorageUnavailable("could not look up who holds this eBay account")
+    return any(holder != uid for holder in holders)
+
+
 def _browser_account(request: Request) -> Optional[dict]:
     """The Thryft account this browser is signed in to here, if any. Only
     ever used to SAY something (that it differs from the flow's account), so
@@ -2758,6 +2774,9 @@ _CONNECT_ENDINGS = {
                 "nothing was connected. Try again in a moment."),
     "config": ("{name} turned down this app's own sign-in, so nothing was "
                "connected. Retrying won't help: it needs fixing on our side."),
+    "store_taken": ("That {name} account is already connected to another "
+                    "Thryft Shop login, so nothing was connected. Sign in to "
+                    "that login to use it."),
     "unknown": ("Something went wrong, so nothing was connected. Try again "
                 "from Thryft Shop."),
 }
@@ -3014,6 +3033,13 @@ def ebay_callback(request: Request, code: str = "", state: str = ""):
             ident = ebay_auth.identity_display(ebay_auth.fetch_user_identity(access))
         except Exception as exc:  # noqa: BLE001
             log.warning(f"ebay: identity fetch failed on connect: {exc}")
+        # One store, one login -- only when the owner has chosen that
+        # (config.EBAY_ONE_LOGIN_PER_STORE, off by default). Before anything
+        # is saved or relabelled; the grant is simply not kept.
+        if _ebay_store_held_elsewhere(uid, ident.get("user_id", "")):
+            log.warning("ebay connect: uid=%s turned away, eBay account %s is "
+                        "connected to another login", uid, ident.get("user_id"))
+            return _finish_connect(request, "/?ebay=error&why=store_taken")
         existing = db.get_ebay_account(uid) or {}
         prev_user = (existing.get("ebay_username") or "").strip()
         new_user = (ident["username"] or "").strip()

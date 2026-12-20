@@ -306,6 +306,19 @@ def app_shell_may_buy(origin: str) -> bool:
     platform = app_shell_platform(origin)
     return not platform or platform in NATIVE_TOKEN_SALES
 
+
+# May one eBay store be connected to more than one Thryft Shop login? The
+# owner's decision (CO-02 in the consistency audit): a seller who signs up
+# twice, once with Apple and once with email, can connect the same store to
+# both without meaning to, and both logins then sync it. Off, the default,
+# keeps today's behaviour: the second connect is allowed. On, a connect whose
+# eBay account (by eBay's immutable user id) is already connected to another
+# login is turned away at the callback with nothing saved
+# (/?ebay=error&why=store_taken). A connect whose identity eBay will not tell
+# us cannot be compared, and goes ahead as before.
+EBAY_ONE_LOGIN_PER_STORE = os.getenv(
+    "EBAY_ONE_LOGIN_PER_STORE", "").strip().lower() in ("1", "true", "yes", "on")
+
 # --- end of package oauth's block --------------------------------------------
 
 

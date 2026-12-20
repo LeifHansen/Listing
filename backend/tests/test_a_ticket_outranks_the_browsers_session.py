@@ -370,3 +370,82 @@ def test_another_marketplaces_failed_flow_is_ended_too(shop, every_marketplace,
     again = b.get("/api/depop/callback", params={"code": "second", "state": state})
     assert again.headers["location"] == "/?connect_error=depop"
     assert codes == ["first"]
+
+
+# --- one eBay store, one Thryft Shop login, if the owner chooses (CO-02) -------
+#
+# Whether one eBay store may be connected to two Thryft Shop logins is the
+# owner's decision (a seller who signs up twice, once with Apple and once
+# with email, gets there without meaning to). EBAY_ONE_LOGIN_PER_STORE is
+# that decision. Off, the default, keeps today's behaviour exactly.
+
+def _connect_the_store(b) -> str:
+    state = _state(b.get("/api/ebay/connect"))
+    return b.get("/api/ebay/callback",
+                 params={"code": "c", "state": state}).headers["location"]
+
+
+def test_by_default_a_second_login_may_connect_the_same_store(shop):
+    db, uids, _ex = shop
+    assert main.config.EBAY_ONE_LOGIN_PER_STORE is False
+    assert _connect_the_store(browser("alice")) == "/?ebay=connected&as=the-store"
+
+    assert _connect_the_store(browser("bob")) == "/?ebay=connected&as=the-store"
+    assert db.get_ebay_account(uids["bob"])["refresh_token"] == "r"
+
+
+def test_with_the_switch_on_a_second_login_is_turned_away(shop, monkeypatch):
+    db, uids, _ex = shop
+    monkeypatch.setattr(main.config, "EBAY_ONE_LOGIN_PER_STORE", True)
+    assert _connect_the_store(browser("alice")) == "/?ebay=connected&as=the-store"
+
+    assert _connect_the_store(browser("bob")) == "/?ebay=error&why=store_taken"
+
+    assert not (db.get_ebay_account(uids["bob"]) or {}).get("refresh_token")
+    alice = db.get_ebay_account(uids["alice"])
+    assert alice["refresh_token"] == "r" and alice["ebay_user_id"] == "EBAY-1"
+
+
+def test_with_the_switch_on_the_same_login_can_still_reconnect(shop, monkeypatch):
+    monkeypatch.setattr(main.config, "EBAY_ONE_LOGIN_PER_STORE", True)
+    b = browser("alice")
+    assert _connect_the_store(b) == "/?ebay=connected&as=the-store"
+    assert _connect_the_store(b) == "/?ebay=connected&as=the-store"
+
+
+def test_with_the_switch_on_an_unanswered_lookup_saves_nothing(shop, monkeypatch):
+    db, uids, _ex = shop
+    monkeypatch.setattr(main.config, "EBAY_ONE_LOGIN_PER_STORE", True)
+    monkeypatch.setattr(db, "find_users_by_ebay_user_id",
+                        lambda _id: db.UNAVAILABLE)
+
+    assert _connect_the_store(browser("alice")) == "/?ebay=error&why=storage"
+    assert not (db.get_ebay_account(uids["alice"]) or {}).get("refresh_token")
+
+
+def test_with_the_switch_on_an_unreadable_identity_still_connects(shop, monkeypatch):
+    """Nothing to compare: eBay's identity call is best-effort. The connect
+    goes ahead as it always has, and the storage layer keeps two logins'
+    records apart (package consistency, CO-02 steps 1-2)."""
+    db, uids, _ex = shop
+    monkeypatch.setattr(main.config, "EBAY_ONE_LOGIN_PER_STORE", True)
+
+    def _unreadable(_token):
+        raise RuntimeError("identity scope not granted")
+    monkeypatch.setattr(main.ebay_auth, "fetch_user_identity", _unreadable)
+
+    assert _connect_the_store(browser("alice")) == "/?ebay=connected"
+    assert db.get_ebay_account(uids["alice"])["refresh_token"] == "r"
+
+
+def test_the_app_is_told_why_in_words(shop):
+    title, sentence = main._connect_ending("/?ebay=error&why=store_taken")
+    assert title == "Not connected"
+    assert "already connected to another Thryft Shop login" in sentence
+    assert "eBay" in sentence
+
+
+def test_the_switch_reads_like_every_other(fresh_config):
+    for raw, on in (("", False), ("0", False), ("no", False), ("1", True),
+                    ("true", True), (" ON ", True)):
+        assert fresh_config(EBAY_ONE_LOGIN_PER_STORE=raw).EBAY_ONE_LOGIN_PER_STORE is on, raw
