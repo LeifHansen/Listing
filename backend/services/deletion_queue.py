@@ -27,58 +27,147 @@ It does NOT make the RUNNER durable. The pass is called at startup and from
 the housekeeping loop, which are still process-local (that is P1-02). What is
 durable is the WORK: the obligation survives the process, so the next one
 finds it. That is the half that decides whether a seller's photos come back.
+
+How a pass reads the queue (package media-pipeline):
+
+  - least-tried first, then oldest. Read oldest-first, a few hundred rows the
+    bucket would never delete filled every page for ever, and the erasures
+    behind them were never attempted;
+  - page after page, until a page finishes nothing or the half's time
+    (config.ERASURE_PASS_SECONDS) is spent. One page per pass left a large
+    account three housekeeping turns from finished;
+  - a row that failed waits before its next try (db.erasure_retry_delay), so
+    it stops being retried on every pass; boot and the operator's "run now"
+    bring every row forward (make_everything_due);
+  - three purges in a row refused by the bucket itself end the photo half:
+    an outage is not every row's failure, and the rest wait uncharged;
+  - one pass at a time. A second caller while one runs stands down at once,
+    and the running pass goes round once more for it.
 """
 from __future__ import annotations
 
+import threading
+import time
 from typing import Callable, Optional
 
-from .. import db
+from .. import config, db, objstore
 from ..config import log
 from . import ebay_deletion
 
 PurgeMedia = Callable[[str], None]
 
+# The pass's clock for its time budget. A module attribute so a test can
+# move it without sleeping.
+_clock = time.monotonic
 
-def _run_media(purge_media: PurgeMedia, limit: int) -> int:
+# One pass at a time (see run_pending). `_again` is a request, from a caller
+# that stood down, for the running pass to go round once more.
+_STATE = threading.Lock()
+_running = False
+_again = False
+
+
+def _run_media(purge_media: PurgeMedia, limit: int, deadline: float) -> int:
     done = 0
-    for row in db.pending_media_purges(limit=limit):
-        lid = row["listing_id"]
-        try:
-            purge_media(lid)
-        except Exception as exc:  # noqa: BLE001 - one stuck object, not the pass
-            # Keep going. One prefix R2 will not delete must not strand every
-            # other seller's erasure behind it.
-            db.note_media_purge_failure(lid, str(exc))
-            log.warning("deletion: media purge still failing for %s (%d "
-                        "attempt(s)): %s", lid, (row["attempts"] or 0) + 1, exc)
-            continue
-        db.finish_media_purge(lid)
-        done += 1
-    return done
+    seen: set[str] = set()
+    down = 0  # bucket refusals in a row
+    while True:
+        rows = db.pending_media_purges(limit=limit, due=True)
+        fresh = [r for r in rows if r["listing_id"] not in seen]
+        if not fresh:
+            return done
+        finished = 0
+        for row in fresh:
+            lid = row["listing_id"]
+            seen.add(lid)
+            try:
+                purge_media(lid)
+            except objstore.ObjectStoreUnavailable as exc:
+                db.note_media_purge_failure(lid, str(exc))
+                down += 1
+                if down >= config.ERASURE_BUCKET_DOWN_AFTER:
+                    # Every purge needs the bucket. The rows not reached keep
+                    # their place and are not charged for the outage.
+                    log.warning("deletion: the bucket refused %d purges in a "
+                                "row; leaving the rest for the next pass: %s",
+                                down, exc)
+                    return done
+                continue
+            except Exception as exc:  # noqa: BLE001 - one stuck object, not the pass
+                # Keep going. One prefix R2 will not delete must not strand
+                # every other seller's erasure behind it.
+                down = 0
+                db.note_media_purge_failure(lid, str(exc))
+                log.warning("deletion: media purge still failing for %s (%d "
+                            "attempt(s)): %s", lid, (row["attempts"] or 0) + 1,
+                            exc)
+            else:
+                down = 0
+                db.finish_media_purge(lid)
+                done += 1
+                finished += 1
+            if _clock() >= deadline:
+                log.info("deletion: photo pass out of time after %d purge(s); "
+                         "the rest wait for the next pass", done)
+                return done
+        if not finished or len(rows) < limit:
+            return done
 
 
-def _run_notices(purge_media: Optional[PurgeMedia], limit: int) -> int:
+def _run_notices(purge_media: Optional[PurgeMedia], limit: int,
+                 deadline: float) -> int:
     done = 0
-    for notice in db.pending_deletion_notices(limit=limit):
-        nid = notice.get("notification_id") or ""
-        subject = notice.get("ebay_user_id") or ""
-        if not subject:
-            # Nothing to resolve it against, and it cannot become resolvable.
-            # Recorded as failed so it stops being retried every pass and
-            # starts showing up as a thing an operator has to look at.
-            db.finish_deletion_notice(nid, "failed", "no eBay user id on the notice")
-            continue
-        try:
-            result = ebay_deletion.purge(subject, purge_media=purge_media)
-        except Exception as exc:  # noqa: BLE001
-            db.finish_deletion_notice(nid, "failed", str(exc))
-            log.warning("deletion: notice %s still failing: %s", nid, exc)
-            continue
-        db.finish_deletion_notice(nid, result.get("state", "failed"),
-                                  result.get("error", ""))
-        if result.get("state") in ("done", "no_match"):
-            done += 1
-    return done
+    seen: set[str] = set()
+    while True:
+        notices = db.pending_deletion_notices(limit=limit, due=True)
+        fresh = [n for n in notices
+                 if (n.get("notification_id") or "") not in seen]
+        if not fresh:
+            return done
+        finished = 0
+        for notice in fresh:
+            nid = notice.get("notification_id") or ""
+            seen.add(nid)
+            subject = notice.get("ebay_user_id") or ""
+            if not subject:
+                # Nothing to resolve it against, and it cannot become
+                # resolvable. Recorded as failed, which shows it to the
+                # operator as a thing to look at; like any failure it then
+                # waits out a retry delay instead of coming back every pass.
+                db.finish_deletion_notice(nid, "failed",
+                                          "no eBay user id on the notice")
+                continue
+            try:
+                result = ebay_deletion.purge(subject, purge_media=purge_media)
+            except Exception as exc:  # noqa: BLE001
+                db.finish_deletion_notice(nid, "failed", str(exc))
+                log.warning("deletion: notice %s still failing: %s", nid, exc)
+            else:
+                db.finish_deletion_notice(nid, result.get("state", "failed"),
+                                          result.get("error", ""))
+                if result.get("state") in ("done", "no_match"):
+                    done += 1
+                    finished += 1
+            if _clock() >= deadline:
+                log.info("deletion: notice pass out of time after %d "
+                         "notice(s); the rest wait for the next pass", done)
+                return done
+        if not finished or len(notices) < limit:
+            return done
+
+
+def _one_pass(purge_media: PurgeMedia, limit: int) -> dict:
+    media = notices = 0
+    budget = config.ERASURE_PASS_SECONDS
+    try:
+        media = _run_media(purge_media, limit, _clock() + budget)
+    except Exception as exc:  # noqa: BLE001 - the notices half still runs
+        log.warning("deletion: media pass failed: %s", exc)
+    try:
+        notices = _run_notices(purge_media, limit, _clock() + budget)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("deletion: notice pass failed: %s", exc)
+    return {"media": media, "notices": notices}
 
 
 def run_pending(purge_media: PurgeMedia, limit: int = 500) -> dict:
@@ -86,20 +175,66 @@ def run_pending(purge_media: PurgeMedia, limit: int = 500) -> dict:
 
     Returns {"media": n, "notices": n} — what this pass actually completed,
     not what it attempted, so a caller logging it is reporting finished work.
+
+    One pass at a time. Boot starts one on its own thread and the
+    housekeeping loop's first turn starts another a moment later; two passes
+    reading the same rows purge the same prefixes twice and charge each
+    other's failures. A caller that finds one running gets
+    {"media": 0, "notices": 0, "already_running": True} straight away, and
+    the running pass goes round once more before it finishes, so what the
+    caller came for (an account deleted a moment ago) is not left for the
+    next housekeeping turn.
     """
-    media = notices = 0
+    global _running, _again
+    with _STATE:
+        if _running:
+            _again = True
+            return {"media": 0, "notices": 0, "already_running": True}
+        _running = True
+        _again = False
+    total = {"media": 0, "notices": 0}
+    released = False
     try:
-        media = _run_media(purge_media, limit)
-    except Exception as exc:  # noqa: BLE001 - the notices half still runs
-        log.warning("deletion: media pass failed: %s", exc)
-    try:
-        notices = _run_notices(purge_media, limit)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("deletion: notice pass failed: %s", exc)
-    if media or notices:
+        while True:
+            out = _one_pass(purge_media, limit)
+            total["media"] += out["media"]
+            total["notices"] += out["notices"]
+            with _STATE:
+                if not _again:
+                    _running = False
+                    released = True
+                    break
+                _again = False
+    finally:
+        if not released:
+            with _STATE:
+                _running = False
+    if total["media"] or total["notices"]:
         log.info("deletion: completed %d media purge(s) and %d eBay notice(s) "
-                 "left over from an earlier run", media, notices)
-    return {"media": media, "notices": notices}
+                 "left over from an earlier run", total["media"],
+                 total["notices"])
+    return total
+
+
+def make_everything_due() -> bool:
+    """Bring every erasure waiting out a retry delay forward to now, so the
+    next pass tries it. For boot and the operator's "run now": both mean
+    "try everything". Never raises; False when the schedule could not be
+    moved (the pass still runs, on the schedule it has)."""
+    try:
+        db.make_erasures_due()
+        return True
+    except Exception as exc:  # noqa: BLE001 - the pass runs regardless
+        log.warning("deletion: couldn't bring the erasure queue forward: %s", exc)
+        return False
+
+
+def overdue() -> dict:
+    """The erasures older than config.ERASURE_OVERDUE_HOURS, for the
+    console: {"media_purges", "deletion_notices", "oldest_requested_at",
+    "hours"}. RAISES StorageUnavailable, like the counts beside it."""
+    hours = config.ERASURE_OVERDUE_HOURS
+    return {**db.erasure_overdue(hours=hours), "hours": hours}
 
 
 def backlog() -> dict:

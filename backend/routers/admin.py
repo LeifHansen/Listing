@@ -378,13 +378,22 @@ def admin_ledger_view(request: Request, kind: str = "", user_id: str = "",
 def admin_compliance(request: Request) -> dict:
     """The two obligation queues. The counts raise on a read failure (a zero
     here is a claim that nothing is owed), so an outage 503s the tab rather
-    than rendering 'Nothing owed' over queue rows nobody could read."""
+    than rendering 'Nothing owed' over queue rows nobody could read.
+
+    `overdue` is the alarm: how many have waited past
+    config.ERASURE_OVERDUE_HOURS and when the oldest was asked for. The rows
+    come most-failed first, each with when it was asked for and when it is
+    next tried. A notice's eBay user id stays out: the operator triages by
+    notification id, and the subject is someone who asked to be forgotten."""
     deps.require_superadmin(request)
+    notices = [{k: v for k, v in n.items() if k != "ebay_user_id"}
+               for n in db.pending_deletion_notices(100, stuck_first=True)]
     return {
         "deletion_backlog": db.count_pending_deletion_notices(),
         "media_purge_backlog": db.count_pending_media_purges(),
-        "deletion_notices": db.pending_deletion_notices(100),
-        "media_purges": db.pending_media_purges(100),
+        "overdue": deletion_queue.overdue(),
+        "deletion_notices": notices,
+        "media_purges": db.pending_media_purges(100, stuck_first=True),
     }
 
 

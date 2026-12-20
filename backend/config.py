@@ -1053,6 +1053,27 @@ MEDIA_LINK_TTL_DAYS = min(90, max(1, _env_int("MEDIA_LINK_TTL_DAYS", 7)))
 MEDIA_TICKET_HOURS = min(168, max(1, _env_int("MEDIA_TICKET_HOURS", 12)))
 
 
+# --- Media pipeline: erasure queue, photo intake, storage --------------------
+# (package media-pipeline: services/deletion_queue.py, services/images.py,
+# services/workload.py.)
+#
+# A photo purge or an eBay deletion notice that failed waits before its next
+# try: this many minutes after the first failure, doubling, never longer than
+# ERASURE_RETRY_MAX_HOURS. A forced pass (main._finish_pending_deletions(
+# force=True), meant for boot and the console's "Run the queues now") skips
+# the wait.
+ERASURE_RETRY_FIRST_MINUTES = max(1, _env_int("ERASURE_RETRY_FIRST_MINUTES", 15))
+ERASURE_RETRY_MAX_HOURS = max(1, _env_int("ERASURE_RETRY_MAX_HOURS", 24))
+# How long one drain pass may spend on each half of the queue (photos, then
+# eBay notices) before it leaves the rest for the next pass.
+ERASURE_PASS_SECONDS = max(10, _env_int("ERASURE_PASS_SECONDS", 300))
+# This many purges in a row refused by the bucket itself (unreachable, or
+# latched off) ends the photo half of a pass: the rest wait, uncharged.
+ERASURE_BUCKET_DOWN_AFTER = max(1, _env_int("ERASURE_BUCKET_DOWN_AFTER", 3))
+# An erasure still outstanding after this many hours is counted as overdue on
+# the console's Compliance tab.
+ERASURE_OVERDUE_HOURS = max(1, _env_int("ERASURE_OVERDUE_HOURS", 24))
+
 # --- Config warnings -------------------------------------------------------
 # The credentials an operator types by hand into `fly secrets`. Each is paired
 # with the value this module actually resolved, so a name that has a working

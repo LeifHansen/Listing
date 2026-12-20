@@ -175,6 +175,10 @@ class DeletionNotice(Base):
     received_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[Optional[_dt.datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True)
+    # When a failed notice is next tried. NULL means now, which is where
+    # every notice starts; see erasure_retry_delay.
+    next_attempt_at: Mapped[Optional[_dt.datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True)
 
 
 class MediaPurge(Base):
@@ -194,8 +198,10 @@ class MediaPurge(Base):
     be detected later.
 
     Rows are deleted on success, so the table is a work queue and its size is
-    the backlog. A row that keeps failing keeps its place — there is no
-    give-up count, because nothing else remembers these objects exist.
+    the backlog. A row that keeps failing keeps its row — there is no
+    give-up count, because nothing else remembers these objects exist — but
+    not its place: it waits longer between tries and goes behind rows that
+    have been tried less (see pending_media_purges).
     """
 
     __tablename__ = "media_purges"
@@ -208,6 +214,10 @@ class MediaPurge(Base):
     attempts: Mapped[int] = mapped_column(default=0)
     last_error: Mapped[str] = mapped_column(String(255), default="")
     requested_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+    # When a purge that failed is next tried. NULL means now, which is where
+    # every row starts; see erasure_retry_delay.
+    next_attempt_at: Mapped[Optional[_dt.datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True)
 
 
 # A Shop Mode scan, before the seller has decided to buy the thing in their
@@ -774,6 +784,13 @@ _MIGRATIONS = (
     # store to hand back twenty rows. See ListingRecord.__table_args__.
     "CREATE INDEX IF NOT EXISTS ix_listings_user_updated "
     "ON listings (user_id, updated_at, id)",
+    # The erasure queue's retry schedule (package media-pipeline): when a
+    # failed photo purge or eBay deletion notice is next tried. Nullable with
+    # no default: NULL means "now", which is every row on the day this ships.
+    "ALTER TABLE media_purges ADD COLUMN next_attempt_at "
+    "TIMESTAMP WITH TIME ZONE",
+    "ALTER TABLE ebay_deletion_notices ADD COLUMN next_attempt_at "
+    "TIMESTAMP WITH TIME ZONE",
 )
 
 
@@ -1822,21 +1839,40 @@ def _queue_media_purges(session, user_id: str, listing_ids: list[str]) -> None:
               "last_error": "", "requested_at": now} for lid in batch])
 
 
-def pending_media_purges(limit: int = 500) -> list[dict]:
-    """Photos still owed an erasure, oldest first. `[]` on a read failure --
-    the pass simply runs again later, and inventing work is worse than
-    skipping a round."""
+def pending_media_purges(limit: int = 500, *, due: bool = False,
+                         stuck_first: bool = False) -> list[dict]:
+    """Photos still owed an erasure, least-tried first. `[]` on a read
+    failure -- the pass simply runs again later, and inventing work is worse
+    than skipping a round.
+
+    Least-tried first, then oldest: read oldest-first, a few hundred rows
+    the bucket will never delete filled every page for ever and nothing
+    behind them was attempted. `due` leaves out rows still waiting out a
+    retry delay (the drain pass asks for that); the default is every row
+    owed, which is what the operator and the count see. `stuck_first` turns
+    the order round for the console, where the most-failed rows are the
+    ones to look at."""
     try:
         eng = _get_engine()
         if eng is None:
             return []
         with Session(eng) as s:
+            q = select(MediaPurge)
+            if due:
+                q = q.where(or_(MediaPurge.next_attempt_at.is_(None),
+                                MediaPurge.next_attempt_at <= _now()))
+            tries = (MediaPurge.attempts.desc() if stuck_first
+                     else MediaPurge.attempts.asc())
             rows = s.execute(
-                select(MediaPurge).order_by(MediaPurge.requested_at.asc())
+                q.order_by(tries, MediaPurge.requested_at.asc(),
+                           MediaPurge.listing_id.asc())
                 .limit(limit)).scalars().all()
             return [{"listing_id": r.listing_id, "user_id": r.user_id or "",
                      "attempts": r.attempts or 0,
-                     "last_error": r.last_error or ""} for r in rows]
+                     "last_error": r.last_error or "",
+                     "requested_at": _iso_utc(r.requested_at),
+                     "next_attempt_at": _iso_utc(r.next_attempt_at)}
+                    for r in rows]
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: pending_media_purges failed: {exc}")
         return []
@@ -1909,7 +1945,9 @@ def finish_media_purge(listing_id: str) -> None:
 def note_media_purge_failure(listing_id: str, error: str) -> None:
     """Count an attempt and keep the row. There is deliberately no give-up
     threshold: nothing else remembers these objects exist, so a purge that
-    stops being retried is a purge that never happens."""
+    stops being retried is a purge that never happens. What it does get is
+    a wait before the next try (erasure_retry_delay), so a row that fails
+    every time stops being retried on every pass."""
     try:
         eng = _get_engine()
         if eng is None:
@@ -1920,6 +1958,7 @@ def note_media_purge_failure(listing_id: str, error: str) -> None:
                 return
             row.attempts = (row.attempts or 0) + 1
             row.last_error = (error or "")[:255]
+            row.next_attempt_at = _now() + erasure_retry_delay(row.attempts)
             s.commit()
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: note_media_purge_failure failed: {exc}")
@@ -2065,29 +2104,46 @@ def finish_deletion_notice(notification_id: str, state: str,
             row.state = state
             row.attempts = (row.attempts or 0) + 1
             row.last_error = (last_error or "")[:255]
-            row.completed_at = _now() if state in ("done", "no_match") else None
+            finished = state in ("done", "no_match")
+            row.completed_at = _now() if finished else None
+            # A notice still owed waits before its next try, like a purge.
+            row.next_attempt_at = (None if finished else
+                                   _now() + erasure_retry_delay(row.attempts))
             s.commit()
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: finish_deletion_notice failed: {exc}")
 
 
-def pending_deletion_notices(limit: int = 100) -> list[dict]:
+def pending_deletion_notices(limit: int = 100, *, due: bool = False,
+                             stuck_first: bool = False) -> list[dict]:
     """Notices accepted but not yet completed — what a restart has to pick
-    back up, and what an operator alert should be counting."""
+    back up, and what an operator alert should be counting.
+
+    Least-tried first, then oldest, for the reason pending_media_purges
+    gives; `due` and `stuck_first` mean what they mean there."""
     try:
         eng = _get_engine()
         if eng is None:
             return []
         with Session(eng) as s:
+            q = (select(DeletionNotice)
+                 .where(DeletionNotice.state.in_(("pending", "failed"))))
+            if due:
+                q = q.where(or_(DeletionNotice.next_attempt_at.is_(None),
+                                DeletionNotice.next_attempt_at <= _now()))
+            tries = (DeletionNotice.attempts.desc() if stuck_first
+                     else DeletionNotice.attempts.asc())
             rows = s.execute(
-                select(DeletionNotice)
-                .where(DeletionNotice.state.in_(("pending", "failed")))
-                .order_by(DeletionNotice.received_at)
+                q.order_by(tries, DeletionNotice.received_at.asc(),
+                           DeletionNotice.notification_id.asc())
                 .limit(limit)).scalars().all()
             return [{"notification_id": r.notification_id,
                      "ebay_user_id": r.ebay_user_id,
                      "state": r.state, "attempts": r.attempts,
-                     "last_error": r.last_error} for r in rows]
+                     "last_error": r.last_error,
+                     "received_at": _iso_utc(r.received_at),
+                     "next_attempt_at": _iso_utc(r.next_attempt_at)}
+                    for r in rows]
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: pending_deletion_notices failed: {exc}")
         return []
@@ -4460,3 +4516,96 @@ def _knowledge_dict(row) -> dict:
         "last_fetched": row.last_fetched.isoformat() if row.last_fetched else "",
         "fetch_error": row.fetch_error,
     }
+
+
+# --- media pipeline: the erasure queue's schedule and its alarm -------------
+# (package media-pipeline. The queue tables are DeletionNotice and MediaPurge
+# above; services/deletion_queue.py is the pass that drains them.)
+
+def _iso_utc(value) -> Optional[str]:
+    """A stored timestamp as ISO-8601 in UTC, or None. SQLite hands back the
+    UTC wall time without its zone, Postgres with it; both read the same."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=_dt.timezone.utc)
+    return value.isoformat()
+
+
+def erasure_retry_delay(attempts: int,
+                        jitter: Optional[float] = None) -> _dt.timedelta:
+    """How long an erasure that has failed `attempts` times waits before its
+    next try: ERASURE_RETRY_FIRST_MINUTES (15) after the first failure,
+    doubling, never more than ERASURE_RETRY_MAX_HOURS (24). Never infinite:
+    nothing else remembers these objects, so a purge that stops being tried
+    is a purge that never happens.
+
+    Up to half is taken off at random (`jitter` in [0, 1] picks where; 1 is
+    the full delay), so a crowd of rows that failed together in one outage
+    does not come due again in the same second.
+    """
+    import random
+
+    first = _dt.timedelta(minutes=max(1, int(config.ERASURE_RETRY_FIRST_MINUTES)))
+    cap = _dt.timedelta(hours=max(1, int(config.ERASURE_RETRY_MAX_HOURS)))
+    doublings = min(max(int(attempts or 1), 1) - 1, 30)
+    full = min(first * (2 ** doublings), cap)
+    if jitter is None:
+        jitter = random.random()
+    return full * (0.5 + 0.5 * min(1.0, max(0.0, float(jitter))))
+
+
+def make_erasures_due() -> int:
+    """Bring every erasure that is waiting out a retry delay forward to now.
+    Boot and the operator's "run now" call it: both mean "try everything",
+    and a deploy is often the fix the waiting rows were waiting for.
+    Returns how many rows moved. RAISES StorageUnavailable."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return 0
+        with Session(eng) as s:
+            moved = s.execute(
+                update(MediaPurge).where(MediaPurge.next_attempt_at.is_not(None))
+                .values(next_attempt_at=None)).rowcount or 0
+            moved += s.execute(
+                update(DeletionNotice)
+                .where(DeletionNotice.state.in_(("pending", "failed")),
+                       DeletionNotice.next_attempt_at.is_not(None))
+                .values(next_attempt_at=None)).rowcount or 0
+            s.commit()
+            return int(moved)
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: make_erasures_due failed: {exc}")
+        raise StorageUnavailable("could not bring the erasure queue forward") from exc
+
+
+def erasure_overdue(hours: int = 24) -> dict:
+    """The erasures that have waited longer than `hours`: how many of each
+    kind, and when the oldest of them was asked for (None when nothing is
+    overdue). RAISES StorageUnavailable: zero overdue is a clean bill on a
+    promise made to somebody, and a failed read must not be able to say it.
+    """
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return {"media_purges": 0, "deletion_notices": 0,
+                    "oldest_requested_at": None}
+        cutoff = _now() - _dt.timedelta(hours=max(1, int(hours)))
+        owed_notice = (DeletionNotice.state.in_(("pending", "failed")),
+                       DeletionNotice.received_at < cutoff)
+        with Session(eng) as s:
+            media, oldest_media = s.execute(
+                select(func.count(), func.min(MediaPurge.requested_at))
+                .where(MediaPurge.requested_at < cutoff)).one()
+            notices, oldest_notice = s.execute(
+                select(func.count(), func.min(DeletionNotice.received_at))
+                .where(*owed_notice)).one()
+        oldest = [t if t.tzinfo else t.replace(tzinfo=_dt.timezone.utc)
+                  for t in (oldest_media, oldest_notice) if t is not None]
+        return {"media_purges": int(media or 0),
+                "deletion_notices": int(notices or 0),
+                "oldest_requested_at": _iso_utc(min(oldest)) if oldest else None}
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: erasure_overdue failed: {exc}")
+        raise StorageUnavailable("could not read how long the erasures have waited") from exc

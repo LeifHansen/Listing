@@ -2134,14 +2134,20 @@ def _purge_session_images_best_effort(session_id: str) -> None:
         log.warning("cleanup: image purge failed for %s: %s", session_id, exc)
 
 
-def _finish_pending_deletions() -> dict:
+def _finish_pending_deletions(force: bool = False) -> dict:
     """Carry out erasures an earlier run promised and did not finish.
 
     Both halves — a seller's deleted photos and an acknowledged eBay
     account-deletion notice — record what is owed BEFORE doing the work, so
     that a crash in between is recoverable. Nothing was reading those records
     back. This is what reads them.
+
+    An erasure that failed waits before its next try. `force` skips the wait
+    for every row: boot (a deploy is often the fix they were waiting for) and
+    the operator's "run now" both mean "try everything".
     """
+    if force:
+        deletion_queue.make_everything_due()
     return deletion_queue.run_pending(purge_media=_purge_session_images)
 
 
