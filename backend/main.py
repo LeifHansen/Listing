@@ -2595,21 +2595,45 @@ def _connect_mode(request: Request, native: str) -> str:
     return "app" if _truthy(native) else ""
 
 
-def _connect_back_to(mode: str, return_to: str = "") -> str:
+# Capacitor's Android origin, for an installed Android build (_app_origin).
+_ANDROID_APP_ORIGIN = "https://localhost"
+
+
+def _app_origin(request: Request) -> str:
+    """The origin an installed build's own webview is sent back to ("app"
+    mode: the whole connect runs inside that webview).
+
+    NATIVE_APP_ORIGIN is one value for two platforms, and its default is
+    iOS's capacitor://localhost, which nothing on Android can open: Android
+    builds were left on the callback page with the store connected and no
+    way back (OA-02). The request comes from that same webview, so Android's
+    own WebView (the "; wv)" its user agent carries, which Chrome and Custom
+    Tabs do not) goes to Android's origin -- NATIVE_APP_ORIGIN itself when
+    that is already an Android one. Everything else gets NATIVE_APP_ORIGIN,
+    as before. Builds that return by link never come here."""
+    origin = config.NATIVE_APP_ORIGIN
+    agent = request.headers.get("user-agent", "")
+    if ("Android" in agent and "; wv)" in agent
+            and config.app_shell_platform(origin) != "android"):
+        return _ANDROID_APP_ORIGIN
+    return origin
+
+
+def _connect_back_to(request: Request, mode: str, return_to: str = "") -> str:
     """Where a page in a connect's own tab sends the seller back to: the app
     by its URL scheme (no note: nothing happened that the app must be told),
     the installed app's own origin, or the website they came from."""
     if mode == "link":
         return connect_result.link()
     if mode == "app":
-        return f"{config.NATIVE_APP_ORIGIN}/"
+        return f"{_app_origin(request)}/"
     origin = (return_to or "").strip().rstrip("/")
     return f"{origin}/" if origin and config.oauth_return_ok(origin) else "/"
 
 
 def _connect_back(request: Request, native: str, return_to: str = "") -> str:
     """_connect_back_to for a connect being started, from its own request."""
-    return _connect_back_to(_connect_mode(request, native), return_to)
+    return _connect_back_to(request, _connect_mode(request, native), return_to)
 
 
 def _connect_stop(title: str, sentence: str, back: str,
@@ -2903,8 +2927,8 @@ def _finish_connect(request: Request, path: str, *, mode: Optional[str] = None):
     `path` is the website's landing for how the flow ended (/?ebay=connected,
     /?connect_error=etsy&why=declined, ...). The website gets a redirect
     there, on the origin the flow began on. The installed app ("app") gets
-    a page that takes its webview back to NATIVE_APP_ORIGIN and that same
-    landing. The system browser ("link") gets a page that opens
+    a page that takes its webview back to its own origin (_app_origin) and
+    that same landing. The system browser ("link") gets a page that opens
     <APP_URL_SCHEME>://connect?result=<note> (_return_by_link).
 
     The mode is the flow's cookie unless `mode` says otherwise: a connect
@@ -2915,7 +2939,7 @@ def _finish_connect(request: Request, path: str, *, mode: Optional[str] = None):
         resp = _return_by_link(request, path)
     elif mode == "app":
         title, sentence = _connect_ending(path)
-        resp = _return_to_app(f"{config.NATIVE_APP_ORIGIN}{path}", title,
+        resp = _return_to_app(f"{_app_origin(request)}{path}", title,
                               sentence)
     else:
         # A flow that began on another of this app's origins goes home to it,
@@ -16022,7 +16046,8 @@ def marketplace_callback(marketplace: str, request: Request,
         return _connect_stop(
             "Unknown marketplace",
             "Thryft Shop doesn't connect to that marketplace.",
-            _connect_back_to(request.cookies.get(NATIVE_RETURN_COOKIE, ""),
+            _connect_back_to(request,
+                             request.cookies.get(NATIVE_RETURN_COOKIE, ""),
                              request.cookies.get(RETURN_ORIGIN_COOKIE, "")), 404)
     # A decline (error=access_denied, no code) is the seller's choice, and
     # is reported as one; anything else that fails here reads as before.

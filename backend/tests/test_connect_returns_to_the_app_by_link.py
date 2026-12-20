@@ -472,6 +472,74 @@ def test_installed_builds_still_go_back_into_their_webview(world):
     assert "connected" in end.text
 
 
+# What each build's own webview says it is.
+ANDROID_WEBVIEW = ("Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A.240805.005; wv) "
+                   "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 "
+                   "Chrome/126.0.6478.71 Mobile Safari/537.36")
+ANDROID_CHROME = ("Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
+IOS_WEBVIEW = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) "
+               "AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148")
+
+
+def _installed_build_connect(seller, user_agent: str):
+    """An installed build's connect: native=1 alone, the whole flow in the
+    app's own webview. Returns (the confirm page's Cancel, the end page's
+    Return to Thryft Shop)."""
+    b = _browser()
+    b.headers["User-Agent"] = user_agent
+    ticket = seller.app.post("/api/auth/connect-ticket").json()["ticket"]
+    page = b.get("/api/ebay/connect", params={"ticket": ticket, "native": "1"})
+    onward = b.get(_link(page.text, "Continue to eBay"))
+    state = parse_qs(urlsplit(onward.headers["location"]).query)["state"][0]
+    end = b.get("/api/ebay/callback", params={"code": "c", "state": state})
+    assert end.status_code == 200, end.text
+    return _link(page.text, "Cancel"), _link(end.text, "Return to Thryft Shop")
+
+
+def test_an_installed_android_build_is_sent_back_to_its_own_origin(world, monkeypatch):
+    """OA-02 for the builds already on phones. They run the connect in their
+    own webview, and the page sent that webview to NATIVE_APP_ORIGIN --
+    iOS's capacitor://localhost, which nothing on Android can open, so the
+    seller was stranded on the callback page. An Android webview now goes
+    to Android's own origin."""
+    monkeypatch.setattr(main.config, "NATIVE_APP_ORIGIN", "capacitor://localhost")
+    alice = world.seller("alice@example.com")
+
+    cancel, back = _installed_build_connect(alice, ANDROID_WEBVIEW)
+
+    assert cancel == "https://localhost/"
+    assert back == "https://localhost/?ebay=connected&as=alice-store"
+
+
+def test_an_android_origin_set_on_purpose_is_kept(world, monkeypatch):
+    monkeypatch.setattr(main.config, "NATIVE_APP_ORIGIN", "http://localhost")
+    alice = world.seller("alice@example.com")
+    _cancel, back = _installed_build_connect(alice, ANDROID_WEBVIEW)
+    assert back == "http://localhost/?ebay=connected&as=alice-store"
+
+
+@pytest.mark.parametrize("user_agent", [IOS_WEBVIEW, ANDROID_CHROME, ""])
+def test_every_other_installed_build_goes_where_it_always_went(world, monkeypatch,
+                                                                user_agent):
+    """iOS, and anything that is not Android's webview (a browser cannot
+    open the app's origin either way), keep NATIVE_APP_ORIGIN."""
+    monkeypatch.setattr(main.config, "NATIVE_APP_ORIGIN", "capacitor://localhost")
+    alice = world.seller("alice@example.com")
+
+    cancel, back = _installed_build_connect(alice, user_agent)
+
+    assert cancel == "capacitor://localhost/"
+    assert back == "capacitor://localhost/?ebay=connected&as=alice-store"
+
+
+def test_an_android_webview_asking_for_a_link_still_gets_the_link(world):
+    alice = world.seller("alice@example.com")
+    b = _browser()
+    b.headers["User-Agent"] = ANDROID_WEBVIEW
+    assert _connect(alice, b).startswith(f"{APP_LINK}?result=")
+
+
 def test_an_installed_builds_failed_connect_no_longer_says_all_done(world):
     alice = world.seller("alice@example.com")
     b = _browser()
