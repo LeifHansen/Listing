@@ -9,6 +9,7 @@ the rest of that flow.
 from __future__ import annotations
 
 import hashlib
+import html
 import re
 import secrets
 
@@ -143,6 +144,8 @@ FORGOT_PER_CLIENT = 5
 MAIL_NOT_CONFIGURED = "Password reset by email isn't set up on this server yet."
 DEAD_LINK = ("That reset link has expired or was already used. Request a "
              "new one.")
+RECOVERY_DOWN = ("Account recovery is temporarily unavailable. Try again in "
+                 "a few minutes.")
 WRONG_CURRENT = "That password doesn't match. Try again."
 SAME_AS_BEFORE = "Choose a password you haven't been using here."
 
@@ -188,14 +191,22 @@ def _send_reset_link(email: str) -> None:
                      "account's cap for now is reached)", user["id"])
             return
         link = f"{config.public_app_origin()}/?reset=1#token={token}"
+        address = user["email"]
+        once = f"This link works once and expires in {minutes} minutes."
+        ignore = ("If you didn't ask for this, ignore this email. Your "
+                  "password has not changed.")
         mailer.send(
-            user["email"], "Reset your Thryft Shop password",
+            address, "Reset your Thryft Shop password",
             "Someone asked to reset the password for the Thryft Shop "
-            f"account {user['email']}.\n\n"
+            f"account {address}.\n\n"
             f"To choose a new password, open this link:\n{link}\n\n"
-            f"This link works once and expires in {minutes} minutes.\n\n"
-            "If you didn't ask for this, ignore this email. Your password "
-            "has not changed.\n\n" + _help_line() + "\n")
+            f"{once}\n\n{ignore}\n\n{_help_line()}\n",
+            "<p>Someone asked to reset the password for the Thryft Shop "
+            f"account {html.escape(address)}.</p>"
+            f'<p><a href="{html.escape(link, quote=True)}">Choose a new '
+            "password</a></p>"
+            f"<p>{once}</p><p>{html.escape(ignore)}</p>"
+            f"<p>{html.escape(_help_line())}</p>")
         log.info("password reset: link sent for user=%s", user["id"])
     except Exception as exc:  # noqa: BLE001 - the answer has already gone
         log.warning("password reset: link not sent: %s", _why(exc))
@@ -231,6 +242,12 @@ def auth_password_forgot(request: Request, payload: dict) -> dict:
         raise HTTPException(400, BAD_EMAIL)
     if not db.enabled():
         raise HTTPException(400, "Accounts require a database (set DATABASE_URL).")
+    # A database known to be down is said out loud, from the status the app
+    # already keeps (refreshed in the background, and the same for every
+    # address), rather than by looking this address up here: the lookup is
+    # the account's half and runs after the answer.
+    if not db.db_status().get("connected"):
+        raise HTTPException(503, RECOVERY_DOWN)
     if not mailer.status()["configured"]:
         # Said out loud rather than "we've emailed a link" over a link that
         # will never come. Depends on the server, never on the address.

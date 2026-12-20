@@ -154,6 +154,9 @@ def test_an_address_with_an_account_and_one_without_get_the_same_answer(
 
     assert known.status_code == unknown.status_code == 200
     assert known.json() == unknown.json()
+    varies = {"date", "x-request-id"}
+    assert {k: v for k, v in known.headers.items() if k not in varies} == \
+        {k: v for k, v in unknown.headers.items() if k not in varies}
     assert "If there's a Thryft Shop account for that address" in \
         known.json()["message"]
     assert len(jobs) == 2, "each request should hand its work off exactly once"
@@ -218,6 +221,18 @@ def test_the_link_opens_the_app_with_the_token_in_the_fragment(client, jobs):
     assert message["subject"] == "Reset your Thryft Shop password"
     assert "expires in 30 minutes" in message["text"]
     assert "Your password has not changed" in message["text"]
+
+
+def test_the_mail_has_a_plain_and_an_html_part_with_the_same_link(
+        client, jobs):
+    _signup(client)
+    _forgot(client)
+    jobs.run()
+
+    (message,) = mailer.sent
+    token = _link_token(message)
+    assert (f'<a href="https://app.example.test/?reset=1#token={token}">'
+            in message["html"])
 
 
 def test_the_link_comes_from_configuration_never_from_the_request(
@@ -526,3 +541,34 @@ def test_with_no_mail_the_answer_names_where_to_get_help(client, monkeypatch):
     detail = _forgot(client).json()["detail"]
 
     assert "Write to help@example.com" in detail
+
+
+def test_a_database_known_to_be_down_is_said_out_loud(client, jobs, dbmod,
+                                                       monkeypatch):
+    monkeypatch.setattr(dbmod, "db_status",
+                        lambda refresh=False: {"configured": True,
+                                               "connected": False})
+
+    res = _forgot(client)
+
+    assert res.status_code == 503
+    assert not jobs
+
+
+@pytest.mark.parametrize("call", [
+    lambda db: db.create_password_reset("u1", "0" * 64, 30),
+    lambda db: db.password_reset_account("0" * 64),
+    lambda db: db.reset_password("0" * 64, "hash"),
+    lambda db: db.set_password("u1", "hash"),
+])
+def test_every_recovery_read_and_write_raises_when_storage_fails(
+        dbmod, monkeypatch, call):
+    """A link must never be mailed for a token that was not stored, and
+    "password updated" has to be true when it says so: none of these may
+    answer for a database it could not reach."""
+    def unreachable():
+        raise OSError("connection refused")
+    monkeypatch.setattr(dbmod, "_get_engine", unreachable)
+
+    with pytest.raises(StorageUnavailable):
+        call(dbmod)
