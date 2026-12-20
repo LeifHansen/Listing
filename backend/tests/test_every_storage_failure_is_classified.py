@@ -237,6 +237,22 @@ WHY_A_BLANK_IS_SAFE = {
     "all_listing_ids":
         "answers None, not an empty set, so the orphan sweep skips rather than deletes",
 
+    # --- who an id with no listing row yet belongs to (db.SessionOwner) ---
+    "session_owner":
+        "answers UNAVAILABLE, not None, for a configured database that would "
+        "not answer, and deps.assert_session_owner refuses that with a 503: "
+        "the same fail-closed answer it gives when the listing row is unreadable",
+    "record_session_owner":
+        "returns False and records nothing; its one caller (upload_more) goes "
+        "on, so that id is guarded from its first listing row, as every id was "
+        "before the table existed: a narrower guard while the database fails, "
+        "never a claim about the seller and never a refusal of their photos",
+    "forget_session_owners":
+        "returns 0 and the rows stay. A row left behind names an account that "
+        "no longer exists, so the owner check refuses that id to everyone "
+        "(404) rather than opening it; the row holds two random ids and a "
+        "time, nothing the seller wrote",
+
     # --- work queues, where a worker's answer is 'nothing to do now' ------
     "pending_media_purges":
         "a worker that cannot look has nothing to do this pass; the count is separate",

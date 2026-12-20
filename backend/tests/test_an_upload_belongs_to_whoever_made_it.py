@@ -126,3 +126,56 @@ def test_deleting_an_account_can_forget_its_ids(two):
     assert db.record_session_owner(sid, two["ids"]["alice"])
     assert db.forget_session_owners(two["ids"]["alice"]) == 1
     assert db.session_owner(sid) is None
+
+
+# What each of the three answers when the database stops answering. These are
+# the answers test_every_storage_failure_is_classified.py records as safe, so
+# they are pinned here rather than taken on trust.
+
+def _unreachable():
+    raise RuntimeError("database unreachable")
+
+
+def test_an_owner_read_that_fails_is_unavailable_not_nobody(two):
+    sid = storage.new_session_id()
+    db = two["db"]
+    assert db.record_session_owner(sid, two["ids"]["alice"])
+
+    with two["mp"].context() as m:
+        m.setattr(db, "_get_engine", _unreachable)
+        assert db.session_owner(sid) is db.UNAVAILABLE
+
+
+def test_an_owner_record_that_fails_does_not_refuse_the_sellers_photos(two):
+    sid = storage.new_session_id()
+    db = two["db"]
+    record = db.record_session_owner
+    answers = []
+
+    def record_while_the_database_fails(*args):
+        with two["mp"].context() as m:
+            m.setattr(db, "_get_engine", _unreachable)
+            answers.append(record(*args))
+        return answers[-1]
+
+    two["mp"].setattr(db, "record_session_owner", record_while_the_database_fails)
+
+    r = _add_photo(two["alice"], sid)
+
+    assert r.status_code == 200, r.text
+    assert answers == [False]
+    assert db.session_owner(sid) is None
+
+
+def test_ids_a_deleted_account_could_not_forget_stay_closed(two):
+    sid = storage.new_session_id()
+    db = two["db"]
+    assert db.record_session_owner(sid, two["ids"]["alice"])
+    with two["mp"].context() as m:
+        m.setattr(db, "_get_engine", _unreachable)
+        assert db.forget_session_owners(two["ids"]["alice"]) == 0
+    assert db.delete_user(two["ids"]["alice"]) is not None
+
+    for who in ("bob", "nobody", "alice"):
+        assert _save(two[who], sid).status_code == 404, who
+    assert db.get_listing(sid) is None
