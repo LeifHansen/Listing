@@ -13249,9 +13249,17 @@ def _adopt_imported_images(listing_id: str, rec: dict) -> list[str]:
         # Archived — its session dir is purged on sale; adopting here would
         # re-download photos for a listing that can't be edited anyway.
         return []
-    # A previous run may have imported the files but failed the DB write.
-    names = storage.list_optimized(listing_id) \
-        or image_import.import_listing_images(listing_id, listing["image_urls"])
+    # A previous run may have imported the files but failed the DB write:
+    # reuse exactly the files that import vouched for (its manifest), and
+    # nothing else that happens to be in the folder -- an `ebay-<item>`
+    # folder name is predictable, so a file nobody imported is never adopted
+    # as this seller's photo. Whatever is not vouched for is removed before
+    # the photos are fetched from eBay again.
+    names = image_import.trusted_local(listing_id)
+    image_import.clear_untrusted(listing_id, names)
+    if not names:
+        names = image_import.import_listing_images(listing_id,
+                                                   listing["image_urls"])
     if not names:
         return []
     # Mirror to R2 like uploads do — otherwise imported listings are the one

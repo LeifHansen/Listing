@@ -55,8 +55,11 @@ def _signed_in(email: str) -> TestClient:
 
 
 @pytest.fixture()
-def shop(dbmod, monkeypatch):
+def shop(dbmod, monkeypatch, tmp_path):
     monkeypatch.setattr(main, "db", dbmod)
+    # A folder of its own: the session folder is named after the listing id,
+    # and a leftover from another test would decide this one.
+    monkeypatch.setattr(main.config, "SESSIONS_DIR", tmp_path / "sessions")
     ratelimit.reset()
     monkeypatch.setattr(objstore, "upload_optimized", lambda *a, **k: None)
     monkeypatch.setattr(objstore, "restore", lambda key, path: False)
@@ -218,11 +221,12 @@ def test_the_reserved_prefix_is_matched_whatever_its_case(shop):
     assert _save(shop["anon"], "Ebay-256123456789").status_code == 404
 
 
-def test_without_a_database_the_guard_is_inert(monkeypatch):
+def test_without_a_database_the_guard_is_inert(monkeypatch, tmp_path):
     """No database means nothing is owned and nothing is imported; the
     guard must not turn every reserved-looking id into a 404 there."""
     from backend import db
 
+    monkeypatch.setattr(main.config, "SESSIONS_DIR", tmp_path / "sessions")
     monkeypatch.setattr(db.config, "DATABASE_URL", "")
     assert not db.enabled()
     client = TestClient(main.app, raise_server_exceptions=False)
