@@ -250,13 +250,15 @@ export function removeEdit(account, listing) {
   drop(keyOf(account, listing));
 }
 
-/** Mark an entry whose listing no longer exists, so it is shown to the
- *  seller rather than dropped without a word. */
-export function markGone(account, listing) {
+// A note on an entry that is not an edit: its time and contents stay as
+// they are. The next putEdit (a new edit) writes the entry afresh, notes
+// and all.
+function mark(account, listing, note) {
+  if (!account || !listing) return;
   const key = keyOf(account, listing);
   const entry = read(key);
   if (!entry) return;
-  const next = { ...entry, gone: true };
+  const next = { ...entry, ...note };
   try {
     localStorage.setItem(key, JSON.stringify(next));
     memory.delete(key);
@@ -265,6 +267,20 @@ export function markGone(account, listing) {
     memory.set(key, next);
     noteWrite(key, false);
   }
+}
+
+/** Mark an entry whose listing no longer exists, so it is shown to the
+ *  seller rather than dropped without a word. */
+export function markGone(account, listing) {
+  mark(account, listing, { gone: true });
+}
+
+/** Remember that the seller has been told about this entry as it stands
+ *  (lib/editReplay: "changed somewhere else", "couldn't be saved"), so the
+ *  next time the app comes back does not tell them again. A new edit to
+ *  the listing clears it. */
+export function markTold(account, listing, kind) {
+  mark(account, listing, { told: String(kind || "") });
 }
 
 /** Every unsent edit this account has on this device, newest first. */

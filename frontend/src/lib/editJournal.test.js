@@ -12,7 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   adoptSession, clearAll, clearJournalFor, getEdit, GUEST, JOURNAL_TTL_MS,
-  journalHolds, journalWorks, markGone, MAX_ENTRIES_PER_ACCOUNT, MAX_ENTRY_CHARS,
+  journalHolds, journalWorks, markGone, markTold, MAX_ENTRIES_PER_ACCOUNT, MAX_ENTRY_CHARS,
   onJournalChange, pendingFor, purgeExpired, putEdit, removeEdit, resumeAccount,
 } from "./editJournal";
 
@@ -189,5 +189,18 @@ describe("the edit journal", () => {
     const entry = getEdit("u1", "s1");
     expect(entry.gone).toBe(true);
     expect(entry.mine).toEqual({ title: "New title" });
+  });
+
+  it("remembers what the seller was told about an entry until the next edit to it", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-01T10:00:00Z"));
+    putEdit("u1", "s1", EDIT);
+    const at = getEdit("u1", "s1").at;
+    vi.setSystemTime(new Date("2026-11-01T10:05:00Z"));
+    markTold("u1", "s1", "conflict");
+    // A note, not an edit: the time the edit was made stays.
+    expect(getEdit("u1", "s1")).toMatchObject({ told: "conflict", at, mine: { title: "New title" } });
+    putEdit("u1", "s1", { ...EDIT, mine: { title: "Newer title" } });
+    expect(getEdit("u1", "s1").told).toBeUndefined();
   });
 });
