@@ -37,6 +37,8 @@
  */
 import { useSyncExternalStore } from "react";
 
+import { onForeground } from "@/lib/appLifecycle";
+
 const listeners = new Set();
 let device = true;      // what the device claims
 let reachable = true;   // what the last request showed
@@ -115,21 +117,39 @@ export function installConnectivity(win = window) {
   // than imported, so a build without the plugin needs nothing.)
   const handles = [];
   const network = win.Capacitor?.Plugins?.Network;
-  if (network) {
-    const hear = (status) => {
-      if (live && typeof status?.connected === "boolean") reportDevice(status.connected);
-    };
+  const hear = (status) => {
+    if (live && typeof status?.connected === "boolean") reportDevice(status.connected);
+  };
+  const askPlugin = () => {
     try {
       Promise.resolve(network.getStatus?.()).then(hear, () => {});
     } catch (e) { /* the web events still work */ }
+  };
+  if (network) {
+    askPlugin();
     try {
       handles.push(Promise.resolve(network.addListener?.("networkStatusChange", hear))
         .catch(() => null));
     } catch (e) { /* the web events still work */ }
   }
 
+  // Asked again on the way back on screen. An `online` event that came while
+  // the page was frozen may never be delivered, and since a request is now
+  // refused while the device says it has no network, a stale "offline" would
+  // stop the whole app rather than one screen. Only a CHANGE is reported, so
+  // coming back does not wipe what the last request showed.
+  const stopResync = onForeground(() => {
+    if (network?.getStatus) {
+      askPlugin();
+      return;
+    }
+    const hasNetwork = win.navigator?.onLine !== false;
+    if (live && hasNetwork !== device) reportDevice(hasNetwork);
+  });
+
   return () => {
     live = false;
+    stopResync();
     win.removeEventListener("online", onOnline);
     win.removeEventListener("offline", onOffline);
     for (const handle of handles) {

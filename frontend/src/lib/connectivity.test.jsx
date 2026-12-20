@@ -12,6 +12,7 @@ import {
   connectivity, installConnectivity, isOnline, onConnectivityChange,
   reportDevice, reportReachable, reportUnreachable, useConnectivity,
 } from "./connectivity";
+import { installAppLifecycle } from "./appLifecycle";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -112,6 +113,71 @@ describe("what the requests show", () => {
 
     reportDevice(true);
     expect(connectivity()).toBe("online");
+  });
+});
+
+describe("coming back on screen", () => {
+  let visibility;
+  let stopLifecycle = () => {};
+
+  beforeEach(() => {
+    visibility = "visible";
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+    stopLifecycle = installAppLifecycle();
+  });
+
+  afterEach(() => {
+    stopLifecycle();
+    delete document.visibilityState;
+  });
+
+  function leaveAndReturn() {
+    visibility = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    visibility = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+
+  it("asks the device again, in case its 'online' was missed while frozen", () => {
+    uninstall = installConnectivity();
+    goOffline();
+
+    onLine = true;  // the network came back with no event delivered
+    leaveAndReturn();
+
+    expect(connectivity()).toBe("online");
+  });
+
+  it("does not wipe what the last request showed when nothing changed", () => {
+    uninstall = installConnectivity();
+    reportUnreachable();
+
+    leaveAndReturn();
+
+    expect(connectivity()).toBe("unreachable");
+  });
+
+  it("asks the native network plugin again, where there is one", async () => {
+    let connected = true;
+    window.Capacitor = {
+      Plugins: {
+        Network: {
+          getStatus: () => Promise.resolve({ connected }),
+          addListener: () => Promise.resolve({ remove() {} }),
+        },
+      },
+    };
+    try {
+      uninstall = installConnectivity();
+      await Promise.resolve();
+
+      connected = false;  // lost while the app was away, no event delivered
+      leaveAndReturn();
+
+      await vi.waitFor(() => expect(connectivity()).toBe("offline"));
+    } finally {
+      delete window.Capacitor;
+    }
   });
 });
 
