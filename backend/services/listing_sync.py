@@ -35,6 +35,7 @@ is skipped rather than failing the whole sync.
 """
 from __future__ import annotations
 
+import copy
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -85,6 +86,26 @@ _FETCH_WORKERS = int(os.getenv("EBAY_SYNC_WORKERS", "6") or "6")
 
 def record_id(item_id: str) -> str:
     return f"ebay-{item_id}"
+
+
+def seller_record_id(item_id: str, user_id: str) -> str:
+    """The mirror id for an item whose plain `ebay-<item>` id another app
+    login already holds: the same eBay store connected to two accounts (a
+    seller who signed up twice, once with Apple and once with email). The
+    storage layer refuses to write one seller's listing into another's row,
+    so the second account gets its own record instead of nothing --
+    `ebay-<item>-<first 8 of its user id>`, 33 characters at most. It still
+    starts with "ebay-", so everything that recognises a mirror still does,
+    and later syncs find it by the item id it carries."""
+    tag = "".join(c for c in str(user_id or "") if c.isalnum())[:8]
+    return f"ebay-{item_id}-{tag}" if tag else record_id(item_id)
+
+
+def mirror_item_id(rid: str) -> str:
+    """The eBay item id inside a mirror id, of either shape above."""
+    rest = str(rid or "")
+    rest = rest[len("ebay-"):] if rest.startswith("ebay-") else rest
+    return rest.split("-", 1)[0]
 
 
 def is_imported(listing: Listing | dict) -> bool:
@@ -300,6 +321,81 @@ def _as_stored_now(record: dict) -> dict:
     return record
 
 
+# How many times a sync write is composed again after somebody wrote the row
+# between this pass's read and its write.
+_WRITE_TRIES = 3
+
+
+def _write_guarded(rid: str, record: Optional[dict], compose, *,
+                   status, user_id: str, when=None):
+    """Write what `compose` makes of `record`, never over a newer revision.
+
+    `compose(record)` returns the document to write, or None to write
+    nothing. When `record` carries its revision -- every row the database
+    hands back does -- the write lands only on that revision, and when
+    somebody wrote the row in between (the seller saving from the editor
+    while a sync runs, which is the normal case: the app starts one when it
+    opens), `compose` runs again on the row as it is now instead of writing
+    the copy it read back over theirs. A record without one (a test's
+    stand-in store) is written as before. `status` and `when` may be
+    callables of the record and of the composed document.
+
+    Returns (the write's answer or None when `compose` declined, the
+    document composed last, the record it was composed from).
+    """
+    answer, data = None, None
+    for _ in range(_WRITE_TRIES):
+        data = compose(record)
+        if data is None:
+            return None, None, record
+        kwargs = {}
+        stamp = when(data) if callable(when) else when
+        if stamp is not None:
+            kwargs["when"] = stamp
+        rev = (record or {}).get("rev")
+        guarded = isinstance(rev, int) and not isinstance(rev, bool)
+        if guarded:
+            kwargs["expect_rev"] = rev
+        answer = db.upsert_listing(
+            rid, data,
+            status=status(record) if callable(status) else status,
+            user_id=user_id, **kwargs)
+        conflict = getattr(db, "RevisionConflict", None)
+        if not (guarded and conflict is not None
+                and isinstance(answer, conflict)):
+            return answer, data, record
+        if answer.record is None:
+            log.info("sync: %s was deleted while this pass worked on it; "
+                     "not writing it back", rid)
+            return answer, data, record
+        log.info("sync: %s changed while this pass worked on it; merging "
+                 "again over the row as it is now", rid)
+        record = answer.record
+    return answer, data, record
+
+
+def _writes_are_checked() -> bool:
+    """Whether a write's answer means anything: with a database it says
+    whether the row landed, without one every write answers False. (A test's
+    stand-in store that does not say is treated as the latter, which is how
+    the import treated every answer before it read them.)"""
+    enabled = getattr(db, "enabled", None)
+    return bool(enabled()) if callable(enabled) else False
+
+
+def _held_by_another_seller(rid: str, user_id: str) -> bool:
+    """True when `rid` is a row another app login owns."""
+    read = getattr(db, "get_listing_strict", None)
+    if not callable(read):
+        return False
+    try:
+        rec = read(rid)
+    except Exception:  # noqa: BLE001 - unknown is not "someone else's"
+        return False
+    return (isinstance(rec, dict) and bool(rec.get("user_id"))
+            and rec["user_id"] != user_id)
+
+
 def _merge(existing: Optional[dict], fresh: dict, *, own_source: bool = False) -> dict:
     """Fresh eBay data merged over an existing record.
 
@@ -320,9 +416,19 @@ def _merge(existing: Optional[dict], fresh: dict, *, own_source: bool = False) -
     # Copied from eBay here, a price saved for the next revise was replaced
     # with eBay's while its dirty mark stayed -- so that revise sent eBay its
     # own old price -- and a price changed on both sides never became a
-    # conflict. With no shadow the merge reconciles nothing, so eBay's copy
-    # still wins there, as before.
-    reconciled = TRACKED if existing.get("remote_shadow") else ()
+    # conflict.
+    #
+    # With no shadow yet -- a listing this app published, until the first
+    # sync after it writes one -- there is nothing to merge three ways, but
+    # a field the seller marked dirty is still an edit waiting for "Update
+    # on eBay", and taking eBay's value for it reverted the edit while the
+    # mark stayed. Those stay the seller's; an unmarked one takes eBay's
+    # live value as before.
+    if existing.get("remote_shadow"):
+        reconciled = TRACKED
+    else:
+        marked = set(existing.get("dirty_fields") or ())
+        reconciled = tuple(f for f in TRACKED if f in marked)
     for key in _LIVE_FIELDS:
         if key in fresh and key not in reconciled:
             merged[key] = fresh[key]
@@ -435,7 +541,7 @@ def _drop_stale_mirrors(known: dict, owned: dict, user_id: str) -> int:
     for rid, rec in list(known.items()):
         if not _is_mirror(rec):
             continue
-        item = _item_id_of(rec.get("listing") or {}) or rid[len("ebay-"):]
+        item = _item_id_of(rec.get("listing") or {}) or mirror_item_id(rid)
         keeper = owned.get(item)
         if not keeper or keeper["id"] == rid:
             continue
@@ -606,7 +712,8 @@ def stamp_ended(data: dict, now: Optional[datetime] = None) -> dict:
     return out
 
 
-def file_ended(rid: str, data: dict, user_id: str) -> None:
+def file_ended(rid: str, data: dict, user_id: str,
+               record: Optional[dict] = None) -> None:
     """Keep this ended listing, stamped with when it ended.
 
     The other half of `drop_ended`, for the records that are the seller's own
@@ -618,9 +725,31 @@ def file_ended(rid: str, data: dict, user_id: str) -> None:
     record still saying it is live is a card offering to revise and repromote
     something that is gone. `db.upsert_listing` swallows its own failures, so
     the result is the only place that shows.
+
+    `record`, when given, is the row `data` was taken from: the filing then
+    lands only on that revision, and a row written meanwhile gets this
+    filing's changes (the status, the end date, whatever else `data` changed)
+    applied over it rather than `data` written back whole.
     """
-    if db.enabled() and not db.upsert_listing(
-            rid, stamp_ended(data), status="ended", user_id=user_id):
+    if not db.enabled():
+        return
+    base = record if (isinstance(record, dict)
+                      and str(record.get("id") or "") == rid) else None
+    if base is None:
+        landed = db.upsert_listing(rid, stamp_ended(data), status="ended",
+                                   user_id=user_id)
+    else:
+        from .listing_writes import apply_changes
+
+        start = base.get("listing") or {}
+
+        def _compose(current):
+            stored = (current or {}).get("listing") or {}
+            return stamp_ended(apply_changes(stored, start, data))
+
+        landed, _data, _rec = _write_guarded(rid, base, _compose,
+                                             status="ended", user_id=user_id)
+    if not landed:
         raise StorageUnavailable(f"couldn't record {rid} as ended")
 
 
@@ -634,7 +763,7 @@ def settle_ended(rid: str, data: dict, record: dict, user_id: str,
     write nobody could make is reported, never assumed.
     """
     if keeps_grace(record):
-        file_ended(rid, data, user_id)
+        file_ended(rid, data, user_id, record=record)
         return False
     drop_ended(rid, user_id, why=why or "a mirror of an ended eBay listing")
     return True
@@ -1170,38 +1299,68 @@ def import_active(token: str, user_id: str, limit: int = ACTIVE_LIMIT,
             claimed.add(prior["id"])
             continue
         rid = prior["id"] if prior else mirror_id
-        data = _merge(prior.get("listing") if prior else None, fresh,
-                      own_source=bool(prior) and not _is_mirror(prior))
-        # Reconcile against what eBay last said, so a change made in Seller
-        # Hub actually arrives instead of being kept out by a non-blank local
-        # copy — and so a field BOTH sides changed becomes a visible conflict
-        # rather than one of them silently winning.
-        data = _reconcile(prior.get("listing") if prior else None, data, fresh)
-        # Whose store this item is in. Written on every sync, so a record made
-        # before the field existed is labelled the first time it's seen again.
-        # The item came back from THIS account's own selling lists, so that is
-        # a fact about it, not a guess — and the immutable id is stamped for
-        # the same reason: it is what every later ownership check reads, and a
-        # mirror without one can only ever be matched by a renameable handle.
-        data["ebay_account"] = account_name
-        if account_id:
-            data["ebay_account_id"] = account_id
-        if status == "sold":
-            # What it went for, not what it was listed at. mark_now only for a
-            # record we watched flip — backfilling an old sale must not date it
-            # to today.
-            data = stamp_sale(data, sales.get(item_id),
-                              mark_now=bool(prior) and prior.get("status") != "sold")
-        # Validate through the model so a malformed field can't poison the DB.
-        try:
-            data = Listing(**{k: v for k, v in data.items()
-                              if k in Listing.model_fields}).model_dump()
-        except Exception as exc:  # noqa: BLE001
-            log.info("sync: eBay item %s didn't validate: %s", item_id, exc)
+        own_source = bool(prior) and not _is_mirror(prior)
+
+        def _compose(current, fresh=fresh, status=status, item_id=item_id,
+                     own_source=own_source):
+            stored = current.get("listing") if current else None
+            data = _merge(stored, copy.deepcopy(fresh), own_source=own_source)
+            # Reconcile against what eBay last said, so a change made in
+            # Seller Hub actually arrives instead of being kept out by a
+            # non-blank local copy — and so a field BOTH sides changed
+            # becomes a visible conflict rather than one of them silently
+            # winning.
+            data = _reconcile(stored, data, fresh)
+            # Whose store this item is in. Written on every sync, so a record
+            # made before the field existed is labelled the first time it's
+            # seen again. The item came back from THIS account's own selling
+            # lists, so that is a fact about it, not a guess — and the
+            # immutable id is stamped for the same reason: it is what every
+            # later ownership check reads, and a mirror without one can only
+            # ever be matched by a renameable handle.
+            data["ebay_account"] = account_name
+            if account_id:
+                data["ebay_account_id"] = account_id
+            if status == "sold":
+                # What it went for, not what it was listed at. mark_now only
+                # for a record we watched flip — backfilling an old sale must
+                # not date it to today.
+                data = stamp_sale(
+                    data, sales.get(item_id),
+                    mark_now=bool(current) and current.get("status") != "sold")
+            # Validate through the model so a malformed field can't poison
+            # the DB.
+            try:
+                return Listing(**{k: v for k, v in data.items()
+                                  if k in Listing.model_fields}).model_dump()
+            except Exception as exc:  # noqa: BLE001
+                log.info("sync: eBay item %s didn't validate: %s", item_id, exc)
+                return None
+
+        # Merged against the row as it is when the write lands, not as this
+        # pass read it (see _write_guarded).
+        landed, data, prior = _write_guarded(rid, prior, _compose,
+                                             status=status, user_id=user_id,
+                                             when=_started_at)
+        if data is None:
             failed += 1
             continue
-        db.upsert_listing(rid, data, status=status, user_id=user_id,
-                          when=_started_at(data))
+        checked = _writes_are_checked()
+        if not landed and prior is None and checked \
+                and _held_by_another_seller(rid, user_id):
+            # The plain mirror id is another app login's: the same eBay store
+            # connected to two accounts. That row is theirs and is never
+            # written; this seller's copy of the item gets its own record.
+            rid = seller_record_id(item_id, user_id)
+            log.info("sync: user=%s item %s is held by another account of "
+                     "this store; importing it as %s", user_id, item_id, rid)
+            landed = db.upsert_listing(rid, data, status=status,
+                                       user_id=user_id, when=_started_at(data))
+        if checked and not landed:
+            log.warning("sync: user=%s couldn't store eBay item %s", user_id,
+                        item_id)
+            failed += 1
+            continue
         # Claimed only once the write has actually happened. Marking it at the
         # point of MATCHING would let a listing that then failed validation
         # (and wrote nothing) lock a record out for the rest of the run, so a
@@ -1229,18 +1388,22 @@ def import_active(token: str, user_id: str, limit: int = ACTIVE_LIMIT,
             # A live listing claimed this record in the loop above, which means
             # it is not the archive record this pass took it for.
             continue
-        data = (_as_stored_now(known[rid]) if rid in known
-                else {}).get("listing") or {}
+        base = _as_stored_now(known[rid]) if rid in known else {}
+
         # Only what eBay actually reported, and only if it differs — an upsert
         # of an unchanged record is a no-op, but comparing here keeps `updated`
         # honest about what really moved. mark_now is NEVER right on this path:
         # the record is already sold, so today is not when it happened.
-        figures = stamp_sale(data, sale)
+        def _figures(current, sale=sale):
+            data = (current or {}).get("listing") or {}
+            figures = stamp_sale(data, sale)
+            return None if figures == data else figures
+
         claimed.add(rid)
-        if figures == data:
-            continue
-        if db.upsert_listing(rid, figures, status="sold", user_id=user_id,
-                             when=_started_at(figures)):
+        landed, _data, _rec = _write_guarded(rid, base, _figures,
+                                             status="sold", user_id=user_id,
+                                             when=_started_at)
+        if landed:
             updated += 1
     if settled:
         # The index has to forget the rows the endings above removed, or the
@@ -1343,23 +1506,28 @@ def refresh_statuses(token: str, user_id: str, records: list[dict],
                 log.warning("sync: couldn't settle ended listing %s: %s",
                             rec["id"], exc)
             continue
-        data = rec.get("listing") or {}
-        updates = dict(data)
-        updates["sold_quantity"] = sold
-        updates["watch_count"] = watch
-        if status == "sold":
-            updates = stamp_sale(
-                updates, _sale_for(str(data.get("ebay_listing_id") or "")),
-                mark_now=rec.get("status") != "sold")
-        if status != rec.get("status") or updates != data:
-            # Checked BEFORE the archive below. The purge is right when this
-            # write lands -- a sold listing is archived, eBay hosts the photos
-            # it went live with, and the working copies are dead weight on a
-            # small volume. It is wrong when the write does not: the record
-            # still says the listing is LIVE, so the app goes on offering to
-            # edit and revise something whose photos are gone.
-            landed = db.upsert_listing(rec["id"], updates, status=status,
-                                       user_id=user_id)
+        def _updates(current, status=status, sold=sold, watch=watch):
+            data = (current or {}).get("listing") or {}
+            updates = dict(data)
+            updates["sold_quantity"] = sold
+            updates["watch_count"] = watch
+            if status == "sold":
+                updates = stamp_sale(
+                    updates, _sale_for(str(data.get("ebay_listing_id") or "")),
+                    mark_now=(current or {}).get("status") != "sold")
+            if status != (current or {}).get("status") or updates != data:
+                return updates
+            return None
+
+        # Checked BEFORE the archive below. The purge is right when this
+        # write lands -- a sold listing is archived, eBay hosts the photos
+        # it went live with, and the working copies are dead weight on a
+        # small volume. It is wrong when the write does not: the record
+        # still says the listing is LIVE, so the app goes on offering to
+        # edit and revise something whose photos are gone.
+        landed, updates, rec = _write_guarded(rec["id"], rec, _updates,
+                                              status=status, user_id=user_id)
+        if updates is not None:
             if db.enabled() and not landed:
                 log.warning("sync: couldn't record %s as %s — leaving its "
                             "photos alone", rec["id"], status)

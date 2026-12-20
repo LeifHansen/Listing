@@ -901,7 +901,7 @@ def _record_to_dict(rec: ListingRecord) -> dict:
 
 def upsert_listing(
     listing_id: str, listing: dict, status: str = "draft", user_id: Optional[str] = None,
-    when: Optional[_dt.datetime] = None,
+    when: Optional[_dt.datetime] = None, *, expect_rev: Optional[int] = None,
 ) -> bool:
     """Create or update a listing row. Never raises.
 
@@ -927,13 +927,28 @@ def upsert_listing(
     `ebay-<item>` id claimed by a stranger). A write naming nobody -- the
     system's own -- and a row nobody owns yet behave as before.
 
-    Every write that lands moves the row's revision (`rev`) by one."""
+    Every write that lands moves the row's revision (`rev`) by one.
+
+    `expect_rev` is the revision the caller composed `listing` from: the row
+    is read locked, and when it has moved since -- or is gone -- nothing is
+    written and the answer is a falsy RevisionConflict carrying the row as
+    it is now (None when it is gone), so the caller can compose again from
+    that instead of writing its stale copy back. The store sync uses this.
+    """
     try:
         eng = _get_engine()
         if eng is None:
             return False
         with Session(eng) as s:
-            rec = s.get(ListingRecord, listing_id)
+            if expect_rev is None:
+                rec = s.get(ListingRecord, listing_id)
+            else:
+                rec = s.get(ListingRecord, listing_id, with_for_update=True)
+                if rec is None:
+                    return RevisionConflict(None)
+                if (not _owned_by_someone_else(rec, user_id)
+                        and int(rec.rev or 0) != int(expect_rev)):
+                    return RevisionConflict(_record_to_dict(rec))
             now = _now()
             if rec is None:
                 rec = ListingRecord(id=listing_id, created_at=when or now,

@@ -71,3 +71,26 @@ def test_a_record_with_no_shadow_still_takes_ebays_live_facts():
     """No base, no reconcile: the legacy rule is all there is."""
     out = _sync(_local(shadow=False), price=28.0)
     assert out["price"] == 28.0
+
+
+def test_a_pending_price_survives_the_first_sync_after_publishing():
+    """A listing this app published carries no shadow until the first sync
+    after the publish writes one. A price saved for the next "Update on
+    eBay" in that window -- or one a refused revise left marked -- was
+    replaced by eBay's while its mark stayed, so the revise then sent eBay
+    its own old price. A marked field is the seller's edit, shadow or not."""
+    out = _sync(_local(shadow=False, price=25.0, quantity=3))
+    assert out["price"] == 25.0
+    assert out["quantity"] == 3
+    assert {"price", "quantity"} <= set(out["dirty_fields"])
+    # ...and the shadow is written, so from the next sync on the three-way
+    # merge decides.
+    assert out["remote_shadow"]
+
+
+def test_with_no_shadow_an_unmarked_field_still_takes_ebays_value():
+    out = _sync(_local(shadow=False, price=25.0), quantity=4,
+                image_urls=["https://i.ebayimg.com/images/g/c/s-l1600.jpg"])
+    assert out["price"] == 25.0
+    assert out["quantity"] == 4
+    assert out["image_urls"] == ["https://i.ebayimg.com/images/g/c/s-l1600.jpg"]
