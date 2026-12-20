@@ -128,6 +128,7 @@ def _reset_objstore() -> None:
     objstore._client = None
     objstore._error = None
     objstore._error_at = 0.0
+    objstore._reset_runtime()  # infra: bucket check under way, runtime health
 
 
 @pytest.fixture

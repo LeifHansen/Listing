@@ -730,6 +730,14 @@ def _offload_to_r2(max_age_seconds: int, budget: int = 4000,
                 for p in sub.iterdir():
                     if checked >= budget:  # bounded work per pass
                         return freed
+                    if not objstore.reachable():
+                        # The bucket has failed a run of calls and is being
+                        # given a rest. Asking it about the rest of the
+                        # volume would be thousands of refusals (and a
+                        # warning for each upload); the next pass resumes.
+                        log.info("reclaim: object storage is not answering; "
+                                 "offload stops for this pass")
+                        return freed
                     try:
                         if not p.is_file() or p.stat().st_mtime > cutoff:
                             continue
@@ -1138,8 +1146,11 @@ def ready(response: Response) -> dict:
         # that were all set. This stays true through the latch; `degraded`
         # below owns that case.
         "configured": config.r2_configured(),
-        # The latch is tripped right now: photos are not reaching the bucket.
-        "degraded": objstore.last_error() is not None,
+        # Photos are not reaching the bucket right now: the boot-time check
+        # latched it off, or a bucket that started fine has since failed a
+        # run of calls or refused a run of writes (objstore's runtime health).
+        "degraded": (objstore.last_error() is not None
+                     or objstore.runtime_degraded()),
     }
     ok = all(checks.values())
     if not ok:
