@@ -133,8 +133,11 @@ export function BackgroundRemovalCard() {
         <p className="font-semibold text-ink -mb-2">In the cloud</p>
       )}
       {costLine && <p className="text-sm text-ink-secondary">{costLine.trim()}</p>}
+      {/* The label is long for a 320px phone: it may take two lines there
+          rather than run out of the card. */}
       <div>
-        <Button variant="primary" onClick={activate} loading={busy}>
+        <Button variant="primary" onClick={activate} loading={busy}
+          className="max-w-full h-auto min-h-11 py-2 whitespace-normal text-balance touch:h-auto touch:min-h-12">
           <Power aria-hidden /> Turn on background removal
         </Button>
       </div>

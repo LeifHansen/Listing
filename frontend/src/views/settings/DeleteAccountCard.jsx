@@ -109,7 +109,7 @@ export function DeleteAccountCard() {
 
       <Dialog open={open} onClose={() => !deleting && setOpen(false)} title="Delete your account?">
         <form noValidate onSubmit={remove} className="flex flex-col gap-4">
-          <p className="text-sm text-ink-secondary">
+          <p className="text-sm text-ink-secondary break-words">
             This permanently erases <strong className="text-ink">{user?.email}</strong>
             {notice.listings ? (
               <>, <strong className="text-ink">

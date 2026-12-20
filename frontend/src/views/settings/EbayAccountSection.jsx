@@ -124,7 +124,7 @@ export function EbayAccountSection() {
         </span>
         <div className="min-w-0 flex-1">
           {ebay.username ? (
-            <p className="font-semibold text-ink truncate">
+            <p className="font-semibold text-ink break-words">
               Connected as <strong>{ebay.username}</strong>
               {ebay.env === "sandbox" && (
                 <TagPill tone="yellow" className="ml-2 align-middle">Sandbox</TagPill>
@@ -139,7 +139,7 @@ export function EbayAccountSection() {
               it — on the text column rather than at the row's end, so a
               phone never truncates the account name to make room for it. */}
           <p className="text-13 text-ink-secondary flex flex-wrap items-center gap-x-2 gap-y-1">
-            {ebay.email && <span className="truncate">{ebay.email}</span>}
+            {ebay.email && <span className="min-w-0 break-all">{ebay.email}</span>}
             <a href={SELLER_HUB} target="_blank" rel="noopener noreferrer"
               className="hit-48 inline-flex items-center gap-1 font-semibold text-blue-ink">
               Seller Hub <ExternalLink size={12} aria-hidden />

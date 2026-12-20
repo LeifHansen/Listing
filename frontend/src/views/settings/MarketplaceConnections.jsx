@@ -90,7 +90,7 @@ export function MarketplaceConnections() {
                   Connected — reconnect to finish linking your shop.
                 </p>
               ) : m.connected ? (
-                <p className="text-sm text-ink-secondary">
+                <p className="text-sm text-ink-secondary break-words">
                   Connected{m.username ? (
                     <> as <strong className="text-ink">{m.username}</strong></>
                   ) : null}.
