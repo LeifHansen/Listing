@@ -1526,16 +1526,17 @@ def create_user(user_id: str, email: str, password_hash: str):
             s.add(u)
             try:
                 s.commit()
-            except IntegrityError:
+            except IntegrityError as refused:
                 # Two sign-ups for one address at once both passed the
                 # check above; the unique index decided. That is a taken
                 # address (409), not an outage (503) -- when the address is
                 # what collided. Anything else a constraint refused (an id
-                # collision) is a failure, and is logged as one below.
+                # collision) is a failure, reported like any other.
                 s.rollback()
                 if s.execute(select(User.id).where(User.email == email)).first():
                     return EMAIL_TAKEN
-                raise
+                log.warning(f"db: create_user failed: {refused}")
+                return None
             return _user_to_dict(u)
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: create_user failed: {exc}")
