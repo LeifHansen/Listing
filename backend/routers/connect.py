@@ -14,7 +14,9 @@ the status endpoint says what is connected NOW, which is what the app shows.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from typing import Any
+
+from fastapi import APIRouter, Body, Request
 from fastapi.responses import JSONResponse
 
 from .. import errors
@@ -30,13 +32,17 @@ def _connect_result_refusal(status: int, code: str, detail: str) -> JSONResponse
 
 
 @router.post("/api/auth/connect-result")
-def redeem_connect_result(request: Request, payload: dict):
+def redeem_connect_result(request: Request, payload: Any = Body(default=None)):
     """Spend a connect note for the signed-in account.
 
     200 {"marketplace", "status", "why"}; 401 login_required; 400
     connect_result_invalid; 409 connect_result_other_account; 410
     connect_result_expired or connect_result_used; 503
     connect_result_unavailable when the spend could not be recorded.
+
+    Any body at all reaches this function (a missing one, a list, a bare
+    string), so the sign-in is checked first and a body with no note in it
+    is the same coded 400 as a bad note, not FastAPI's codeless 422.
     """
     try:
         user_id = deps.uid(request)
@@ -44,7 +50,8 @@ def redeem_connect_result(request: Request, payload: dict):
             return _connect_result_refusal(
                 401, "login_required",
                 "Sign in to Thryft Shop to finish connecting.")
-        return connect_result.redeem(str(payload.get("result") or ""), user_id)
+        note = payload.get("result") if isinstance(payload, dict) else ""
+        return connect_result.redeem(str(note or ""), user_id)
     except connect_result.Refused as exc:
         log.info("connect result refused: %s", exc.code)
         return _connect_result_refusal(exc.status, exc.code, exc.detail)

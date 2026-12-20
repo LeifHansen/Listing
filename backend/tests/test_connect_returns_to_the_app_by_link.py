@@ -294,6 +294,22 @@ def test_anything_that_is_not_a_note_is_refused_plainly(world, result):
     assert res.json()["detail"]
 
 
+@pytest.mark.parametrize("body", [None, [], "a-note", {"note": "x"}])
+def test_a_body_that_holds_no_note_is_refused_the_same_way(world, body):
+    """Not FastAPI's own 422, which carries no code for the app to branch
+    on -- and a caller with no sign-in is told that first."""
+    alice = world.seller("alice@example.com")
+    send = {} if body is None else {"json": body}
+
+    res = alice.app.post("/api/auth/connect-result", **send)
+    assert res.status_code == 400, res.text
+    assert res.json()["code"] == "connect_result_invalid"
+
+    anonymous = _browser().post("/api/auth/connect-result", **send)
+    assert anonymous.status_code == 401
+    assert anonymous.json()["code"] == "login_required"
+
+
 def test_a_note_is_neither_a_session_nor_a_ticket(world):
     """Signed with a key of its own, so none of the three can stand in for
     another."""
