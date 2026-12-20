@@ -16,15 +16,34 @@ from . import deps
 router = APIRouter()
 
 
+BAD_EMAIL = "Enter a valid email address."
+
+
+def _signed_in(request: Request, response: Response, user: dict) -> dict:
+    """Start a session for `user`: ONE token, in the cookie and the answer."""
+    token = auth.start_session(user)
+    auth.set_session_cookie(response, user["id"],
+                            secure=request.url.scheme == "https", token=token)
+    return {"user": auth.public_user(user), "token": token}
+
+
 @router.post("/api/auth/signup")
 def auth_signup(request: Request, response: Response, payload: dict) -> dict:
+    """Make an account and sign it in.
+
+    The address must be one mail can reach and the password one that does
+    not fall to the first guesses (auth.normalize_email, password_problem).
+    A taken address answers 409: sign-up confirms which addresses have
+    accounts, accepted for launch (AU-08) and bounded by the limiter --
+    closing it means sign-up by emailed link."""
     deps.rate_limit_auth(request, "signup")
-    email = str(payload.get("email", "")).strip().lower()
-    password = str(payload.get("password", ""))
-    if not email or "@" not in email:
-        raise HTTPException(400, "A valid email is required")
-    if len(password) < 8:
-        raise HTTPException(400, "Password must be at least 8 characters")
+    email = auth.normalize_email(payload.get("email"))
+    if not email:
+        raise HTTPException(400, BAD_EMAIL)
+    password = payload.get("password")
+    problem = auth.password_problem(password, email)
+    if problem:
+        raise HTTPException(400, problem)
     if not db.enabled():
         raise HTTPException(400, "Accounts require a database (set DATABASE_URL).")
     user = auth.signup(email, password)
@@ -34,8 +53,7 @@ def auth_signup(request: Request, response: Response, payload: dict) -> dict:
         raise HTTPException(
             503, "Account service is temporarily unavailable (database error). "
                  "Please try again shortly.")
-    auth.set_session_cookie(response, user["id"], secure=request.url.scheme == "https")
-    return {"user": user, "token": auth.make_token(user["id"])}
+    return _signed_in(request, response, user)
 
 
 @router.post("/api/auth/login")
@@ -59,8 +77,7 @@ def auth_login(request: Request, response: Response, payload: dict) -> dict:
     if not user:
         deps.note_account_failure("login", email)
         raise HTTPException(401, "Invalid email or password")
-    auth.set_session_cookie(response, user["id"], secure=request.url.scheme == "https")
-    return {"user": user, "token": auth.make_token(user["id"])}
+    return _signed_in(request, response, user)
 
 
 @router.post("/api/auth/logout")
@@ -99,4 +116,5 @@ def auth_logout_everywhere(request: Request, response: Response) -> dict:
 
 @router.get("/api/auth/me")
 def auth_me(request: Request) -> dict:
-    return {"user": auth.current_user(request)}
+    user = auth.current_user(request)
+    return {"user": auth.public_user(user) if user else None}

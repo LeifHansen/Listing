@@ -9,6 +9,8 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import hmac
+import re
+import string
 import uuid
 from typing import Optional
 
@@ -69,18 +71,150 @@ _ABSENT_PASSWORD_HASH = bcrypt.hashpw(
     b"\x00 no account -- see verify_password", bcrypt.gensalt()).decode()
 
 
-def make_token(user_id: str) -> str:
+# --- what sign-up, reset and change accept -----------------------------------
+#
+# Sign-up used to check `"@" in email` and a length, so `@`, `a b@c d`, an
+# address carrying CR LF and a Bcc: line, and the password `password` all
+# made accounts -- and once a reset link is mailed, every stored address is
+# a recipient. Login does NOT use these: an address stored before them must
+# still sign in.
+
+# The local part as RFC 5322 "dot-atom": letters, digits and these, in
+# dot-separated runs. No quotes, commas, angle brackets or spaces -- the
+# characters that let one address turn into several in a mail header.
+_LOCAL_PART = re.compile(r"^[a-z0-9!#$%&'*+/=?^_`{|}~-]+"
+                         r"(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*$")
+_DOMAIN_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+def normalize_email(raw) -> Optional[str]:
+    """The address as it is stored (trimmed, lower-cased), or None when it
+    is not one that can receive mail: at most 254 characters, one `@`, a
+    local part of at most 64, a domain of at least two dot-separated labels.
+
+    Refuses a quoted local part and a non-ASCII domain; nobody signs up
+    with either, and both are what header tricks are made of."""
+    if not isinstance(raw, str):
+        return None
+    email = raw.strip().lower()
+    if not email or len(email) > 254 or email.count("@") != 1:
+        return None
+    local, domain = email.split("@")
+    if not 1 <= len(local) <= 64 or not _LOCAL_PART.match(local):
+        return None
+    labels = domain.split(".")
+    if len(labels) < 2 or not all(_DOMAIN_LABEL.match(x) for x in labels):
+        return None
+    return email
+
+
+PASSWORD_MIN_LENGTH = 8
+PASSWORD_TOO_SHORT = "Password must be at least 8 characters"
+PASSWORD_TOO_EASY = "That password is too easy to guess. Try a longer phrase."
+
+# What people dress up with digits and punctuation ("Password123!",
+# "welcome2024"): a password whose core is one of these is refused.
+_COMMON_CORES = frozenset("""
+    password passwort passwd passw0rd p@ssword p@ssw0rd pa55word pa55w0rd
+    pass passpass qwerty qwertz azerty qwer asdf zxcv asdfgh asdfghjkl
+    zxcvbn zxcvbnm qazwsx qweasd letmein welcome iloveyou admin
+    administrator root login guest user test testing demo changeme default
+    secret monkey dragon master shadow sunshine princess football baseball
+    soccer hockey superman batman starwars trustno whatever freedom hello
+    abc abcd abcdef abc123 thryft thryftshop thriftshop ebay seller
+""".split())
+# Whole passwords the rules below would not catch.
+_COMMON_WHOLE = frozenset("""
+    12341234 11223344 123123123 12121212 1234512345 123321123 121212121
+    zaq12wsx aa123456 qwe123qwe a1b2c3d4 1q2w3e4r5t q1w2e3r4
+""".split())
+# Runs along a keyboard or a counting order: any stretch of these is one.
+_RUNS = ("01234567890123456789", "98765432109876543210",
+         "qwertyuiopasdfghjklzxcvbnm", "abcdefghijklmnopqrstuvwxyz",
+         "zyxwvutsrqponmlkjihgfedcba", "1q2w3e4r5t6y7u8i9o0p",
+         "q1w2e3r4t5y6u7i8o9p0", "1qaz2wsx3edc4rfv5tgb6yhn7ujm",
+         "qazwsxedcrfvtgbyhnujmikolp", "!@#$%^&*()")
+_DRESSING = string.digits + string.punctuation + string.whitespace
+
+
+def password_problem(password, email: str = "") -> Optional[str]:
+    """Why `password` will not do for this account, or None.
+
+    Length first, in the sentence the sign-up form has always shown; then
+    the ones that fall to the first guesses anyone makes -- blank or one
+    repeated character, a keyboard or counting run, a common password with
+    digits or punctuation around it, the address itself. No composition
+    rules: a long phrase of plain words is a good password."""
+    if not isinstance(password, str) or len(password) < PASSWORD_MIN_LENGTH:
+        return PASSWORD_TOO_SHORT
+    lowered = password.lower()
+    if not lowered.strip() or len(set(lowered)) == 1:
+        return PASSWORD_TOO_EASY
+    if lowered in _COMMON_WHOLE or any(lowered in run for run in _RUNS):
+        return PASSWORD_TOO_EASY
+    core = lowered.strip(_DRESSING)
+    if core in _COMMON_CORES:
+        return PASSWORD_TOO_EASY
+    address = (email or "").strip().lower()
+    if address:
+        local = address.split("@", 1)[0].strip(_DRESSING)
+        if lowered == address or core == address or (local and core == local):
+            return PASSWORD_TOO_EASY
+    return None
+
+
+def _epoch(stamp) -> Optional[int]:
+    """A stored stamp as whole UTC seconds. SQLite hands back naive
+    datetimes; every stamp is written in UTC."""
+    if not stamp:
+        return None
+    if isinstance(stamp, str):
+        stamp = _dt.datetime.fromisoformat(stamp)
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=_dt.timezone.utc)
+    return int(stamp.timestamp())
+
+
+def public_user(user: dict) -> dict:
+    """What a client is shown of its own account: a fixed projection, so a
+    field added to the row for the server's own use (the revocation stamp,
+    the role's history, a list of ended sessions) never rides along."""
+    return {"id": user["id"], "email": user["email"],
+            "display_name": user.get("display_name") or "",
+            "role": user.get("role") or "user",
+            "created_at": user.get("created_at")}
+
+
+def make_token(user_id: str, valid_from=None) -> str:
     """Mint a session token: the cookie's value on the web, and the Bearer
-    credential native clients send."""
+    credential native clients send.
+
+    `valid_from` is the account's `sessions_valid_from` as read when the
+    session starts. It goes in as `rv`, the generation the token belongs to,
+    and the token is good exactly while that is still the account's stamp --
+    so a session can start in the very second the account's other sessions
+    were revoked (see _revoked)."""
     now = _dt.datetime.now(_dt.timezone.utc)
     payload = {"sub": user_id, "iat": now, "exp": now + _dt.timedelta(days=TOKEN_TTL_DAYS)}
+    rv = _epoch(valid_from)
+    if rv is not None:
+        payload["rv"] = rv
     return jwt.encode(payload, config.SECRET_KEY, algorithm="HS256")
 
 
-def set_session_cookie(response: Response, user_id: str, secure: bool) -> None:
+def start_session(user: dict) -> str:
+    """The token for a sign-in that just happened, under the generation the
+    account's row says is current."""
+    return make_token(user["id"], user.get("sessions_valid_from"))
+
+
+def set_session_cookie(response: Response, user_id: str, secure: bool,
+                       token: Optional[str] = None) -> None:
+    """Put the session in the cookie: `token` when the caller has minted it
+    (so the cookie and the JSON answer carry ONE session), else a new one."""
     response.set_cookie(
         COOKIE_NAME,
-        make_token(user_id),
+        token or make_token(user_id),
         max_age=TOKEN_TTL_DAYS * 24 * 3600,
         httponly=True,
         samesite="lax",
@@ -166,7 +300,13 @@ def _revoked(payload: dict, user: dict) -> bool:
     is what "log out everywhere" writes down, and it is already on the user
     dict this request just fetched — no second round trip.
 
-    Two deliberate refusals:
+    A token minted since sessions carry a generation names it in `rv` (see
+    make_token): it is good exactly while `rv` is the account's stamp. The
+    stamp only ever moves forward (db._next_session_stamp), so no revoked
+    generation can come back.
+
+    A token minted before that has no `rv` and keeps the rule it was issued
+    under, with its two deliberate refusals:
 
       - `iat` and the stamp are whole seconds, so a token minted in the same
         second as the revocation cannot be told from one minted just before
@@ -178,13 +318,14 @@ def _revoked(payload: dict, user: dict) -> bool:
     cutoff = user.get("sessions_valid_from")
     if not cutoff:
         return False
+    cut = _epoch(cutoff)
+    generation = payload.get("rv")
+    if generation is not None:
+        return int(generation) != cut
     issued = payload.get("iat")
     if issued is None:
         return True
-    if cutoff.tzinfo is None:
-        # SQLite hands back naive datetimes; the stamp is always written UTC.
-        cutoff = cutoff.replace(tzinfo=_dt.timezone.utc)
-    return int(issued) <= int(cutoff.timestamp())
+    return int(issued) <= cut
 
 
 def make_ticket(user_id: str, purpose: str, ttl_seconds: int = 60) -> str:
@@ -243,12 +384,16 @@ def verify_state(state: str) -> Optional[tuple[str, str]]:
 
 
 def signup(email: str, password: str):
-    """Create a user; returns the user dict, db.EMAIL_TAKEN, or None on DB error."""
+    """Create a user; returns the user dict, db.EMAIL_TAKEN, or None on DB error.
+    The route has already checked both with normalize_email and
+    password_problem."""
     return db.create_user(uuid.uuid4().hex[:16], email.strip().lower(), hash_password(password))
 
 
 def login(email: str, password: str) -> Optional[dict]:
-    """Verify credentials; returns the user dict (no hash) or None.
+    """Verify credentials; returns the user's row (never the hash) or None.
+    The row carries the revocation stamp the new session is minted under;
+    a client is shown public_user() of it.
 
     None means the credentials were refused (no such account, wrong password,
     or a disabled account -- deliberately indistinguishable). A lookup that
@@ -273,7 +418,6 @@ def login(email: str, password: str) -> Optional[dict]:
     # error is careful not to say.
     if rec.get("disabled_at"):
         return None
-    return {"id": rec["id"], "email": rec["email"],
-            "display_name": rec.get("display_name", ""),
-            "role": rec.get("role") or "user",
-            "created_at": rec.get("created_at")}
+    user = dict(rec)
+    user.pop("password_hash", None)
+    return user

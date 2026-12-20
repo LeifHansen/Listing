@@ -1489,7 +1489,13 @@ def create_user(user_id: str, email: str, password_hash: str):
                 return EMAIL_TAKEN
             u = User(id=user_id, email=email, password_hash=password_hash, created_at=_now())
             s.add(u)
-            s.commit()
+            try:
+                s.commit()
+            except IntegrityError:
+                # Two sign-ups for one address at once both passed the
+                # check above; the unique index decided. That is a taken
+                # address (409), not an outage (503).
+                return EMAIL_TAKEN
             return _user_to_dict(u)
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: create_user failed: {exc}")
@@ -1542,6 +1548,27 @@ def get_user_by_id(user_id: str) -> Optional[dict]:
             "moment.") from exc
 
 
+def _next_session_stamp(u: "User",
+                        at: Optional[_dt.datetime] = None) -> _dt.datetime:
+    """Move the account to a new session generation; returns its stamp.
+
+    Whole seconds (a token's `iat` is), and strictly later than the stamp it
+    replaces: two revocations inside one second are two generations, so a
+    token minted between them (auth.make_token's `rv`) is still refused by
+    the second. Every writer of sessions_valid_from goes through here."""
+    stamp = (at or _dt.datetime.now(_dt.timezone.utc)).replace(microsecond=0)
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=_dt.timezone.utc)
+    previous = getattr(u, "sessions_valid_from", None)
+    if previous is not None:
+        if previous.tzinfo is None:
+            previous = previous.replace(tzinfo=_dt.timezone.utc)
+        stamp = max(stamp, previous.replace(microsecond=0)
+                    + _dt.timedelta(seconds=1))
+    u.sessions_valid_from = stamp
+    return stamp
+
+
 def revoke_sessions(user_id: str,
                     at: Optional[_dt.datetime] = None) -> _dt.datetime:
     """End every session issued before now. Returns the instant recorded.
@@ -1552,7 +1579,6 @@ def revoke_sessions(user_id: str,
     An unknown user raises for the same reason -- there is no version of
     "nothing to revoke" that is safe to report as "revoked".
     """
-    stamp = (at or _dt.datetime.now(_dt.timezone.utc)).replace(microsecond=0)
     try:
         eng = _get_engine()
         if eng is None:
@@ -1565,7 +1591,7 @@ def revoke_sessions(user_id: str,
                 raise StorageUnavailable(
                     "Couldn't sign out your other sessions just now. Try "
                     "again in a moment.")
-            u.sessions_valid_from = stamp
+            stamp = _next_session_stamp(u, at)
             s.commit()
             return stamp
     except StorageUnavailable:
