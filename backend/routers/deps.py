@@ -205,6 +205,13 @@ def note_account_failure(bucket: str, account: str) -> None:
                     max_attempts=ratelimit.ACCOUNT_MAX_FAILURES)
 
 
+def forgive_account(bucket: str, account: str) -> None:
+    """Forget the failures counted against `account`: for when its owner has
+    just proved who they are some other way (a reset link from its mail),
+    so a stranger's guessing at the old password does not keep them out."""
+    ratelimit.forget(_account_key(bucket, account))
+
+
 def page_cursor(stamp: Optional[str], row_id: Optional[str]) -> Optional[str]:
     """The opaque token naming one row, for the page that follows it.
 

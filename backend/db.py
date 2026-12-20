@@ -688,6 +688,26 @@ def _normalize_url(url: str) -> str:
     return url
 
 
+# --- account recovery --------------------------------------------------------
+
+class PasswordReset(Base):
+    """One emailed reset link. The link carries a random 256-bit token; only
+    its SHA-256 is stored, so a copy of this table opens no account. Good
+    once, for PASSWORD_RESET_TTL_MINUTES; spent when used, and every other
+    outstanding link of the account is spent with it. Counted per account,
+    which is the cap on how many a stranger can make anyone's inbox receive.
+    No foreign key, like every table here: delete_user removes the rows."""
+    __tablename__ = "password_resets"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[Optional[_dt.datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+
+
 # Lightweight migrations for databases created before a column existed. Each
 # statement is guarded separately in _get_engine so an already-applied one does
 # not skip the rest.
@@ -1603,6 +1623,181 @@ def revoke_sessions(user_id: str,
             "moment.") from exc
 
 
+# --- password reset and change ------------------------------------------------
+#
+# All strict: each RAISES StorageUnavailable rather than answering for a write
+# or read that did not happen. A link must never be mailed for a token that
+# was not stored, and "password updated" has to be true when it says so.
+
+# How many links one account may be sent: in 15 minutes, and in a day.
+RESET_LINKS_PER_15_MINUTES = 3
+RESET_LINKS_PER_DAY = 8
+# Spent and expired rows are kept this long (for the counts above, and for
+# an operator asking "was a link sent?"), then pruned.
+_RESET_ROWS_KEPT = _dt.timedelta(days=7)
+
+_RESET_UNAVAILABLE = ("Account recovery is temporarily unavailable (database "
+                      "error). Please try again shortly.")
+_CHANGE_UNAVAILABLE = ("Couldn't change your password just now (database "
+                       "error). Try again in a moment.")
+
+
+def _recovery_failed(what: str, exc: Exception,
+                     message: str = _RESET_UNAVAILABLE) -> StorageUnavailable:
+    log.warning(f"db: {what} failed: {exc}")
+    return StorageUnavailable(message)
+
+
+def create_password_reset(user_id: str, token_hash: str,
+                          ttl_minutes: int) -> bool:
+    """Store a reset link's digest. False when the account has been sent its
+    share of links (RESET_LINKS_PER_15_MINUTES, RESET_LINKS_PER_DAY): the
+    caller then sends nothing, and says nothing different -- a refusal by
+    address would let anyone block someone else's recovery. Also prunes
+    rows long past their expiry. RAISES on a storage failure."""
+    now = _now()
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise StorageUnavailable(_RESET_UNAVAILABLE)
+        with Session(eng) as s:
+            # The account's row, locked: two requests for one account at the
+            # same moment are counted one after the other (Postgres; SQLite
+            # serialises writers anyway).
+            if s.get(User, user_id, with_for_update=True) is None:
+                return False
+            s.execute(delete(PasswordReset).where(
+                PasswordReset.expires_at < now - _RESET_ROWS_KEPT))
+            recent = s.execute(select(func.count()).select_from(PasswordReset)
+                               .where(PasswordReset.user_id == user_id,
+                                      PasswordReset.created_at
+                                      > now - _dt.timedelta(minutes=15))
+                               ).scalar_one()
+            today = s.execute(select(func.count()).select_from(PasswordReset)
+                              .where(PasswordReset.user_id == user_id,
+                                     PasswordReset.created_at
+                                     > now - _dt.timedelta(days=1))
+                              ).scalar_one()
+            if recent >= RESET_LINKS_PER_15_MINUTES or today >= RESET_LINKS_PER_DAY:
+                s.commit()      # keep the prune
+                return False
+            s.add(PasswordReset(
+                id=_uuid.uuid4().hex, user_id=user_id, token_hash=token_hash,
+                created_at=now,
+                expires_at=now + _dt.timedelta(minutes=max(1, int(ttl_minutes)))))
+            s.commit()
+            return True
+    except StorageUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+        raise _recovery_failed("create_password_reset", exc) from exc
+
+
+def password_reset_account(token_hash: str) -> Optional[dict]:
+    """{"id", "email"} of the account a LIVE link belongs to; None for a link
+    that is unknown, spent, expired, or for a missing or disabled account --
+    one answer for all of them. Reads only: lets the route check the new
+    password against the address, and skip bcrypt for a dead link, before
+    anything is spent. RAISES on a storage failure."""
+    now = _now()
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise StorageUnavailable(_RESET_UNAVAILABLE)
+        with Session(eng) as s:
+            row = s.execute(select(PasswordReset).where(
+                PasswordReset.token_hash == token_hash,
+                PasswordReset.used_at.is_(None),
+                PasswordReset.expires_at > now)).scalar_one_or_none()
+            if row is None:
+                return None
+            u = s.get(User, row.user_id)
+            if u is None or u.disabled_at is not None:
+                return None
+            return {"id": u.id, "email": u.email}
+    except StorageUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+        raise _recovery_failed("password_reset_account", exc) from exc
+
+
+def reset_password(token_hash: str, password_hash: str) -> Optional[dict]:
+    """Spend a live link and set the account's password, in one transaction.
+
+    None when the link is not live, or its account is missing or disabled
+    (nothing is written then). Otherwise the hash is replaced, every session
+    of the account is revoked (a new generation, see _next_session_stamp),
+    and every other outstanding link of the account is spent too. Returns
+    the account's row as get_user_by_id does, under its new generation, for
+    the session the route starts.
+
+    The spend is a guarded UPDATE whose row count decides: two requests
+    racing with one link cannot both see it live. RAISES on a storage
+    failure, so "password updated" is never said of a write that did not
+    land."""
+    now = _now()
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise StorageUnavailable(_RESET_UNAVAILABLE)
+        with Session(eng) as s:
+            row = s.execute(select(PasswordReset.user_id).where(
+                PasswordReset.token_hash == token_hash)).first()
+            if row is None:
+                return None
+            spent = s.execute(update(PasswordReset).where(
+                PasswordReset.token_hash == token_hash,
+                PasswordReset.used_at.is_(None),
+                PasswordReset.expires_at > now).values(used_at=now))
+            if spent.rowcount != 1:
+                s.rollback()
+                return None
+            u = s.get(User, row.user_id, with_for_update=True)
+            if u is None or u.disabled_at is not None:
+                s.rollback()
+                return None
+            u.password_hash = password_hash
+            _next_session_stamp(u)
+            account = _user_to_dict(u)
+            s.execute(update(PasswordReset).where(
+                PasswordReset.user_id == u.id,
+                PasswordReset.used_at.is_(None)).values(used_at=now))
+            s.commit()
+            return account
+    except StorageUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+        raise _recovery_failed("reset_password", exc) from exc
+
+
+def set_password(user_id: str, password_hash: str) -> _dt.datetime:
+    """A signed-in seller's new password: the hash, a new session generation
+    (every other session ends) and every outstanding reset link spent, in
+    one transaction. Returns the new stamp, which the caller's fresh session
+    is minted under. RAISES on a storage failure or an unknown account."""
+    now = _now()
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise StorageUnavailable(_CHANGE_UNAVAILABLE)
+        with Session(eng) as s:
+            u = s.get(User, user_id, with_for_update=True)
+            if u is None:
+                raise StorageUnavailable(_CHANGE_UNAVAILABLE)
+            u.password_hash = password_hash
+            stamp = _next_session_stamp(u)
+            s.execute(update(PasswordReset).where(
+                PasswordReset.user_id == user_id,
+                PasswordReset.used_at.is_(None)).values(used_at=now))
+            s.commit()
+            return stamp
+    except StorageUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+        raise _recovery_failed("set_password", exc,
+                               _CHANGE_UNAVAILABLE) from exc
+
+
 def set_user_role(user_id: str, role: str) -> Optional[dict]:
     """Grant or revoke the operator console. Returns the updated user dict,
     or None for an unknown user; RAISES when the write did not commit.
@@ -1796,6 +1991,7 @@ def delete_user(user_id: str) -> Optional[list[str]]:
             s.execute(delete(ExpertKnowledge).where(
                 ExpertKnowledge.scope == "account",
                 ExpertKnowledge.account_id == user_id))
+            s.execute(delete(PasswordReset).where(PasswordReset.user_id == user_id))
             s.execute(delete(User).where(User.id == user_id))  # prefs ride along
             # In THIS transaction, before the commit: the rows that name these
             # photos are about to stop existing, so the obligation to erase

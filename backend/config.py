@@ -279,6 +279,89 @@ def oauth_return_ok(origin: str) -> bool:
     """Is `origin` one this app is served on, and safe to return a flow to?"""
     return bool(origin) and origin in APP_ORIGINS
 
+
+# --- Mail --------------------------------------------------------------------
+# The app sends two kinds of mail, both about an account's sign-in: the
+# password-reset link and the notice that the password changed (routers/auth.py
+# through services/mailer.py). MAIL_PROVIDER picks who delivers them:
+# sendgrid, resend or postmark (MAIL_API_KEY), smtp (SMTP_*), or console,
+# which prints the message instead of sending it. Off production an unset
+# provider means console, so a local run can reset a password with nothing
+# configured; in production an unset one means the reset request answers an
+# honest 503 and sends nothing (mail_status below says what is missing).
+MAIL_PROVIDERS = ("sendgrid", "resend", "postmark", "smtp", "console")
+MAIL_PROVIDER = os.getenv("MAIL_PROVIDER", "").strip().lower()
+MAIL_FROM = os.getenv("MAIL_FROM", "").strip()
+MAIL_API_KEY = os.getenv("MAIL_API_KEY", "").strip()
+SMTP_HOST = os.getenv("SMTP_HOST", "").strip()
+SMTP_USERNAME = os.getenv("SMTP_USERNAME", "").strip()
+SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "").strip()
+# Where a reply to the mail goes, and the address its footer and the "not
+# set up yet" answer point to. Must be a mailbox somebody reads.
+SUPPORT_EMAIL = os.getenv("SUPPORT_EMAIL", "").strip()
+
+
+def _mail_int(name: str, default: int, low: int, high: int) -> int:
+    """A whole number from the environment, clamped; a typo costs the
+    default, never the boot."""
+    try:
+        value = int(os.getenv(name, "") or default)
+    except ValueError:
+        return default
+    return min(high, max(low, value))
+
+
+SMTP_PORT = _mail_int("SMTP_PORT", 587, 1, 65535)
+# A ceiling on all mail the app sends in one 15-minute window, so a spray of
+# reset requests cannot spend the provider's quota (or its reputation).
+MAIL_MAX_PER_WINDOW = _mail_int("MAIL_MAX_PER_WINDOW", 200, 1, 100000)
+# How long a reset link works. 30 minutes; clamped so a typo can neither make
+# links useless nor make them live for a day.
+PASSWORD_RESET_TTL_MINUTES = _mail_int("PASSWORD_RESET_TTL_MINUTES", 30, 10, 120)
+
+
+def public_app_origin() -> str:
+    """The origin a mailed link opens: PUBLIC_APP_ORIGIN, else the first of
+    APP_ORIGINS (production's is https://app.thryftshop.com), else the Vite
+    dev server. Configuration only, never the request: the Host header is
+    whatever the caller sent, and a reset link pointing at their host would
+    hand them the token."""
+    explicit = os.getenv("PUBLIC_APP_ORIGIN", "").strip().rstrip("/")
+    if explicit:
+        return explicit
+    if APP_ORIGINS:
+        return APP_ORIGINS[0]
+    return "http://localhost:5173"
+
+
+def mail_status() -> dict:
+    """{"configured", "provider", "missing"}: can the app send mail, through
+    whom, and which settings stand in the way. Read at call time."""
+    provider = MAIL_PROVIDER or ("" if IS_PRODUCTION else "console")
+    missing: list[str] = []
+    if not provider:
+        missing = ["MAIL_PROVIDER", "MAIL_FROM", "MAIL_API_KEY"]
+    elif provider not in MAIL_PROVIDERS:
+        missing = ["MAIL_PROVIDER"]
+    elif provider == "console":
+        if IS_PRODUCTION:
+            # A printed link reaches the server's log, not the seller.
+            missing = ["MAIL_PROVIDER"]
+    else:
+        if not MAIL_FROM:
+            missing.append("MAIL_FROM")
+        if provider == "smtp":
+            if not SMTP_HOST:
+                missing.append("SMTP_HOST")
+            if SMTP_USERNAME and not SMTP_PASSWORD:
+                missing.append("SMTP_PASSWORD")
+        elif not MAIL_API_KEY:
+            missing.append("MAIL_API_KEY")
+        if IS_PRODUCTION and not public_app_origin().startswith("https://"):
+            missing.append("PUBLIC_APP_ORIGIN")
+    return {"configured": not missing, "provider": provider,
+            "missing": missing}
+
 # --- Anthropic / Claude ----------------------------------------------------
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
 VISION_MODEL = os.getenv("VISION_MODEL", "claude-opus-4-8").strip()
@@ -1198,6 +1281,23 @@ def config_warnings() -> list[str]:
             "readiness check passes. (A publishable pk_... key belongs in "
             "STRIPE_PUBLISHABLE_KEY.)")
     warnings += _marketplace_warnings()
+    # Production only: off it, an unset mail provider is the console one on
+    # purpose, and a short key is the test suite's. Neither line may name
+    # the thing being recovered: /api/health is checked for that word.
+    if IS_PRODUCTION:
+        mail = mail_status()
+        if not mail["configured"]:
+            warnings.append(
+                "Mail is not set up (missing: " + ", ".join(mail["missing"])
+                + "), so a seller locked out of their account cannot get a "
+                "reset link: the request answers that it is unavailable.")
+        if len(SECRET_KEY.encode()) < 32:
+            warnings.append(
+                "SECRET_KEY is shorter than 32 bytes. It signs every session "
+                "and, while TOKEN_ENCRYPTION_KEY is unset, derives the key "
+                "that encrypts stored marketplace tokens -- so do not just "
+                "replace it: that disconnects every marketplace account. "
+                "Follow the key-custody steps instead.")
     return warnings
 
 

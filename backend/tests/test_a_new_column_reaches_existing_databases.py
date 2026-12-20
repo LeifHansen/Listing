@@ -88,6 +88,10 @@ SHIPPED = {
         "enabled", "expert", "fetch_error", "id", "last_fetched", "note",
         "scope", "url", "url_hash",
     ),
+    # Password recovery by emailed link: create_all makes it.
+    "password_resets": (
+        "created_at", "expires_at", "id", "token_hash", "used_at", "user_id",
+    ),
     "notifications": (
         "body", "created_at", "data", "dedupe_key", "id", "kind",
         "listing_id", "read_at", "title", "user_id",

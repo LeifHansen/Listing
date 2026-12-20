@@ -50,6 +50,7 @@ def _cutout_usage() -> Optional[dict]:
 def _diagnostics() -> dict:
     """Everything an operator needs to tell "not configured" apart from
     "misconfigured". Served only from the two admin routes below."""
+    mail = config.mail_status()
     return {
         "ok": True,
         # The commit actually running. A deploy can report success while the
@@ -114,6 +115,13 @@ def _diagnostics() -> dict:
         "tokens_enabled": config.tokens_enabled(),
         "tokens_missing": config.tokens_missing(),
         "stripe_live_mode": config.stripe_live_mode(),
+        # Mail, which carries the reset link a locked-out seller needs:
+        # whether it can be sent, through whom, and which settings stand in
+        # the way (names, never values). Unconfigured in production, the
+        # reset request answers 503 mail_not_configured.
+        "mail_configured": mail["configured"],
+        "mail_provider": mail["provider"] or None,
+        "mail_missing": mail["missing"],
         # Misconfigurations that look exactly like "not configured yet": a
         # secret set under a name one word off from the one the code reads, or
         # an on/off flag set to something that isn't on. Every `*_missing` list

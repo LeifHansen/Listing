@@ -958,6 +958,10 @@ async def health() -> dict:
         "identify_provider": config.identify_provider(),
         "ebay_configured": config.ebay_ready(),
         "taxonomy_configured": config.taxonomy_ready(),
+        # Whether "Forgot password?" can mail a link, so the login screen
+        # offers only what works. Capability; the reasons stay in the admin
+        # diagnostics (mail_missing).
+        "account_recovery": config.mail_status()["configured"],
         # How long a listing of the seller's own is kept after it ends
         # without selling, before the sweep removes it. In the same category
         # as the booleans above -- something the app DOES, which the UI reads
