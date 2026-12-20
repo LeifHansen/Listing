@@ -301,6 +301,19 @@ export function storeToken(token) {
   return Promise.resolve();
 }
 
+// The server has said the session `token` carried is over: a 401 from the
+// app's own routes, or /api/auth/me answering that nobody is signed in. An
+// expired token used to stay in the Keychain for good, sent on every launch
+// and with every request after it, because the cold-start answer ("nobody")
+// never reached anything that removes it (lib/api.js now calls this).
+//
+// Only if it is still the token in use: a sign-in that finished while the
+// refusal was on its way has stored a new one, and that one is not dead.
+export function forgetToken(token) {
+  if (!API_BASE || !token || memoryToken !== token) return Promise.resolve();
+  return storeToken(null);
+}
+
 // "ios", "android", or "web" (the browser, and the tests).
 export function nativePlatform() {
   try {

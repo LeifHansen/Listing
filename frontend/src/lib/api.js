@@ -1,7 +1,9 @@
 import {
   ensureAiConsent, grantAiConsent, hasAiConsent,
 } from "@/lib/aiConsent";
-import { API_BASE, apiUrl, storedToken, tokenPurchasesAllowed, tokenReady } from "@/lib/platform";
+import {
+  API_BASE, apiUrl, forgetToken, storedToken, tokenPurchasesAllowed, tokenReady,
+} from "@/lib/platform";
 import { noteRequestId } from "@/lib/clientErrors";
 import { connectivity, reportReachable, reportUnreachable } from "@/lib/connectivity";
 import { backgroundCount, isBackground } from "@/lib/appLifecycle";
@@ -50,6 +52,10 @@ const AI_PHOTO_RE = new RegExp("^/api/(upload|upload-more|bulk/upload|shelf-scan
 // re-authentication that guards account deletion.
 const PASSWORD_CHECK_RE =
   /^\/api\/(auth\/(login|signup)|account\/delete)/;
+
+// The one route that answers "nobody is signed in" with a 200: an expired,
+// garbled or revoked token reads as `{ user: null }` there, not as a 401.
+const SESSION_CHECK_RE = /^\/api\/auth\/me(?:[?#]|$)/;
 
 // The answer itself lives in lib/aiConsent, so the "a browser that cannot
 // remember a yes has not given one" rule can be tested without standing up
@@ -273,6 +279,11 @@ async function readAnswer(res, { path, opts, method, sentToken, lost }) {
     // form itself says better, and signing someone out over one would close
     // the dialog they are in the middle of. See PASSWORD_CHECK_RE.
     if (res.status === 401 && !PASSWORD_CHECK_RE.test(path)) {
+      // And the token that was refused is forgotten here, whoever is
+      // listening: the store's handler only clears a session it knows about,
+      // so a token that died before the app learned whose it was stayed in
+      // the Keychain and went out with every request after it.
+      if (sentToken) forgetToken(sentToken);
       try { window.dispatchEvent(new CustomEvent("auth:expired", { detail })); } catch (e) {}
     }
     // The sentence the server wrote IS the message. Prefixing the status was
@@ -297,14 +308,22 @@ async function readAnswer(res, { path, opts, method, sentToken, lost }) {
   // next crash is joined by), and a second copy of this wrapper that differed
   // only in its last line is how those stop being the same.
   if (opts.as === "response") return res;
+  let body;
   try {
-    return await res.json();
+    body = await res.json();
   } catch (e) {
     // The deadline, or the connection dropping, part way through the body.
     // Anything else (a body that is not JSON) is thrown as it is.
     if (e?.name === "AbortError" || e?.name === "TypeError") throw lost(e);
     throw e;
   }
+  // A cold start with an expired token: /api/auth/me says nobody, the app
+  // shows the signed-out screens, and the dead token used to stay behind to
+  // be sent again on every launch.
+  if (sentToken && body && body.user === null && SESSION_CHECK_RE.test(path)) {
+    forgetToken(sentToken);
+  }
+  return body;
 }
 
 // Retry-After, in milliseconds, when the server sent one (seconds or an HTTP
