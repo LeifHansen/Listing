@@ -10,6 +10,10 @@
    change them here, restyle the whole app (including dark mode below).
 --------------------------------------------------------------------------- */
 :root {
+  /* Native controls (tick boxes, select popups, date pickers, scrollbars,
+     autofill) draw themselves in the theme's scheme, not the browser's. */
+  color-scheme: light;
+
   /* Brand accents — from the Thryft Shop logo. Blue stays the primary action
      color, deepened from the logo's cornflower so white button text meets
      WCAG contrast; the lighter cornflower lives in -soft washes. */
@@ -182,6 +186,8 @@
 }
 
 .dark {
+  color-scheme: dark;
+
   /* The logo's actual cornflower/coral/teal/gold shine on deep navy. */
   --brand-blue: #5a9bd8;
   --brand-blue-strong: #7cb4e8;
@@ -532,11 +538,20 @@ body {
   }
 }
 
-/* Visible, on-brand focus for keyboard users (WCAG). */
+/* Visible, on-brand focus for keyboard users (WCAG). The outline follows
+   the element's own corners: this rule is unlayered, so a radius here would
+   beat every rounded-* utility and square off each pill and field it
+   focused. */
 :focus-visible {
   outline: 2px solid var(--brand-blue);
   outline-offset: 2px;
-  border-radius: 6px;
+}
+
+/* A dialog's panel takes focus only so a screen reader starts at its title.
+   It is a frame, not a control: a ring around the whole sheet says nothing
+   the sheet does not, and the first Tab lands on a control that has one. */
+[role="dialog"][aria-modal="true"]:focus-visible {
+  outline: none;
 }
 
 ::selection {
@@ -697,10 +712,13 @@ body {
   box-shadow: var(--glow-buyer);
 }
 
-/* Reduced motion: kill the ambient animations. */
+/* Reduced motion: kill the ambient animations. A spinner is not ambient --
+   it is the only sign that something is still busy -- so it keeps turning,
+   at a slow walk instead of a whirl. */
 @media (prefers-reduced-motion: reduce) {
   .ai-shimmer, .ai-shimmer-text, .ai-sparkle, .brand-progress-fill,
   .brand-pulse, .brand-pulse-halo,
   .thryft-mobile-asset--processing, .thryft-mobile-asset--success { animation: none; }
+  .animate-spin { animation-duration: 2.4s; }
   * { transition-duration: 0.01ms !important; }
 }
