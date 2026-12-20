@@ -164,6 +164,22 @@ def test_a_stop_during_the_next_boot_keeps_the_earlier_excuse(no_worker,
     assert _resumes_after("job-1") == 0
 
 
+def test_the_second_write_of_that_stop_keeps_it_too(no_worker, monkeypatch):
+    """A real stop writes the marker twice: the hook when the signal
+    arrives, and the server's shutdown after the drain. The adopted job is
+    done in this process's memory, so only the marker remembers it, and the
+    second write used to replace the first with this process's own list."""
+    _running_batch("job-1")
+    jobstore.note_clean_stop()                    # the process before
+    records = _restart()
+    monkeypatch.setattr(jobstore, "_BOOT", "the-next-process")
+    jobstore.note_clean_stop()                    # the signal, while booting
+    jobstore.note_clean_stop()                    # the shutdown after it
+
+    main._resume_interrupted_batches(records)
+    assert _resumes_after("job-1") == 0
+
+
 def test_a_torn_marker_excuses_nothing_and_is_removed(no_worker):
     _running_batch("job-1")
     marker = config.DATA_DIR / "jobs" / jobstore.CLEAN_STOP

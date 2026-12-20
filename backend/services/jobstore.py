@@ -676,8 +676,9 @@ CLEAN_STOP = "clean-stop.marker"
 # batch that hangs the machine until the platform restarts it, say) must not
 # keep it alive for ever: past this, its restarts count again.
 MAX_CLEAN_STOPS = 5
-# Which process wrote a marker. A PID cannot tell: a fresh container starts
-# the server under the same PID every time.
+# Which process wrote a marker, for whoever reads the file. A PID cannot
+# tell: a fresh container starts the server under the same PID every time.
+# Nothing decides on it (see note_clean_stop).
 _BOOT = os.urandom(8).hex()
 # The stop-watch thread writes the marker when the signal arrives and the
 # server's shutdown writes it again after the drain; one at a time.
@@ -712,10 +713,14 @@ def note_clean_stop() -> None:
     try:
         with _STOP_LOCK:
             earlier = _read_clean_stop(path)
-            if earlier and earlier.get("boot") != _BOOT:
-                # The last process's marker, not read yet: this one was told
-                # to stop while it was still booting. Its jobs are still owed
-                # their excuse, so they stay on the list.
+            if earlier:
+                # A marker nobody has read yet keeps its jobs. It may be the
+                # last process's (this one was told to stop while it was
+                # still booting: those jobs are still owed their excuse), or
+                # this process's own from the signal, which the shutdown
+                # writes again -- and that second write must not drop what
+                # the first carried over. A job named here that has since
+                # finished is never resumed, so the name excuses nothing.
                 running |= _marker_jobs(earlier)
             path.parent.mkdir(parents=True, exist_ok=True)
             part.write_text(json.dumps({"at": time.time(), "boot": _BOOT,
