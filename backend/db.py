@@ -4675,3 +4675,34 @@ def _already_in_place(engine, stmt: str) -> bool:
     except Exception:  # noqa: BLE001 - could not tell: send the statement
         return False
     return False
+
+
+def oldest_owed_erasure() -> Optional[_dt.datetime]:
+    """When the oldest erasure still owed was asked for, in UTC: a deleted
+    account's photos (media_purges) or an eBay account-deletion notice not
+    carried out yet (pending, or failed and waiting for somebody). None when
+    nothing is owed or no database is configured.
+
+    RAISES on a read failure, like the backlog counts: monitoring reads this
+    to decide whether a promise has been kept waiting for a day, and an
+    unreadable queue must not answer "nothing owed". Raises too while this
+    process has not connected yet: it is read from a monitoring thread, which
+    must never be the thing that builds the engine (main's status loop does
+    that at boot)."""
+    if not enabled():
+        return None
+    eng = _engine
+    if eng is None or _initialized is not eng:
+        raise StorageUnavailable("the database is not connected yet")
+    with Session(eng) as s:
+        stamps = [
+            s.execute(select(func.min(MediaPurge.requested_at))).scalar(),
+            s.execute(select(func.min(DeletionNotice.received_at))
+                      .where(DeletionNotice.state.in_(("pending", "failed"))))
+            .scalar(),
+        ]
+    # SQLite hands timezone-aware columns back naive; they were written in
+    # UTC (_now), so that is what they mean.
+    known = [t if t.tzinfo else t.replace(tzinfo=_dt.timezone.utc)
+             for t in stamps if t is not None]
+    return min(known) if known else None

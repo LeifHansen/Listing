@@ -744,3 +744,13 @@ def take_clean_stop() -> set[str]:
         log.warning("jobstore: could not remove the clean-stop marker: %s", exc)
     return _marker_jobs(data)
 
+
+
+def clean_stop_recorded() -> bool:
+    """Whether the last process left the marker, without taking it: for the
+    boot record (services/vitals), which has to look before the resume pass
+    reads and removes it."""
+    try:
+        return (_mirror_dir() / CLEAN_STOP).exists()
+    except OSError:
+        return False

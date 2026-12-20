@@ -99,6 +99,12 @@ async def _lifespan(_app: FastAPI):
     this body runs at startup, not at import — and keeps each hook's own
     documentation next to the machinery it starts.
     """
+    from .services import lifecycle, vitals
+
+    # First, before anything reads the clean-stop marker: whether the last
+    # process stopped on purpose is what tells a deploy from a crash (and a
+    # run of crashes is the restart loop monitoring could not see).
+    vitals.note_boot()
     _warm_models()
     _adopt_job_mirrors()
     # Erasures an earlier process promised and did not finish. Started here
@@ -111,12 +117,13 @@ async def _lifespan(_app: FastAPI):
     # deletion backlog above: the obligation outlived the process, so the next
     # one settles it.
     deps.in_background(_settle_owed_refunds, what="owed refunds")
+    # How old the oldest owed erasure and refund are, for /api/ready, kept
+    # current off the request path.
+    vitals.start()
     # Know about a stop the moment it is asked for, not after the drain: the
     # clean-stop marker goes down then (so a kill mid-drain still finds it),
     # and a drafting batch starts no new item. A no-op off the main thread
     # (the test client) or under a server that kept the default handler.
-    from .services import lifecycle
-
     lifecycle.install_signal_hook(jobstore.note_clean_stop)
     yield
     # A stop on purpose: the jobs still running were not ended by anything
@@ -1182,8 +1189,22 @@ def ready(response: Response) -> dict:
     ok = all(checks.values())
     if not ok:
         response.status_code = 503
+    # What else the health-watch alarm reads, also outside `checks`: none of
+    # it means "send no work here". Read from memory -- the backlog ages are
+    # computed off the request path (services/vitals) -- so this adds no
+    # database call to the probe.
+    from .services import vitals
+
     return {"ready": ok, "checks": checks, "disk_free_mb": free_mb,
-            "object_storage": objstore_state, "image_engine": engine}
+            "object_storage": objstore_state, "image_engine": engine,
+            # An erasure somebody asked for, or money a seller is owed, still
+            # waiting after a day: stuck, not busy.
+            "backlog": vitals.backlog_flags(),
+            # A process that just started, and how many times in the last day
+            # one started after a stop nobody asked for (a crash, or a kill
+            # for memory): the restart loop.
+            "uptime_s": vitals.uptime_s(),
+            "restarts": {"unclean_24h": vitals.restarts()["unclean_24h"]}}
 
 
 def _category_query(listing) -> str:

@@ -132,6 +132,10 @@ def _diagnostics() -> dict:
         # backlog, a number here that does not come back down is a promise
         # already made to somebody — in this case, their money.
         "owed_refunds": owed_refunds.backlog(),
+        # How old the oldest of those is, memory, restarts, the database
+        # timeouts in force and the bucket's health since boot. See
+        # _runtime_diagnostics at the end of this file.
+        "runtime": _runtime_diagnostics(),
     }
 
 
@@ -492,3 +496,14 @@ def admin_audit_view(request: Request, before: str = "",
         db.admin_audit_list(limit=limit + 1, before=cursor),
         limit, "created_at")
     return {"entries": rows, "next_cursor": next_cursor}
+
+
+def _runtime_diagnostics() -> dict:
+    """What monitoring could not see before (services/vitals): never raises,
+    so one unreadable piece cannot take the diagnostics page down with it."""
+    from ..services import vitals
+
+    try:
+        return vitals.diagnostics()
+    except Exception as exc:  # noqa: BLE001 - the page is for outages too
+        return {"error": f"could not collect the runtime state: {exc}"[:200]}
