@@ -38,7 +38,7 @@ def shop(dbmod, monkeypatch):
     ratelimit.reset()
     client = TestClient(main.app)
     assert client.post("/api/auth/signup", json={"email": "hub@example.com",
-                                                 "password": "password123"}).status_code < 400
+                                                 "password": "a-long-passphrase"}).status_code < 400
     uid = dbmod.get_user_by_email("hub@example.com")["id"]
     return client, dbmod, uid, ebay, creds
 

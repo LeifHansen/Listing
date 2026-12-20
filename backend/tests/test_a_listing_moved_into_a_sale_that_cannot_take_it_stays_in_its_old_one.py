@@ -38,7 +38,7 @@ def shop(dbmod, monkeypatch):
     ratelimit.reset()
     client = TestClient(main.app)
     assert client.post("/api/auth/signup", json={"email": "moves@example.com",
-                                                 "password": "password123"}).status_code < 400
+                                                 "password": "a-long-passphrase"}).status_code < 400
     uid = dbmod.get_user_by_email("moves@example.com")["id"]
     for rid, item in (("a", "111"), ("b", "222"), ("c", "333"), ("e", "555")):
         assert dbmod.upsert_listing(

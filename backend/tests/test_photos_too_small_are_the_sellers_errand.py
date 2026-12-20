@@ -91,7 +91,7 @@ def seller(dbmod, monkeypatch):
     client = TestClient(main.app)
     assert client.post("/api/auth/signup",
                        json={"email": "smallphotos@example.com",
-                             "password": "password123"}).status_code < 400
+                             "password": "a-long-passphrase"}).status_code < 400
     box["uid"] = dbmod.get_user_by_email("smallphotos@example.com")["id"]
     return client, dbmod, box["uid"]
 
@@ -238,7 +238,7 @@ def test_a_fill_eBay_refused_over_photos_still_needs_the_seller(
     client = TestClient(main.app)
     assert client.post("/api/auth/signup",
                        json={"email": "smallfill@example.com",
-                             "password": "password123"}).status_code < 400
+                             "password": "a-long-passphrase"}).status_code < 400
     uid = dbmod.get_user_by_email("smallfill@example.com")["id"]
     assert dbmod.upsert_listing("small", {
         "title": "Item small", "category_id": "11450", "source": "ebay",

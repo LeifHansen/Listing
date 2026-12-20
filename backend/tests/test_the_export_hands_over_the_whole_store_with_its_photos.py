@@ -71,7 +71,7 @@ def seller(dbmod):
     ratelimit.reset()
     client = TestClient(main.app)
     r = client.post("/api/auth/signup",
-                    json={"email": "export@example.com", "password": "password123"})
+                    json={"email": "export@example.com", "password": "a-long-passphrase"})
     assert r.status_code < 400, r.text
     uid = db.get_user_by_email("export@example.com")["id"]
 
@@ -142,7 +142,7 @@ def test_a_store_bigger_than_one_page_is_exported_whole(dbmod, monkeypatch):
     ratelimit.reset()
     client = TestClient(main.app)
     r = client.post("/api/auth/signup",
-                    json={"email": "paged@example.com", "password": "password123"})
+                    json={"email": "paged@example.com", "password": "a-long-passphrase"})
     assert r.status_code < 400, r.text
     uid = db.get_user_by_email("paged@example.com")["id"]
     ids = [f"sess-{i:03d}" for i in range(11)]        # three full pages + two
@@ -163,7 +163,7 @@ def test_one_sellers_export_holds_nobody_elses_listings(dbmod):
     client = TestClient(main.app)
     assert client.post("/api/auth/signup",
                        json={"email": "mine@example.com",
-                             "password": "password123"}).status_code < 400
+                             "password": "a-long-passphrase"}).status_code < 400
     mine = db.get_user_by_email("mine@example.com")["id"]
     db.upsert_listing("mine-1", {"title": "Mine"}, status="draft", user_id=mine)
     db.upsert_listing("theirs-1", {"title": "Theirs"}, status="draft",
@@ -243,7 +243,7 @@ def test_a_title_cannot_smuggle_a_formula_into_the_spreadsheet(dbmod, payload):
     client = TestClient(main.app)
     assert client.post("/api/auth/signup",
                        json={"email": "inject@example.com",
-                             "password": "password123"}).status_code < 400
+                             "password": "a-long-passphrase"}).status_code < 400
     uid = db.get_user_by_email("inject@example.com")["id"]
     db.upsert_listing("sess-x", {"title": payload, "description": payload},
                       status="draft", user_id=uid)
@@ -343,7 +343,7 @@ def test_a_description_with_commas_quotes_and_newlines_survives(dbmod):
     client = TestClient(main.app)
     assert client.post("/api/auth/signup",
                        json={"email": "quoting@example.com",
-                             "password": "password123"}).status_code < 400
+                             "password": "a-long-passphrase"}).status_code < 400
     uid = db.get_user_by_email("quoting@example.com")["id"]
     nasty = 'Size "L", worn twice.\nSmoke-free home, no returns.'
     db.upsert_listing("sess-q", {"title": "Tee", "description": nasty},
@@ -367,7 +367,7 @@ def test_a_long_description_is_not_shortened(dbmod):
     client = TestClient(main.app)
     assert client.post("/api/auth/signup",
                        json={"email": "long@example.com",
-                             "password": "password123"}).status_code < 400
+                             "password": "a-long-passphrase"}).status_code < 400
     uid = db.get_user_by_email("long@example.com")["id"]
     long_text = "Measurements. " * 4000            # ~56 KB
     db.upsert_listing("sess-long", {"title": "Jacket", "description": long_text},
@@ -422,7 +422,7 @@ def test_a_store_past_the_cap_admits_the_download_was_cut(dbmod, monkeypatch):
     client = TestClient(main.app)
     assert client.post("/api/auth/signup",
                        json={"email": "capped@example.com",
-                             "password": "password123"}).status_code < 400
+                             "password": "a-long-passphrase"}).status_code < 400
     uid = db.get_user_by_email("capped@example.com")["id"]
     for n in range(5):
         db.upsert_listing(f"sess-{n}", {"title": f"Item {n}"},
