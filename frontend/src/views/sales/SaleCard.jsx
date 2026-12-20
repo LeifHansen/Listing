@@ -8,7 +8,7 @@ const STATE_STYLE = {
   scheduled: "bg-blue-soft text-blue-ink",
   draft: "bg-bg-sunken text-ink-secondary",
   paused: "bg-warning-soft text-warning-ink",
-  ended: "bg-bg-sunken text-ink-faint",
+  ended: "bg-bg-sunken text-ink-secondary",
 };
 const STATE_LABEL = {
   running: "Running", scheduled: "Scheduled", draft: "Draft in Seller Hub",
