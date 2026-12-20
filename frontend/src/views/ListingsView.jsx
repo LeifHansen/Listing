@@ -845,9 +845,13 @@ export function ListingsView({ search = "" }) {
                 )}
               >
                 {t.label}
+                {/* On the chosen pill the count's tint goes away from the
+                    text's colour: a white wash behind white digits read at
+                    3.5:1 in the light theme. Darker there, lighter in the dark
+                    theme, where the pill's words are dark. */}
                 <span className={cn(
                   "font-display tabular-nums text-11 font-bold rounded-full px-1.5 min-w-5 h-5 grid place-items-center",
-                  tabId === t.id ? "bg-white/20" : "bg-bg-sunken",
+                  tabId === t.id ? "bg-black/15 dark:bg-white/20" : "bg-bg-sunken",
                 )}>
                   {/* Same rule as the card below and the dashboard tiles: these
                       are counted off a page that a failed read left empty, so

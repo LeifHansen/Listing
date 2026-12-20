@@ -261,12 +261,17 @@ function PhoneNotes({ listing, status, showEbay, offers, expiresAt, className })
   const refused = marketplaceEntries(listing, status, showEbay).filter(([, st]) => st.error);
   if (!refused.length && !(offers > 0)) return null;
   const soon = timeUntil(expiresAt);
+  // One line on a 320px row where it can be: one offer is "within 5h"; with
+  // several, which one runs out first needs saying.
+  const offerNote = !soon ? " — offers lapse after 48 hours"
+    : offers === 1 ? ` within ${soon.replace(/^in /, "")}`
+      : ` — the first expires ${soon}`;
   return (
     <span className={cn("flex flex-col gap-0.5 desk:hidden", className)}>
       {offers > 0 && (
         <span className="text-12 font-semibold text-blue-ink">
           {offers === 1 ? "Answer it in eBay" : "Answer them in eBay"}
-          {soon ? ` — the first expires ${soon}` : " — offers lapse after 48 hours"}
+          {offerNote}
         </span>
       )}
       {refused.map(([key, st]) => (
@@ -397,6 +402,14 @@ const HOVER_RED = "hover:text-error-ink hover:border-error/40 transition-colors"
 
 // Each row of the card's menu is a whole finger tall on a touch screen.
 const MENU_ROW = "touch:[&>button]:min-h-12";
+// The open menu is as wide as its longest row and never under 14rem, and at
+// the phone's largest text sizes both grow past a small screen, off its left
+// edge (the menu hangs left from the ⋯ at the card's right). Never wider
+// than the screen less a margin: the rows then truncate, where they ran off
+// the screen. Menu's own placement is the design system's (MG-08); this is
+// the card's side of it, and does nothing should the list move out of this
+// element.
+const PHONE_MENU = "[&>ul]:min-w-[min(14rem,calc(100vw-2.5rem))] [&>ul]:max-w-[calc(100vw-2.5rem)]";
 
 // ListingCard — one saved listing, as a grid tile (`layout="grid"`, the
 // default) or as a compact row (`layout="list"`). Click opens it in the
@@ -923,7 +936,13 @@ export const ListingCard = memo(function ListingCard({
               currency={overlay.bid_currency || l.currency} endsAt={endsAt} />
           ) : (
             <>
-              <StatusBadge status={item.status} />
+              {/* On a phone's row an offer says "live on eBay" by itself:
+                  only a live eBay listing takes one, and the line under the
+                  chips says to answer it there. Same reasoning as the
+                  auction's single chip above, and the line it saves is the
+                  difference between one listing on a small screen and two. */}
+              <StatusBadge status={item.status}
+                className={offers > 0 && live ? "max-desk:hidden" : undefined} />
               {showFormat && <FormatBadge listing={l} />}
             </>
           )}
@@ -944,8 +963,11 @@ export const ListingCard = memo(function ListingCard({
               trust the rest. */}
           {confidence && <ConfidenceChip level={confidence} />}
           <MarketplaceChips listing={l} status={item.status} showEbay={showEbayChip} />
+          {/* A little tighter on a phone, where it shares one line with an
+              offer at 320px instead of taking a line of its own. */}
           {(hasMetrics || watchers != null) && (
-            <MetricsRow views={hasMetrics ? metrics.views : null} watchers={watchers} />
+            <MetricsRow views={hasMetrics ? metrics.views : null} watchers={watchers}
+              className="max-desk:gap-2.5" />
           )}
         </span>
         <PhoneNotes listing={l} status={item.status} showEbay={showEbayChip}
@@ -1141,6 +1163,7 @@ export const ListingCard = memo(function ListingCard({
         <div className={cn("absolute desk:hidden",
           list ? "bottom-1.5 right-1.5" : "top-1.5 right-1.5")}>
           <Menu label={`More actions: ${name}`} items={menuItems} size="iconSm"
+            className={PHONE_MENU}
             triggerClassName={cn("touch:size-9",
               list ? "rounded-full"
                 : "rounded-full bg-card/85 backdrop-blur border border-line shadow-card")}>

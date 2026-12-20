@@ -252,7 +252,10 @@ function ManageMenu({ section, layout, onLayout }) {
           </>
         )}
       </span>
-      <Menu label="Sync, export and layout" items={items} size="icon">
+      {/* Never wider than the screen at the largest text sizes (see the
+          card's menu in ListingCard, which has the same edge to keep). */}
+      <Menu label="Sync, export and layout" items={items} size="icon"
+        className="[&>ul]:min-w-[min(14rem,calc(100vw-2.5rem))] [&>ul]:max-w-[calc(100vw-2.5rem)]">
         <MoreHorizontal aria-hidden />
       </Menu>
     </div>

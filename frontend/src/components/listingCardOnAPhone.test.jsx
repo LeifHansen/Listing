@@ -172,14 +172,30 @@ describe("what a phone cannot hover for", () => {
     expect(host.textContent).toContain("Etsy: Add a shipping profile first");
   });
 
-  it("says where an offer is answered and when the first one lapses", () => {
+  it("says where an offer is answered and how long is left, in one short line", () => {
     const soon = new Date(Date.now() + 3 * 3600 * 1000 + 60 * 1000).toISOString();
     render({
       item: live(),
       metrics: { offers: 1, top_offer: 45, offer_currency: "USD", offer_expires_at: soon },
     });
 
-    expect(host.textContent).toContain("Answer it in eBay — the first expires in 3h");
+    expect(host.textContent).toContain("Answer it in eBay within 3h");
+  });
+
+  it("says which of several offers runs out first", () => {
+    const soon = new Date(Date.now() + 3 * 3600 * 1000 + 60 * 1000).toISOString();
+    render({
+      item: live(),
+      metrics: { offers: 3, top_offer: 45, offer_currency: "USD", offer_expires_at: soon },
+    });
+
+    expect(host.textContent).toContain("Answer them in eBay — the first expires in 3h");
+  });
+
+  it("falls back to eBay's own rule when the deadline is not known", () => {
+    render({ item: live(), metrics: { offers: 1, top_offer: 45, offer_currency: "USD" } });
+
+    expect(host.textContent).toContain("Answer it in eBay — offers lapse after 48 hours");
   });
 
   it("names an old listing for what it is rather than calling it stale", () => {
