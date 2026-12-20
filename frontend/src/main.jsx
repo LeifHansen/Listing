@@ -9,7 +9,7 @@ import { installClientErrorReporting } from "@/lib/clientErrors";
 import { installConnectivity } from "@/lib/connectivity";
 import { installScreenHistory } from "@/lib/back";
 import { installScrollMemory } from "@/lib/scrollMemory";
-import { installNativeShell } from "@/lib/nativeShell";
+import { installNativeShell, installSystemBars } from "@/lib/nativeShell";
 import { installStaleBuildReload } from "@/lib/staleBuild";
 import { installTextScale } from "@/lib/textScale";
 import { installViewport } from "@/lib/viewport";
@@ -28,6 +28,9 @@ installScrollMemory();
 // The shell's links and Android's back button (a no-op on the web; see
 // lib/nativeShell).
 installNativeShell();
+// The status bar's icons, and the browser's bar colour, on the app's theme
+// rather than the phone's (lib/nativeShell).
+installSystemBars();
 // A screen loaded on first use whose file a deploy replaced (lib/staleBuild).
 installStaleBuildReload();
 // The phone's text-size setting, before anything is drawn at the wrong size

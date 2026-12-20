@@ -3,6 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <!-- The colour of the browser's own bar (Android Chrome, an installed web
+       app's status bar): the page's background. The script below switches
+       it for the dark theme before the first paint; lib/nativeShell keeps it
+       in step after that. -->
+  <meta name="theme-color" content="#f8f3e7" />
   <title>Thryft Shop — AI eBay listings</title>
   <meta name="description" content="Snap it. AI writes it. List it on eBay." />
   <!-- Sized for the slot each one fills. These used to be the 574KB master
@@ -35,6 +40,7 @@
         || localStorage.getItem("quickflip-theme");
       if (t === "dark" || (!t && matchMedia("(prefers-color-scheme: dark)").matches)) {
         document.documentElement.classList.add("dark");
+        document.querySelector('meta[name="theme-color"]').setAttribute("content", "#101a2e");
       }
     } catch (e) {}
   </script>
