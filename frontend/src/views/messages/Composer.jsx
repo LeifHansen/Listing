@@ -97,7 +97,7 @@ export function Composer({
   const name = to || "the buyer";
 
   const shell = (children) => (
-    <div className={cn(
+    <div data-composer className={cn(
       "shrink-0 border-t border-line",
       pinned
         ? cn(
