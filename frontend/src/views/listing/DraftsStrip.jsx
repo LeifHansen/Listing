@@ -977,7 +977,9 @@ export function DraftsStrip({ search = "", only = null, publishAll = false, empt
               className="size-4 touch:size-6 accent-(--brand-blue) cursor-pointer"
             />
             Select all
-            <span className="text-ink-secondary font-medium tabular-nums">
+            {/* At a large text size on a phone the count goes: it is on
+                the Publish button too, and here it cost the bar a row. */}
+            <span className="text-ink-secondary font-medium tabular-nums bigtext:max-[30rem]:hidden">
               ({selectedDrafts.length} of {drafts.length})
             </span>
           </label>
@@ -998,11 +1000,17 @@ export function DraftsStrip({ search = "", only = null, publishAll = false, empt
                 is the third thing a seller does with a tick: keep it, fold it
                 into another, or bin it. Armed by ONE tick, like the queue's —
                 the dialog asks what it merges with. */}
+            {/* On the narrowest phones Merge and Clear are their icons
+                alone (their words still name them), so the bar stays two
+                rows there too. */}
             <Button variant="secondary" size="sm" onClick={mergeSelected}
-              className="touch:order-3"
+              className="touch:order-3 max-[22rem]:px-3"
               disabled={!!bulkProgress}
               title="Same item split into duplicates? Pick what it merges with, which draft is the master, and whose entries win.">
-              <Combine aria-hidden /> Merge<span className="touch:hidden"> into one</span>
+              <Combine aria-hidden />
+              <span className="max-[22rem]:sr-only">
+                Merge<span className="touch:hidden"> into one</span>
+              </span>
             </Button>
             {/* On a phone the bin alone; its words are still its name. */}
             <Button variant="danger" size="sm" onClick={deleteSelected}
@@ -1014,8 +1022,9 @@ export function DraftsStrip({ search = "", only = null, publishAll = false, empt
             {/* Not "Cancel": there is nothing to come out of. It unticks
                 what is ticked, which is also what takes this bar away. */}
             <Button variant="ghost" size="sm" onClick={clearSelection} disabled={!!bulkProgress}
-              className="touch:order-2 touch:ml-auto">
-              <X aria-hidden /> Clear
+              className="touch:order-2 touch:ml-auto max-[22rem]:px-3">
+              <X aria-hidden />
+              <span className="max-[22rem]:sr-only">Clear</span>
             </Button>
           </div>
           {/* The phone layout's line break, after "Clear". */}
@@ -1097,9 +1106,11 @@ export function DraftsStrip({ search = "", only = null, publishAll = false, empt
                 <PublishedBurst label={liveLabel(effectiveTargets)}
                   reduced={!!reduced} />
               )}
-              {/* Delete lives in the labeled row below, not as another tiny
-                  icon in the card's corner cluster. */}
-              <div inert={held || undefined}
+              {/* The card face is ListingCard's; what follows it is this
+                  grid's (data-draft-controls), and the phone checks tell the
+                  two apart by these. Delete lives in the labeled row below,
+                  not as another tiny icon in the card's corner cluster. */}
+              <div inert={held || undefined} data-draft-card-face
                 className={cn("transition-opacity", held && "opacity-60")}>
                 <ListingCard item={item} layout={listingsLayout} onOpen={openListing}
                   onStartOver={startOver}
@@ -1128,10 +1139,14 @@ export function DraftsStrip({ search = "", only = null, publishAll = false, empt
                 </p>
               )}
               {!leaving && (
-                <div inert={held || undefined}
+                <div inert={held || undefined} data-draft-controls
                   className={cn("transition-opacity", held && "opacity-60", list
                     && "mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 pl-1")}>
-                  <div className={cn("flex items-center gap-1.5", !list && "mt-1.5")}>
+                  {/* One row on every phone: on the narrowest (320px) the
+                      two words lose their icons rather than push the card
+                      past the edge of the screen, and at large text sizes
+                      the row wraps instead. */}
+                  <div className={cn("flex flex-wrap items-center gap-1.5", !list && "mt-1.5")}>
                     <Button variant="secondary" size="sm" className={cn(!list && "flex-1")}
                       onClick={() => publishOne(item)}
                       loading={hold === "publishing"}
@@ -1139,11 +1154,11 @@ export function DraftsStrip({ search = "", only = null, publishAll = false, empt
                       title={blockers.length
                         ? `${marketNames(effectiveTargets)} won't take this yet — ${blockerLabels(blockers)}. Open Review & List to finish.`
                         : undefined}>
-                      <Rocket aria-hidden /> Publish
+                      <Rocket aria-hidden className="max-[22rem]:hidden" /> Publish
                     </Button>
                     <Button variant="ghost" size="sm" className={cn(!list && "flex-1")}
                       onClick={() => openListing(item.id)}>
-                      <PenLine aria-hidden /> Review &amp; List
+                      <PenLine aria-hidden className="max-[22rem]:hidden" /> Review &amp; List
                     </Button>
                     <Button variant="ghost" size="sm" onClick={() => askDelete(item)}
                       aria-label="Delete this draft" title="Delete this draft"
