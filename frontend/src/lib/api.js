@@ -1090,6 +1090,13 @@ export function decodeBudget(nav = globalThis.navigator) {
   return { bytes, slots };
 }
 
+// The first `bytes` of a file: Blob.arrayBuffer where the browser has it,
+// FileReader where it does not.
+function readHead(file, bytes) {
+  const part = file.slice(0, bytes);
+  return typeof part.arrayBuffer === "function" ? part.arrayBuffer() : fileHead(file, bytes);
+}
+
 // What preparing `file` will hold at its peak: its decode, read off the
 // header where it can be, plus the canvas. A header that does not say is
 // costed from the file's size at eight pixels a byte, which is more than
@@ -1097,7 +1104,7 @@ export function decodeBudget(nav = globalThis.navigator) {
 async function decodeCost(file) {
   let pixels = null;
   try {
-    pixels = headerPixels(await fileHead(file, 64 * 1024));
+    pixels = headerPixels(await readHead(file, 64 * 1024));
   } catch (e) { /* unreadable head: cost it by size */ }
   if (!pixels) pixels = Math.max(1, file.size || 0) * 8;
   return pixels * 4 + CANVAS_BYTES;
