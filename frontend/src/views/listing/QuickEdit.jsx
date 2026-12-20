@@ -179,8 +179,10 @@ function useConditions(categoryId) {
 }
 
 // Compact controls for a card's width. The condition picker draws its own
-// selects, so it is sized from outside (see the wrapper below).
-const COMPACT = "h-9 text-13 px-3";
+// selects, so it is sized from outside (see the wrapper below). Compact for a
+// mouse only: on a phone every box keeps the field's own 48px and 16px text
+// (iOS zooms the whole page into a box set smaller than 16px).
+const COMPACT = "h-9 text-13 px-3 touch:text-15";
 
 /**
  * @param item    the saved listing, as the grid holds it.
@@ -366,7 +368,7 @@ export function QuickEditPanel({ item, layout = "grid", onClose, className }) {
             // title is on screen while it is edited. Still one line of text:
             // Enter saves, as it does in every other box here.
             <Textarea
-              className="py-2 px-3 text-13 leading-snug resize-none"
+              className="py-2 px-3 text-13 touch:text-15 leading-snug resize-none"
               rows={3}
               value={values.title}
               maxLength={TITLE_MAX}
@@ -422,7 +424,9 @@ export function QuickEditPanel({ item, layout = "grid", onClose, className }) {
         // question), each a grid item here; sized down to a card's controls
         // from outside, since it draws its own <select>s.
         <div className={cn("contents [&_select]:h-9 [&_select]:text-13 [&_select]:pl-3",
-          "[&_input]:h-9 [&_input]:text-13 [&_input]:px-3")}>
+          "[&_input]:h-9 [&_input]:text-13 [&_input]:px-3",
+          "touch:[&_select]:h-12 touch:[&_select]:text-15",
+          "touch:[&_input]:h-12 touch:[&_input]:text-15")}>
           <ConditionPicker
             conditions={conditions.list}
             checked={conditions.checked}
@@ -487,12 +491,23 @@ export function QuickEditPanel({ item, layout = "grid", onClose, className }) {
       )}
 
       <div className={cn(span.full, "flex flex-wrap items-center justify-end gap-2 pt-0.5")}>
+        {/* Why Save is off, in words on the screen: a title is hover-only,
+            and a finger has nothing to hover with. (A value the listing
+            would refuse is named under its own box.) */}
+        {!blocked && !changed && !retry && (
+          <span id={`${quickEditPanelId(item.id)}-why`}
+            className="mr-auto text-12 text-ink-secondary">
+            Change something to save it.
+          </span>
+        )}
         <Button variant="ghost" size="sm" onClick={() => closeAndRefocus(item.id, onClose)}
           disabled={saving}>
           Cancel
         </Button>
         <Button variant="primary" size="sm" type="submit" loading={saving}
           disabled={blocked || (!changed && !retry)}
+          aria-describedby={!blocked && !changed && !retry
+            ? `${quickEditPanelId(item.id)}-why` : undefined}
           title={blocked ? Object.values(problems)[0]
             : !changed && !retry ? "Change something first" : undefined}>
           {!changed && retry ? "Try again"
