@@ -282,6 +282,25 @@ def test_an_imported_id_with_no_listing_opens_nothing(shop):
     assert shop.nobody.get(f"/media/{sid}/optimized/img_000.jpg").status_code == 404
 
 
+@pytest.mark.parametrize("status, public", [
+    ("unlisted", False), ("draft", False), ("published", True), ("ended", True),
+])
+def test_an_imported_listing_is_private_until_it_is_live(shop, status, public):
+    """CO-10 in the consistency audit: an imported listing's id is
+    `ebay-<item number>` and its photos are img_NNN.jpg, so its URLs can be
+    guessed. A guess now gets a stranger only what eBay shows anyone, the
+    photos of a listing that is (or was) live -- never those of one that is
+    not, and never its video."""
+    item = shop.listing(shop.alice_id, status=status,
+                        session_id="ebay-256123456790")
+    urls = shop.urls(item)
+    assert shop.alice.get(urls["photo"]).status_code == 200
+    assert shop.alice.get(urls["video"]).status_code == 200
+    assert (shop.nobody.get(urls["photo"]).status_code == 200) is public
+    assert shop.nobody.get(urls["video"]).status_code == 404
+    assert shop.bob.get(urls["video"]).status_code == 404
+
+
 def test_a_deleted_accounts_photos_do_not_turn_public_before_they_are_erased(
         shop):
     """Deleting the account drops the rows at once and erases the files in a
