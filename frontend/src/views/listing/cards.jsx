@@ -15,7 +15,7 @@ import {
 import { useToast } from "@/components/ui/Toaster";
 import { useApp } from "@/store";
 import { Button } from "@/components/ui/Button";
-import { Field, Input, Textarea, Select } from "@/components/ui/fields";
+import { Field, Input, Textarea, Select, Toggle } from "@/components/ui/fields";
 import { AIStatusInline } from "@/components/ui/AIStatus";
 import { FieldProblem, Required, Section } from "./Section";
 import { usePrefs } from "@/lib/prefs";
@@ -190,6 +190,13 @@ function AiSuggestion({ ai, field, what, id }) {
  * blocker list (blockers.js) knows why; these say what to do about it when
  * the field is simply empty, and the blocker's own sentence is used for
  * everything else (over a limit, under eBay's minimum, not offered here). */
+// The ring level for a target, for a card a test may render with a bare
+// stub that has no fixLevel: flagged is red, anything else unmarked.
+function levelOf(w, target) {
+  if (typeof w.fixLevel === "function") return w.fixLevel(target);
+  return w.fixTarget === target ? "true" : undefined;
+}
+
 function problemOf(w, keys, missingText) {
   const b = (w.blockers || []).find((x) => keys.includes(x.key));
   if (!b) return null;
@@ -1068,6 +1075,12 @@ function capIssueFor(services, weightOz) {
   return null;
 }
 
+// "30 day returns", not "30 day returns returns": the noun is added only
+// when the seller's own name for the policy does not already say it.
+function withNoun(name, noun, says) {
+  return says.test(name) ? name : `${name} ${noun}`;
+}
+
 // The business policy's name for one of the three slots, or "not set".
 function policyName(data, key, field) {
   return ((data?.policies?.[key] || []).find((p) => p.id === data?.selected?.[field]) || {}).name
@@ -1110,8 +1123,8 @@ function ShippingLine({ w }) {
   const returns = policyName(policiesData, "return", "return_policy_id");
   const payment = policyName(policiesData, "payment", "payment_policy_id");
   const also = [
-    returns !== "not set" && `${returns} returns`,
-    payment !== "not set" && `${payment} payment`,
+    returns !== "not set" && withNoun(returns, "returns", /\breturns?\b/i),
+    payment !== "not set" && withNoun(payment, "payment", /\bpayments?\b/i),
   ].filter(Boolean);
 
   return (
@@ -1129,12 +1142,15 @@ function ShippingLine({ w }) {
         {also.length > 0 && (
           <span className="text-ink-secondary">· {also.join(" · ")}</span>
         )}
+        {/* A word in a sentence, but a 48px target: the row grows round
+            it rather than the seller aiming at 21px of text. */}
         <button
           ref={changeRef}
           type="button"
           onClick={() => setChanging((c) => !c)}
           aria-expanded={changing}
-          className="text-blue-ink font-semibold cursor-pointer hover:underline"
+          aria-label={changing ? "Done changing the shipping policy" : "Change the shipping policy"}
+          className="inline-flex items-center min-h-12 -my-3 px-1.5 text-blue-ink font-semibold cursor-pointer hover:underline"
         >
           {changing ? "done" : "change"}
         </button>
@@ -1143,7 +1159,9 @@ function ShippingLine({ w }) {
         <div className="flex flex-col gap-2 max-w-md" onKeyDown={escapeTo(() => setChanging(false))}>
           <Field
             label="Shipping policy"
-            help="The eBay shipping policy this listing goes out with — it's what decides the carrier service. Leave it on Default to follow Settings; USPS Ground Advantage is the cheapest for most packages, up to 70 lb."
+            note={"The policy decides the carrier service and what the buyer pays "
+              + "for shipping. Default follows your Account settings."}
+            help="USPS Ground Advantage is the cheapest for most packages, up to 70 lb."
           >
             <ShippingPolicySelect
               value={w.form.fulfillment_policy_id}
@@ -1153,9 +1171,9 @@ function ShippingLine({ w }) {
           <button
             type="button"
             onClick={() => openSettings("shipping")}
-            className="self-start text-13 font-semibold text-blue-ink cursor-pointer hover:underline"
+            className="self-start inline-flex items-center min-h-12 text-13 font-semibold text-blue-ink cursor-pointer hover:underline"
           >
-            Edit your policies in Settings
+            Edit your policies in Account settings
           </button>
         </div>
       )}
@@ -1176,31 +1194,53 @@ function ShippingLine({ w }) {
 }
 
 export function ShippingCard({ w }) {
+  const uid = useId();
+  const level = w.fixLevel("weight");
+  const problem = problemOf(w, ["weight"],
+    "Enter the package weight: eBay prices shipping from it.");
+  const describe = [problem && `${uid}-problem`, `${uid}-why`].filter(Boolean).join(" ");
   return (
     <Section
       id="shipping" title="Shipping"
-      hint="eBay needs a weight to publish. The box size is under More options."
       state={w.completion.shipping}
       flagged={w.fixTarget === "weight" || w.fixTarget === "shipping"}
     >
       <div className="flex flex-col gap-4">
-        <div className="grid grid-cols-2 gap-4 max-w-md">
-          <Field label="Weight — lb">
-            <Input
-              type="number" min="0" step="1" inputMode="numeric"
-              value={w.form.package_weight_lb}
-              needsFix={w.fixLevel("weight")}
-              onChange={(e) => w.set("package_weight_lb", e.target.value)}
-            />
-          </Field>
-          <Field label="Weight — oz">
-            <Input
-              type="number" min="0" max="15" step="0.1" inputMode="decimal"
-              value={w.form.package_weight_oz}
-              needsFix={w.fixLevel("weight")}
-              onChange={(e) => w.set("package_weight_oz", e.target.value)}
-            />
-          </Field>
+        <div role="group" aria-labelledby={`${uid}-weight`} className="flex flex-col gap-2 max-w-md">
+          <p id={`${uid}-weight`} className="text-13 font-semibold text-ink">
+            Package weight <span className="font-normal text-ink-faint" aria-hidden="true">· Required</span>
+          </p>
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Weight — lb">
+              <Input
+                type="number" min="0" step="1" inputMode="numeric"
+                value={w.form.package_weight_lb}
+                needsFix={level}
+                aria-required="true"
+                aria-invalid={level === "true" || undefined}
+                aria-describedby={describe}
+                onChange={(e) => w.set("package_weight_lb", e.target.value)}
+              />
+            </Field>
+            <Field label="Weight — oz">
+              <Input
+                type="number" min="0" max="15" step="0.1" inputMode="decimal"
+                value={w.form.package_weight_oz}
+                needsFix={level}
+                aria-required="true"
+                aria-invalid={level === "true" || undefined}
+                aria-describedby={describe}
+                onChange={(e) => w.set("package_weight_oz", e.target.value)}
+              />
+            </Field>
+          </div>
+          <FieldProblem id={`${uid}-problem`} level={problem?.level}>{problem?.text}</FieldProblem>
+          {/* Why it is asked, in view: it is what eBay charges the buyer
+              (or the seller, on free shipping) from. */}
+          <p id={`${uid}-why`} className="text-13 leading-snug text-ink-secondary">
+            eBay works out the shipping cost from the weight, so it is needed
+            to publish. The box size is under More options.
+          </p>
         </div>
         <ShippingLine w={w} />
       </div>
@@ -1227,6 +1267,8 @@ export function DescriptionCard({ w }) {
     if (wants) setOpen(true);
   }
   const text = w.form.description || "";
+  const uid = useId();
+  const ai = useAiSuggestions(w);
   return (
     <Section
       id="description" title="Description"
@@ -1234,13 +1276,18 @@ export function DescriptionCard({ w }) {
       state={w.completion.description} flagged={w.fixTarget === "description"}
       expand={refused.length > 0}
     >
+      <AiSuggestion ai={ai} field="description" what="description" id={`${uid}-ai`} />
       {open ? (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-3 mt-3 first:mt-0">
+          {/* Named by the section: the box had no name at all, so a screen
+              reader announced an unlabelled text area. */}
           <Textarea
             rows={14}
             value={text}
+            aria-label="Description"
+            aria-describedby={ai.level("description") ? `${uid}-ai` : undefined}
             needsFix={w.fixTarget === "description"}
-            onChange={(e) => w.set("description", e.target.value)}
+            onChange={(e) => { ai.seen("description"); w.set("description", e.target.value); }}
             autoFocus={!wants}
           />
           {/* Error 240 says "title AND/OR description", and the description
@@ -1253,7 +1300,7 @@ export function DescriptionCard({ w }) {
           </Button>
         </div>
       ) : (
-        <div className="flex flex-col gap-2.5">
+        <div className="flex flex-col gap-2.5 mt-3 first:mt-0">
           {text.trim() ? (
             <p
               className="text-14 text-ink-secondary leading-relaxed whitespace-pre-line line-clamp-3"
@@ -1262,11 +1309,11 @@ export function DescriptionCard({ w }) {
               {text}
             </p>
           ) : (
-            <p className="text-14 text-ink-faint">No description yet.</p>
+            <p className="text-14 text-ink-secondary">No description yet.</p>
           )}
           <Button variant="ghost" size="sm" className="self-start" onClick={() => setOpen(true)}
             aria-label={text.trim() ? "Edit the description" : "Write a description"}>
-            <Pencil size={14} aria-hidden /> {text.trim() ? "Edit" : "Write one"}
+            <Pencil size={14} aria-hidden /> {text.trim() ? "Edit" : "Write a description"}
             <ChevronRight size={15} aria-hidden />
           </Button>
         </div>
@@ -1305,24 +1352,15 @@ function PromoteOptions({ w }) {
 
   return (
     <div className="flex flex-col gap-4" data-promote>
-      <div className="flex items-center justify-between gap-4">
-        <div className="min-w-0">
-          <p className="font-semibold text-ink text-14">Promote this listing</p>
-        </div>
-        <button
-          type="button" role="switch" aria-checked={on} onClick={toggle}
-          aria-label="Promote this listing"
-          className={cn(
-            "relative shrink-0 h-7 w-12 rounded-full transition-colors duration-200 cursor-pointer",
-            on ? "bg-blue" : "bg-line-strong",
-          )}
-        >
-          <span className={cn(
-            "absolute top-0.5 left-0.5 size-6 rounded-full bg-white shadow-card transition-transform duration-200",
-            on && "translate-x-5",
-          )} />
-        </button>
-      </div>
+      {/* The fee is said BEFORE the switch is on: the old switch said
+          nothing about money until it had been flipped (ED-08). The whole
+          row is the target -- the switch itself was 28px tall. */}
+      <Toggle
+        checked={on}
+        onChange={(next) => { if (next !== on) toggle(); }}
+        label="Promote this listing"
+        note="eBay charges the ad rate as a fee only if the item sells through the ad."
+      />
 
       {on && (
         <motion.div
@@ -1331,9 +1369,9 @@ function PromoteOptions({ w }) {
           transition={{ duration: 0.2 }}
           className="flex flex-col gap-3"
         >
-          <div className="flex items-end justify-between gap-4">
+          <div className="flex items-end justify-between gap-4 flex-wrap">
             <div>
-              <p className="text-13 font-medium text-ink-secondary">Ad rate</p>
+              <p className="text-13 font-medium text-ink-secondary" id="promote-rate-label">Ad rate</p>
               <p className="font-display text-30 font-bold text-ink tabular-nums leading-none mt-1">
                 {/* Fredoka has no tabular figures, so the digits change width
                     as the slider steps. Reserve the widest value's box
@@ -1342,32 +1380,35 @@ function PromoteOptions({ w }) {
                 <span className="text-lg align-top">%</span>
               </p>
             </div>
-            <div className="text-right">
+            <div className="text-right" aria-live="polite">
               {fee > 0 ? (
                 <>
-                  <p className="text-13 font-medium text-ink-secondary">Fee if it sells</p>
+                  <p className="text-13 font-medium text-ink-secondary">Fee if it sells through the ad</p>
                   <p className="font-display text-lg font-bold text-blue-ink tabular-nums mt-1">≈ {formatMoney(fee, currency)}</p>
                 </>
               ) : (
-                <p className="text-13 text-ink-faint">Set a price to preview the fee</p>
+                <p className="text-13 text-ink-secondary">Set a price to see the fee</p>
               )}
             </div>
           </div>
 
           <div>
+            {/* 48px of track to land a thumb on; the bar drawn is the
+                browser's own. */}
             <input
               type="range" min={PROMO_MIN} max={PROMO_MAX} step={0.5} value={rate}
               onChange={(e) => w.set("ad_rate_percent", parseFloat(e.target.value))}
-              className="w-full accent-blue cursor-pointer h-2"
+              className="w-full accent-blue cursor-pointer h-8 touch:h-12"
               aria-label="Ad rate percentage"
+              aria-valuetext={`${rate.toFixed(1)}%`}
             />
-            <div className="flex justify-between items-center text-11 text-ink-faint mt-1 tabular-nums">
+            <div className="flex justify-between items-center gap-3 text-12 text-ink-secondary tabular-nums">
               <span>{PROMO_MIN}%</span>
               <button
                 type="button" onClick={() => w.set("ad_rate_percent", PROMO_SUGGESTED)}
-                className="font-semibold text-blue-ink hover:underline cursor-pointer"
+                className="inline-flex items-center min-h-12 px-2 text-13 font-semibold text-blue-ink hover:underline cursor-pointer"
               >
-                Suggested {PROMO_SUGGESTED}%
+                Use the suggested {PROMO_SUGGESTED}%
               </button>
               <span>{PROMO_MAX}%</span>
             </div>
@@ -1395,10 +1436,14 @@ function PromoteOptions({ w }) {
  * out. Nothing in here can block a publish, which is why it can be shut. */
 export function MoreOptions({ w }) {
   const f = w.form;
+  const boxId = useId();
   const currency = f.currency || "USD";
   const fmt = normalizeFormat(f.listing_format);
   const isAuction = isAuctionFormat(fmt);
   const qty = parseInt(f.quantity, 10) || 1;
+  // Empty is mid-typing, not a mistake: it says nothing until there is a
+  // number in the box, and becomes 1 if the seller leaves it empty.
+  const qtyLow = !isAuction && f.quantity !== "" && !(Number(f.quantity) >= 1);
   const summary = [
     !isAuction && qty > 1 && `Qty ${qty}`,
     (f.subtitle || "").trim() && "Subtitle set",
@@ -1417,11 +1462,16 @@ export function MoreOptions({ w }) {
       <div className="flex flex-col gap-5">
         <div className="grid sm:grid-cols-3 gap-4">
           {!isAuction && (
-            <Field label="Quantity">
+            <Field label="Quantity" error={qtyLow ? "Quantity must be at least 1." : undefined}>
+              {/* What is sent is never less than 1 (lib/fieldDiff), so a 0
+                  left in the box was a number nobody would get. It says so
+                  while it is there, and becomes the 1 that is sent once the
+                  seller leaves the field. */}
               <Input
                 type="number" min="1" inputMode="numeric"
                 value={f.quantity}
                 onChange={(e) => w.set("quantity", e.target.value)}
+                onBlur={() => { if (qtyLow || f.quantity === "") w.set("quantity", 1); }}
               />
             </Field>
           )}
@@ -1432,9 +1482,8 @@ export function MoreOptions({ w }) {
               eBay invoice for something they were never told about. */}
           <Field label="Subtitle"
             hint="(eBay charges a fee)"
-            help="Shown under your title in search results. eBay bills its
-                  subtitle fee when the listing goes live; leave it empty to
-                  avoid the charge."
+            note="eBay bills the subtitle fee when the listing goes live. Leave it empty to avoid the charge."
+            help="Shown under your title in search results."
             className={isAuction ? "sm:col-span-2" : undefined}>
             <Input
               maxLength={55}
@@ -1464,38 +1513,49 @@ export function MoreOptions({ w }) {
           }}
         />
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          {/* The MSRP off the item's OWN hang tag — a different fact from
-              what the seller paid: a shirt whose tag says $130 is not a $49
-              shirt. Read from the photos when a brand tag was legible, and
-              editable because a mis-read tag is something only the person
-              holding it can see is wrong. The Price section does the sum. */}
-          <Field
-            label={`Retail on tag (${currency})`}
-            help="The brand's own price, read off the tag — the anchor for
-                  something still new. Not what you paid."
-          >
-            <Input
-              type="number" step="0.01" min="0" inputMode="decimal"
-              placeholder="optional"
-              value={f.retail_price}
-              onChange={(e) => w.set("retail_price", e.target.value)}
-            />
-          </Field>
-          {[
-            ["package_length_in", "Box length (in)"],
-            ["package_width_in", "Box width (in)"],
-            ["package_height_in", "Box height (in)"],
-          ].map(([key, label]) => (
-            <Field key={key} label={label}>
-              <Input
-                type="number" min="0" step="0.1" inputMode="decimal"
-                placeholder="optional"
-                value={f[key]}
-                onChange={(e) => w.set(key, e.target.value)}
-              />
-            </Field>
-          ))}
+        {/* The MSRP off the item's OWN hang tag — a different fact from
+            what the seller paid: a shirt whose tag says $130 is not a $49
+            shirt. Read from the photos when a brand tag was legible, and
+            editable because a mis-read tag is something only the person
+            holding it can see is wrong. The Price section does the sum. */}
+        <Field
+          label={`Retail on tag (${currency})`}
+          hint="(optional)"
+          className="sm:max-w-56"
+          help="The brand's own price, read off the tag — the anchor for
+                something still new. Not what you paid."
+        >
+          <Input
+            type="number" step="0.01" min="0" inputMode="decimal"
+            placeholder="optional"
+            value={f.retail_price}
+            onChange={(e) => w.set("retail_price", e.target.value)}
+          />
+        </Field>
+
+        {/* The box, as one group of three short numbers: in a 2-by-2 grid
+            with the tag price, the labels wrapped to different heights and
+            the boxes no longer lined up. */}
+        <div role="group" aria-labelledby={boxId} className="flex flex-col gap-2">
+          <p id={boxId} className="text-13 font-semibold text-ink">
+            Box size, in inches <span className="font-normal text-ink-faint">(optional)</span>
+          </p>
+          <div className="grid grid-cols-3 bigtext:grid-cols-1 gap-3 sm:max-w-md">
+            {[
+              ["package_length_in", "Length"],
+              ["package_width_in", "Width"],
+              ["package_height_in", "Height"],
+            ].map(([key, label]) => (
+              <Field key={key} label={label}>
+                <Input
+                  type="number" min="0" step="0.1" inputMode="decimal"
+                  value={f[key]}
+                  aria-label={`Box ${label.toLowerCase()} in inches`}
+                  onChange={(e) => w.set(key, e.target.value)}
+                />
+              </Field>
+            ))}
+          </div>
         </div>
 
         <PromoteOptions w={w} />
@@ -1560,12 +1620,29 @@ export function EtsyCard({ w }) {
   const show = (w.chipTargets || []).includes("etsy") || onEtsy;
   const [suggesting, setSuggesting] = useState(false);
   const [catPath, setCatPath] = useState("");
+  const uid = useId();
 
   if (!show) return null;
   const e = w.form.etsy || {};
   const setEtsy = (key, value) => w.set("etsy", { ...e, [key]: value });
   const complete = !!(e.taxonomy_id && e.who_made && e.when_made);
   const flagged = typeof w.fixTarget === "string" && w.fixTarget.startsWith("etsy_");
+  // What is missing, in words under the field it is about. The blockers'
+  // own sentences send the seller to "Settings"; these say where the
+  // default lives (Account settings) and what to do here.
+  const fallback = "or set a default for Etsy in Account settings.";
+  const lvl = (target) => levelOf(w, target);
+  const problems = {
+    taxonomy: problemOf(w, ["etsy_taxonomy"],
+      "Pick an Etsy category: enter its number, or tap Suggest to find one."),
+    made: problemOf(w, ["etsy_attribution", "partner"], (b) => (b.key === "partner" ? b.why
+      : "Say who made it and when: Etsy only takes handmade, vintage and craft supplies.")),
+    shipping: problemOf(w, ["etsy_shipping_profile"], `Pick a shipping profile here, ${fallback}`),
+    returns: problemOf(w, ["etsy_return_policy"],
+      `Etsy needs a return policy before the listing goes live. Pick one here, ${fallback}`),
+    ready: problemOf(w, ["etsy_readiness_state"],
+      `Etsy needs a processing time on every listing. Pick one here, ${fallback}`),
+  };
 
   const suggest = async () => {
     setSuggesting(true);
@@ -1590,39 +1667,54 @@ export function EtsyCard({ w }) {
   return (
     <Section
       id="etsy" title="Etsy"
-      hint={(w.form.marketplaces || {}).etsy?.listing_id
-        ? "Updating replaces the whole Etsy copy — an edit made on etsy.com is overwritten by what's here"
+      // What an update does to the Etsy copy is a consequence (an edit made
+      // on etsy.com is lost), so it is in view, not behind the ⓘ.
+      note={onEtsy
+        ? "Updating replaces the whole Etsy copy: an edit made on etsy.com is overwritten by what's here."
+        : undefined}
+      hint={onEtsy ? undefined
         : "What Etsy needs beyond the shared fields — category, who/when made, shipping, returns, processing time"}
       state={complete ? "complete" : "todo"} flagged={flagged}
     >
       <div className="flex flex-col gap-5">
         <Field
           label="Etsy category"
-          help={catPath
-            || (e.taxonomy_id ? `Set (taxonomy #${e.taxonomy_id})` : "Etsy has its own category tree — tap Suggest to pick one from your item details.")}
+          hint={<Required />}
+          note={catPath || undefined}
+          help={e.taxonomy_id ? `Set (taxonomy #${e.taxonomy_id})` : "Etsy has its own category tree — tap Suggest to pick one from your item details."}
         >
           <div className="flex gap-2">
             <Input
               type="number" min="0" inputMode="numeric" className="max-w-44"
               placeholder="taxonomy id"
               value={e.taxonomy_id || ""}
-              needsFix={w.fixTarget === "etsy_taxonomy"}
+              needsFix={lvl("etsy_taxonomy")}
+              aria-required="true"
+              aria-invalid={lvl("etsy_taxonomy") === "true" || undefined}
+              aria-describedby={problems.taxonomy ? `${uid}-taxonomy-problem` : undefined}
               onChange={(ev) => { setCatPath(""); setEtsy("taxonomy_id", parseInt(ev.target.value, 10) || 0); }}
             />
             <Button variant="secondary" onClick={suggest} loading={suggesting}>
               <Sparkles aria-hidden /> Suggest
             </Button>
           </div>
+          <FieldProblem id={`${uid}-taxonomy-problem`} level={problems.taxonomy?.level} className="mt-1.5">
+            {problems.taxonomy?.text}
+          </FieldProblem>
         </Field>
 
         <div className="grid sm:grid-cols-2 gap-4">
           <Field
             label="Who made it?"
-            help="Etsy only allows handmade, vintage (20+ years), and craft supplies."
+            hint={<Required />}
+            note="Etsy only allows handmade, vintage (20+ years) and craft supplies."
           >
             <Select
               value={e.who_made || ""}
-              needsFix={w.fixTarget === "etsy_attribution"}
+              needsFix={lvl("etsy_attribution")}
+              aria-required="true"
+              aria-invalid={lvl("etsy_attribution") === "true" || undefined}
+              aria-describedby={problems.made ? `${uid}-made-problem` : undefined}
               onChange={(ev) => setEtsy("who_made", ev.target.value)}
             >
               <option value="">— choose —</option>
@@ -1631,10 +1723,13 @@ export function EtsyCard({ w }) {
               ))}
             </Select>
           </Field>
-          <Field label="When was it made?">
+          <Field label="When was it made?" hint={<Required />}>
             <Select
               value={e.when_made || ""}
-              needsFix={w.fixTarget === "etsy_attribution"}
+              needsFix={lvl("etsy_attribution")}
+              aria-required="true"
+              aria-invalid={lvl("etsy_attribution") === "true" || undefined}
+              aria-describedby={problems.made ? `${uid}-made-problem` : undefined}
               onChange={(ev) => setEtsy("when_made", ev.target.value)}
             >
               <option value="">— choose —</option>
@@ -1643,14 +1738,17 @@ export function EtsyCard({ w }) {
               ))}
             </Select>
           </Field>
+          <FieldProblem id={`${uid}-made-problem`} level={problems.made?.level} className="sm:col-span-2">
+            {problems.made?.text}
+          </FieldProblem>
         </div>
 
-        <label className="flex items-center gap-2.5 text-sm text-ink cursor-pointer">
+        <label className="flex items-center gap-3 min-h-12 text-sm text-ink cursor-pointer">
           <input
             type="checkbox"
             checked={!!e.is_supply}
             onChange={(ev) => setEtsy("is_supply", ev.target.checked)}
-            className="size-4 accent-blue"
+            className="size-5 shrink-0 accent-blue"
           />
           This is a craft supply (not a finished item)
         </label>
@@ -1658,11 +1756,13 @@ export function EtsyCard({ w }) {
         <div className="grid sm:grid-cols-3 gap-4">
           <Field
             label="Shipping profile"
-            help="Leave on the account default from Settings unless this item ships differently."
+            help="Leave on the account default from Account settings unless this item ships differently."
           >
             <Select
               value={e.shipping_profile_id || ""}
-              needsFix={w.fixTarget === "etsy_shipping_profile"}
+              needsFix={lvl("etsy_shipping_profile")}
+              aria-invalid={lvl("etsy_shipping_profile") === "true" || undefined}
+              aria-describedby={problems.shipping ? `${uid}-shipping-problem` : undefined}
               onChange={(ev) => setEtsy("shipping_profile_id", ev.target.value)}
             >
               <option value="">Account default</option>
@@ -1671,10 +1771,12 @@ export function EtsyCard({ w }) {
               ))}
             </Select>
           </Field>
-          <Field label="Return policy" help="Etsy requires one before a listing goes live.">
+          <Field label="Return policy" note="Etsy requires one before a listing goes live.">
             <Select
               value={e.return_policy_id || ""}
-              needsFix={w.fixTarget === "etsy_return_policy"}
+              needsFix={lvl("etsy_return_policy")}
+              aria-invalid={lvl("etsy_return_policy") === "true" || undefined}
+              aria-describedby={problems.returns ? `${uid}-returns-problem` : undefined}
               onChange={(ev) => setEtsy("return_policy_id", ev.target.value)}
             >
               <option value="">Account default</option>
@@ -1686,7 +1788,9 @@ export function EtsyCard({ w }) {
           <Field label="Processing time" help="How long an order takes you to ship — Etsy requires a profile on every listing.">
             <Select
               value={e.readiness_state_id || ""}
-              needsFix={w.fixTarget === "etsy_readiness_state"}
+              needsFix={lvl("etsy_readiness_state")}
+              aria-invalid={lvl("etsy_readiness_state") === "true" || undefined}
+              aria-describedby={problems.ready ? `${uid}-ready-problem` : undefined}
               onChange={(ev) => setEtsy("readiness_state_id", ev.target.value)}
             >
               <option value="">Account default</option>
@@ -1695,6 +1799,13 @@ export function EtsyCard({ w }) {
               ))}
             </Select>
           </Field>
+          {[["shipping", problems.shipping], ["returns", problems.returns], ["ready", problems.ready]]
+            .filter(([, p]) => p)
+            .map(([k, p]) => (
+              <FieldProblem key={k} id={`${uid}-${k}-problem`} level={p.level} className="sm:col-span-3">
+                {p.text}
+              </FieldProblem>
+            ))}
         </div>
 
         <div className="grid sm:grid-cols-2 gap-4">
@@ -1757,7 +1868,8 @@ export function DepopCard({ w }) {
         >
           <Input
             value={d.category || ""}
-            needsFix={w.fixTarget === "depop_category"}
+            needsFix={levelOf(w, "depop_category")}
+            aria-invalid={levelOf(w, "depop_category") === "true" || undefined}
             onChange={(ev) => setDepop("category", ev.target.value)}
           />
         </Field>
