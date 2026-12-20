@@ -252,7 +252,9 @@ export function Dashboard() {
             <h1 className="text-22 font-bold leading-tight text-ink break-words">{hello}</h1>
             <MirrorStatus className="mt-1" />
           </div>
-          <WelcomeIllustration className="size-16 -mt-1 -mr-1" />
+          {/* At a large text size the greeting needs the width more than the
+              mascot does; the logo in the app bar still carries the brand. */}
+          <WelcomeIllustration className="size-16 -mt-1 -mr-1 bigtext:hidden" />
         </header>
 
         <NextActionCard next={shownNext} onGo={goNext} onLogin={() => openAuth()}

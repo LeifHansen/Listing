@@ -27,7 +27,12 @@ function NextButton({ next, onGo, describedBy, className }) {
       aria-describedby={describedBy} className={cn("max-w-full", className)}>
       {starts && <PlusCircle aria-hidden />}
       {retry && <RotateCw aria-hidden />}
-      <span className="truncate">{next.label}</span>
+      {/* One line, cut short only at ordinary text sizes (a long draft title);
+          at a large OS text size the button grows and the label wraps, so
+          "List your first item" is never "List your first …". */}
+      <span className="min-w-0 truncate bigtext:overflow-visible bigtext:whitespace-normal">
+        {next.label}
+      </span>
       {!starts && !retry && <ArrowRight aria-hidden className="shrink-0" />}
     </Button>
   );

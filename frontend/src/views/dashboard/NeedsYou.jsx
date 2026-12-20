@@ -116,7 +116,7 @@ export function NeedsYou({ rows, onGo, className }) {
               <row.icon size={19} strokeWidth={2} aria-hidden />
             </span>
             <span className="flex-1 min-w-0">
-              <span className="block text-15 font-semibold text-ink line-clamp-2 break-words">{row.title}</span>
+              <span className="text-15 font-semibold text-ink line-clamp-2 break-words">{row.title}</span>
               {row.sub && (
                 <span className="block mt-0.5 text-14 text-ink-secondary">{row.sub}</span>
               )}

@@ -16,6 +16,12 @@ import { cn } from "@/lib/utils";
 const LINE = "inline-flex items-center gap-1.5 text-14 font-medium";
 const BUTTON = cn(LINE, "min-h-11 touch:min-h-12 -my-1 font-semibold text-blue-ink",
   "cursor-pointer hover:underline underline-offset-2 text-left");
+// A status line can wrap onto two or three lines at a large text size; its
+// icon stays beside the first of them rather than floating to the middle.
+const STATUS = "flex items-start gap-1.5 text-14 font-medium text-ink-secondary";
+const OnFirstLine = ({ children }) => (
+  <span className="flex h-[1lh] shrink-0 items-center">{children}</span>
+);
 
 export function MirrorStatus({ className }) {
   const { user, ebay, storeSync, openSettings, syncStore } = useApp();
@@ -44,20 +50,20 @@ export function MirrorStatus({ className }) {
       : "";
     return (
       <div className={className}>
-        <span className={cn(LINE, "text-ink-secondary")} role="status">
-          <Loader2 size={16} className="animate-spin shrink-0" aria-hidden />
-          {`Syncing your eBay store…${detail}`}
-        </span>
+        <p className={STATUS} role="status">
+          <OnFirstLine><Loader2 size={16} className="animate-spin" aria-hidden /></OnFirstLine>
+          <span>{`Syncing your eBay store…${detail}`}</span>
+        </p>
       </div>
     );
   }
   if (mirror.kind === "error") {
     return (
       <div className={cn("flex flex-wrap items-center gap-x-3", className)}>
-        <span className={cn(LINE, "text-ink-secondary")}>
-          <RefreshCw size={16} className="shrink-0 text-warning-ink" aria-hidden />
-          Store sync hit a snag.
-        </span>
+        <p className={STATUS}>
+          <OnFirstLine><RefreshCw size={16} className="text-warning-ink" aria-hidden /></OnFirstLine>
+          <span>Store sync hit a snag.</span>
+        </p>
         {syncStore && (
           <button type="button" onClick={() => syncStore({ force: true })} className={BUTTON}>
             Try again
@@ -72,11 +78,13 @@ export function MirrorStatus({ className }) {
   // the line. See lib/storeMirror.
   return (
     <div className={className}>
-      <p className={cn(LINE, "text-ink-secondary")}>
-        <CheckCircle2 size={16}
-          className={cn("shrink-0", mirror.kind === "partial" ? "text-ink-faint" : "text-success-ink")}
-          aria-hidden />
-        {mirror.text}
+      <p className={STATUS}>
+        <OnFirstLine>
+          <CheckCircle2 size={16}
+            className={mirror.kind === "partial" ? "text-ink-faint" : "text-success-ink"}
+            aria-hidden />
+        </OnFirstLine>
+        <span>{mirror.text}</span>
       </p>
       {mirror.kind === "partial" && (
         <p className="mt-0.5 text-13 text-ink-secondary">

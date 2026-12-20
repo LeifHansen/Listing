@@ -69,7 +69,10 @@ export function StatCard({
     </>
   );
 
-  // One surface: the tile itself is the button, or a plain block.
+  // One surface: the tile itself is the button, or a plain block. A button
+  // centres what it holds, so in a row of tiles stretched to the tallest one
+  // (the sold tile, with its picker) the others' icons and numbers floated
+  // down from the top; `flex flex-col` stacks them from the top instead.
   if (!below) {
     const Comp = onClick ? motion.button : motion.div;
     return (
@@ -79,7 +82,8 @@ export function StatCard({
         whileHover={LIFT}
         whileTap={onClick ? { scale: 0.98 } : undefined}
         transition={{ duration: 0.18, ease: "easeOut" }}
-        className={cn(SURFACE, "p-5", onClick && "text-left w-full cursor-pointer", className)}
+        className={cn(SURFACE, "p-5 flex flex-col",
+          onClick && "text-left w-full cursor-pointer", className)}
       >
         {body}
       </Comp>
@@ -96,7 +100,7 @@ export function StatCard({
     >
       {onClick ? (
         <button type="button" onClick={onClick}
-          className="text-left w-full cursor-pointer p-5 pb-3 rounded-t-card flex-1">
+          className="flex flex-col text-left w-full cursor-pointer p-5 pb-3 rounded-t-card flex-1">
           {body}
         </button>
       ) : (
