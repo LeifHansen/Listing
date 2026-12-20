@@ -17,6 +17,22 @@ export const BulkSheetContext = createContext(false);
 
 export const useInSheet = () => useContext(BulkSheetContext);
 
+/* A Dialog's `className` for the Manage tools' sheets on a phone (the bulk
+ * bar's More and panels, the sale, merge and split dialogs): the card sits
+ * at the foot of the screen, where the thumb is, and is never taller than
+ * the space between the device's insets and above the keyboard. A taller one
+ * scrolls inside itself. Without the cap a card taller than a 568px screen
+ * was centred past its top edge, where nothing could scroll it back, and its
+ * title and first choices could not be reached.
+ *
+ * It asks nothing of Dialog it does not already do from small screens up:
+ * `mt-auto` lines the card up at the bottom (where a phone sheet sits
+ * anyway), and the cap is never taller than the screen. */
+export const PHONE_SHEET = [
+  "max-sm:mt-auto max-sm:overflow-y-auto",
+  "max-sm:max-h-[calc(100dvh_-_max(1rem,var(--safe-top))_-_max(1rem,var(--safe-bottom))_-_var(--keyboard-inset)_-_1rem)]",
+].join(" ");
+
 /* The panel's frame: a sunken box that opens in place under the bar, or
    nothing extra inside a sheet. */
 export function PanelFrame({ children, className }) {

@@ -108,6 +108,11 @@ const sheetState = (page) => page.evaluate(() => {
   return {
     title: d.querySelector("h2")?.textContent.trim(),
     top: r.top, bottom: r.bottom, left: r.left, right: r.right,
+    // The box a fixed sheet is laid out in. It is the screen, unless
+    // something on the page behind is wider than the screen and the
+    // browser has widened the page to fit it (the List tab at 320px:
+    // see the package report).
+    vw: innerWidth, vh: innerHeight,
     typing: !!a && (a.tagName === "INPUT" || a.tagName === "SELECT" || a.tagName === "TEXTAREA"),
     focused: a ? `${a.tagName.toLowerCase()}${a.getAttribute("aria-label") ? `[${a.getAttribute("aria-label")}]` : ""}` : "",
   };
@@ -120,21 +125,22 @@ const sheetState = (page) => page.evaluate(() => {
 async function scrolledTargets(page, scope = '[role="dialog"]') {
   const at = async (where) => page.evaluate(([sel, w]) => {
     const d = document.querySelector(sel);
+    // Only what scrolls: a two-line title is overflow:hidden too, and
+    // "scrolling" it would show its hidden third line.
+    const scrolls = (el) => el.scrollHeight > el.clientHeight + 1
+      && ["auto", "scroll"].includes(getComputedStyle(el).overflowY);
     for (let el = d; el && el !== document.body; el = el.parentElement) {
-      if (el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY !== "visible") {
-        el.scrollTop = w === "top" ? 0 : el.scrollHeight;
-      }
+      if (scrolls(el)) el.scrollTop = w === "top" ? 0 : el.scrollHeight;
     }
     for (const el of d.querySelectorAll("*")) {
-      if (el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY !== "visible") {
-        el.scrollTop = w === "top" ? 0 : el.scrollHeight;
-      }
+      if (scrolls(el)) el.scrollTop = w === "top" ? 0 : el.scrollHeight;
     }
     return window.__phone.tapTargets({ scope: sel });
   }, [scope, where]);
   const top = await at("top");
   await page.waitForTimeout(100);
   const bottom = await at("bottom");
+  await at("top");
   const key = (p) => `${p.control}|${p.size}`;
   const stillBad = new Set(bottom.map(key));
   return top.filter((p) => stillBad.has(key(p)));
@@ -153,6 +159,79 @@ const closeSheet = async (page) => {
   await page.locator('[role="dialog"] button', { hasText: /^Cancel$/ }).first().click();
   await page.waitForTimeout(400);
 };
+
+/* Manage → Sales, with the two sales of the pretend store listed. */
+async function openSales(t, opts = {}) {
+  const app = await manage(t, opts);
+  await app.page.getByRole("button", { name: /^Sales/ }).first().click();
+  await app.page.waitForSelector("[data-sales] article");
+  await settle(app.page, 400);
+  return app;
+}
+
+/* A sold listing, opened from Manage → Inactive the way a seller opens it.
+   Returns the page with the record on screen and scrolled to its top, or
+   null (and a failed expectation) when it did not open. */
+async function openSold(t, opts = {}) {
+  const sold = { id: "s1", status: "sold", updated_at: "2026-08-20T10:00:00Z", title: "Sold denim jacket",
+    ebay_listing_id: "990011", conflicts: [],
+    listing: t.listing(1, {
+      title: "Sold denim jacket with a long title that has to wrap on a phone screen",
+      price: 60, sold_price: 52, sold_at: "2026-08-19T15:00:00Z", purchase_price: 12,
+      description: "Trucker jacket, mid wash.",
+      item_specifics: [{ name: "Size", value: "M" }, { name: "Colour", value: "Blue" }],
+    }) };
+  const api = store(t);
+  api["/api/listings"] = { ...api["/api/listings"], listings: [...api["/api/listings"].listings, sold] };
+  api["/api/listings/s1"] = sold;
+  const { page } = await t.open({ api, ...opts });
+  await t.tab(page, "Manage");
+  await settle(page, 300);
+  await page.getByRole("button", { name: /^Inactive/ }).first().click();
+  await settle(page, 300);
+  await page.getByText("Sold denim jacket with a long title", { exact: false }).first().click();
+  const shown = await page.waitForSelector("[data-sold-archive]", { timeout: 5000 }).then(() => true, () => false);
+  if (!t.expect(shown, "the sold listing did not open its record")) return null;
+  await settle(page, 500);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await settle(page, 200);
+  return page;
+}
+
+/* Tap targets down a whole page whose own header and action bar stick. A
+   control that has scrolled under the page's own sticky header is a scroll
+   away from a finger, the same allowance the harness makes for the app
+   bar, so the page's sticky rows are set back in the flow (where they
+   already take their room) and the page is measured a half screen at a
+   time, top to bottom. */
+async function pageTargets(page, scope) {
+  const found = new Map();
+  const height = await page.evaluate((sel) => {
+    for (const el of document.querySelectorAll(`${sel}, ${sel} *`)) {
+      if (getComputedStyle(el).position === "sticky") {
+        el.setAttribute("data-was-sticky", "");
+        el.style.position = "static";
+      }
+    }
+    return document.documentElement.scrollHeight;
+  }, scope);
+  const step = Math.round(await page.evaluate(() => innerHeight / 2));
+  for (let y = 0; y < height; y += step) {
+    await page.evaluate((top) => window.scrollTo(0, top), y);
+    await page.waitForTimeout(60);
+    for (const p of await page.evaluate((sel) => window.__phone.tapTargets({ scope: sel }), scope)) {
+      found.set(`${p.control}|${p.problem}`, p);
+    }
+  }
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll("[data-was-sticky]")) {
+      el.style.position = "";
+      el.removeAttribute("data-was-sticky");
+    }
+    window.scrollTo(0, 0);
+  });
+  return [...found.values()];
+}
 
 export const legs = [
   {
@@ -495,6 +574,198 @@ export const legs = [
       t.none(await page.evaluate(() => window.__phone.smallText({ scope: "[data-bulk-bar]" })), "reason text too small");
       t.none(await t.axe(page, { include: ["[data-bulk-bar]"] }), "axe, bar with a reason");
       await t.shot(page, "bar-why");
+    },
+  },
+  {
+    name: "the Sales list reads at phone sizes with its actions apart",
+    devices: ["se", "iphone"],
+    themes: ["light", "dark"],
+    async run(t) {
+      const { page } = await openSales(t);
+      t.none(await page.evaluate(() => window.__phone.tapTargets({ scope: "[data-sales]" })),
+        "Sales controls too small to tap");
+      t.none(await page.evaluate(() => window.__phone.smallText({ scope: "[data-sales]" })),
+        "Sales text too small to read");
+      t.none(await page.evaluate(() => window.__phone.unnamed({ scope: "[data-sales]" })), "unnamed Sales controls");
+      const card = await page.evaluate(() => {
+        const btn = (label) => [...document.querySelectorAll("[data-sales] button")]
+          .find((b) => b.innerText.trim().endsWith(label))?.getBoundingClientRect();
+        const edit = btn("Edit");
+        const end = btn("End sale");
+        const hub = [...document.querySelectorAll("[data-sales] a")]
+          .find((a) => a.textContent.includes("Open in Seller Hub"))?.getBoundingClientRect();
+        const why = [...document.querySelectorAll("[data-sales] p")]
+          .some((p) => p.innerText.includes("Managed in Seller Hub") && p.innerText.includes("changed in Seller Hub"));
+        const names = [...document.querySelectorAll("[data-sales] h3")]
+          .map((h) => ({ cut: h.scrollWidth > h.clientWidth + 1, lines: Math.round(h.getBoundingClientRect().height / parseFloat(getComputedStyle(h).lineHeight)) }));
+        // Apart is the space between the two boxes, across or down: on a
+        // narrow card End sale wraps to its own row at the far end.
+        const apart = (a, b) => Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom, a.top - b.bottom);
+        return { gap: edit && end ? Math.round(apart(edit, end)) : null, hub: hub && Math.round(hub.height), why, names };
+      });
+      t.expect(card.gap != null && card.gap >= 12, `Edit and End sale are ${card.gap}px apart`);
+      t.expect(card.hub >= 48, `"Open in Seller Hub" is ${card.hub}px tall`);
+      t.expect(card.why, "why a sale is managed in Seller Hub is not written on its card");
+      t.expect(card.names.every((n) => !n.cut), `a sale's name is cut off: ${JSON.stringify(card.names)}`);
+      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the Sales list scrolls sideways");
+      t.none(await t.axe(page, { include: ["[data-sales]"] }), "axe, Sales list");
+      await t.shot(page, "sales");
+
+      // A new sale is a sheet that fits the screen and asks before it types.
+      await page.locator("[data-sales]").getByRole("button", { name: "New sale", exact: true }).first().click();
+      await settle(page);
+      const s = await sheetState(page);
+      t.expect(s?.title === "New sale", `New sale opened "${s?.title}"`);
+      if (!s) return;
+      t.expect(s.top >= 0 && s.bottom <= t.screen.height + 0.5,
+        `the New sale sheet runs off the screen (${Math.round(s.top)}-${Math.round(s.bottom)})`);
+      t.expect(!s.typing, `the New sale sheet put the keyboard up by itself (${s.focused})`);
+      t.none(await scrolledTargets(page), "New sale controls too small to tap");
+      t.none(await page.evaluate(() => window.__phone.smallText({ scope: '[role="dialog"]' })),
+        "New sale text too small, or a field that zooms the page");
+      t.none(await clippedButtons(page, '[role="dialog"]'), "New sale button words cut off");
+      t.none(await t.axe(page, { include: ['[role="dialog"]'] }), "axe, New sale");
+      await t.shot(page, "new-sale");
+    },
+  },
+  {
+    name: "the merge dialog's rows stay short on a phone and its steps fit the screen",
+    devices: ["se", "iphone"],
+    themes: ["light", "dark"],
+    async run(t) {
+      const api = store(t, {
+        "/api/listings/merge/preview": { conflicts: [
+          { key: "title", label: "Title", default: "d1", options: [
+            { listing_id: "d1", display: "Vintage item number 1 with a fairly long eBay style title" },
+            { listing_id: "d2", display: "Vintage item number 2 with a fairly long eBay style title" },
+          ] },
+          { key: "price", label: "Price", default: "d1", options: [
+            { listing_id: "d1", display: "$46.00" }, { listing_id: "d2", display: "$47.00" },
+          ] },
+        ], auto_filled: [{ key: "brand", label: "Brand", display: "Levi's" }], added_photos: 0 },
+      });
+      const { page } = await t.open({ api });
+      await t.tab(page, "List");
+      await settle(page, 400);
+      const box = page.locator('input[type=checkbox][aria-label^="Select \\"Vintage item number 1 "]').first();
+      if (!t.expect(await box.count(), "no draft to tick on the List tab")) return;
+      await box.check();
+      await page.getByRole("button", { name: /Merge into one/ }).first().click();
+      await settle(page);
+      const rows = () => page.evaluate(() => [...document.querySelectorAll('[role="dialog"] label')]
+        .map((l) => Math.round(l.getBoundingClientRect().height)));
+      const fits = (s, what) => t.expect(s && s.top >= 0 && s.bottom <= s.vh + 0.5,
+        `${what} runs off the screen (${Math.round(s?.top)}-${Math.round(s?.bottom)} of ${s?.vh})`);
+
+      const partner = await rows();
+      t.expect(partner.length > 0 && Math.max(...partner) <= 120, `partner rows are ${partner.join(", ")}px tall`);
+      fits(await sheetState(page), "the partner step");
+      t.none(await scrolledTargets(page), "merge partner step: controls too small to tap");
+      t.none(await page.evaluate(() => window.__phone.smallText({ scope: '[role="dialog"]' })),
+        "merge partner step: text too small");
+      await t.shot(page, "merge-partner");
+
+      await page.locator('[role="dialog"] label').first().click();
+      await page.getByRole("button", { name: /Next: pick the master/ }).click();
+      await settle(page, 300);
+      // 209px a row at 360px before: `block` undid the two-line clamp.
+      const master = await rows();
+      t.expect(master.length >= 2 && Math.max(...master) <= 120, `master rows are ${master.join(", ")}px tall`);
+      const pill = await page.evaluate(() => {
+        const row = document.querySelector('[role="dialog"] label');
+        const title = row?.querySelector(".line-clamp-2")?.getBoundingClientRect();
+        // The pill itself: the span whose own words are "Master" or "Merged in".
+        const tag = [...(row?.querySelectorAll("span") || [])]
+          .find((x) => x.getBoundingClientRect().width > 0 && [...x.childNodes]
+            .some((n) => n.nodeType === 3 && /Master|Merged in/.test(n.textContent)))?.getBoundingClientRect();
+        return title && tag ? { under: tag.top >= title.bottom - 1, titleWidth: Math.round(title.width) } : null;
+      });
+      t.expect(pill?.under, `the Master pill sits beside the title instead of under it (${JSON.stringify(pill)})`);
+      fits(await sheetState(page), "the master step");
+      t.none(await scrolledTargets(page), "merge master step: controls too small to tap");
+      t.none(await t.axe(page, { include: ['[role="dialog"]'] }), "axe, merge master step");
+      await t.shot(page, "merge-master");
+
+      await page.getByRole("button", { name: /Next: check the fields/ }).click();
+      await settle(page, 400);
+      const s3 = await sheetState(page);
+      t.expect(s3?.title === "Which entries win?", `the third step is "${s3?.title}"`);
+      fits(s3, "the review step");
+      // A title quoted inside a sentence is whole, or cut at a word with "…"
+      // ("with a fairly long eBa" before).
+      const quoted = await page.evaluate(() => [...document.querySelector('[role="dialog"]').innerText
+        .matchAll(/"([^"]+)"/g)].map((q) => q[1]));
+      const whole = (q) => /^Vintage item number \d with a fairly long eBay style title$/.test(q) || q.endsWith("…");
+      t.expect(quoted.length > 0 && quoted.every(whole),
+        `titles cut mid-word: ${quoted.filter((q) => !whole(q)).join(" | ") || "(none quoted)"}`);
+      t.none(await scrolledTargets(page), "merge review step: controls too small to tap");
+      t.none(await page.evaluate(() => window.__phone.smallText({ scope: '[role="dialog"]' })),
+        "merge review step: text too small");
+      t.none(await clippedButtons(page, '[role="dialog"]'), "merge review step: button words cut off");
+      t.none(await t.axe(page, { include: ['[role="dialog"]'] }), "axe, merge review step");
+      await t.shot(page, "merge-review");
+    },
+  },
+  {
+    name: "a sold listing's record reads on a phone",
+    devices: ["se", "iphone"],
+    themes: ["light", "dark"],
+    async run(t) {
+      const page = await openSold(t);
+      if (!page) return;
+      const head = await page.evaluate(() => {
+        const root = document.querySelector("[data-sold-archive]");
+        const bar = root.querySelector(".flow-header").getBoundingClientRect();
+        const h = root.querySelector("h1");
+        const said = [...root.querySelectorAll("span")]
+          .some((x) => /kept as it was/i.test(x.textContent) && x.getBoundingClientRect().height > 0);
+        return { height: Math.round(bar.height), said, titleWidth: Math.round(h.getBoundingClientRect().width),
+                 lines: Math.round(h.getBoundingClientRect().height / parseFloat(getComputedStyle(h).lineHeight)) };
+      });
+      // It sticks under the status bar the whole way down: 240px of a 568px
+      // screen before, title, pill, date and note all in the sticky row.
+      t.expect(head.height <= t.screen.height / 6, `the record's sticky header is ${head.height}px tall`);
+      t.expect(head.titleWidth >= 160, `the title has ${head.titleWidth}px to read in`);
+      t.expect(head.said, "\"kept as it was\" is not written on the record");
+      t.none(await page.evaluate(() => window.__phone.smallText({ scope: "[data-sold-archive]" })),
+        "sold record text too small to read");
+      t.none(await pageTargets(page, "[data-sold-archive]"), "sold record controls too small to tap");
+      t.none(await page.evaluate(() => window.__phone.unnamed({ scope: "[data-sold-archive]" })),
+        "unnamed sold record controls");
+      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the sold record scrolls sideways");
+      t.none(await t.axe(page, { include: ["[data-sold-archive]"] }), "axe, sold record");
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await settle(page, 200);
+      await t.shot(page, "sold");
+    },
+  },
+  {
+    name: "Sales, a new sale and a sold record hold together at 200% text",
+    devices: ["se", "iphone"],
+    async run(t) {
+      const { page } = await openSales(t, { textScale: 2 });
+      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the Sales list scrolls sideways at 200%");
+      t.none(await page.evaluate(() => window.__phone.tapTargets({ scope: "[data-sales]" })),
+        "Sales controls too small to tap at 200%");
+      t.none(await clippedButtons(page, "[data-sales]"), "Sales button words cut off at 200%");
+      await t.shot(page, "sales-200");
+      await page.locator("[data-sales]").getByRole("button", { name: "New sale", exact: true }).first().click();
+      await settle(page);
+      const s = await sheetState(page);
+      t.expect(s && s.top >= 0 && s.bottom <= t.screen.height + 0.5, "the New sale sheet runs off the screen at 200%");
+      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the New sale sheet scrolls sideways at 200%");
+      t.none(await clippedButtons(page, '[role="dialog"]'), "New sale button words cut off at 200%");
+      t.none(await scrolledTargets(page), "New sale controls too small to tap at 200%");
+      await t.shot(page, "new-sale-200");
+
+      const sold = await openSold(t, { textScale: 2 });
+      if (!sold) return;
+      t.expect(!(await sold.evaluate(() => window.__phone.overflow())), "the sold record scrolls sideways at 200%");
+      const head = await sold.evaluate(() => Math.round(document
+        .querySelector("[data-sold-archive] .flow-header").getBoundingClientRect().height));
+      t.expect(head <= t.screen.height / 4, `at 200% the record's sticky header is ${head}px tall`);
+      t.none(await pageTargets(sold, "[data-sold-archive]"), "sold record controls too small to tap at 200%");
+      await t.shot(sold, "sold-200");
     },
   },
 ];

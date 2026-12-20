@@ -5,6 +5,7 @@ import { Field, Input, Select } from "@/components/ui/fields";
 import { DurationField, PercentField, percentOk } from "@/components/bulk/DiscountFields";
 import { effectiveState } from "@/lib/saleEvents";
 import { cn } from "@/lib/utils";
+import { PHONE_SHEET } from "@/components/bulk/sheet";
 
 const DAY = 86400000;
 const dateInput = (t) => {
@@ -91,12 +92,12 @@ export function SaleDialog({
     + `${duration !== "until" ? ` · ${duration} days` : ""}`;
 
   return (
-    <Dialog open={open} onClose={sending ? () => {} : onClose}
+    <Dialog open={open} onClose={sending ? () => {} : onClose} className={PHONE_SHEET}
       title={editing ? "Edit sale" : "New sale"}>
       <div className="flex flex-col gap-4">
         <Field label="Name" hint="(only you see this)">
           <Input value={name} maxLength={limits.name_max} placeholder={placeholder}
-            onChange={(e) => setName(e.target.value)} className="h-10 text-sm" />
+            onChange={(e) => setName(e.target.value)} className="h-10 text-sm touch:h-12 touch:text-15" />
         </Field>
 
         <PercentField value={percent} onChange={setPercent} limits={limits} disabled={started}
@@ -105,20 +106,21 @@ export function SaleDialog({
         {!editing && (
           <div className="flex flex-col gap-1.5" role="group" aria-label="Starts">
             <span className="text-13 font-semibold text-ink">Starts</span>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 touch:gap-2">
               {[["now", "Now"], ["date", "On a date"]].map(([id, label]) => (
                 <button key={id} type="button" aria-pressed={startMode === id}
                   onClick={() => setStartMode(id)}
                   className={cn("h-8 px-3 rounded-full text-13 font-semibold border cursor-pointer",
+                    "touch:h-11 touch:px-4 hit-48",
                     startMode === id ? "bg-blue text-on-accent border-blue"
-                      : "bg-card text-ink-secondary border-line hover:text-ink")}>
+                      : "bg-card text-ink-secondary border-line-control hover:text-ink")}>
                   {label}
                 </button>
               ))}
               {startMode === "date" && (
                 <input type="date" value={startDay} min={dateInput(now)}
                   onChange={(e) => setStartDay(e.target.value)} aria-label="First day of the sale"
-                  className="h-8 rounded-full border border-line bg-card px-3 text-13" />
+                  className="h-8 rounded-full border border-line-control bg-card px-3 text-13 touch:h-11 touch:text-15" />
               )}
             </div>
           </div>
@@ -135,15 +137,19 @@ export function SaleDialog({
               ["shelf", "Everything in a store category", shelves.length > 0],
               ["all", `All active listings (${activeCount})`, activeCount > 0],
             ].filter(([, , show]) => show).map(([id, label]) => (
-              <label key={id} className="flex items-center gap-2 text-14 text-ink cursor-pointer">
+              // The row takes the tap on both sides of the radio: on a phone
+              // it reaches past the radio's left edge, so a thumb that lands
+              // just left of the dot still picks it.
+              <label key={id} className="flex items-center gap-2 text-14 text-ink cursor-pointer
+                touch:min-h-12 touch:gap-3 touch:-ml-4 touch:pl-4 rounded-tile">
                 <input type="radio" name="scope" checked={scope === id} onChange={() => setScope(id)}
-                  className="accent-(--brand-blue)" />
+                  className="accent-(--brand-blue) touch:size-5 shrink-0" />
                 {label}
               </label>
             ))}
             {scope === "shelf" && (
               <Select aria-label="Store category" value={shelf} onChange={(e) => setShelf(e.target.value)}
-                className="h-9 text-sm max-w-xs">
+                className="h-9 text-sm max-w-xs touch:h-12 touch:text-15">
                 {shelves.map((c) => <option key={c.id} value={String(c.id)}>{c.name}</option>)}
               </Select>
             )}

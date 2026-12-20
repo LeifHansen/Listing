@@ -4,7 +4,7 @@ import { MoreHorizontal, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Menu } from "@/components/ui/Menu";
-import { BulkSheetContext } from "@/components/bulk/sheet";
+import { BulkSheetContext, PHONE_SHEET } from "@/components/bulk/sheet";
 import { useNarrowScreen, useTouchScreen } from "@/components/bulk/useScreen";
 import { cn } from "@/lib/utils";
 
@@ -56,15 +56,6 @@ const bare = (label) => String(label ?? "").replace(/\s*\(\d+\)$/, "");
 const phoneLabel = (a) => a.phoneLabel || PHONE_LABELS[a.key] || bare(a.label);
 // The heading of an action's sheet: "Lower prices…" -> "Lower prices"
 const sheetTitle = (label) => bare(label).replace(/…$/, "");
-
-/* The phone's sheets sit at the foot of the screen, where the thumb is, and
-   are never taller than the space between the device's insets (and the
-   keyboard): a taller one scrolls inside itself rather than running off the
-   top of a 568px screen, where nothing could scroll it back. */
-const SHEET = [
-  "max-sm:mt-auto max-sm:overflow-y-auto",
-  "max-sm:max-h-[calc(100dvh_-_max(1rem,var(--safe-top))_-_max(1rem,var(--safe-bottom))_-_var(--keyboard-inset)_-_1rem)]",
-].join(" ");
 
 /* Why the actions that cannot run right now cannot: each reason once, in the
    order of the actions. While a run is going the status line is the reason
@@ -244,7 +235,7 @@ function PhoneBar({
         </p>
       )}
 
-      <Dialog open={moreOpen} onClose={() => setMoreOpen(false)} className={SHEET}
+      <Dialog open={moreOpen} onClose={() => setMoreOpen(false)} className={PHONE_SHEET}
         title={`${count} ticked listing${count === 1 ? "" : "s"}`}>
         <ul className="-mx-2 -mt-1 flex flex-col" data-bulk-more="">
           {rest.map((a) => (
@@ -260,7 +251,7 @@ function PhoneBar({
       {/* The open action's panel, in a sheet: the bar stays one row, and the
           panel's box waits for a tap before a keyboard comes up. Its Cancel,
           the sheet's close button, Escape and the backdrop all cancel it. */}
-      <Dialog open={!!panel} onClose={() => panel?.props?.onCancel?.()} className={SHEET}
+      <Dialog open={!!panel} onClose={() => panel?.props?.onCancel?.()} className={PHONE_SHEET}
         title={opened ? sheetTitle(opened.label) : "Ticked listings"}>
         {panel && <BulkSheetContext.Provider value>{panel}</BulkSheetContext.Provider>}
       </Dialog>

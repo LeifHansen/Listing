@@ -65,8 +65,10 @@ function DuplicateRow({ item, ending, onEnd }) {
       </div>
       {item.view_url && (
         <a href={item.view_url} target="_blank" rel="noreferrer"
-          className="inline-flex items-center gap-1 text-13 font-semibold text-blue-ink hover:underline shrink-0">
+          className="inline-flex items-center gap-1 min-h-9 touch:min-h-12 px-3 rounded-button
+            text-13 font-semibold text-blue-ink hover:underline hover:bg-bg-sunken shrink-0">
           View <ExternalLink size={13} aria-hidden />
+          <span className="sr-only">on eBay (opens in a new tab)</span>
         </a>
       )}
       <Button variant="danger" size="sm" className="shrink-0"

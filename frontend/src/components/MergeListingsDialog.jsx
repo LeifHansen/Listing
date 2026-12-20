@@ -9,6 +9,7 @@ import { apiUrl } from "@/lib/platform";
 import { Dialog } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 import { TagPill } from "@/components/ui/badges";
+import { PHONE_SHEET } from "@/components/bulk/sheet";
 
 /* MergeListingsDialog — consolidating duplicate drafts, as a decision rather
    than a button.
@@ -45,6 +46,15 @@ function titleOf(item) {
   return item.listing?.title || item.title || "Untitled draft";
 }
 
+// A title shortened to sit inside a sentence: cut at a word and marked with
+// an ellipsis, not mid-word ("with a fairly long eBa").
+function clip(text, max) {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
 function photoCount(item) {
   return item.listing?.images?.length || (item.thumb ? 1 : 0);
 }
@@ -66,7 +76,7 @@ function MasterRow({ item, selected, onSelect }) {
       <input
         type="radio"
         name="merge-master"
-        className="size-4 shrink-0 accent-(--brand-blue)"
+        className="size-4 touch:size-5 shrink-0 accent-(--brand-blue)"
         checked={selected}
         onChange={() => onSelect(item.session_id)}
       />
@@ -74,7 +84,9 @@ function MasterRow({ item, selected, onSelect }) {
         ? <img src={src} alt="" className="size-12 rounded-[10px] object-cover bg-bg-sunken shrink-0" />
         : <span className="size-12 rounded-[10px] bg-bg-sunken shrink-0" aria-hidden />}
       <span className="min-w-0 flex-1">
-        <span className="block font-semibold text-sm text-ink line-clamp-2">
+        {/* No `block` here: line-clamp sets its own display, and `block`
+            beside it undid the clamp -- a title ran to seven lines at 360px. */}
+        <span className="font-semibold text-sm text-ink line-clamp-2 break-words">
           {titleOf(item)}
         </span>
         <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-12 text-ink-secondary tabular-nums">
@@ -82,13 +94,19 @@ function MasterRow({ item, selected, onSelect }) {
             <Images size={12} aria-hidden /> {photos} photo{photos === 1 ? "" : "s"}
           </span>
           {price && <span>· {price}</span>}
+          {/* On a phone the role goes under the title, which keeps the width. */}
+          <MasterPill selected={selected} className="sm:hidden" />
         </span>
       </span>
-      {selected
-        ? <TagPill tone="blue" className="shrink-0"><Crown size={12} aria-hidden /> Master</TagPill>
-        : <TagPill className="shrink-0">Merged in</TagPill>}
+      <MasterPill selected={selected} className="max-sm:hidden" />
     </label>
   );
+}
+
+function MasterPill({ selected, className }) {
+  return selected
+    ? <TagPill tone="blue" className={cn("shrink-0", className)}><Crown size={12} aria-hidden /> Master</TagPill>
+    : <TagPill className={cn("shrink-0", className)}>Merged in</TagPill>;
 }
 
 // One candidate in step zero: another draft in the batch this one could be a
@@ -108,7 +126,7 @@ function PartnerRow({ item, selected, onToggle }) {
     >
       <input
         type="checkbox"
-        className="size-4 shrink-0 accent-(--brand-blue)"
+        className="size-4 touch:size-5 shrink-0 accent-(--brand-blue)"
         checked={selected}
         onChange={() => onToggle(item.session_id)}
       />
@@ -116,7 +134,9 @@ function PartnerRow({ item, selected, onToggle }) {
         ? <img src={src} alt="" className="size-12 rounded-[10px] object-cover bg-bg-sunken shrink-0" />
         : <span className="size-12 rounded-[10px] bg-bg-sunken shrink-0" aria-hidden />}
       <span className="min-w-0 flex-1">
-        <span className="block font-semibold text-sm text-ink line-clamp-2">
+        {/* No `block` here: line-clamp sets its own display, and `block`
+            beside it undid the clamp -- a title ran to seven lines at 360px. */}
+        <span className="font-semibold text-sm text-ink line-clamp-2 break-words">
           {titleOf(item)}
         </span>
         <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-12 text-ink-secondary tabular-nums">
@@ -124,9 +144,10 @@ function PartnerRow({ item, selected, onToggle }) {
             <Images size={12} aria-hidden /> {photos} photo{photos === 1 ? "" : "s"}
           </span>
           {price && <span>· {price}</span>}
+          {selected && <TagPill tone="blue" className="sm:hidden">Merging</TagPill>}
         </span>
       </span>
-      {selected && <TagPill tone="blue" className="shrink-0">Merging</TagPill>}
+      {selected && <TagPill tone="blue" className="shrink-0 max-sm:hidden">Merging</TagPill>}
     </label>
   );
 }
@@ -154,18 +175,18 @@ function ConflictField({ conflict, drafts, chosen, onChoose }) {
               <input
                 type="radio"
                 name={`merge-${conflict.key}`}
-                className="mt-1 size-4 shrink-0 accent-(--brand-blue)"
+                className="mt-1 size-4 touch:size-5 shrink-0 accent-(--brand-blue)"
                 checked={selected}
                 onChange={() => onChoose(conflict.key, option.listing_id)}
               />
               <span className="min-w-0 flex-1">
-                <span className="block text-14 text-ink line-clamp-4">
+                <span className="text-14 text-ink line-clamp-4 break-words">
                   {option.display}
                 </span>
-                <span className="mt-0.5 block text-12 text-ink-faint">
+                <span className="mt-0.5 block text-12 text-ink-secondary">
                   {from?.master
                     ? "from the master draft"
-                    : `from "${(from?.title || "another draft").slice(0, 44)}"`}
+                    : `from "${clip(from?.title || "another draft", 44)}"`}
                 </span>
               </span>
             </label>
@@ -254,6 +275,7 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
       open={open}
       onClose={merging ? () => {} : onClose}
       wide
+      className={PHONE_SHEET}
       title={step === "partner"
         ? "Which listing should it merge with?"
         : step === "master" ? "Which draft is the master?" : "Which entries win?"}
@@ -265,7 +287,7 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
             <strong className="font-semibold text-ink">"{titleOf(drafts[0] || {})}"</strong>{" "}
             — tick its duplicate.
           </p>
-          <div className="flex flex-col gap-2 max-h-[46vh] overflow-y-auto pr-1">
+          <div className="flex flex-col gap-2 max-h-[46dvh] overflow-y-auto pr-1 max-sm:max-h-none max-sm:overflow-visible max-sm:pr-0">
             {candidates.map((item) => (
               <PartnerRow
                 key={item.session_id}
@@ -296,7 +318,7 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
             ))}
           </div>
           {error && (
-            <p className="flex items-start gap-1.5 text-13 text-error-ink">
+            <p role="alert" className="flex items-start gap-1.5 text-13 text-error-ink">
               <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden /> {error}
             </p>
           )}
@@ -329,7 +351,7 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
             <p className="mt-1.5 flex items-start gap-2 text-13 text-ink-secondary">
               <Trash2 size={14} className="mt-0.5 shrink-0" aria-hidden />
               <span className="min-w-0">
-                {sources.map((s) => `"${titleOf(s).slice(0, 36)}"`).join(", ")}{" "}
+                {sources.map((s) => `"${clip(titleOf(s), 36)}"`).join(", ")}{" "}
                 {sources.length === 1 ? "is" : "are"} deleted once this is done.
               </span>
             </p>
@@ -343,7 +365,7 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
                   : `${conflicts.length} fields differ`}
                 {" "}— the master&apos;s is picked by default.
               </p>
-              <div className="flex flex-col gap-2.5 max-h-[46vh] overflow-y-auto pr-1">
+              <div className="flex flex-col gap-2.5 max-h-[46dvh] overflow-y-auto pr-1 max-sm:max-h-none max-sm:overflow-visible max-sm:pr-0">
                 {conflicts.map((conflict) => (
                   <ConflictField
                     key={conflict.key}
@@ -384,7 +406,7 @@ export function MergeListingsDialog({ open, drafts, candidates = [], onClose, on
           )}
 
           {error && (
-            <p className="flex items-start gap-1.5 text-13 text-error-ink">
+            <p role="alert" className="flex items-start gap-1.5 text-13 text-error-ink">
               <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden /> {error}
             </p>
           )}
