@@ -115,6 +115,80 @@ describe("what the requests show", () => {
   });
 });
 
+describe("the native network plugin", () => {
+  let heard;
+  let remove;
+
+  function plugin({ connected = true, failing = false } = {}) {
+    heard = null;
+    remove = vi.fn();
+    window.Capacitor = {
+      Plugins: {
+        Network: failing
+          ? {
+              getStatus: () => Promise.reject(new Error("not implemented")),
+              addListener: () => { throw new Error("not implemented"); },
+            }
+          : {
+              getStatus: () => Promise.resolve({ connected, connectionType: "wifi" }),
+              addListener: (event, fn) => {
+                if (event === "networkStatusChange") heard = fn;
+                return Promise.resolve({ remove });
+              },
+            },
+      },
+    };
+  }
+
+  afterEach(() => { delete window.Capacitor; });
+
+  it("is believed over the webview when it says there is no network", async () => {
+    plugin({ connected: false });
+    uninstall = installConnectivity();
+
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(window.navigator.onLine).toBe(true);
+    expect(connectivity()).toBe("offline");
+  });
+
+  it("is followed as the network comes and goes", async () => {
+    plugin();
+    uninstall = installConnectivity();
+    await vi.waitFor(() => expect(heard).toBeTypeOf("function"));
+
+    heard({ connected: false, connectionType: "none" });
+    expect(connectivity()).toBe("offline");
+
+    heard({ connected: true, connectionType: "cellular" });
+    expect(connectivity()).toBe("online");
+  });
+
+  it("is let go of when the app stops listening", async () => {
+    plugin();
+    uninstall = installConnectivity();
+    await vi.waitFor(() => expect(heard).toBeTypeOf("function"));
+
+    uninstall();
+    uninstall = () => {};
+    await vi.waitFor(() => expect(remove).toHaveBeenCalled());
+    heard({ connected: false });
+
+    expect(connectivity()).toBe("online");
+  });
+
+  it("leaves the webview's own events in charge when it fails", async () => {
+    plugin({ failing: true });
+    uninstall = installConnectivity();
+    await Promise.resolve();
+
+    goOffline();
+
+    expect(connectivity()).toBe("offline");
+  });
+});
+
 describe("hearing about a change", () => {
   it("tells a listener the new state, once per change", () => {
     uninstall = installConnectivity();

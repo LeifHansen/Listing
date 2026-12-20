@@ -20,6 +20,9 @@
  *   reportUnreachable()   a request ended with no answer at all (a network
  *                         error or a timeout, not an abort the app asked for).
  *
+ * In the native shell, the Network plugin (when the build carries it) feeds
+ * the device's word through reportDevice() as well; see installConnectivity.
+ *
  * Everything else reads:
  *
  *   connectivity()              "online" | "offline" | "unreachable"
@@ -97,15 +100,41 @@ export function installConnectivity(win = window) {
   device = win.navigator?.onLine !== false;
   reachable = true;
   state = compute();
+  let live = true;
 
   const onOnline = () => reportDevice(true);
   const onOffline = () => reportDevice(false);
   win.addEventListener("online", onOnline);
   win.addEventListener("offline", onOffline);
 
+  // The native shell's Network plugin, in a build that carries it, knows the
+  // device's network better than the webview does: an Android webview that
+  // was never told otherwise reports navigator.onLine true forever. Read once
+  // at start and on every change. A plugin that is missing, or that fails,
+  // leaves the web events above in charge. (Read off window.Capacitor rather
+  // than imported, so a build without the plugin needs nothing.)
+  const handles = [];
+  const network = win.Capacitor?.Plugins?.Network;
+  if (network) {
+    const hear = (status) => {
+      if (live && typeof status?.connected === "boolean") reportDevice(status.connected);
+    };
+    try {
+      Promise.resolve(network.getStatus?.()).then(hear, () => {});
+    } catch (e) { /* the web events still work */ }
+    try {
+      handles.push(Promise.resolve(network.addListener?.("networkStatusChange", hear))
+        .catch(() => null));
+    } catch (e) { /* the web events still work */ }
+  }
+
   return () => {
+    live = false;
     win.removeEventListener("online", onOnline);
     win.removeEventListener("offline", onOffline);
+    for (const handle of handles) {
+      handle.then((h) => h?.remove?.()).catch(() => {});
+    }
     listeners.clear();
     device = true;
     reachable = true;
