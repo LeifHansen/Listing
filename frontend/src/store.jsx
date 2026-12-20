@@ -157,6 +157,30 @@ function sameIds(a, b) {
   return x.length === y.length && x.every((id, i) => id === y[i]);
 }
 
+// Whether a listing is still on the server: true, false (the server said
+// there is no such listing), or null when it could not be asked. For a write
+// whose answer was lost on the way back (api.js marks it `unknownOutcome`):
+// the request may well have done its work, and a seller told "Couldn't
+// delete" deletes again, or is told about a failure that never happened.
+async function listingExists(id) {
+  try {
+    await api(`/api/listings/${id}`);
+    return true;
+  } catch (e) {
+    return e.status === 404 ? false : null;
+  }
+}
+
+// A reference the client makes up for one upload, sent with it and sent
+// again with a retry of the same pile, so the server can tell a retry from
+// a second upload (it does not act on it yet; see the report's hand-off).
+function newClientRef() {
+  try {
+    if (typeof crypto !== "undefined" && crypto.randomUUID) return crypto.randomUUID();
+  } catch (e) { /* the fallback below */ }
+  return `ref-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 // A listing's content as text, remembered per object: a refresh compares
 // each listing it read against the copy on screen, and the copy on screen is
 // usually the one compared last time.
@@ -334,6 +358,20 @@ export const editJournalSeam = {
   accountConfirmed: () => {},
   listingDeleted: () => {},
 };
+
+// Everything outside the store that holds one seller's things in memory --
+// the uploader's staged pile (lib/stagedPile.js, being written in parallel),
+// a cache of their photos -- hears about every session end here, and lets go
+// of them, without the store having to import each one. Called with
+// { reason, accountId }: reason "signed-out" (the seller asked, or deleted
+// the account), "expired" (the session ran out under them; the same seller
+// may well sign straight back in) or "switched" (another account replaced
+// it with no sign-out between). Returns an unsubscribe function.
+const sessionEndListeners = new Set();
+export function onSessionEnd(fn) {
+  sessionEndListeners.add(fn);
+  return () => { sessionEndListeners.delete(fn); };
+}
 
 // A seam call never stands between a seller and signing out, or deleting:
 // a throw, or a promise that rejects, reads as "nothing to report".
@@ -1227,6 +1265,10 @@ export function AppProvider({ children }) {
   // waiting messages look like they went away.
   const [messageSource, setMessageSource] = useState("");
   const [threads, setThreads] = useState({});
+  // The threads as of the last commit, for a send whose answer was lost: it
+  // compares what the server holds with what was here before it was sent.
+  const threadsNow = useRef(threads);
+  useEffect(() => { threadsNow.current = threads; }, [threads]);
 
   const messagingOn = !!(user && ebay.messaging_enabled);
   const messagesReadAt = useRef(0);
@@ -1320,6 +1362,11 @@ export function AppProvider({ children }) {
     // server's version replaces it. A failure MARKS the bubble rather than
     // removing it, so nobody loses what they typed.
     const pendingId = `pending-${Date.now()}`;
+    // How many times this text is in the thread already, as sent by the
+    // seller: what a lost answer is checked against (below).
+    const mine = (list) => (list || []).filter((m) => m.from_me && !m.pending && !m.failed
+      && (m.text || "").trim() === body).length;
+    const sentBefore = mine(threadsNow.current[id]?.messages);
     setThreads((t) => ({
       ...t,
       [id]: {
@@ -1339,12 +1386,33 @@ export function AppProvider({ children }) {
       loadMessages();
       return true;
     } catch (e) {
+      // The answer was lost, not necessarily the message. Marked "failed",
+      // the seller sends it again and the buyer gets it twice -- so the
+      // thread is asked first, and a message that landed is shown as sent.
+      // One that cannot be checked is marked failed AND unconfirmed, for the
+      // inbox to say "may have been sent" rather than offer a plain retry.
+      let unconfirmed = !!e.unknownOutcome;
+      if (e.unknownOutcome) {
+        try {
+          const res = await api(`/api/messages/${encodeURIComponent(id)}`);
+          if (mine(res.messages) > sentBefore) {
+            setThreads((t) => ({
+              ...t,
+              [id]: { ...(t[id] || {}), loading: false, error: "",
+                messages: res.messages || [] },
+            }));
+            loadMessages();
+            return true;
+          }
+          unconfirmed = false;   // asked, and it is not there: it was not sent
+        } catch (checkError) { /* still unknown */ }
+      }
       setThreads((t) => ({
         ...t,
         [id]: {
           ...(t[id] || {}),
           messages: ((t[id] || {}).messages || []).map((m) => (
-            m.id === pendingId ? { ...m, pending: false, failed: true } : m)),
+            m.id === pendingId ? { ...m, pending: false, failed: true, unconfirmed } : m)),
         },
       }));
       return false;
@@ -2085,15 +2153,34 @@ export function AppProvider({ children }) {
     }
   }, [toast]);
 
+  // A delete whose answer was lost asks the server whether the listing is
+  // still there before it says anything: "Couldn't delete" over a delete
+  // that went through was a failure that never happened, and the seller's
+  // second press then failed for real.
   const deleteListing = useCallback(async (id) => {
-    try {
-      await api(`/api/listings/${id}`, { method: "DELETE" });
+    const gone = () => {
       // Drop it from the cache immediately (snappy), and close it if open.
       setListingsState((s) => ({ ...s, items: s.items.filter((i) => i.id !== id) }));
       setSession((cur) => (cur && cur.sessionId === id ? null : cur));
+      // Its unsent edits have nowhere to go now (the edit journal seam).
+      throughSeam(() => editJournalSeam.listingDeleted(userNow.current?.id, id));
       toast("Listing deleted.", { kind: "success" });
+    };
+    try {
+      await api(`/api/listings/${id}`, { method: "DELETE" });
+      gone();
     } catch (e) {
-      toast(`Couldn't delete: ${e.message}`, { kind: "error" });
+      if (!e.unknownOutcome) {
+        toast(`Couldn't delete: ${e.message}`, { kind: "error" });
+        return;
+      }
+      const there = await listingExists(id);
+      if (there === false) gone();
+      else if (there) toast("Couldn't delete — it's still in your listings. Try again.", { kind: "error" });
+      else {
+        toast("We couldn't confirm the delete. Check your listings before trying again.",
+          { kind: "warning" });
+      }
     }
   }, [toast]);
 
@@ -2117,6 +2204,13 @@ export function AppProvider({ children }) {
         { kind: res.photos ? "success" : "warning" });
       return res.id;
     } catch (e) {
+      if (e.unknownOutcome) {
+        // The copy may well have been made: a second press would make two.
+        loadListings({ quiet: true });
+        toast("We couldn't confirm the copy was made. Check Drafts before "
+          + "duplicating again.", { kind: "warning" });
+        return null;
+      }
       toast(`Couldn't duplicate: ${e.message}`, { kind: "error" });
       return null;
     }
@@ -2166,7 +2260,15 @@ export function AppProvider({ children }) {
     });
   }, [toast, loadListings]);
   const splitListing = useCallback(async (id, body) => {
-    const res = await postJson(`/api/listings/${id}/split`, body);
+    let res;
+    try {
+      res = await postJson(`/api/listings/${id}/split`, body);
+    } catch (e) {
+      // A lost answer may be a split that happened: the grid is read again
+      // so it shows which, and the dialog says to check (api's sentence).
+      if (e.unknownOutcome) loadListings({ quiet: true });
+      throw e;
+    }
     loadListings({ quiet: true });
     const jobs = Object.values(res.jobs || {}).filter(Boolean);
     toast(`${res.photos} photo${res.photos === 1 ? "" : "s"} moved to a new draft — `
@@ -2185,15 +2287,26 @@ export function AppProvider({ children }) {
       const gone = new Set(res.deleted || []);
       setListingsState((s) => ({ ...s, items: s.items.filter((i) => !gone.has(i.id)) }));
       setSession((cur) => (cur && gone.has(cur.sessionId) ? null : cur));
+      const uid = userNow.current?.id;
+      gone.forEach((id) => throughSeam(() => editJournalSeam.listingDeleted(uid, id)));
       toast(`Deleted ${gone.size} listing${gone.size === 1 ? "" : "s"}.`
         + (res.skipped?.length ? ` ${res.skipped.length} couldn't be removed.` : ""),
         { kind: res.skipped?.length ? "warning" : "success" });
       return true;
     } catch (e) {
+      if (e.unknownOutcome) {
+        // The answer was lost: some or all of them may be gone. The list is
+        // read again so it shows what is, rather than "Couldn't delete" over
+        // a delete that went through.
+        loadListings({ quiet: true });
+        toast("We couldn't confirm the delete — your listings are being re-read, "
+          + "so check what's still there before trying again.", { kind: "warning" });
+        return false;
+      }
       toast(`Couldn't delete: ${e.message}`, { kind: "error" });
       return false;
     }
-  }, [toast]);
+  }, [toast, loadListings]);
 
   // Turn one of a saved listing's photos 90° clockwise, from its card (the
   // studio's Rotate makes the same server call), for the seller who can see from the grid that a photo is sideways and
@@ -2212,7 +2325,15 @@ export function AppProvider({ children }) {
       invalidateListings();
       return Number.isFinite(res?.version) ? res.version : undefined;
     } catch (e) {
-      toast(`Couldn't rotate: ${e.message}`, { kind: "error" });
+      if (e.unknownOutcome) {
+        // It may have turned: the thumbnails are re-read so the card shows
+        // the photo as it is, and a second turn is not made blind.
+        invalidateListings();
+        toast("We couldn't confirm the photo turned. It's being reloaded — "
+          + "check it before turning it again.", { kind: "warning" });
+      } else {
+        toast(`Couldn't rotate: ${e.message}`, { kind: "error" });
+      }
       throw e;
     }
   }, [invalidateListings, toast]);
@@ -2333,6 +2454,31 @@ export function AppProvider({ children }) {
   useEffect(() => {
     if (confirmedId !== null) rememberAccount(user);
   }, [confirmedId, user]);
+  // For the shell putting the screen back after a reload (shell-nav SH-13):
+  // reopen the listing that was open, once the server has confirmed the
+  // seller it was open for. Quietly, because it may have been deleted from
+  // another device meanwhile; and not at all when a different seller is
+  // confirmed, or the seller has opened something else while the launch was
+  // still asking. `account` is the seller id the shell saved with the
+  // listing (leave it out to accept whoever is confirmed). A later call
+  // replaces an earlier one that has not run yet.
+  const pendingRestore = useRef(null);
+  const [restoreAsks, setRestoreAsks] = useState(0);
+  const restoreListing = useCallback((id, { account } = {}) => {
+    if (!id) return;
+    pendingRestore.current = {
+      id, account: account ?? null, opened: openRequest.current,
+    };
+    setRestoreAsks((n) => n + 1);
+  }, []);
+  useEffect(() => {
+    const want = pendingRestore.current;
+    if (!want || confirmedId === null) return;
+    pendingRestore.current = null;
+    if (want.account !== null && String(want.account) !== String(confirmedId)) return;
+    if (openRequest.current !== want.opened) return;   // they opened something else
+    openListing(want.id, { quiet: true });
+  }, [confirmedId, restoreAsks, openListing]);
   // The jobs the seller had running when the app last went (readImportJob,
   // readSplitJobs), watched again now that the server says it is them.
   // Running this again -- the server reachable again, a callback renewed --
@@ -2460,7 +2606,18 @@ export function AppProvider({ children }) {
   // this phone or browser, free -- asked for as remove_bg=false plus
   // cutout=device, so none of the cloud's gates apply) or "cloud"/"" for
   // Photoroom as before.
+  //
+  // Each pile carries a client reference, and a retry of the SAME pile (the
+  // same photos, which is what the retry the failure offers is) carries the
+  // same one: an upload whose answer was lost may have started a batch, and
+  // the reference is how the server can tell the retry from a second batch.
+  const lastPile = useRef(null);   // { files: [File], ref }
   const runBulkUpload = useCallback(async (files, removeBg, notes = "", cutMode = "") => {
+    const pile = files.map((f) => f.file);
+    const prev = lastPile.current;
+    const clientRef = prev && prev.files.length === pile.length
+      && prev.files.every((f, i) => f === pile[i]) ? prev.ref : newClientRef();
+    lastPile.current = { files: pile, ref: clientRef };
     beginBulk();
     // A sign-out during the upload (minutes, on a phone) has already cleared
     // the batch; the last seller's job must not come back as the next one's.
@@ -2475,10 +2632,12 @@ export function AppProvider({ children }) {
       // The seller's hints about what is in the pile — what to expect and how
       // many items. Sent even when empty so the field is always present.
       fd.append("notes", notes || "");
+      fd.append("client_ref", clientRef);
       const { job_id } = await api("/api/bulk/upload",
         // A whole batch of photos over a phone connection: minutes, legitimately.
         { method: "POST", body: fd, timeoutMs: UPLOAD_TIMEOUT_MS });
       files.forEach((f) => URL.revokeObjectURL(f.url));
+      lastPile.current = null;
       if (gen !== signOuts.current) return;
       startBulk(job_id);
     } catch (e) {
@@ -2487,7 +2646,12 @@ export function AppProvider({ children }) {
       // the notes with it, or the seller retypes every hint they just wrote.
       setBulkRetry({ files, removeBg, notes, cutMode });
       clearBulk();
-      toast(`Bulk upload failed: ${e.message}`, { kind: "error" });
+      // A lost answer is not a failed upload: the batch may be running.
+      toast(e.unknownOutcome
+        ? "We couldn't confirm the upload went through. Check Drafts in a "
+          + "minute before uploading this pile again."
+        : `Bulk upload failed: ${e.message}`,
+      { kind: e.unknownOutcome ? "warning" : "error" });
     }
   }, [beginBulk, startBulk, clearBulk, toast]);
 
@@ -2556,6 +2720,8 @@ export function AppProvider({ children }) {
       forgetUnscopedAccountData();
       clearLocal(ACCOUNT_RECORD);
     }
+    const reason = expired ? "expired" : switched ? "switched" : "signed-out";
+    sessionEndListeners.forEach((fn) => throughSeam(() => fn({ reason, accountId: id })));
     // The native shell's bearer token (a no-op on the web). Not on a switch:
     // the session in use is the NEW account's.
     if (!switched) storeToken(null);
@@ -2605,6 +2771,7 @@ export function AppProvider({ children }) {
     // decided above.
     setTokensOpen(false);
     setBulkRetry(null);
+    lastPile.current = null;   // the last pile's photos, held for its retry
     setActiveBulk(null);
     setListingsTab("active");
     // The grid the next person sees is the whole store, not the last one's
@@ -2978,7 +3145,7 @@ export function AppProvider({ children }) {
     metricsById, metricsStatus, loadMetrics,
     storeSync, syncStore,
     session, setSession, currentSession, startNew, openListing, deleteListing, bulkDeleteListings,
-    duplicateListing, splitListing,
+    duplicateListing, splitListing, restoreListing,
     rotateListingPhoto,
     skippedDraftIds, toggleSkipDraft,
     activeBulk, startBulk, bulkSettled, clearBulk, runBulkUpload,
@@ -3010,7 +3177,8 @@ export function AppProvider({ children }) {
     metricsById, metricsStatus, loadMetrics,
     storeSync, syncStore,
     session, currentSession, startNew, openListing,
-    deleteListing, bulkDeleteListings, duplicateListing, splitListing, rotateListingPhoto,
+    deleteListing, bulkDeleteListings, duplicateListing, splitListing, restoreListing,
+    rotateListingPhoto,
     skippedDraftIds, toggleSkipDraft,
     activeBulk, startBulk, bulkSettled, clearBulk, runBulkUpload,
     bulkRetry, clearBulkRetry,
