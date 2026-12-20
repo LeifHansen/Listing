@@ -606,8 +606,12 @@ export function DraftsStrip({ search = "", only = null, publishAll = false, empt
           `The other ${sure.length} ${sure.length === 1 ? "goes" : "go"} straight to ${targetNames}: ${someTitles(sure)}.`,
           left,
         ].filter(Boolean).join("\n\n"),
-        confirmLabel: `Publish the other ${sure.length}`,
-        cancelLabel: "Review them first",
+        // Short, because the confirm puts its two answers side by side:
+        // "Review them first" and "Publish the other 3" pushed the first one
+        // off the left edge of a 320 or 360px screen. The title and the
+        // message say the rest.
+        confirmLabel: `Publish ${sure.length}`,
+        cancelLabel: "Review first",
       };
     }
     const n = ready.length;

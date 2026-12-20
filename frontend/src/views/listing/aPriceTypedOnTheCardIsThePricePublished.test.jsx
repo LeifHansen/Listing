@@ -324,8 +324,8 @@ describe("what the publish question says", () => {
 
     expect(dialogText()).toContain("Publish 2 of these 3 drafts live?");
     expect(dialogText()).toContain("“Brass thing”");
-    expect(dialogButton("Review them first")).toBeTruthy();
-    await click(dialogButton("Publish the other 2"));
+    expect(dialogButton("Review first")).toBeTruthy();
+    await click(dialogButton("Publish 2"));
     await settle(6);
 
     // The two the AI was sure of went; the unsure one stayed, still ticked,
@@ -344,7 +344,7 @@ describe("what the publish question says", () => {
     for (const box of host.querySelectorAll('input[aria-label^="Select "]')) await click(box);
     await click([...host.querySelectorAll("button")]
       .find((b) => (b.textContent || "").startsWith("Publish selected (2)")));
-    await click(dialogButton("Review them first"));
+    await click(dialogButton("Review first"));
 
     expect(srv.publishes).toHaveLength(0);
     expect(app.draftSelection).toEqual({ d1: true, d2: true });
