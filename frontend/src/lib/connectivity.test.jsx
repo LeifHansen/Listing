@@ -179,6 +179,33 @@ describe("coming back on screen", () => {
       delete window.Capacitor;
     }
   });
+
+  it("does not wipe what the last request showed when the plugin says nothing changed", async () => {
+    // The plugin's "connected" is the device's word, not the server's: on
+    // the way back it may only change the device flag, as the web check
+    // above does. Reported as news, it cleared "unreachable" on every return
+    // while the server was still not answering.
+    const getStatus = vi.fn(() => Promise.resolve({ connected: true }));
+    window.Capacitor = {
+      Plugins: {
+        Network: { getStatus, addListener: () => Promise.resolve({ remove() {} }) },
+      },
+    };
+    const settled = () => new Promise((r) => setTimeout(r, 0));
+    try {
+      uninstall = installConnectivity();
+      await settled();
+      reportUnreachable();
+
+      leaveAndReturn();
+      await settled();
+
+      expect(getStatus).toHaveBeenCalledTimes(2);
+      expect(connectivity()).toBe("unreachable");
+    } finally {
+      delete window.Capacitor;
+    }
+  });
 });
 
 describe("the native network plugin", () => {

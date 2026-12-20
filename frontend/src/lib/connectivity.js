@@ -120,9 +120,14 @@ export function installConnectivity(win = window) {
   const hear = (status) => {
     if (live && typeof status?.connected === "boolean") reportDevice(status.connected);
   };
-  const askPlugin = () => {
+  // The same answer, read on the way back on screen (below): only a change
+  // is news, because reportDevice(true) also clears "unreachable".
+  const recheck = (status) => {
+    if (typeof status?.connected === "boolean" && status.connected !== device) hear(status);
+  };
+  const askPlugin = (then = hear) => {
     try {
-      Promise.resolve(network.getStatus?.()).then(hear, () => {});
+      Promise.resolve(network.getStatus?.()).then(then, () => {});
     } catch (e) { /* the web events still work */ }
   };
   if (network) {
@@ -140,7 +145,7 @@ export function installConnectivity(win = window) {
   // coming back does not wipe what the last request showed.
   const stopResync = onForeground(() => {
     if (network?.getStatus) {
-      askPlugin();
+      askPlugin(recheck);
       return;
     }
     const hasNetwork = win.navigator?.onLine !== false;
