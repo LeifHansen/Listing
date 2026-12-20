@@ -331,7 +331,16 @@ def append_images(listing_id: str, names: list[str], *,
 
     def _append(stored: dict) -> dict:
         have = [str(n) for n in (stored.get("images") or [])]
-        stored["images"] = have + [n for n in names if n not in have]
+        added = [n for n in dict.fromkeys(names) if n not in have]
+        if not added:
+            return stored
+        stored["images"] = have + added
+        # Marked changed, as the client's save of its copy used to mark it:
+        # a revise sends the photo set only when `images` is marked, and
+        # with the names already stored no later save finds a diff to mark.
+        marks = [str(m) for m in stored.get(_DIRTY) or ()]
+        if "images" not in marks:
+            stored[_DIRTY] = sorted(marks + ["images"])
         return stored
 
     saved = store.mutate_listing_data(listing_id, _append, status=None,
