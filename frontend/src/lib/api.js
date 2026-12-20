@@ -3,6 +3,8 @@ import {
 } from "@/lib/aiConsent";
 import { API_BASE, apiUrl, storedToken, tokenPurchasesAllowed, tokenReady } from "@/lib/platform";
 import { noteRequestId } from "@/lib/clientErrors";
+import { connectivity, reportReachable, reportUnreachable } from "@/lib/connectivity";
+import { backgroundCount, isBackground } from "@/lib/appLifecycle";
 import {
   decodeAppliesOrientation, drawOriented, fileHead, isJpeg, jpegOrientation,
   orientedSize,
@@ -71,8 +73,6 @@ export const UPLOAD_TIMEOUT_MS = 300000;
 // and the photo they then save is the untouched original.
 export const MODEL_TIMEOUT_MS = 150000;
 
-// Thin fetch wrapper shared by every API call. Errors surface as friendly
-// messages the UI can toast.
 // Methods that are safe to repeat. A timeout on one of these tells the seller
 // nothing was lost, because repeating it cannot do the work twice. Anything
 // else may already have changed something on a marketplace.
@@ -83,20 +83,6 @@ const REPEATABLE = new Set(["GET", "HEAD", "OPTIONS"]);
 
 export function isRepeatable(method) {
   return REPEATABLE.has(String(method || "GET").toUpperCase());
-}
-
-// Mark the error for a write whose ANSWER was lost, not one that was refused.
-//
-// The message below already draws that line for the seller, and callers that
-// have to ACT on it were left reading the sentence back with a regex. The
-// distinction is worth a flag of its own: a refusal is the seller's to fix,
-// while a lost answer is work the server is very likely still doing — the
-// difference between "open this draft" and "check your store before you
-// publish it a second time". See publishShared.resolveLostPublish, which is
-// what asks the server how one of these actually ended.
-function unknownOutcome(err, method) {
-  if (!isRepeatable(method)) err.unknownOutcome = true;
-  return err;
 }
 
 // How long a publish may take before the client stops waiting.
@@ -120,83 +106,133 @@ export function withoutPurchasePrompt(detail) {
   return String(detail).replace(/\s*[—-]+\s*or buy\b[^.]*\./i, ".");
 }
 
-export async function api(path, opts = {}) {
-  if (AI_PHOTO_RE.test(path)) await ensureAiConsent();
-  // Native shell: same-origin cookies never travel, so authenticate with the
-  // stored bearer token instead (no-op on the web build). tokenReady settles
-  // once — reading the Keychain is asynchronous, and without waiting for it
-  // the first call after a cold start would go out unauthenticated.
-  await tokenReady();
+// --- what a failed request is -------------------------------------------------
+// Every request failure carries a `kind` (see the top of this file) beside
+// the sentence, because the sentence is for the seller and the kind is for
+// the code that has to decide what to do: an offline write that was never
+// sent can be sent again as it is; a write whose answer was lost must not be.
+function requestError(message, {
+  kind, status, unknownOutcome, sent, interrupted, name, cause,
+} = {}) {
+  const err = new Error(message, cause ? { cause } : undefined);
+  if (name) err.name = name;
+  err.kind = kind;
+  if (status != null) err.status = status;
+  // Only ever set, never set to false: callers (and publishTimeout.test)
+  // read a refusal as "no flag at all".
+  if (unknownOutcome) err.unknownOutcome = true;
+  if (sent === false) err.sent = false;
+  if (interrupted) err.interrupted = true;
+  return err;
+}
+
+// The sentences, in one place, worded by method. A read can always be asked
+// again; a write that may have landed must be checked first — "try again"
+// said to someone whose publish or label purchase may already have gone
+// through is how they pay twice.
+const SAY = {
+  offlineRead: "You're offline. Connect to the internet and try again.",
+  offlineUnsent: "You're offline, so that wasn't sent. Connect to the internet "
+    + "and try again.",
+  offlineLostWrite: "Your connection dropped before we heard back, so we can't "
+    + "tell whether it went through. Check before trying again, so you don't "
+    + "end up doing it twice.",
+  unreachableRead: "We couldn't reach Thryft Shop. Your connection may be "
+    + "weak, or the server may be restarting — try again in a moment.",
+  lostWrite: "The connection dropped before we heard back, so we can't tell "
+    + "whether it went through. Check before trying again, so you don't end "
+    + "up doing it twice.",
+  timeoutRead: (s) => `That took longer than ${s}s and was given up on. `
+    + "Nothing was lost — try again.",
+  timeoutWrite: (s) => `That took longer than ${s}s, so we stopped waiting — `
+    + "but it may still have gone through. Check before trying again, so you "
+    + "don't end up doing it twice.",
+  interruptedRead: "Thryft Shop was in the background, so that didn't finish. "
+    + "Try again.",
+  interruptedWrite: "Thryft Shop went to the background before we heard back, "
+    + "so we can't tell whether it went through. Check before trying again, so "
+    + "you don't end up doing it twice.",
+  cancelled: "Cancelled.",
+  cancelledWrite: "Cancelled before we heard back, so it may still have gone "
+    + "through. Check before trying again.",
+};
+
+// Refused before anything is sent when the device says it has no network —
+// the one case where "it wasn't sent" is known rather than hoped, and a write
+// can be offered again exactly as it was.
+function offlineRefusal(method) {
+  return requestError(isRepeatable(method) ? SAY.offlineRead : SAY.offlineUnsent,
+                      { kind: "offline", sent: false });
+}
+
+function cancelled(method, { sent = true, cause } = {}) {
+  const write = !isRepeatable(method);
+  return requestError(write && sent ? SAY.cancelledWrite : SAY.cancelled, {
+    kind: "aborted", name: "AbortError", unknownOutcome: write && sent,
+    sent, cause,
+  });
+}
+
+// A request that ended without an answer: before its headers came, or part
+// way through its body. `why` is "timeout" when our own deadline ended it;
+// anything else is the connection.
+//
+// What a timeout MEANS depends on the method, and saying the wrong thing is
+// worse than saying nothing. Giving up on a request is not the same as the
+// server giving up on it: a publish, a promotion, a policy creation or a
+// delete may already have reached eBay and succeeded — the response is what
+// got lost, not the work. So a write is flagged unknownOutcome, and the
+// browser cannot tell a request that never left from one whose reply was
+// lost either, so a dropped connection is treated the same way.
+//
+// It is also what lib/connectivity hears: no answer means the server could
+// not be reached — unless the device has no network (that is already known),
+// or the app was off screen, when the likeliest cause is the OS suspending
+// it, and saying "can't reach the server" on the way back would be false.
+function lostAnswer(cause, { method, timeoutMs, why, interrupted }) {
+  const write = !isRepeatable(method);
+  const offline = connectivity() === "offline";
+  if (!interrupted && !offline) reportUnreachable();
+  const flags = { unknownOutcome: write, interrupted, cause };
+  if (interrupted) {
+    return requestError(write ? SAY.interruptedWrite : SAY.interruptedRead, {
+      ...flags, kind: why === "timeout" ? "timeout" : offline ? "offline" : "unreachable",
+    });
+  }
+  if (why === "timeout") {
+    const seconds = Math.round(timeoutMs / 1000);
+    return requestError(
+      write ? SAY.timeoutWrite(seconds) : SAY.timeoutRead(seconds),
+      { ...flags, kind: "timeout" });
+  }
+  if (offline) {
+    return requestError(write ? SAY.offlineLostWrite : SAY.offlineRead,
+                        { ...flags, kind: "offline" });
+  }
+  return requestError(write ? SAY.lostWrite : SAY.unreachableRead,
+                      { ...flags, kind: "unreachable" });
+}
+
+// The session token for this request, unless the caller brought its own
+// Authorization. Returns the token it put on, so the answer can be read
+// against it (see forgetToken).
+function withBearer(opts) {
   const token = storedToken();
-  if (token && !(opts.headers && opts.headers.Authorization)) {
-    opts = { ...opts, headers: { ...(opts.headers || {}), Authorization: `Bearer ${token}` } };
+  if (!token || (opts.headers && opts.headers.Authorization)) {
+    return { opts, sentToken: null };
   }
-  // Every request gets a deadline. Without one a stalled connection leaves a
-  // spinner up forever, and the seller's only signal is that nothing is
-  // happening — indistinguishable from slow, from broken, and from a tap that
-  // never registered. A caller with genuinely long work passes its own
-  // timeoutMs (or 0 to opt out); the default is generous enough for an image
-  // round trip and short enough to still be an answer.
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const abort = timeoutMs > 0 ? new AbortController() : null;
-  const timer = abort ? setTimeout(() => abort.abort(), timeoutMs) : null;
-  // A caller's own signal used to be overwritten by ours and silently stopped
-  // working. Forward it instead, so `signal` means what it says wherever it is
-  // passed -- the trap that made studioCall's 240s deadline a no-op.
-  if (abort && opts.signal) {
-    if (opts.signal.aborted) abort.abort();
-    else opts.signal.addEventListener("abort", () => abort.abort(), { once: true });
-  }
-  // A request that ended without an answer: before its headers came, or part
-  // way through its body. Both are told apart by method the same way.
-  const lost = (e) => {
-    if (e?.name === "AbortError") {
-      // What a timeout MEANS depends on the method, and saying the wrong
-      // thing here is worse than saying nothing.
-      //
-      // Giving up on a request is not the same as the server giving up on
-      // it. A read can be repeated freely, so "nothing was lost" is true. A
-      // publish, a promotion, a policy creation or a delete may already have
-      // reached eBay and succeeded — the response is what got lost, not the
-      // work. Telling that seller "nothing was lost, try again" invites them
-      // to create a second live listing, and this message used to be sent on
-      // every timeout regardless of method.
-      const seconds = Math.round(timeoutMs / 1000);
-      return unknownOutcome(new Error(
-        isRepeatable(opts.method)
-          ? `That took longer than ${seconds}s and was given up on. `
-            + "Nothing was lost — try again."
-          : `That took longer than ${seconds}s, so we stopped waiting — but it `
-            + "may still have gone through. Check before trying again, so you "
-            + "don't end up doing it twice.",
-        { cause: e }), opts.method);
-    }
-    // Not a timeout: the connection itself failed — dropped mid-request, a
-    // machine restarting, a phone changing networks. Same question as the
-    // branch above, and the same answer, because the browser cannot tell a
-    // request that never left from one whose reply was lost. Saying "try
-    // again in a few seconds" to someone whose label purchase or publish may
-    // already have gone through is how they pay twice.
-    return unknownOutcome(new Error(
-      isRepeatable(opts.method)
-        ? "Network error — the server may be starting up. Try again in a "
-          + "few seconds."
-        : "The connection dropped before we heard back, so we can't tell "
-          + "whether it went through. Check before trying again, so you "
-          + "don't end up doing it twice.",
-      { cause: e }), opts.method);
+  return {
+    opts: { ...opts, headers: { ...(opts.headers || {}), Authorization: `Bearer ${token}` } },
+    sentToken: token,
   };
-  let res;
-  try {
-    res = await fetch(apiUrl(path), abort ? { ...opts, signal: abort.signal } : opts);
-  } catch (e) {
-    if (timer) clearTimeout(timer);
-    throw lost(e);
-  }
-  // The deadline is NOT cleared here. fetch resolves once the headers are in,
-  // and a body that stalls after them (a few MB of listings on a phone between
-  // networks) would otherwise be read with no deadline at all -- the stuck
-  // spinner the deadline exists to prevent. It runs until the body is read.
+}
+
+// An answer arrived (fetch resolved, or an upload's XHR loaded): everything
+// that follows is the same whichever transport carried it. `res` is a fetch
+// Response or anything with its shape.
+async function readAnswer(res, { path, opts, method, sentToken, lost }) {
+  // Any answer at all, an error status included: the server is there.
+  reportReachable();
   // The reference this request was served under. Kept so that a crash a
   // moment later can name the request that preceded it, which is the only
   // way a client-side stack joins to anything on the server.
@@ -212,7 +248,6 @@ export async function api(path, opts = {}) {
       const sent = (await res.json()).detail;
       if (sent) { detail = sent; served = true; }
     } catch (e) { /* non-JSON error body */ }
-    if (timer) clearTimeout(timer);
     // Out of AI tokens (402 mentioning tokens — distinct from the unrelated
     // 402 the server maps Anthropic-credit exhaustion to): let the app shell
     // open the buy-tokens dialog on top of whatever toast the caller shows.
@@ -249,8 +284,10 @@ export async function api(path, opts = {}) {
     // mean you don’t have any" — the same sentence twice, wrapped around a
     // number nobody can act on. The status stays on `err.status`, which is
     // where the code that branches on it already looks.
-    const err = new Error(served ? detail : `(${res.status}) ${detail}`);
-    err.status = res.status;
+    const err = requestError(served ? detail : `(${res.status}) ${detail}`,
+                             { kind: "http", status: res.status });
+    const wait = retryAfterMs(res);
+    if (wait != null) err.retryAfterMs = wait;
     throw err;
   }
   // `as: "response"` hands back the Response itself, for a caller that wants
@@ -259,10 +296,7 @@ export async function api(path, opts = {}) {
   // deadline, the bearer token, the 401 and 402 handling, the request id the
   // next crash is joined by), and a second copy of this wrapper that differed
   // only in its last line is how those stop being the same.
-  if (opts.as === "response") {
-    if (timer) clearTimeout(timer);
-    return res;
-  }
+  if (opts.as === "response") return res;
   try {
     return await res.json();
   } catch (e) {
@@ -270,8 +304,142 @@ export async function api(path, opts = {}) {
     // Anything else (a body that is not JSON) is thrown as it is.
     if (e?.name === "AbortError" || e?.name === "TypeError") throw lost(e);
     throw e;
-  } finally {
+  }
+}
+
+// Retry-After, in milliseconds, when the server sent one (seconds or an HTTP
+// date); null otherwise.
+function retryAfterMs(res) {
+  let raw;
+  try { raw = res.headers.get("retry-after"); } catch (e) { return null; }
+  if (raw == null || raw === "") return null;
+  const seconds = Number(raw);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  const at = Date.parse(raw);
+  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : null;
+}
+
+// One request on the wire, with its deadline. A fresh controller every time,
+// so whose abort it was — the deadline's or the caller's — is always known:
+// a caller's signal used to be folded into the deadline and every cancel
+// came back worded as "that took longer than 90s".
+async function sendOnce(path, opts, { method, sentToken }) {
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const ctl = new AbortController();
+  let why = null;
+  const timer = timeoutMs > 0
+    ? setTimeout(() => { why = why || "timeout"; ctl.abort(); }, timeoutMs)
+    : null;
+  const onCallerAbort = () => { why = why || "aborted"; ctl.abort(); };
+  opts.signal?.addEventListener?.("abort", onCallerAbort, { once: true });
+  const departuresAtStart = backgroundCount();
+  const awayAtStart = isBackground();
+  const done = () => {
     if (timer) clearTimeout(timer);
+    opts.signal?.removeEventListener?.("abort", onCallerAbort);
+  };
+  const lost = (e) => {
+    if (why === "aborted") return cancelled(method, { cause: e });
+    return lostAnswer(e, {
+      method, timeoutMs, why,
+      interrupted: awayAtStart || isBackground()
+        || backgroundCount() !== departuresAtStart,
+    });
+  };
+  try {
+    let res;
+    try {
+      res = await fetch(apiUrl(path), { ...opts, signal: ctl.signal });
+    } catch (e) {
+      throw lost(e);
+    }
+    // The deadline runs until the body is read, not just the headers: fetch
+    // resolves once the headers are in, and a body that stalls after them (a
+    // few MB of listings on a phone between networks) would otherwise be read
+    // with no deadline at all -- the stuck spinner the deadline exists to
+    // prevent.
+    return await readAnswer(res, { path, opts, method, sentToken, lost });
+  } finally {
+    done();
+  }
+}
+
+// How many more times a read may be asked (opts.retry), and whether this
+// failure is one worth asking again about: no answer from a device that has
+// a network, a suspension that cut the request off, or the server saying it
+// is briefly unable. Never a write, whatever the caller passes — a write
+// that may have landed is the seller's to check, not ours to repeat — and
+// never a timeout, which has already made the seller wait the whole deadline.
+const RETRY_STATUSES = new Set([429, 502, 503, 504]);
+const RETRY_MAX = 5;
+const RETRY_WAIT_CAP_MS = 30000;
+
+function retriesFor(method, retry) {
+  if (!retry || !isRepeatable(method)) return 0;
+  if (retry === true) return 2;
+  return Math.max(0, Math.min(RETRY_MAX, Math.floor(Number(retry)) || 0));
+}
+
+function worthAskingAgain(e) {
+  if (e?.kind === "aborted" || e?.kind === "offline") return false;
+  if (e?.interrupted) return true;
+  if (e?.kind === "unreachable") return true;
+  return e?.kind === "http" && RETRY_STATUSES.has(e.status);
+}
+
+// Exponential, with full-width jitter so a server that comes back after a
+// restart is not met by every phone at the same instant: 0.5x to 1.5x of
+// 500 ms, 1 s, 2 s, ... capped at 8 s, or the server's own Retry-After when
+// that is longer.
+export function retryDelayMs(attempt, err, random = Math.random) {
+  const base = Math.min(8000, 500 * 2 ** Math.max(0, attempt - 1));
+  const jittered = base / 2 + random() * base;
+  return err?.retryAfterMs != null ? Math.max(err.retryAfterMs, jittered) : jittered;
+}
+
+function pause(ms, signal, method) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(cancelled(method, { sent: false })); return; }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(cancelled(method, { sent: false }));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener?.("abort", onAbort, { once: true });
+  });
+}
+
+export async function api(path, opts = {}) {
+  const method = String(opts.method || "GET").toUpperCase();
+  // Asked first so nothing — not the consent question, not the token read —
+  // stands between a cancelled or offline request and saying so.
+  if (opts.signal?.aborted) throw cancelled(method, { sent: false });
+  if (connectivity() === "offline") throw offlineRefusal(method);
+  if (AI_PHOTO_RE.test(path)) await ensureAiConsent();
+  // Native shell: same-origin cookies never travel, so authenticate with the
+  // stored bearer token instead (no-op on the web build). tokenReady settles
+  // once — reading the Keychain is asynchronous, and without waiting for it
+  // the first call after a cold start would go out unauthenticated.
+  await tokenReady();
+  const bearer = withBearer(opts);
+  const sendOpts = bearer.opts;
+  const extra = retriesFor(method, opts.retry);
+  for (let attempt = 1; ; attempt += 1) {
+    // Again, right before sending: the consent question can sit on screen
+    // for as long as the seller likes, and the network can go meanwhile.
+    if (sendOpts.signal?.aborted) throw cancelled(method, { sent: false });
+    if (connectivity() === "offline") throw offlineRefusal(method);
+    try {
+      return await sendOnce(path, sendOpts, { method, sentToken: bearer.sentToken });
+    } catch (e) {
+      if (attempt > extra || !worthAskingAgain(e)) throw e;
+      const wait = retryDelayMs(attempt, e);
+      if (wait > RETRY_WAIT_CAP_MS) throw e;
+      await pause(wait, sendOpts.signal, method);
+    }
   }
 }
 

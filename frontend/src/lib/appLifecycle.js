@@ -30,6 +30,9 @@
  *   onForeground(fn)   the app is on screen again. It may have been seconds
  *                      or days: check what went stale, do not assume.
  *   isBackground()     right now.
+ *   whenForeground()   a promise: at once on screen, else on the return.
+ *   backgroundCount()  how many departures so far, to tell whether one
+ *                      happened between two moments.
  *
  * Both return an unsubscribe function. A listener that throws does not stop
  * the others.
@@ -43,9 +46,30 @@
 const leaving = new Set();
 const returning = new Set();
 let away = false;
+let departures = 0;
 
 export function isBackground() {
   return away;
+}
+
+/** How many times the app has left the screen since it started. Two equal
+ *  readings mean it stayed on screen in between — which is how a request
+ *  that failed tells "the OS suspended the app under it" (ask again on
+ *  return) from "the network failed" (say so). */
+export function backgroundCount() {
+  return departures;
+}
+
+/** Resolves at once while the app is on screen, otherwise when it next
+ *  comes back. */
+export function whenForeground() {
+  if (!away) return Promise.resolve();
+  return new Promise((resolve) => {
+    const stop = onForeground(() => {
+      stop();
+      resolve();
+    });
+  });
 }
 
 export function onBackground(fn) {
@@ -69,6 +93,7 @@ function tell(listeners, reason) {
 function leave(reason) {
   if (away) return;
   away = true;
+  departures += 1;
   tell(leaving, reason);
 }
 
@@ -122,5 +147,6 @@ export function installAppLifecycle(win = window) {
     leaving.clear();
     returning.clear();
     away = false;
+    departures = 0;
   };
 }
