@@ -1,8 +1,9 @@
 /* Logging out has to take the credential with it, on the native build too.
  *
- * On the web the session token is a cookie and a `localStorage` entry, and
- * signing out clears both. In the Capacitor shell it lives in the **Keychain**,
- * and `storeToken(null)` asks the plugin to remove it fire-and-forget:
+ * On the web the session is an httponly cookie the server sets and clears;
+ * this module keeps no token there at all. In the Capacitor shell it lives in
+ * the **Keychain**, and `storeToken(null)` asks the plugin to remove it
+ * fire-and-forget:
  *
  *     Promise.resolve(done).catch(() => {});
  *
@@ -22,11 +23,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const KEY_PATTERN = /token/i;
+const CLEAR_TEXT_KEY = "thryft-session-token";
 
-function nativeShell(plugin) {
+// What the crash feed was told. Hoisted so the module platform.js loads
+// lazily is this stand-in however many fresh copies of platform.js a test
+// imports.
+const reports = vi.hoisted(() => []);
+vi.mock("@/lib/clientErrors", () => ({
+  reportClientError: (kind, error) => { reports.push({ kind, message: error.message }); },
+}));
+
+function nativeShell(plugin, platform = "ios") {
   globalThis.window.Capacitor = {
     isNativePlatform: () => true,
-    Plugins: { SecureStoragePlugin: plugin },
+    getPlatform: () => platform,
+    Plugins: plugin ? { SecureStoragePlugin: plugin } : {},
   };
 }
 
@@ -35,6 +46,11 @@ async function freshPlatform() {
   vi.stubEnv("VITE_API_BASE", "https://api.example.test");
   return import("./platform");
 }
+
+beforeEach(() => {
+  localStorage.clear();
+  reports.length = 0;
+});
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -111,5 +127,215 @@ describe("signing out of the native shell", () => {
     const platform = await freshPlatform();
     await platform.tokenReady();
     expect(platform.storedToken()).toBe(null);
+  });
+});
+
+/* The token never sits in the clear on a phone.
+ *
+ * localStorage inside the shell is an ordinary file in the app container: it
+ * travels in device backups and the passcode does not protect it, and the
+ * token is 30 days of the seller's eBay-connected store. platform.js used to
+ * fall back to it whenever the secure-storage plugin was missing (a build
+ * made without `cap sync`) or refused a write, and kept a legacy copy there
+ * when moving it into the Keychain failed — silently, because the app went on
+ * working. The rule now: secure storage or memory for this launch, never
+ * localStorage, and say so.
+ *
+ * These run with `import.meta.env.DEV === true` (vitest's default), which is
+ * the point: even a development build may not do this inside the shell.
+ */
+for (const platform of ["ios", "android"]) {
+  describe(`the session token on ${platform}`, () => {
+    it("is kept in memory only when the secure store is missing", async () => {
+      nativeShell(null, platform);
+      const p = await freshPlatform();
+
+      await p.storeToken("fresh-token");
+
+      expect(p.storedToken()).toBe("fresh-token");
+      expect(localStorage.getItem(CLEAR_TEXT_KEY)).toBe(null);
+    });
+
+    it("is never read back from the clear when the secure store is missing, and the copy is deleted", async () => {
+      localStorage.setItem(CLEAR_TEXT_KEY, "old-clear-text-token");
+      nativeShell(null, platform);
+      const p = await freshPlatform();
+
+      await p.tokenReady();
+
+      expect(p.storedToken()).toBe(null);
+      expect(localStorage.getItem(CLEAR_TEXT_KEY)).toBe(null);
+    });
+
+    it("moves a token left by an older build into the secure store and deletes the clear copy", async () => {
+      localStorage.setItem(CLEAR_TEXT_KEY, "legacy-token");
+      const plugin = {
+        get: vi.fn(() => Promise.reject(new Error("Item with given key does not exist"))),
+        set: vi.fn(() => Promise.resolve()),
+        remove: vi.fn(() => Promise.resolve()),
+      };
+      nativeShell(plugin, platform);
+      const p = await freshPlatform();
+
+      await p.tokenReady();
+
+      expect(plugin.set).toHaveBeenCalledWith({ key: CLEAR_TEXT_KEY, value: "legacy-token" });
+      expect(p.storedToken()).toBe("legacy-token");
+      expect(localStorage.getItem(CLEAR_TEXT_KEY)).toBe(null);
+    });
+
+    it("deletes the clear copy even when the secure store refuses to take it", async () => {
+      localStorage.setItem(CLEAR_TEXT_KEY, "legacy-token");
+      let onDiskDuringWrite;
+      nativeShell({
+        get: vi.fn(() => Promise.reject(new Error("Item with given key does not exist"))),
+        set: vi.fn(() => {
+          onDiskDuringWrite = localStorage.getItem(CLEAR_TEXT_KEY);
+          return Promise.reject(new Error("errSecInteractionNotAllowed"));
+        }),
+        remove: vi.fn(() => Promise.resolve()),
+      }, platform);
+      const p = await freshPlatform();
+
+      await p.tokenReady();
+
+      // Still signed in for this launch, from memory...
+      expect(p.storedToken()).toBe("legacy-token");
+      // ...and the clear copy was gone before the write was even tried.
+      expect(onDiskDuringWrite).toBe(null);
+      expect(localStorage.getItem(CLEAR_TEXT_KEY)).toBe(null);
+    });
+
+    it("stays in memory, not in the clear, when the secure store refuses a sign-in's write", async () => {
+      nativeShell({
+        get: vi.fn(() => Promise.resolve({ value: "" })),
+        set: vi.fn(() => Promise.reject(new Error("Keystore unavailable"))),
+        remove: vi.fn(() => Promise.resolve()),
+      }, platform);
+      const p = await freshPlatform();
+
+      await p.storeToken("fresh-token");
+
+      expect(p.storedToken()).toBe("fresh-token");
+      expect(localStorage.getItem(CLEAR_TEXT_KEY)).toBe(null);
+    });
+
+    it("survives a bridge that throws instead of rejecting", async () => {
+      nativeShell({
+        get: vi.fn(() => { throw new Error("plugin not implemented"); }),
+        set: vi.fn(() => { throw new Error("plugin not implemented"); }),
+        remove: vi.fn(() => { throw new Error("plugin not implemented"); }),
+      }, platform);
+      const p = await freshPlatform();
+
+      await expect(p.tokenReady()).resolves.toBeUndefined();
+      await expect(p.storeToken("fresh-token")).resolves.toBeUndefined();
+      await expect(p.storeToken(null)).resolves.toBeUndefined();
+      expect(localStorage.getItem(CLEAR_TEXT_KEY)).toBe(null);
+    });
+  });
+}
+
+describe("a browser build that talks to a remote server", () => {
+  it("may keep the token in localStorage while it is a development build", async () => {
+    vi.stubEnv("DEV", true);
+    const p = await freshPlatform();
+
+    await p.storeToken("dev-token");
+
+    expect(localStorage.getItem(CLEAR_TEXT_KEY)).toBe("dev-token");
+    expect(p.sessionPersistence()).toBe("dev");
+  });
+
+  it("may not once it is a production build", async () => {
+    vi.stubEnv("DEV", false);
+    const p = await freshPlatform();
+
+    await p.storeToken("prod-token");
+
+    expect(p.storedToken()).toBe("prod-token");
+    expect(localStorage.getItem(CLEAR_TEXT_KEY)).toBe(null);
+  });
+
+  it("does not read one back once it is a production build", async () => {
+    localStorage.setItem(CLEAR_TEXT_KEY, "left-over");
+    vi.stubEnv("DEV", false);
+    const p = await freshPlatform();
+
+    await p.tokenReady();
+
+    expect(p.storedToken()).toBe(null);
+    expect(localStorage.getItem(CLEAR_TEXT_KEY)).toBe(null);
+  });
+});
+
+/* A session that will not survive closing the app is said, not discovered.
+ *
+ * Keeping the token in memory is the safe answer to a missing or refusing
+ * secure store, and its cost is that the seller signs in again on the next
+ * launch. Without a way to know, that looks like the app forgetting them at
+ * random. sessionPersistence() is the answer a screen can show, and
+ * onSessionPersistence() the moment it changes; the owner hears about a
+ * native build without its secure store through the crash feed, once.
+ */
+describe("how the session is kept", () => {
+  it("is the cookie on the web build, where no token is held", async () => {
+    vi.resetModules();
+    vi.stubEnv("VITE_API_BASE", "");
+    const p = await import("./platform");
+
+    expect(p.sessionPersistence()).toBe("cookie");
+  });
+
+  it("is the secure store when the plugin is there and takes the write", async () => {
+    nativeShell({
+      get: vi.fn(() => Promise.resolve({ value: "" })),
+      set: vi.fn(() => Promise.resolve()),
+      remove: vi.fn(() => Promise.resolve()),
+    });
+    const p = await freshPlatform();
+
+    await p.storeToken("fresh-token");
+
+    expect(p.sessionPersistence()).toBe("secure");
+  });
+
+  it("is memory, said before anyone signs in, when the secure store is missing", async () => {
+    nativeShell(null, "android");
+    const p = await freshPlatform();
+
+    expect(p.sessionPersistence()).toBe("memory");
+  });
+
+  it("turns to memory when the secure store refuses the write, and tells whoever listens", async () => {
+    nativeShell({
+      get: vi.fn(() => Promise.resolve({ value: "" })),
+      set: vi.fn(() => Promise.reject(new Error("errSecInteractionNotAllowed"))),
+      remove: vi.fn(() => Promise.resolve()),
+    });
+    const p = await freshPlatform();
+    const heard = [];
+    p.onSessionPersistence((state) => heard.push(state));
+
+    await p.storeToken("fresh-token");
+
+    expect(p.sessionPersistence()).toBe("memory");
+    expect(heard).toEqual(["memory"]);
+  });
+
+  it("tells the owner once that a native build has no secure store", async () => {
+    nativeShell(null, "android");
+    const p = await freshPlatform();
+
+    await p.tokenReady();
+    await p.storeToken("fresh-token");
+    await p.storeToken("another-token");
+    await vi.waitFor(() => expect(reports.length).toBeGreaterThan(0));
+
+    expect(reports).toHaveLength(1);
+    expect(reports[0].kind).toBe("secure-storage");
+    expect(reports[0].message).toMatch(/android/);
+    // The report names the failure, never the credential.
+    expect(reports[0].message).not.toMatch(/fresh-token|another-token/);
   });
 });
