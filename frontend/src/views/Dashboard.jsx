@@ -131,11 +131,13 @@ export function Dashboard() {
     const short = new Set(needing);
     return n.drafts.filter((d) => !short.has(d));
   }, [n, needing]);
-  const messagingOn = !!(user && ebay.messaging_enabled && messages?.available);
+  // The same test the app bar's inbox makes: messages are switched on and
+  // somebody is signed in.
+  const messagingOn = !!(user && ebay.messaging_enabled);
   const rows = listings === "ready" && !unreachable
     ? needsYouRows({
       next, needing, ready, waiting: n.waiting, offers: n.offers,
-      bidListings: n.bidListings, unread: messagingOn ? messages.unread : 0,
+      bidListings: n.bidListings, unread: messagingOn ? messages?.unread || 0 : 0,
       finds: n.inventory.length,
     })
     : [];

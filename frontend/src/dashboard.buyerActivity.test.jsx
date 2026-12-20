@@ -59,14 +59,14 @@ const METRICS = {
   l3: { views: 5, watchers: 2, offers: 0, bids: 0 },
 };
 
-function server({ messaging = true, unread = 2, metrics = METRICS } = {}) {
+function server({ messaging = true, unread = 2, metrics = METRICS, available = true } = {}) {
   const routes = {
     "/api/auth/me": () => ({ user: { id: 7, email: "seller@example.com" } }),
     "/api/health": () => ({ anthropic_configured: true, ebay_configured: true }),
     "/api/ebay/status": () => ({ connected: true, messaging_enabled: messaging }),
     "/api/ebay/listing-metrics": () => ({ metrics, traffic_ok: true }),
     "/api/ebay/duplicates": () => ({ groups: [] }),
-    "/api/messages": () => ({ conversations: [], unread, sources: ["ebay"], available: true }),
+    "/api/messages": () => ({ conversations: [], unread, sources: ["ebay"], available }),
     "/api/notifications": () => ({ notifications: [], unread: 0, checked: true }),
     "/api/marketplaces": () => ({ marketplaces: [] }),
     "/api/tokens": () => ({ enabled: false, total: 0, packs: [], costs: {} }),
@@ -165,6 +165,15 @@ describe("buyer activity on Home", () => {
     expect(messages).toBeTruthy();
     await press(messages);
     expect(app().view).toBe("messages");
+  });
+
+  it("counts the unread messages the app bar's inbox counts, even while eBay is not answering", async () => {
+    // The inbox keeps what it last read from eBay; `available: false` means
+    // eBay did not answer this time, not that the unread messages went away.
+    // The badge on the app bar's inbox still shows them, so Home does too.
+    const { app } = await mount({ available: false });
+    expect(app().messages.unread).toBe(2);
+    expect(row("2 unread messages")).toBeTruthy();
   });
 
   it("has no messages row when buyer messages are switched off", async () => {
