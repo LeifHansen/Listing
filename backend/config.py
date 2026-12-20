@@ -1015,6 +1015,42 @@ def _marketplace_warnings() -> list[str]:
     return warnings
 
 
+# --- Media access: who may fetch a listing's photos and videos -------------
+# (package media-access; services/media_access.py holds the rules.)
+#
+# A draft's photos and every video are the seller's own until they publish,
+# and the /media URL that names them is not a secret: it is handed to eBay,
+# echoed back by the store sync and written into CSV exports. The switch
+# decides what happens to a fetch by someone else:
+#
+#   off      serve it, as every version before this one did;
+#   report   serve it, and log the fetch that `enforce` would refuse -- the
+#            default, and the step that shows who really fetches what;
+#   enforce  refuse it with the same 404 a missing file gets.
+#
+# Roll out in that order: deploy (report), ship the app builds that attach a
+# media ticket to their <img> and <video> URLs, read the "would refuse" lines
+# until only strangers are left in them, then set enforce. An installed app
+# without tickets cannot show a draft's photos once this says enforce.
+# Anything else in the variable is read as report, and said so at boot.
+MEDIA_ACCESS_MODES = ("off", "report", "enforce")
+MEDIA_ACCESS_MODE = os.getenv("MEDIA_ACCESS_MODE", "").strip().lower() or "report"
+if MEDIA_ACCESS_MODE not in MEDIA_ACCESS_MODES:
+    log.warning("MEDIA_ACCESS_MODE=%r is not one of %s -- using report",
+                MEDIA_ACCESS_MODE, ", ".join(MEDIA_ACCESS_MODES))
+    MEDIA_ACCESS_MODE = "report"
+# How long a signed photo link works: the links handed to eBay and Depop at
+# publish and written into an export. Rounded up to a whole UTC day, so every
+# link minted on one day is the same link and eBay is not made to download an
+# unchanged photo again. A published listing's photos stay public after the
+# signature runs out, so this only bounds how long a link to a DRAFT works.
+MEDIA_LINK_TTL_DAYS = min(90, max(1, _env_int("MEDIA_LINK_TTL_DAYS", 7)))
+# How long a media ticket (the native shell's key for its own photos and
+# videos) lasts: between this many hours and twice it. Deterministic within
+# a period, so an image cache keyed by URL stays warm across app launches.
+MEDIA_TICKET_HOURS = min(168, max(1, _env_int("MEDIA_TICKET_HOURS", 12)))
+
+
 # --- Config warnings -------------------------------------------------------
 # The credentials an operator types by hand into `fly secrets`. Each is paired
 # with the value this module actually resolved, so a name that has a working

@@ -26,7 +26,6 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from email.utils import formatdate, parsedate_to_datetime
 from pathlib import Path
 from typing import Optional
 from urllib.parse import quote, urlencode
@@ -82,6 +81,8 @@ from .services import errorlog
 from .services.background import run_in_background
 from .routers import (admin as admin_routes, auth as auth_routes, deps,
                       inbox as inbox_routes, sale_events as sale_event_routes)
+from .routers import media as media_routes
+from .services import media_access
 
 
 @asynccontextmanager
@@ -14914,6 +14915,12 @@ app.include_router(inbox_routes.router)
 app.include_router(sale_event_routes.router)
 
 
+# --- media tickets: the native shells' key to their own photos ---------------
+# routers/media.py; the rules are services/media_access.
+
+app.include_router(media_routes.router)
+
+
 # --- background removal: the per-seller switch ------------------------------
 # Registered above the generic /api/{marketplace}/status routes, which would
 # otherwise catch /api/bg-removal/status. See services/bg_removal.
@@ -14953,125 +14960,57 @@ def bg_removal_deactivate(request: Request) -> dict:
     return bg_removal.deactivate(uid)
 
 
-def _file_etag(st: os.stat_result) -> str:
-    """The same ETag Starlette's FileResponse sends, computed up front so the
-    304 check below compares against exactly what the browser was given."""
-    base = f"{st.st_mtime}-{st.st_size}"
-    return f'"{hashlib.md5(base.encode(), usedforsecurity=False).hexdigest()}"'
-
-
-def _is_unmodified(request: Optional[Request], etag: str, mtime: float) -> bool:
-    """Whether the client already holds this exact file.
-
-    /media is served no-cache (see _cache_headers), so browsers revalidate on
-    every view. Starlette sets ETag and Last-Modified on a FileResponse but
-    never answers a conditional request with a 304 — without this, "always
-    revalidate" would mean "always re-download every photo", which on a
-    24-photo listing is the wrong trade. With it, an unchanged photo costs a
-    header round trip and no body.
-    """
-    if request is None:
-        return False
-    if_none_match = request.headers.get("if-none-match", "")
-    if if_none_match:
-        # A list, and possibly weak validators ("W/" prefixed) — a match on
-        # any entry means the client is current.
-        return any(tag.strip().removeprefix("W/") == etag
-                   for tag in if_none_match.split(","))
-    since = request.headers.get("if-modified-since", "")
-    if since:
-        try:
-            # Whole seconds on both sides: HTTP dates have no sub-second
-            # precision, so a raw float mtime always looks newer.
-            return int(mtime) <= int(parsedate_to_datetime(since).timestamp())
-        except (TypeError, ValueError):
-            return False
-    return False
-
-
 @app.get("/media/{session_id}/optimized/{name}")
-def media(session_id: str, name: str, request: Request = None, v: str = ""):
-    path = _photo_path(session_id, name, create=False)
+def media(session_id: str, name: str, request: Request = None, v: str = "",
+          sig: str = ""):
+    """A listing photo, for whoever services/media_access says may have it:
+    the owner (cookie or bearer token), anyone holding a signed link (`sig`,
+    what a publish hands eBay), anyone at all for a published listing's
+    photo, and everyone exactly as before while no database is configured.
+    A refusal is the same 404 a missing file gets.
+
+    The same file is served at /media/t/<ticket>/... (routers/media.py) for
+    the native shells, whose <img> cannot carry their bearer token.
+    """
+    path = media_access.photo_path(session_id, name)
     if path is None:
-        raise HTTPException(404, "Not found")
-    if path.is_file():
-        st = path.stat()
-        etag = _file_etag(st)
-        if _is_unmodified(request, etag, st.st_mtime):
-            return Response(status_code=304, headers={
-                "etag": etag,
-                "last-modified": formatdate(st.st_mtime, usegmt=True),
-            })
-        return FileResponse(path)
-    # Local file gone (e.g. freed by the R2 offload) — fall back to R2.
-    if objstore.enabled():
-        key = objstore.key_for(session_id, name)
-        if config.r2_public_urls():
-            # Carry the client's cache-bust version onto the public URL,
-            # otherwise the CDN can keep serving a pre-edit copy (e.g. a
-            # photo rotated after upload).
-            url = objstore.public_url(key)
-            safe_v = "".join(c for c in v if c.isalnum())[:24]
-            if safe_v:
-                url += ("&" if "?" in url else "?") + "v=" + safe_v
-            return RedirectResponse(url)
-        # Presigned mode: never bolt extra params onto the URL (they'd break
-        # the signature), and cap how long browsers may cache the redirect —
-        # the default /media policy (1h) could outlive the signature and
-        # strand clients on an expired URL.
-        url = objstore.url_for(key, expires=3600)
-        if url:
-            return RedirectResponse(
-                url, headers={"Cache-Control": "private, max-age=300"})
-        # Inside this branch, None means the PRESIGN failed — the object store
-        # is configured, so "there is nothing here" is not what happened. 404
-        # is a claim about the photo, and the caller that acts hardest on it is
-        # eBay: this URL is what a publish hands over as <PictureURL>, and its
-        # ingestion reads 404 as "no such photo" and drops or rejects it, where
-        # a 5xx is something it comes back for.
-        log.warning("media: couldn't sign a URL for %s", key)
-        raise HTTPException(
-            503, "That photo is temporarily unavailable — try again shortly.")
-    raise HTTPException(404, "Not found")
+        return media_access.not_found()
+    grant = media_access.authorize(
+        request, session_id, name, media_access.PHOTO, sig=sig,
+        identity=lambda: deps.uid(request))
+    if grant.refusal is not None:
+        return grant.refusal
+    return media_access.photo_response(request, session_id, name, path, grant,
+                                       v=v)
 
 
 @app.get("/media/{session_id}/video/{name}")
 def media_video(session_id: str, name: str, request: Request = None):
-    """Serve a listing's video — the local copy, or the bucket's.
+    """Serve a listing's video — the local copy, or the bucket's — to its
+    owner.
 
     Deliberately a separate route from /media/.../optimized/{name} rather than
     one with a `kind` parameter: the two answer to different rules. A photo is
     mutable at a stable URL (rotate, crop, cut out) and is revalidated on
-    every use; a video is written once under a name carrying its own
-    timestamp and never rewritten. And a video is played, not shown, so this
-    one has to answer Range requests for a browser to seek in it — which
-    FileResponse does and a redirect cannot, hence the local copy first.
+    every use; a video is written once under a name of its own and never
+    rewritten. And a video is played, not shown, so this one has to answer
+    Range requests for a browser to seek in it — which FileResponse does and
+    a redirect cannot, hence the local copy first.
 
     Only the editor reads this. eBay never does: a video reaches eBay by being
     uploaded through the Media API, not by being fetched from a URL, which is
-    the whole difference between this route and the photo one beside it.
+    why no published or signed form opens a video to anyone but its owner.
     """
-    try:
-        safe = storage.safe_video_name(name)
-    except ValueError as exc:
-        raise HTTPException(404, "Not found") from exc
-    path = storage.video_path(session_id) / safe
-    if path.is_file():
-        # FileResponse answers Range, which is what lets the player seek.
-        return FileResponse(path, media_type="video/mp4")
-    # Freed off the volume by the reclaim pass — the normal state for any
-    # video older than a few hours. The bucket is where it lives.
-    if objstore.enabled():
-        url = objstore.url_for(objstore.video_key_for(session_id, safe),
-                               expires=3600)
-        if url:
-            return RedirectResponse(
-                url, headers={"Cache-Control": "private, max-age=300"})
-        # Configured storage that could not sign a URL is not "no such video".
-        log.warning("media: couldn't sign a URL for video %s/%s", session_id, safe)
-        raise HTTPException(
-            503, "That video is temporarily unavailable — try again shortly.")
-    raise HTTPException(404, "Not found")
+    found = media_access.video_file(session_id, name)
+    if found is None:
+        return media_access.not_found()
+    safe, path = found
+    grant = media_access.authorize(
+        request, session_id, safe, media_access.VIDEO,
+        identity=lambda: deps.uid(request))
+    if grant.refusal is not None:
+        return grant.refusal
+    return media_access.video_response(session_id, safe, path, grant)
 
 
 # Clean URLs for the static policy pages (StaticFiles only serves them under
