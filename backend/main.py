@@ -111,17 +111,44 @@ async def _lifespan(_app: FastAPI):
     # deletion backlog above: the obligation outlived the process, so the next
     # one settles it.
     deps.in_background(_settle_owed_refunds, what="owed refunds")
+    # Know about a stop the moment it is asked for, not after the drain: the
+    # clean-stop marker goes down then (so a kill mid-drain still finds it),
+    # and a drafting batch starts no new item. A no-op off the main thread
+    # (the test client) or under a server that kept the default handler.
+    from .services import lifecycle
+
+    lifecycle.install_signal_hook(jobstore.note_clean_stop)
     yield
+    # A stop on purpose: the jobs still running were not ended by anything
+    # wrong with them, and the next boot must not count this restart against
+    # their resume budget (see _resume_interrupted_batches).
+    jobstore.note_clean_stop()
     # The error writer is a daemon thread, so the failures still queued when
     # the process stops -- the last seconds before a deploy or a restart, often
     # the ones worth reading -- died with it. errorlog.flush() drains them on
     # the way out; bounded, because Fly gives a stopping machine seconds and a
     # slow database must not hold up the release replacing it.
-    if errorlog.writer_started():
-        try:
-            await asyncio.wait_for(run_in_threadpool(errorlog.flush), timeout=3)
-        except Exception as exc:  # noqa: BLE001 - never block shutdown
-            log.info("errorlog: shutdown flush incomplete: %s", exc)
+    async def _flush() -> None:
+        if errorlog.writer_started():
+            try:
+                await asyncio.wait_for(run_in_threadpool(errorlog.flush),
+                                       timeout=3)
+            except Exception as exc:  # noqa: BLE001 - never block shutdown
+                log.info("errorlog: shutdown flush incomplete: %s", exc)
+
+    await _flush()
+    # Then the work still in flight on threads of its own (the server has
+    # already waited for its requests): a drafting item or a publish half-way
+    # through is worth a few seconds -- bounded, see lifecycle.SHUTDOWN_GRACE_S.
+    busy = bool(lifecycle.in_flight())
+    left = await lifecycle.settle(lifecycle.SHUTDOWN_GRACE_S)
+    if left:
+        log.warning("shutdown: %d unit(s) of work still running after %.0fs, "
+                    "left to the next boot: %s", len(left),
+                    lifecycle.SHUTDOWN_GRACE_S,
+                    "; ".join(f"{w['kind']} {w['label']}" for w in left[:10]))
+    if busy:
+        await _flush()  # what the finished work had to say on its way out
 
 
 # No /docs, /redoc or /openapi.json: the schema enumerates every admin and
@@ -8926,6 +8953,10 @@ def _resume_interrupted_batches(records: list[dict]) -> set[str]:
     the entire time. This picks the batch back up and optimize_all skips
     straight past what is already done.
     """
+    # The jobs the last process was still running when it stopped ON PURPOSE
+    # (a deploy, a restart from the dashboard): that restart was not their
+    # failure, so it does not spend the budget below. Read once, and gone.
+    clean = jobstore.take_clean_stop()
     resumed: set[str] = set()
     for record in records:
         job_id, staging = record.get("id"), record.get("_staging_id")
@@ -8943,10 +8974,19 @@ def _resume_interrupted_batches(records: list[dict]) -> set[str]:
             # work the seller has already said they don't want.
             continue
         resumes = int(record.get("_resumes") or 0)
-        if resumes >= BULK_MAX_RESUMES:
+        # Excused, up to a limit: a marker that kept naming the same batch
+        # (one that hangs the machine until it is restarted) must not keep it
+        # alive for ever. See jobstore.note_clean_stop.
+        clean_stops = int(record.get("_clean_stops") or 0)
+        spared = job_id in clean and clean_stops < jobstore.MAX_CLEAN_STOPS
+        if resumes >= BULK_MAX_RESUMES and not spared:
             log.warning("bulk %s: interrupted %d time(s) — not picking it up "
                         "again", job_id, resumes)
             continue
+        next_resumes, next_clean_stops = ((resumes, clean_stops + 1) if spared
+                                          else (resumes + 1, clean_stops))
+        attempt = ("after a deploy, not counted" if spared
+                   else f"attempt {next_resumes}")
         uid = record.get("_uid")
         strip_bg = bool(record.get("_strip_bg"))
         if waiting:
@@ -8974,7 +9014,7 @@ def _resume_interrupted_batches(records: list[dict]) -> set[str]:
                 # NOT incremented: nothing failed here, and a seller who
                 # waits out three deploys should still be asked their
                 # question rather than have the batch give up on them.
-                "_resumes": resumes,
+                "_resumes": resumes, "_clean_stops": clean_stops,
                 "_names": names, "_groups": groups, "_done": [], "_inflight": [],
                 # Google's answers the seller may already have read, put
                 # back on the same cards; any the restart cut off mid-search
@@ -9002,7 +9042,7 @@ def _resume_interrupted_batches(records: list[dict]) -> set[str]:
                 "resumed": True, "remove_bg": strip_bg,
                 "_staging_id": staging, "_strip_bg": strip_bg,
                 **_cutout_fields(record),
-                "_resumes": resumes + 1,
+                "_resumes": next_resumes, "_clean_stops": next_clean_stops,
                 "_names": plan["names"], "_groups": plan["groups"],
                 # Nothing is in flight until this run picks an item up; the
                 # ones the dead process held are in plan["precharged"], which
@@ -9030,8 +9070,8 @@ def _resume_interrupted_batches(records: list[dict]) -> set[str]:
                 daemon=True,
             ).start()
             resumed.add(job_id)
-            log.info("bulk %s: resuming drafting after a restart (attempt %d, "
-                     "%d of %d items already saved)", job_id, resumes + 1,
+            log.info("bulk %s: resuming drafting after a restart (%s, "
+                     "%d of %d items already saved)", job_id, attempt,
                      len(plan["done"]), len(plan["groups"]))
             continue
         # session_dir, NOT storage.original_dir: that one calls ensure_session
@@ -9052,15 +9092,15 @@ def _resume_interrupted_batches(records: list[dict]) -> set[str]:
             "remove_bg": strip_bg,
             "_staging_id": staging, "_strip_bg": strip_bg,
             **_cutout_fields(record),
-            "_resumes": resumes + 1,
+            "_resumes": next_resumes, "_clean_stops": next_clean_stops,
         }, uid=uid)
         threading.Thread(
             target=_run_bulk_job, args=(job_id, staging, strip_bg, uid),
             kwargs={"resumed": True}, daemon=True,
         ).start()
         resumed.add(job_id)
-        log.info("bulk %s: resuming after a restart (attempt %d, phase was %s)",
-                 job_id, resumes + 1, record.get("phase"))
+        log.info("bulk %s: resuming after a restart (%s, phase was %s)",
+                 job_id, attempt, record.get("phase"))
     return resumed
 
 
@@ -9442,17 +9482,37 @@ def _draft_bulk_items(job_id: str, remaining: list, ctx: _BulkContext,
     the batch's own failure and travels up unchanged: the drafts its siblings
     finished are already saved, billed and in the queue, because each worker
     publishes its own row rather than waiting to be collected.
+
+    A server that is being stopped (a deploy) is treated like a stop that
+    nobody asked the seller about: the items already running land and are
+    saved, and no new one starts -- it would be paid for and then cut off by
+    the kill. The worker parks instead, the process ends around it, and the
+    next boot carries on from the mirror without counting the restart (see
+    services/lifecycle and _resume_interrupted_batches).
     """
+    from .services import lifecycle
+
+    def _label(gi) -> str:
+        return f"bulk {job_id} item {gi}"
+
+    def _park(left: int) -> None:
+        log.info("bulk %s: the server is stopping; %d item(s) left for the "
+                 "next boot", job_id, left)
+        lifecycle.park()
+
     workers = min(BULK_DRAFT_WORKERS, len(remaining))
     if workers <= 1:
         # One at a time, in group order: the old behaviour exactly, and what
         # BULK_DRAFT_WORKERS=1 buys as an off switch. No warm-up either --
         # the first item warms the cache by drafting, so a separate prefill
         # would be a second write for nothing.
-        for gi in remaining:
+        for n, gi in enumerate(remaining):
+            if lifecycle.stopping():
+                _park(len(remaining) - n)
             _stop_if_cancelled(job_id)
-            if _draft_one_bulk_item(job_id, gi, ctx, progress) is None:
-                break
+            with lifecycle.track("draft", _label(gi)):
+                if _draft_one_bulk_item(job_id, gi, ctx, progress) is None:
+                    break
     else:
         # The identify prompt's static half is prompt-cached, and a cache entry
         # only becomes readable once the request that wrote it starts answering
@@ -9465,14 +9525,19 @@ def _draft_bulk_items(job_id: str, remaining: list, ctx: _BulkContext,
                                 thread_name_prefix="bulk-draft") as pool:
             queue = list(remaining)
             while queue or pending:
-                while queue and not stopped and len(pending) < workers:
+                while (queue and not stopped and len(pending) < workers
+                       and not lifecycle.stopping()):
                     if jobstore.cancel_requested(job_id):
                         stopped = True
                         break
                     gi = queue.pop(0)
-                    pending[pool.submit(_draft_one_bulk_item, job_id, gi,
-                                        ctx, progress)] = gi
+                    pending[pool.submit(lifecycle.run_tracked, "draft",
+                                        _label(gi), _draft_one_bulk_item,
+                                        job_id, gi, ctx, progress)] = gi
                 if not pending:
+                    if queue and not stopped and lifecycle.stopping():
+                        _park(len(queue))
+                        continue
                     break
                 for fut in wait(list(pending), return_when=FIRST_COMPLETED).done:
                     pending.pop(fut)

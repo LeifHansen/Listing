@@ -66,6 +66,9 @@ MIRROR_FIELDS = (
     # originals live, whether the seller asked for cutouts, and how many times
     # we have already tried. See main._resume_interrupted_batches.
     "_staging_id", "_strip_bg", "_resumes",
+    # How many of those restarts were deploys rather than crashes, which do
+    # not spend `_resumes` (bounded on their own; see note_clean_stop).
+    "_clean_stops",
     # What a restart needs to pick a batch back up while it is DRAFTING: the
     # grouping and the photo order it was working from, every item finished
     # so far (a saved listing — never drafted or billed again), and the one
@@ -655,3 +658,89 @@ def reset() -> None:
         _BRIEFS.clear()
     with _MIRROR_LOCK:
         _WRITTEN.clear()
+
+
+# --- infra: a deploy is not the batch's fault ---------------------------------
+# A restart used to spend a batch's resume budget whatever ended the process,
+# so a long batch caught by three deploys was abandoned and refunded although
+# nothing was wrong with it. A process that stops on purpose (a stop signal,
+# or the server's own shutdown) now leaves a marker naming the jobs it was
+# still running; the next boot reads it once, deletes it, and does not count
+# those restarts against them. A crash or an out-of-memory kill leaves no
+# marker, so the guard against a batch that keeps killing the machine still
+# holds. The marker is not a job mirror: it is named so that neither of
+# adopt_mirrors' globs (*.json, *.tmp) ever touches it.
+CLEAN_STOP = "clean-stop.marker"
+# How many restarts in a row one batch may be excused. A deploy cannot be the
+# batch's fault, but a marker that kept being written for the same batch (a
+# batch that hangs the machine until the platform restarts it, say) must not
+# keep it alive for ever: past this, its restarts count again.
+MAX_CLEAN_STOPS = 5
+# Which process wrote a marker. A PID cannot tell: a fresh container starts
+# the server under the same PID every time.
+_BOOT = os.urandom(8).hex()
+# The stop-watch thread writes the marker when the signal arrives and the
+# server's shutdown writes it again after the drain; one at a time.
+_STOP_LOCK = threading.Lock()
+
+
+def _read_clean_stop(path: Path) -> Optional[dict]:
+    try:
+        data = json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+    except Exception:  # noqa: BLE001 - torn or hand-edited: excuse nothing
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _marker_jobs(data: dict) -> set[str]:
+    jobs = data.get("jobs")
+    if not isinstance(jobs, list):
+        return set()
+    return {job_id for job_id in jobs if isinstance(job_id, str) and job_id}
+
+
+def note_clean_stop() -> None:
+    """Record that this process is stopping on purpose, and which jobs it is
+    leaving unfinished. Idempotent; best-effort; never raises."""
+    with _LOCK:
+        running = {job_id for job_id, record in _JOBS.items()
+                   if not record.get("done")}
+    path = _mirror_dir() / CLEAN_STOP
+    part = path.with_name(path.name + ".part")
+    try:
+        with _STOP_LOCK:
+            earlier = _read_clean_stop(path)
+            if earlier and earlier.get("boot") != _BOOT:
+                # The last process's marker, not read yet: this one was told
+                # to stop while it was still booting. Its jobs are still owed
+                # their excuse, so they stay on the list.
+                running |= _marker_jobs(earlier)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            part.write_text(json.dumps({"at": time.time(), "boot": _BOOT,
+                                        "jobs": sorted(running)}))
+            os.replace(part, path)
+    except Exception as exc:  # noqa: BLE001 - a full volume must not block a stop
+        log.warning("jobstore: could not record the clean stop: %s", exc)
+        return
+    if running:
+        log.info("jobstore: stopping with %d job(s) unfinished; the next boot "
+                 "picks them up without counting this restart", len(running))
+
+
+def take_clean_stop() -> set[str]:
+    """The jobs the last process left unfinished when it stopped on purpose.
+
+    Read once: the marker is deleted as it is read, so it can excuse one
+    restart and no more. Empty when the last process did not stop cleanly."""
+    path = _mirror_dir() / CLEAN_STOP
+    data = _read_clean_stop(path)
+    if data is None:
+        return set()
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:  # read-only volume: MAX_CLEAN_STOPS still bounds it
+        log.warning("jobstore: could not remove the clean-stop marker: %s", exc)
+    return _marker_jobs(data)
+
