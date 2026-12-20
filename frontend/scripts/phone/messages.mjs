@@ -378,6 +378,30 @@ const ETSY = {
   },
 };
 
+// What the server proposes for the three eBay policies.
+const POLICY_PREVIEW = {
+  kinds: {
+    fulfillment: { title: "Postage", name: "Thryft postage", terms: [
+      { label: "Service", value: "USPS Ground Advantage", detail: "" },
+      { label: "Dispatch", value: "2 business days", detail: "eBay scores you on dispatching within this window." },
+      { label: "Where you post to", value: "The United States only", detail: "" }] },
+    payment: { title: "Payment", name: "Thryft payment", terms: [
+      { label: "Immediate payment", value: "Required on Buy It Now", detail: "" }] },
+    return: { title: "Returns", name: "Thryft returns", terms: [
+      { label: "Returns", value: "Accepted within 30 days", detail: "" },
+      { label: "Return postage", value: "The buyer pays", detail: "Buyers see this before they buy." }] },
+  },
+  options: { service_code: "USPSGroundAdvantage", handling_days: 2, return_days: 30, return_payer: "BUYER", immediate_pay: true },
+  services: [{ code: "USPSGroundAdvantage", label: "USPS Ground Advantage", note: "2-5 days" },
+    { code: "USPSPriority", label: "USPS Priority Mail" }],
+  choices: { handling_days: [0, 1, 2, 3], return_days: [14, 30, 60] },
+};
+
+// The manager's selection and bulk bar are another package's, and are
+// held by its own legs: here they are only the way in, so they are pressed
+// rather than tapped.
+const press = (locator) => locator.first().evaluate((el) => el.click());
+
 async function openWizard(page) {
   const boxes = page.locator('[aria-label^="Select \\""]');
   const n = Math.min(2, await boxes.count());
@@ -385,13 +409,35 @@ async function openWizard(page) {
   await page.waitForTimeout(300);
   const direct = page.getByRole("button", { name: /Crosspost to Etsy/ });
   if (await direct.count() && await direct.first().isVisible()) {
-    await direct.first().click();
+    await press(direct);
   } else {
-    await page.getByRole("button", { name: /More bulk actions/ }).first().click();
+    await press(page.getByRole("button", { name: /More bulk actions/ }));
     await page.waitForTimeout(300);
-    await page.getByRole("menuitem", { name: /Crosspost to Etsy/ }).first().click();
+    await press(page.getByRole("menuitem", { name: /Crosspost to Etsy/ }));
   }
   await page.waitForTimeout(900);
+}
+
+// Measure a dialog on its own. The screen behind a modal is inert, and in
+// this build the manager's marketplace filter runs past the edge of a 320px
+// phone (by 1px, and by 158px at 200% text: a hand-off to its package),
+// which makes the browser lay the whole page out wider than the screen, the
+// dialog with it. Out of the way, the dialog is laid out at the phone's own
+// width, which is what is being asked here.
+async function alone(page, t) {
+  await page.evaluate(() => { document.getElementById("root").style.display = "none"; });
+  await page.waitForTimeout(400);
+  const vw = await page.evaluate(() => innerWidth);
+  t.expect(vw === t.screen.width, `the page is laid out ${vw}px wide on a ${t.screen.width}px phone`);
+}
+
+// A tick box can sit under the pinned row at the end of a scroll; a thumb
+// scrolls it up first.
+async function tick(page, text) {
+  const label = page.locator("[role=dialog] label", { hasText: text });
+  await label.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await label.click();
+  await page.waitForTimeout(150);
 }
 
 // The dialog's own measures: does it fill the screen, and is this button on
@@ -459,6 +505,15 @@ const fills = (page) => page.evaluate(() => {
   return { w: Math.round(r.width), h: Math.round(r.height), vw: innerWidth, vh: innerHeight };
 });
 
+// How much of the screen the pinned row takes: the list above it has to
+// keep room to be read.
+const rowShare = (page) => page.evaluate(() => {
+  const d = document.querySelector("[role=dialog]");
+  const rows = [...d.querySelectorAll("div")].filter((n) => getComputedStyle(n).position === "sticky");
+  const row = rows.at(-1);
+  return row ? Math.round(row.getBoundingClientRect().height / innerHeight * 100) : 0;
+});
+
 legs.push(
   {
     name: "the crosspost wizard is the whole screen with its reasons written out and its buttons in reach",
@@ -468,8 +523,10 @@ legs.push(
       const { page } = await t.open({ api: t.makeApi({ live: 2, drafts: 0, extra: ETSY }) });
       await t.tab(page, "Manage");
       await openWizard(page);
+      await alone(page, t);
       const f = await fills(page);
-      t.expect(f.w === f.vw && f.h >= f.vh, `the wizard is ${f.w}x${f.h} on a ${f.vw}x${f.vh} screen`);
+      t.expect(f.w === t.screen.width && f.vw === t.screen.width && f.h >= f.vh,
+        `the wizard is ${f.w}x${f.h} on a ${t.screen.width}x${f.vh} screen (laid out ${f.vw} wide)`);
       const pick = await page.evaluate(() => ({
         text: document.querySelector("[role=dialog]").textContent,
         titles: [...document.querySelectorAll("[role=dialog] [title]")].map((n) => n.getAttribute("title")),
@@ -495,8 +552,7 @@ legs.push(
       t.none(await fingerTaps(page), "questions-step controls (the checkboxes) that cannot be tapped cleanly");
       await pinned(page, t, "Back", "questions step");
       // Review is the step's way on once the seller has said what they sell.
-      await page.locator("[role=dialog] label", { hasText: "the only things Etsy allows" }).click();
-      await page.waitForTimeout(150);
+      await tick(page, "the only things Etsy allows");
       await pinned(page, t, "Review 2", "questions step");
       t.none(await page.evaluate(() => window.__phone.smallText({ scope: "[role=dialog]" })), "questions-step text too small to read");
       t.none(await page.evaluate(() => window.__phone.unnamed({ scope: "[role=dialog]" })), "questions-step controls with no name");
@@ -524,35 +580,61 @@ legs.push(
     devices: ["se", "iphone"],
     themes: ["light", "dark"],
     async run(t) {
-      const preview = {
-        kinds: {
-          fulfillment: { title: "Postage", name: "Thryft postage", terms: [
-            { label: "Service", value: "USPS Ground Advantage", detail: "" },
-            { label: "Dispatch", value: "2 business days", detail: "eBay scores you on dispatching within this window." },
-            { label: "Where you post to", value: "The United States only", detail: "" }] },
-          payment: { title: "Payment", name: "Thryft payment", terms: [
-            { label: "Immediate payment", value: "Required on Buy It Now", detail: "" }] },
-          return: { title: "Returns", name: "Thryft returns", terms: [
-            { label: "Returns", value: "Accepted within 30 days", detail: "" },
-            { label: "Return postage", value: "The buyer pays", detail: "Buyers see this before they buy." }] },
-        },
-        options: { service_code: "USPSGroundAdvantage", handling_days: 2, return_days: 30, return_payer: "BUYER", immediate_pay: true },
-        services: [{ code: "USPSGroundAdvantage", label: "USPS Ground Advantage", note: "2-5 days" },
-          { code: "USPSPriority", label: "USPS Priority Mail" }],
-        choices: { handling_days: [0, 1, 2, 3], return_days: [14, 30, 60] },
-      };
-      const { page } = await t.open({ api: t.makeApi({ extra: { "/api/ebay/policy-preview": preview } }) });
+      const { page } = await t.open({ api: t.makeApi({ extra: { "/api/ebay/policy-preview": POLICY_PREVIEW } }) });
       await t.tab(page, "Account");
-      await page.getByRole("button", { name: /Create my policies/ }).first().evaluate((el) => el.click());
+      await press(page.getByRole("button", { name: /Create my policies/ }));
       await page.waitForTimeout(900);
+      await alone(page, t);
       const f = await fills(page);
-      t.expect(f.w === f.vw && f.h >= f.vh, `the terms are ${f.w}x${f.h} on a ${f.vw}x${f.vh} screen`);
+      t.expect(f.w === t.screen.width && f.vw === t.screen.width && f.h >= f.vh,
+        `the terms are ${f.w}x${f.h} on a ${t.screen.width}x${f.vh} screen (laid out ${f.vw} wide)`);
       await pinned(page, t, "Create these policies", "policy terms");
       await pinned(page, t, "Cancel", "policy terms");
       t.none(await fingerTaps(page), "terms controls that cannot be tapped cleanly");
       t.none(await page.evaluate(() => window.__phone.smallText({ scope: "[role=dialog]" })), "terms text too small to read");
       t.none(await t.axe(page, { include: ["[role=dialog]"] }), "axe, policy terms");
       await t.shot(page, "policy-terms");
+    },
+  },
+  {
+    name: "at the largest text size the wizard and the policy terms still fit",
+    devices: ["se", "iphone"],
+    async run(t) {
+      const { page } = await t.open({ api: t.makeApi({ live: 2, drafts: 0, extra: ETSY }), textScale: 2 });
+      await t.tab(page, "Manage");
+      await openWizard(page);
+      await alone(page, t);
+      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the wizard scrolls sideways at 200%");
+      await pinned(page, t, "Continue", "listings step at 200%");
+      await pinned(page, t, "Close", "listings step at 200%");
+      const share = await rowShare(page);
+      t.expect(share <= 50, `the pinned row takes ${share}% of the screen at 200%`);
+      t.none(await fingerTaps(page), "wizard controls that cannot be tapped cleanly at 200%");
+      await t.shot(page, "wizard-200");
+      await page.locator("[role=dialog] button", { hasText: "Continue" }).click();
+      await page.waitForTimeout(400);
+      await tick(page, "the only things Etsy allows");
+      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the questions scroll sideways at 200%");
+      await pinned(page, t, "Review 2", "questions step at 200%");
+      t.none(await fingerTaps(page), "questions-step controls that cannot be tapped cleanly at 200%");
+      await t.shot(page, "wizard-questions-200");
+      await page.locator("[role=dialog] button", { hasText: "Review 2" }).click();
+      await page.waitForTimeout(700);
+      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the review scrolls sideways at 200%");
+      await pinned(page, t, "Crosspost 1", "review step at 200%");
+      t.none(await fingerTaps(page), "review controls that cannot be tapped cleanly at 200%");
+      await t.shot(page, "wizard-review-200");
+
+      const terms = (await t.open({ api: t.makeApi({ extra: { "/api/ebay/policy-preview": POLICY_PREVIEW } }), textScale: 2 })).page;
+      await t.tab(terms, "Account");
+      await press(terms.getByRole("button", { name: /Create my policies/ }));
+      await terms.waitForTimeout(900);
+      await alone(terms, t);
+      t.expect(!(await terms.evaluate(() => window.__phone.overflow())), "the policy terms scroll sideways at 200%");
+      await pinned(terms, t, "Create these policies", "policy terms at 200%");
+      await pinned(terms, t, "Cancel", "policy terms at 200%");
+      t.none(await fingerTaps(terms), "terms controls that cannot be tapped cleanly at 200%");
+      await t.shot(terms, "policy-terms-200");
     },
   },
 );

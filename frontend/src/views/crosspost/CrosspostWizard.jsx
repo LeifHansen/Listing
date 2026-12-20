@@ -452,68 +452,62 @@ export function CrosspostWizard({ items, onClose }) {
     ),
   }[step];
 
+  // Each step's line -- what pressing its button will do: how many, and
+  // what it costs -- and its buttons.
   const footer = {
-    pick: (
-      <>
-        <p className="text-14 text-ink tabular-nums" data-tally>
-          {t.ready} ready · {t.needing} need something · {t.skipped} skipped
-        </p>
-        <div className="flex items-center gap-2">
+    pick: {
+      note: `${t.ready} ready · ${t.needing} need something · ${t.skipped} skipped`,
+      actions: (
+        <>
           <Button variant="secondary" onClick={onClose}>Close</Button>
           <Button variant="primary" disabled={!goable.length}
             onClick={() => setStep("defaults")}>
             <ArrowRightLeft aria-hidden /> Continue ({goable.length})
           </Button>
-        </div>
-      </>
-    ),
-    defaults: (
-      <>
-        {/* What it costs, in the footer where the button is, rather than in
-            the picker's tooltip: a listing fee per listing is the one thing
-            a seller crossposting a whole store must not find out after. */}
-        <p className="text-14 text-ink">
-          {mode === "live"
-            ? `Etsy charges its listing fee for each one that goes live — that's ${goable.length} listing${goable.length === 1 ? "" : "s"}.`
-            : "Etsy drafts — no fee until you publish them."}
-        </p>
-        <div className="flex items-center gap-2">
+        </>
+      ),
+    },
+    // What it costs, beside the button, rather than in the picker's
+    // tooltip: a listing fee per listing is the one thing a seller
+    // crossposting a whole store must not find out after.
+    defaults: {
+      note: mode === "live"
+        ? `Etsy charges its listing fee for each one that goes live — that's ${goable.length} listing${goable.length === 1 ? "" : "s"}.`
+        : "Etsy drafts — no fee until you publish them.",
+      actions: (
+        <>
           <Button variant="secondary" onClick={() => setStep("pick")}>Back</Button>
           <Button variant="primary" disabled={!attested || busy} loading={busy}
             onClick={loadReview}>
             Review {goable.length}
           </Button>
-        </div>
-      </>
-    ),
-    review: (
-      <>
-        <p className="text-14 text-ink">
-          {mode === "live"
-            ? "Publishing live — Etsy charges its listing fee per listing."
-            : "Sending as Etsy drafts."}
-        </p>
-        <div className="flex items-center gap-2">
+        </>
+      ),
+    },
+    review: {
+      note: mode === "live"
+        ? "Publishing live — Etsy charges its listing fee per listing."
+        : "Sending as Etsy drafts.",
+      actions: (
+        <>
           <Button variant="secondary" onClick={() => setStep("defaults")}>Back</Button>
           <Button variant="primary" disabled={!sendable.length || busy} onClick={run}>
             <ArrowRightLeft aria-hidden /> Crosspost {sendable.length}
           </Button>
-        </div>
-      </>
-    ),
-    run: (
-      <>
-        <p className="text-14 text-ink">
-          {progress?.cancelled ? "Stopped." : busy ? "Sending one at a time…" : "Finished."}
-        </p>
-        <div className="flex items-center gap-2">
+        </>
+      ),
+    },
+    run: {
+      note: progress?.cancelled ? "Stopped." : busy ? "Sending one at a time…" : "Finished.",
+      actions: (
+        <>
           {busy && <Button variant="danger" onClick={stop}>Stop</Button>}
           <Button variant="secondary" onClick={onClose}>
             {busy ? "Close" : "Done"}
           </Button>
-        </div>
-      </>
-    ),
+        </>
+      ),
+    },
   }[step];
 
   return (
@@ -533,6 +527,13 @@ export function CrosspostWizard({ items, onClose }) {
         {STEP_TITLES[step]}
       </h3>
       {body}
+      {/* At 200% text on a phone the step's line reads here, at the end of
+          the step, and the pinned row below keeps only its buttons, one
+          above the other: side by side they ran off a 320px screen, and
+          with the line beside them the row took half of it. */}
+      <p className="mt-4 hidden text-14 text-ink tabular-nums max-sm:bigtext:block">
+        {footer.note}
+      </p>
       {/* The step's buttons, pinned to the bottom of the screen on a phone
           however long the list above them runs. Sticky inside the dialog's
           own scroller, which is above the tab bar and the rest of the
@@ -540,9 +541,16 @@ export function CrosspostWizard({ items, onClose }) {
       <div className={cn(
         "mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4",
         "max-sm:sticky max-sm:bottom-0 max-sm:z-10 max-sm:-mx-4 max-sm:bg-card max-sm:px-4",
-        "max-sm:pb-[max(0.75rem,var(--safe-bottom))]",
+        "max-sm:pb-[max(0.75rem,var(--safe-bottom))] max-sm:bigtext:pt-3",
       )}>
-        {footer}
+        <p className="text-14 text-ink tabular-nums max-sm:bigtext:hidden"
+          data-tally={step === "pick" ? "" : undefined}>
+          {footer.note}
+        </p>
+        <div className={cn("flex items-center gap-2",
+          "max-sm:bigtext:w-full max-sm:bigtext:flex-col max-sm:bigtext:items-stretch")}>
+          {footer.actions}
+        </div>
       </div>
     </Dialog>
   );
