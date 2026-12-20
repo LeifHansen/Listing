@@ -19,9 +19,10 @@ import { PhotoroomProvider } from "@/lib/bgRemoval/providers/photoroom";
 import { useLocalCutout } from "@/lib/bgRemoval/useLocalCutout";
 import {
   ERASE, RESTORE, applySnapshot, compose, createHistory, drawStroke,
-  layersFrom, pushOperation, pushStroke, releaseLayers, replay, rotateQuarter,
-  snapshot,
+  landOperation, layersFrom, pushOperation, pushStroke, release, releaseLayers,
+  replay, rotateQuarter, snapshot,
 } from "./editorLayers";
+import { useStudioLayout } from "./studio/useStudioLayout";
 
 /* Photo studio — a small toolbar of one-tap tools, all previewed on the canvas
    (nothing is stored until Save):
@@ -63,6 +64,21 @@ function Tool({ icon: Icon, label, active, className, ...props }) {
     </button>
   );
 }
+
+// The studio on a phone: the panel is the screen. The Dialog's own header
+// (the title its aria-labelledby points at, and its X) stays in the DOM but
+// out of sight -- the studio's own bar carries Cancel and Save instead.
+const PHONE_PANEL = [
+  "max-sm:h-dvh max-sm:p-0 flex flex-col overflow-hidden",
+  "[&>div:first-child]:sr-only [&>div:first-child>button]:hidden",
+];
+// On its side the phone is wider than the Dialog's full-screen breakpoint,
+// so the panel fills the frame the scrim keeps clear of the notch and the
+// home indicator itself.
+const WIDE_PANEL = [
+  "p-0 my-0 max-w-none rounded-card",
+  "h-[calc(100dvh-max(1rem,var(--safe-top))-max(1rem,var(--safe-bottom)))]",
+];
 
 function canvasBlob(canvas, type = "image/jpeg", q = 0.92) {
   return new Promise((r) => canvas.toBlob(r, type, q));
@@ -110,6 +126,15 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
   const layersRef = useRef(null);
   const strokesRef = useRef([]);
   const historyRef = useRef(createHistory());
+  // The canvas element changes when the studio changes shape (a phone
+  // turned on its side): the new one is drawn at once, from the layers.
+  // The one leaving the page -- that, or the studio closing -- gives its
+  // full-size backing store back now rather than whenever it is collected.
+  const setCanvas = useCallback((node) => {
+    if (!node) release(canvasRef.current);
+    canvasRef.current = node;
+    if (node && layersRef.current) compose(layersRef.current, node);
+  }, []);
   const strokeRef = useRef(null);      // the stroke currently under the finger
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
@@ -118,6 +143,20 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
   const brushModeRef = useRef(ERASE);
   const [saving, setSaving] = useState(false);
   const [aiBusy, setAiBusy] = useState(null); // destructive op running (locks Save)
+  const [restoring, setRestoring] = useState(false);
+  // One lock for everything that is out: a cut, a Save, a Restore. The lock
+  // used to look at the cut alone, so with a Save in flight Cancel, Escape
+  // and every tool stayed live: strokes painted after tapping Save were not
+  // in the picture sent and vanished when it closed the studio.
+  const busy = !!aiBusy || saving || restoring;
+  const busyRef = useRef(false);
+  useEffect(() => { busyRef.current = busy; }, [busy]);
+  // Big operations that have landed and not been undone. With the strokes,
+  // this is what "the seller changed something" means. Counted, not read off
+  // the history: the history drops its oldest entries past its cap, and an
+  // edit does not stop being an edit when its undo step is gone.
+  const opDepthRef = useRef(0);
+  const isDirty = () => strokesRef.current.length > 0 || opDepthRef.current > 0;
   // Manual crop tool: drag a rect, then Apply.
   const [tool, setTool] = useState("brush"); // "brush" | "crop"
   const toolRef = useRef("brush");
@@ -127,6 +166,9 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
   const { toast, confirm } = useToast();
   const { bgRemoval, loadBgRemovalStatus, openSettings, cutoutQueue } = useApp();
   const local = useLocalCutout();
+  // A phone upright, a phone on its side, or the desktop dialog.
+  const layout = useStudioLayout();
+  const phone = layout !== "desk";
   // The cloud: a seller who switched it on, while the app's month of it is
   // not spent. The device needs neither.
   const canCloud = !!(bgRemoval?.available && bgRemoval?.active
@@ -199,25 +241,20 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
   }, []);
 
   // Replace the cutout layer with the result of a big operation, recording
-  // the before/after so it can be undone like anything else.
-  const commitOperation = useCallback((nextSource, { keepStrokes = false } = {}) => {
+  // the before/after so it can be undone like anything else. The picture is
+  // drawn into the stack's own canvases (see landOperation), which keeps the
+  // ORIGINAL underneath for Restore unless the operation moved the frame.
+  const commitOperation = useCallback((nextSource, { keepStrokes = false, newFrame = false } = {}) => {
     const layers = layersRef.current;
     if (!layers) return;
     const before = snapshot(layers, strokesRef.current);
-    const next = layersFrom(nextSource);
-    // The ORIGINAL is carried forward, not replaced: it is the thing Restore
-    // paints back, and a cutout that replaced it would leave nothing to
-    // restore FROM. Crop is the exception -- it changes the frame, so the
-    // original has to be re-cut to match, which layersFrom already did.
     if (!keepStrokes) strokesRef.current = [];
-    if (layers.width === next.width && layers.height === next.height) {
-      next.original = layers.original;
-    }
-    layersRef.current = next;
-    replay(next, strokesRef.current);
+    landOperation(layers, nextSource, { newFrame });
+    replay(layers, strokesRef.current);
     redraw();
     pushOperation(historyRef.current, before,
-                  snapshot(next, strokesRef.current));
+                  snapshot(layers, strokesRef.current));
+    opDepthRef.current += 1;
     syncHistory();
   }, [redraw, syncHistory]);
 
@@ -230,6 +267,7 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
       replay(layersRef.current, strokesRef.current);
     } else {
       strokesRef.current = applySnapshot(layersRef.current, entry.before);
+      opDepthRef.current = Math.max(0, opDepthRef.current - 1);
     }
     clearOverlay();
     redraw();
@@ -265,6 +303,7 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
       drawStroke(layersRef.current, entry.stroke);
     } else {
       strokesRef.current = applySnapshot(layersRef.current, entry.after);
+      opDepthRef.current += 1;
     }
     clearOverlay();
     redraw();
@@ -320,6 +359,7 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
       releaseLayers(layersRef.current, historyRef.current);
       layersRef.current = layersFrom(img);
       strokesRef.current = [];
+      opDepthRef.current = 0;
       historyRef.current = createHistory();
       syncHistory();
       redraw();
@@ -346,7 +386,7 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
 
   const removeBg = useCallback(async () => {
     const canvas = canvasRef.current;
-    if (!canvas || aiBusy) return;
+    if (!canvas || busyRef.current) return;
     // Neither this device nor the cloud can do it for this seller: the
     // server would refuse it (409), so send the seller to the one place that
     // can switch it on instead of to an error.
@@ -423,14 +463,14 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
     } finally {
       setAiBusy(null);
     }
-  }, [aiBusy, canCut, canCloud, local.usable, sessionId, name, photoKey, applyPreview,
+  }, [canCut, canCloud, local.usable, sessionId, name, photoKey, applyPreview,
       toast, confirm, onClose, openSettings, loadBgRemovalStatus,
       bgRemoval?.available]);
 
   // "Enhance with cloud": Photoroom's cutout of the photo, for a seller who
   // switched cloud removal on -- an explicit, paid step, never automatic here.
   const enhanceWithCloud = useCallback(async () => {
-    if (aiBusy || !layersRef.current) return;
+    if (busyRef.current || !layersRef.current) return;
     if (!canCloud) {
       onClose?.();
       openSettings("bg-removal");
@@ -453,14 +493,14 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
     } finally {
       setAiBusy(null);
     }
-  }, [aiBusy, canCloud, sessionId, name, photoKey, applyPreview, toast, onClose,
+  }, [canCloud, sessionId, name, photoKey, applyPreview, toast, onClose,
       openSettings, loadBgRemovalStatus]);
 
   // The same device cut on another colour: the matte is reused, nothing is
   // cut again.
   const recolour = useCallback(async (background) => {
     const c = cutRef.current;
-    if (!c || aiBusy) return;
+    if (!c || busyRef.current) return;
     const startedOn = photoKey;
     setAiBusy("Changing the background…");
     try {
@@ -476,12 +516,12 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
     } finally {
       setAiBusy(null);
     }
-  }, [aiBusy, sessionId, name, photoKey, applyPreview, toast]);
+  }, [sessionId, name, photoKey, applyPreview, toast]);
 
   // The item on nothing, as a PNG, for the seller to use anywhere.
   const downloadPng = useCallback(async () => {
     const c = cutRef.current;
-    if (!c || aiBusy) return;
+    if (!c || busyRef.current) return;
     setAiBusy("Preparing the PNG…");
     try {
       const out = await composeMask({ sessionId, name, blob: c.blob, mask: c.mask,
@@ -497,7 +537,7 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
     } finally {
       setAiBusy(null);
     }
-  }, [aiBusy, sessionId, name, toast]);
+  }, [sessionId, name, toast]);
 
   // Auto levels — a percentile contrast/brightness stretch, done right on the
   // canvas so it's instant (no round-trip). Ignores the darkest/lightest 0.5%
@@ -509,7 +549,7 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
   // already full and says so rather than committing an invisible step.
   const autoLevels = useCallback(() => {
     const layers = layersRef.current;
-    if (!layers || aiBusy) return;
+    if (!layers || busyRef.current) return;
     const canvas = layers.cutout;
     const ctx = canvas.getContext("2d");
     const px = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -539,11 +579,12 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
     next.height = canvas.height;
     next.getContext("2d").putImageData(px, 0, 0);
     commitOperation(next, { keepStrokes: true });
-  }, [aiBusy, commitOperation, toast]);
+    release(next);
+  }, [commitOperation, toast]);
 
   // Manual crop: toggle the tool, drag a rect, Apply.
   const toggleCropTool = useCallback(() => {
-    if (aiBusy) return;
+    if (busyRef.current) return;
     setCropRect(null);
     liveRect.current = null;
     cropStart.current = null;
@@ -553,7 +594,7 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
       return;
     }
     setTool("crop");
-  }, [aiBusy, clearOverlay]);
+  }, [clearOverlay]);
 
   const applyCrop = useCallback(async () => {
     const canvas = canvasRef.current;
@@ -572,7 +613,8 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
     liveRect.current = null;
     clearOverlay();
     setTool("brush");
-    commitOperation(tmp);
+    commitOperation(tmp, { newFrame: true });
+    release(tmp);
   }, [cropRect, clearOverlay, commitOperation]);
 
   // Rotate 90° clockwise. On the canvas, not through /api/rotate-image: the
@@ -583,7 +625,7 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
   const rotate = useCallback(() => {
     const canvas = canvasRef.current;
     const layers = layersRef.current;
-    if (!canvas || !layers || aiBusy) return;
+    if (!canvas || !layers || busyRef.current) return;
     // Compose fresh: Compare may have painted the original onto the canvas.
     compose(layers, canvas);
     // A half-dragged crop belongs to the old frame.
@@ -591,8 +633,10 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
     liveRect.current = null;
     cropStart.current = null;
     clearOverlay();
-    commitOperation(rotateQuarter(canvas));
-  }, [aiBusy, clearOverlay, commitOperation]);
+    const turned = rotateQuarter(canvas);
+    commitOperation(turned, { newFrame: true });
+    release(turned);
+  }, [clearOverlay, commitOperation]);
 
   // Crop applies the moment you release the drag — no separate Apply button.
   useEffect(() => {
@@ -663,7 +707,31 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
       };
       drawCropOverlay(liveRect.current);
     };
+    // A stroke the finger did not finish: a second finger (a pinch is not a
+    // brush stroke) or a touch the system took back -- an incoming call, an
+    // edge swipe, palm rejection. The half-drawn stroke used to stay on the
+    // canvas, out of the history: Undo could not remove it and Save wrote
+    // it. Put the layers back to the strokes that were committed.
+    const abortStroke = () => {
+      if (painting.current) {
+        painting.current = false;
+        strokeRef.current = null;
+        if (layersRef.current) {
+          replay(layersRef.current, strokesRef.current);
+          compose(layersRef.current, canvas);
+        }
+      }
+      if (cropStart.current) {
+        cropStart.current = null;
+        liveRect.current = null;
+        drawCropOverlay(null);
+      }
+    };
+    const twoFingers = (e) => !!e.touches && e.touches.length > 1;
     const start = (e) => {
+      // Nothing is drawn while a cut, a Save or a Restore is out.
+      if (busyRef.current) return;
+      if (twoFingers(e)) { abortStroke(); return; }
       if (toolRef.current === "crop") {
         cropStart.current = point(e);
         liveRect.current = null;
@@ -683,6 +751,7 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
       e.preventDefault();
     };
     const move = (e) => {
+      if (twoFingers(e)) { abortStroke(); return; }
       if (toolRef.current === "crop") {
         if (cropStart.current) { cropDragTo(e); e.preventDefault(); }
         return;
@@ -713,6 +782,7 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
     canvas.addEventListener("touchstart", start, { passive: false });
     canvas.addEventListener("touchmove", move, { passive: false });
     canvas.addEventListener("touchend", end);
+    canvas.addEventListener("touchcancel", abortStroke);
     return () => {
       canvas.removeEventListener("mousedown", start);
       canvas.removeEventListener("mousemove", move);
@@ -720,8 +790,9 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
       canvas.removeEventListener("touchstart", start);
       canvas.removeEventListener("touchmove", move);
       canvas.removeEventListener("touchend", end);
+      canvas.removeEventListener("touchcancel", abortStroke);
     };
-  }, [name, drawCropOverlay]);
+  }, [name, layout, drawCropOverlay]);
 
   // "Restore original" — the photo as uploaded, before the pass touched it.
   //
@@ -735,24 +806,30 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
   // Confirmed first, because it throws away editing done since — and the
   // server snapshots the outgoing copy to history, so it is not a one-way
   // door either.
-  const [restoring, setRestoring] = useState(false);
   const restoreOriginal = async () => {
-    if (!name) return;
+    if (!name || busyRef.current) return;
     if (!(await confirm({
       title: "Restore the original photo?",
       message: "Undoes the background removal and every edit to this photo.",
       confirmLabel: "Restore it",
     }))) return;
+    // The photo this was asked for. The file is rewritten whichever photo is
+    // open when the answer comes; the canvas is only reloaded if it is still
+    // this one's -- forgetting the cut on screen, or repainting, for another
+    // photo would throw that photo's edits away.
+    const startedOn = photoKey;
     setRestoring(true);
     try {
       await studioCall("/api/image/restore-original", sessionId, name);
-      forgetCut();
-      await load();      // repaint from the file the server just rewrote
+      if (nameRef.current === startedOn) {
+        forgetCut();
+        await load();      // repaint from the file the server just rewrote
+      }
       onSaved();
     } catch (e) {
       // The originals are pruned on a timer, so "there is nothing to restore"
       // is a real answer and the server's sentence says so.
-      toast(e.message, { kind: "error" });
+      if (nameRef.current === startedOn) toast(e.message, { kind: "error" });
     } finally {
       setRestoring(false);
     }
@@ -760,9 +837,23 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
 
   const save = async () => {
     const canvas = canvasRef.current;
+    if (busyRef.current) return;
     // Nothing to save until the photo has landed: the canvas is still blank
     // (or the last photo's), and writing it would replace this one's file.
     if (!canvas || !name || !layersRef.current) return;
+    // Nothing changed: nothing to write. Saving anyway re-encoded the photo,
+    // snapshotted it, pushed it to storage again and -- by changing its
+    // date -- made the photo as shot and its matte stale, which is what
+    // Restore item reaches back to.
+    if (!isDirty()) { onClose(); return; }
+    // The studio this Save was for. It may land after the seller has moved
+    // to another photo (the parent can change the open photo under a Save in
+    // flight), and closing then would throw THAT photo's edits away.
+    const startedOn = photoKey;
+    const done = () => {
+      onSaved();
+      if (nameRef.current === startedOn) onClose();
+    };
     // Compose fresh rather than trusting whatever is on screen — Compare
     // paints the original onto this canvas, and a save mid-hold would
     // otherwise write the un-edited photo.
@@ -780,8 +871,7 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
         await applyMask({ sessionId, name, mask: c.mask, sourceSha: c.sourceSha,
                           provider: c.provider, platform: c.platform,
                           origin: "studio" });
-        onSaved();
-        onClose();
+        done();
         return;
       } catch (e) {
         // The photo changed under the cut, or the server would not take the
@@ -790,13 +880,12 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
         setSaving(false);
       }
     }
-    const blob = await canvasBlob(canvas);
-    if (!blob) { toast("Couldn't export the edited image.", { kind: "error" }); return; }
     setSaving(true);
     try {
+      const blob = await canvasBlob(canvas);
+      if (!blob) { toast("Couldn't export the edited image.", { kind: "error" }); return; }
       await studioCall("/api/edit-image", sessionId, name, blob);
-      onSaved();
-      onClose();
+      done();
     } catch (e) {
       toast(`Save failed: ${e.message}`, { kind: "error" });
     } finally {
@@ -804,124 +893,194 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
     }
   };
 
-  return (
-    // Locked shut while AI work is out, X, Escape and backdrop included --
-    // the same reason Cancel is disabled below.
-    <Dialog open={!!name} onClose={aiBusy ? () => {} : onClose} title="Photo studio" wide>
-      <div className="flex items-center gap-1 p-1.5 mb-2 rounded-[14px] bg-bg-sunken border border-line overflow-x-auto">
-        {offerCut && (
-          <Tool icon={Eraser} label="Remove BG" onClick={removeBg} disabled={!!aiBusy} />
-        )}
-        {/* After a cut made on this device: the same cut on another colour,
-            handed over transparent, or done again by the cloud. */}
-        {lastCut && lastCut.name === name && !lastCut.cloud && (
-          <>
-            <label className={cn(
-              "inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] text-13 font-semibold",
-              "text-ink-secondary hover:bg-card hover:text-ink cursor-pointer shrink-0",
-              aiBusy && "opacity-40 pointer-events-none")}
-              title="Put the cutout on another colour">
-              <Palette size={16} aria-hidden /> Colour
-              <input type="color" className="sr-only" aria-label="Background colour"
-                value={lastCut.background || "#ffffff"}
-                onChange={(e) => recolour(e.target.value)} disabled={!!aiBusy} />
-            </label>
-            {canSaveFiles() && (
-              <Tool icon={Download} label="PNG" onClick={downloadPng} disabled={!!aiBusy}
-                title="Download the item on a transparent background" />
-            )}
-            {bgRemoval?.available && (
-              <Tool icon={Cloud} label="Enhance" onClick={enhanceWithCloud}
-                disabled={!!aiBusy}
-                title={canCloud ? "Remove the background again in the cloud (Photoroom)"
-                                : "Turn on cloud background removal in Settings"} />
-            )}
-          </>
-        )}
-        <Tool icon={Wand2} label="Auto levels" onClick={autoLevels} disabled={!!aiBusy} />
-        <span className="w-px self-stretch bg-line mx-1 shrink-0" aria-hidden />
-        {/* The two brushes. Restore is the one that did not exist: with only a
-            white brush, a cutout that ate part of the item was a dead end. */}
-        <Tool icon={Brush} label="Restore item" active={tool === "brush" && brushMode === RESTORE}
-          onClick={() => { setTool("brush"); setBrushMode(RESTORE); }}
-          disabled={!!aiBusy} />
-        <Tool icon={Paintbrush} label="Erase BG" active={tool === "brush" && brushMode === ERASE}
-          onClick={() => { setTool("brush"); setBrushMode(ERASE); }}
-          disabled={!!aiBusy} />
-        <span className="w-px self-stretch bg-line mx-1 shrink-0" aria-hidden />
-        <Tool icon={Crop} label="Crop" active={tool === "crop"}
-          onClick={toggleCropTool} disabled={!!aiBusy} />
-        {/* The one-tap rotate that used to sit on the photo tile, before the
-            tile's buttons gave way to drag-to-reorder. */}
-        <Tool icon={RotateCw} label="Rotate" onClick={rotate} disabled={!!aiBusy}
-          title="Rotate 90° clockwise" />
-        <span className="w-px self-stretch bg-line mx-1 shrink-0" aria-hidden />
-        <Tool icon={Undo2} label="Undo" onClick={undo} disabled={!canUndo || !!aiBusy} />
-        <Tool icon={Redo2} label="Redo" onClick={redo} disabled={!canRedo || !!aiBusy} />
-        {/* Press and hold: the only honest way to judge a cutout is against
-            the photo it came from. */}
-        <Tool
-          icon={Eye} label="Compare" active={comparing} disabled={!!aiBusy}
-          onPointerDown={showOriginal} onPointerUp={showEdited}
-          onPointerLeave={showEdited} onPointerCancel={showEdited}
+  const toolbar = (
+    // Wrapped, never scrolled sideways: a scrolling strip of shrink-0 buttons
+    // hid Redo and Compare past its edge with nothing to say they were there,
+    // and its 947 px of min-content width is what made the dialog 768 px
+    // wide on every phone.
+    <div className="flex flex-wrap items-center gap-1 p-1.5 mb-2 rounded-[14px] bg-bg-sunken border border-line">
+      {offerCut && (
+        <Tool icon={Eraser} label="Remove BG" onClick={removeBg} disabled={busy} />
+      )}
+      {/* After a cut made on this device: the same cut on another colour,
+          handed over transparent, or done again by the cloud. */}
+      {lastCut && lastCut.name === name && !lastCut.cloud && (
+        <>
+          <label className={cn(
+            "inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] text-13 font-semibold",
+            "text-ink-secondary hover:bg-card hover:text-ink cursor-pointer shrink-0",
+            busy && "opacity-40 pointer-events-none")}
+            title="Put the cutout on another colour">
+            <Palette size={16} aria-hidden /> Colour
+            <input type="color" className="sr-only text-16" aria-label="Background colour"
+              value={lastCut.background || "#ffffff"}
+              onChange={(e) => recolour(e.target.value)} disabled={busy} />
+          </label>
+          {canSaveFiles() && (
+            <Tool icon={Download} label="PNG" onClick={downloadPng} disabled={busy}
+              title="Download the item on a transparent background" />
+          )}
+          {bgRemoval?.available && (
+            <Tool icon={Cloud} label="Enhance" onClick={enhanceWithCloud}
+              disabled={busy}
+              title={canCloud ? "Remove the background again in the cloud (Photoroom)"
+                              : "Turn on cloud background removal in Account settings"} />
+          )}
+        </>
+      )}
+      <Tool icon={Wand2} label="Auto levels" onClick={autoLevels} disabled={busy} />
+      <span className="w-px self-stretch bg-line mx-1 shrink-0" aria-hidden />
+      {/* The two brushes. Restore is the one that did not exist: with only a
+          white brush, a cutout that ate part of the item was a dead end. */}
+      <Tool icon={Brush} label="Restore item" active={tool === "brush" && brushMode === RESTORE}
+        onClick={() => { setTool("brush"); setBrushMode(RESTORE); }}
+        disabled={busy} />
+      <Tool icon={Paintbrush} label="Erase BG" active={tool === "brush" && brushMode === ERASE}
+        onClick={() => { setTool("brush"); setBrushMode(ERASE); }}
+        disabled={busy} />
+      <span className="w-px self-stretch bg-line mx-1 shrink-0" aria-hidden />
+      <Tool icon={Crop} label="Crop" active={tool === "crop"}
+        onClick={toggleCropTool} disabled={busy} />
+      {/* The one-tap rotate that used to sit on the photo tile, before the
+          tile's buttons gave way to drag-to-reorder. */}
+      <Tool icon={RotateCw} label="Rotate" onClick={rotate} disabled={busy}
+        title="Rotate 90° clockwise" />
+      <span className="w-px self-stretch bg-line mx-1 shrink-0" aria-hidden />
+      <Tool icon={Undo2} label="Undo" onClick={undo} disabled={!canUndo || busy} />
+      <Tool icon={Redo2} label="Redo" onClick={redo} disabled={!canRedo || busy} />
+      {/* Press and hold: the only honest way to judge a cutout is against
+          the photo it came from. */}
+      <Tool
+        icon={Eye} label="Compare" active={comparing} disabled={busy}
+        onPointerDown={showOriginal} onPointerUp={showEdited}
+        onPointerLeave={showEdited} onPointerCancel={showEdited}
+      />
+    </div>
+  );
+
+  const hint = (
+    <p className="text-xs text-ink-secondary mb-3 px-0.5">
+      {tool === "crop"
+        ? "Drag a box to crop."
+        : brushMode === RESTORE
+          ? "Paint to bring back the original."
+          : "Paint to erase the background."}
+    </p>
+  );
+
+  const stage = (
+    <div className="rounded-tile overflow-hidden border border-line bg-bg-sunken grid place-items-center max-h-[52dvh] p-2">
+      <div className="relative inline-block max-w-full">
+        <canvas
+          ref={setCanvas}
+          className="block max-w-full max-h-[48dvh] touch-none cursor-crosshair"
+        />
+        <canvas
+          ref={overlayRef}
+          aria-hidden
+          className="absolute inset-0 w-full h-full pointer-events-none"
         />
       </div>
-      <p className="text-xs text-ink-secondary mb-3 px-0.5">
-        {tool === "crop"
-          ? "Drag a box to crop."
-          : brushMode === RESTORE
-            ? "Paint to bring back the original."
-            : "Paint to erase the background."}
-      </p>
+    </div>
+  );
 
-      <div className="rounded-tile overflow-hidden border border-line bg-bg-sunken grid place-items-center max-h-[52vh] p-2">
-        <div className="relative inline-block max-w-full">
-          <canvas
-            ref={canvasRef}
-            className="block max-w-full max-h-[48vh] touch-none cursor-crosshair"
-          />
-          <canvas
-            ref={overlayRef}
-            aria-hidden
-            className="absolute inset-0 w-full h-full pointer-events-none"
-          />
-        </div>
-      </div>
+  const status = (
+    <div className="mt-3 min-h-5 text-13" aria-live="polite">
+      {aiBusy && <AIStatusInline message={aiBusy} />}
+    </div>
+  );
 
-      <div className="mt-3 min-h-5 text-13" aria-live="polite">
-        {aiBusy && <AIStatusInline message={aiBusy} />}
-      </div>
+  const brushSize = (
+    <label className="flex items-center gap-2.5 text-sm font-semibold text-ink">
+      <Paintbrush size={16} className="text-ink-secondary" aria-hidden /> Brush
+      <input
+        type="range" min="8" max="120" value={brush}
+        onChange={(e) => setBrush(parseInt(e.target.value, 10))}
+        className="accent-(--brand-blue) w-36"
+      />
+    </label>
+  );
 
-      <div className="flex flex-wrap items-center gap-3 mt-4">
-        <label className="flex items-center gap-2.5 text-sm font-semibold text-ink">
-          <Paintbrush size={16} className="text-ink-secondary" aria-hidden /> Brush
-          <input
-            type="range" min="8" max="120" value={brush}
-            onChange={(e) => setBrush(parseInt(e.target.value, 10))}
-            className="accent-(--brand-blue) w-36"
-          />
-        </label>
-        <div className="ml-auto flex items-center gap-2">
-          <Button variant="ghost" onClick={restoreOriginal}
-            loading={restoring} disabled={!!aiBusy || restoring}
-            title="Put back the photo exactly as you uploaded it, before background removal and any edits">
-            <History aria-hidden /> Restore original
-          </Button>
-          <Button variant="ghost" onClick={() => { forgetCut(); load(); }}
-            disabled={!!aiBusy || restoring}
-            title="Discard every edit and reload the saved photo">
-            <RotateCcw aria-hidden /> Revert
-          </Button>
-          {/* Disabled with the rest of the toolbar while AI work is in flight.
-              Leaving it live let the seller close the studio mid-inference and
-              open another photo, which is how a result landed on the wrong
-              one. */}
-          <Button variant="secondary" onClick={onClose} disabled={!!aiBusy}>Cancel</Button>
-          <Button variant="primary" onClick={save} loading={saving} disabled={!!aiBusy}>
-            Save
-          </Button>
-        </div>
-      </div>
+  const resets = (
+    <>
+      <Button variant="ghost" onClick={restoreOriginal}
+        loading={restoring} disabled={busy}
+        title="Put back the photo exactly as you uploaded it, before background removal and any edits">
+        <History aria-hidden /> Restore original
+      </Button>
+      <Button variant="ghost" onClick={() => { forgetCut(); load(); }}
+        disabled={busy}
+        title="Discard every edit and reload the saved photo">
+        <RotateCcw aria-hidden /> Revert
+      </Button>
+    </>
+  );
+
+  return (
+    // Locked shut while anything is out -- a cut, a Save, a Restore -- X,
+    // Escape and backdrop included, for the same reason Cancel is disabled.
+    <Dialog
+      open={!!name} onClose={busy ? () => {} : onClose} title="Photo studio" wide
+      fullOnMobile={phone}
+      className={cn(phone && PHONE_PANEL, layout === "phone-wide" && WIDE_PANEL)}
+    >
+      {phone ? (
+        <>
+          {/* Cancel and Save in a bar of their own, so no amount of tools,
+              photo or text size can push them off the screen. The dialog's
+              own header (its title, for screen readers, and its X) is out
+              of sight here: Cancel is the way out. */}
+          <div data-studio-bar className={cn(
+            "flex items-center gap-2 px-2 min-h-14 shrink-0 border-b border-line bg-card",
+            layout === "phone" && "pt-safe-top",
+          )}>
+            <Button variant="ghost" onClick={onClose} disabled={busy} data-studio="cancel">
+              Cancel
+            </Button>
+            <p aria-hidden className="flex-1 min-w-0 truncate text-center text-15 font-semibold text-ink">
+              Photo studio
+            </p>
+            <Button variant="primary" onClick={save} loading={saving} disabled={busy}
+              data-studio="save">
+              Save
+            </Button>
+          </div>
+          <div className={cn(
+            "flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pt-3",
+            layout === "phone" ? "pb-[max(0.75rem,var(--safe-bottom))]" : "pb-3",
+          )}>
+            {toolbar}
+            {hint}
+            {stage}
+            {status}
+            <div className="flex flex-wrap items-center gap-3 mt-4">
+              {brushSize}
+              <div className="flex flex-wrap items-center gap-2">{resets}</div>
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          {toolbar}
+          {hint}
+          {stage}
+          {status}
+          <div className="flex flex-wrap items-center gap-3 mt-4">
+            {brushSize}
+            <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto sm:ml-auto">
+              {resets}
+              {/* Disabled with the rest of the toolbar while anything is out.
+                  Leaving it live let the seller close the studio mid-inference
+                  and open another photo, which is how a result landed on the
+                  wrong one. */}
+              <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+              <Button variant="primary" onClick={save} loading={saving} disabled={busy}>
+                Save
+              </Button>
+            </div>
+          </div>
+        </>
+      )}
     </Dialog>
   );
 }

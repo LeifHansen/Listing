@@ -162,6 +162,9 @@ describe("a photo the studio is still loading", () => {
     expect(saves()).toHaveLength(0);
 
     await act(async () => { held.forEach((land) => land()); });
+    // An edit, so there is something to write: Save with nothing changed
+    // writes nothing at all (aSaveWithNothingChangedWritesNothing.test.jsx).
+    act(() => { tool("Rotate").click(); });
     await act(async () => { tool("Save").click(); });
     expect(saves()).toHaveLength(1);
     HTMLCanvasElement.prototype.toBlob.mockRestore();
