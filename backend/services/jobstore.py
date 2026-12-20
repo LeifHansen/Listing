@@ -671,10 +671,12 @@ def reset() -> None:
 # holds. The marker is not a job mirror: it is named so that neither of
 # adopt_mirrors' globs (*.json, *.tmp) ever touches it.
 CLEAN_STOP = "clean-stop.marker"
-# How many restarts in a row one batch may be excused. A deploy cannot be the
-# batch's fault, but a marker that kept being written for the same batch (a
-# batch that hangs the machine until the platform restarts it, say) must not
-# keep it alive for ever: past this, its restarts count again.
+# How many restarts one batch may be excused over its whole life: the count
+# is kept in its mirror and never handed back, a crash in between included.
+# A deploy cannot be the batch's fault, but a marker that kept being written
+# for the same batch (a batch that hangs the machine until the platform
+# restarts it, say) must not keep it alive for ever: past this, its restarts
+# count again.
 MAX_CLEAN_STOPS = 5
 # Which process wrote a marker, for whoever reads the file. A PID cannot
 # tell: a fresh container starts the server under the same PID every time.
@@ -748,7 +750,6 @@ def take_clean_stop() -> set[str]:
     except OSError as exc:  # read-only volume: MAX_CLEAN_STOPS still bounds it
         log.warning("jobstore: could not remove the clean-stop marker: %s", exc)
     return _marker_jobs(data)
-
 
 
 def clean_stop_recorded() -> bool:

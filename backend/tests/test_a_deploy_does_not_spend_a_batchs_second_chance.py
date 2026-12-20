@@ -150,6 +150,24 @@ def test_a_batch_excused_too_often_is_counted_again(no_worker):
         "a marker that is never cleared must not excuse a batch for ever")
 
 
+def test_the_excuses_are_counted_over_the_batchs_life(no_worker):
+    """A crash in between does not hand a batch its excuses back: the sixth
+    deploy into the same batch counts, as docs/RUNBOOK.md says. The comment
+    on MAX_CLEAN_STOPS once said "in a row"; a change that followed it, and
+    gave the excuses back at a crash, fails here."""
+    _running_batch("job-1", _clean_stops=jobstore.MAX_CLEAN_STOPS - 1)
+    main._resume_interrupted_batches(_restart())   # crashed: counted
+    assert _resumes_after("job-1") == 1
+
+    jobstore.note_clean_stop()                     # a deploy: excused
+    main._resume_interrupted_batches(_restart())
+    assert _resumes_after("job-1") == 1
+
+    jobstore.note_clean_stop()                     # and the next one is not
+    main._resume_interrupted_batches(_restart())
+    assert _resumes_after("job-1") == 2
+
+
 def test_a_stop_during_the_next_boot_keeps_the_earlier_excuse(no_worker,
                                                               monkeypatch):
     """The next process can be told to stop before it has read the marker
