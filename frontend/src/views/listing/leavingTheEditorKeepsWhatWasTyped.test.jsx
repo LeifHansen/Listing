@@ -7,12 +7,19 @@
  * the debounce's cleanup cancelled the timer, and the title fixed a second
  * earlier was simply gone. And a save that was failing kept retrying from
  * an editor that no longer existed, every fifteen seconds until a reload.
+ *
+ * It stopped retrying, and then the edit existed nowhere: not on the
+ * server, not on the device. What a gone editor could not send now stays
+ * in the device's journal (lib/editJournal) until the replay sends it
+ * (lib/editReplay), and only the seller's discard removes it.
  */
 import { act, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProvider, useApp } from "@/store";
 import { ToastProvider } from "@/components/ui/Toaster";
+import { getEdit, GUEST } from "@/lib/editJournal";
+import { replayPendingEdits } from "@/lib/editReplay";
 import { useListingForm, AUTOSAVE_DELAY_MS, AUTOSAVE_RETRY_MS } from "./useListingForm";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -158,6 +165,36 @@ describe("leaving the editor", () => {
     // Well past every retry gap, several times over.
     for (let i = 0; i < 5; i += 1) await tick(AUTOSAVE_RETRY_MS.at(-1) + 1000);
     expect(patchesTo("s1")).toHaveLength(atLeave);
+    // ...and what it could not send is still on the device.
+    expect(getEdit(GUEST, "s1")?.mine).toEqual({ title: "Fixed title" });
+  });
+
+  it("keeps what a gone editor could not send, and the replay sends it once the server is back", async () => {
+    let down = true;
+    const v = await mount((path, opts, body) => {
+      if (opts.method === "PATCH") {
+        return down ? ok({ detail: "Server unavailable" }, 503)
+          : ok({ ok: true, listing: { ...LISTING, ...body } });
+      }
+      if (path === "/api/listings/s1") {
+        return ok({ id: "s1", status: "draft", listing: { ...LISTING } });
+      }
+      return ok({});
+    });
+    await act(async () => { v.form.set("title", "Fixed title"); });
+    await tick(AUTOSAVE_DELAY_MS + 10);
+    expect(v.form.saveStatus).toBe("error");
+    await act(async () => { v.setShown(false); });
+    await tick(0);
+
+    down = false;
+    let result;
+    await act(async () => { result = await replayPendingEdits({ account: GUEST }); });
+
+    expect(result.sent).toBe(1);
+    expect(patchesTo("s1").at(-1).body)
+      .toEqual({ title: "Fixed title", _base: { title: "Old title" } });
+    expect(getEdit(GUEST, "s1")).toBe(null);
   });
 
   it("sends nothing after the seller chose to discard", async () => {
@@ -180,5 +217,7 @@ describe("leaving the editor", () => {
     for (let i = 0; i < 3; i += 1) await tick(AUTOSAVE_RETRY_MS.at(-1) + 1000);
 
     expect(patchesTo("s1")).toHaveLength(before);
+    // Nor is it kept on the device for a replay to send later.
+    expect(getEdit(GUEST, "s1")).toBe(null);
   });
 });
