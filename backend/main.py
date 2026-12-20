@@ -1033,7 +1033,7 @@ async def client_error(request: Request) -> dict:
     except (TypeError, ValueError):
         return ok
 
-    ip = deps.client_ip(request)
+    ip = deps.limit_client(request)
     if not ratelimit.check(f"clienterr:{ip}",
                            max_attempts=config.CLIENT_ERROR_MAX_PER_WINDOW):
         return ok
@@ -3632,7 +3632,7 @@ def refresh_expert_knowledge(request: Request, record_id: str) -> dict:
     else pays for."""
     uid = deps.uid(request)
     _owned_knowledge(record_id, uid)
-    if not ratelimit.check(f"reference:{deps.client_ip(request)}"):
+    if not ratelimit.check(f"reference:{deps.limit_client(request)}"):
         raise HTTPException(429, "Too many refreshes. Try again in a few "
                                  "minutes.")
     run_in_background(_distill_reference_row, record_id)
@@ -6415,7 +6415,7 @@ def _studio_guard(request: Request) -> None:
     Photoroom request on the app's account, and the token charge and the
     monthly count both key on a seller, so a per-IP ceiling is what stops one
     client hammering it."""
-    ip = deps.client_ip(request)
+    ip = deps.limit_client(request)
     if not ratelimit.check(f"studio:{ip}", max_attempts=ratelimit.STUDIO_MAX_CALLS):
         log.warning("studio: rate limited %s", ip)
         raise HTTPException(
@@ -6811,7 +6811,7 @@ async def cutout_apply(
         raise HTTPException(400, "Lost track of which photo this is — reopen it.")
     await run_in_threadpool(deps.assert_session_owner, session_id, request)
     uid = await run_in_threadpool(deps.uid, request)
-    if not ratelimit.check(f"cutout-apply:{uid or deps.client_ip(request)}",
+    if not ratelimit.check(f"cutout-apply:{uid or deps.limit_client(request)}",
                            max_attempts=ratelimit.CUTOUT_APPLY_MAX_CALLS):
         raise HTTPException(429, "Too many cutouts at once — wait a moment "
                                  "and the rest will follow.")
@@ -6956,7 +6956,7 @@ async def cutout_cloud(
         raise HTTPException(400, "Lost track of which photo this is — reopen it.")
     await run_in_threadpool(deps.assert_session_owner, session_id, request)
     uid = await run_in_threadpool(deps.uid, request)
-    if not ratelimit.check(f"cutout-cloud:{uid or deps.client_ip(request)}",
+    if not ratelimit.check(f"cutout-cloud:{uid or deps.limit_client(request)}",
                            max_attempts=ratelimit.CUTOUT_CLOUD_MAX_CALLS):
         raise HTTPException(429, "Too many photo operations at once. Wait a "
                                  "moment and retry.")
@@ -7242,7 +7242,7 @@ def _taxonomy_guard(request: Request) -> None:
     ONE budget across all three: they draw on the same eBay allowance, so
     metering them separately would let a caller spend it three times over.
     """
-    ip = deps.client_ip(request)
+    ip = deps.limit_client(request)
     if not ratelimit.check(f"taxonomy:{ip}",
                            max_attempts=ratelimit.TAXONOMY_MAX_CALLS):
         log.warning("taxonomy: rate limited %s", ip)

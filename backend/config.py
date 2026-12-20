@@ -67,6 +67,18 @@ EXPORTS_DIR = DATA_DIR / "exports"
 for _d in (DATA_DIR, SESSIONS_DIR, EXPORTS_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
+# --- Where this is running ---------------------------------------------------
+# Fly sets FLY_APP_NAME on every machine it runs, and nothing else here does.
+# ON_FLY is what lets the code believe what only Fly's edge can say -- the
+# Fly-Client-IP header every per-address limit keys on (routers/deps.py
+# client_ip); anywhere else that header is whatever the caller typed.
+# IS_PRODUCTION turns a missing production setting (a mail provider, say)
+# from a development convenience into an honest refusal; APP_ENV=production
+# says the same for a production run somewhere other than Fly.
+ON_FLY = bool(os.getenv("FLY_APP_NAME", "").strip())
+APP_ENV = os.getenv("APP_ENV", "").strip().lower()
+IS_PRODUCTION = ON_FLY or APP_ENV == "production"
+
 # --- Database (Neon / any Postgres, optional) ------------------------------
 # Neon gives a URL like postgresql://user:pass@host/db?sslmode=require
 
