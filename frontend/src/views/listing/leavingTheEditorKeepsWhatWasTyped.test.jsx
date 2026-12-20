@@ -106,7 +106,7 @@ describe("leaving the editor", () => {
     await tick(0);
     const sent = patchesTo("s1");
     expect(sent).toHaveLength(1);
-    expect(sent[0].body).toEqual({ title: "Fixed title" });
+    expect(sent[0].body).toEqual({ title: "Fixed title", _base: { title: "Old title" } });
   });
 
   it("sends it to the listing it was typed into when another one opens", async () => {
@@ -120,7 +120,8 @@ describe("leaving the editor", () => {
     });
     await tick(AUTOSAVE_DELAY_MS * 2);
 
-    expect(patchesTo("s1").map((c) => c.body)).toEqual([{ title: "Fixed title" }]);
+    expect(patchesTo("s1").map((c) => c.body))
+      .toEqual([{ title: "Fixed title", _base: { title: "Old title" } }]);
     expect(patchesTo("s2")).toHaveLength(0);
     // The listing now open is not told about the other one's save.
     expect(v.form.form.title).toBe("Another listing");
