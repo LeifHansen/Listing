@@ -246,6 +246,11 @@ async function run({ account, isOpen, tell }) {
 
 let current = null;
 let queued = null;
+// What the run after the current one is for: the latest call's. A call
+// made for an account that has since signed out is not the one to keep --
+// the seller who signed in after it would wait for the next return of the
+// app before their own edits went.
+let nextArgs = null;
 
 /**
  * Send this account's kept edits to the listings no editor has open.
@@ -264,8 +269,9 @@ let queued = null;
  *
  * Resolves { sent, conflicts, live, gone, waiting }: listings in each state
  * at the end of the run. A call made while a run is under way gets one
- * more run after it, shared by every call made meanwhile -- the connection
- * that came back during a run is not missed.
+ * more run after it, shared by every call made meanwhile and made with the
+ * last of their arguments -- the connection that came back during a run is
+ * not missed, and neither is the account that signed in during it.
  */
 export function replayPendingEdits(opts = {}) {
   const account = opts.account ?? opts.uid;
@@ -279,10 +285,13 @@ export function replayPendingEdits(opts = {}) {
     current = run(args).finally(() => { current = null; });
     return current;
   }
+  nextArgs = args;
   if (!queued) {
     queued = current.catch(() => {}).then(() => {
       queued = null;
-      return replayPendingEdits(args);
+      const next = nextArgs;
+      nextArgs = null;
+      return replayPendingEdits(next);
     });
   }
   return queued;

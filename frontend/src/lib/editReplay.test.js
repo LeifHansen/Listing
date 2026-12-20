@@ -296,6 +296,34 @@ describe("replaying what the device kept", () => {
     expect(patches()).toHaveLength(1);
   });
 
+  it("runs the replay after the current one for the account that asked last", async () => {
+    keep("s1", { title: "Old title" }, { title: "New title" }, "Wool coat", "u1");
+    keep("s9", { title: "Old" }, { title: "New" }, "Lamp", "u2");
+    let letGo;
+    const held = new Promise((r) => { letGo = r; });
+    serve(async ({ method }) => {
+      if (calls.length === 1) {
+        await held;
+        throw new TypeError("Failed to fetch");
+      }
+      return method === "PATCH" ? answer({ ok: true }) : draft({ title: "Old" });
+    });
+
+    const first = replayPendingEdits({ account: "u1" });
+    // The app came back to the screen while u1's run was out...
+    replayPendingEdits({ account: "u1" });
+    // ...and then u1 signed out and u2 signed in on the same phone.
+    adoptSession("u2");
+    const theirs = replayPendingEdits({ account: "u2" });
+    letGo();
+    await first;
+    await theirs;
+
+    // u2's kept edit went now, not at the next return of the app.
+    expect(patches().map((c) => c.path)).toEqual(["/api/listings/s9"]);
+    expect(getEdit("u2", "s9")).toBe(null);
+  });
+
   it("calls a listing gone only when the server says so to the account that kept the edit", async () => {
     // The server answers 404 for a listing that is gone, for another
     // account's, and for every listing once the session has expired or was
