@@ -28,7 +28,8 @@ export function BackgroundRemovalCard() {
   if (!bgRemoval.available) {
     return onDevice ? <OnDeviceCutout /> : (
       <p className="text-sm text-ink-secondary">
-        Background removal isn’t available on this server right now.
+        Background removal isn’t available right now. Your photos upload
+        as they are.
       </p>
     );
   }
@@ -82,7 +83,7 @@ export function BackgroundRemovalCard() {
   };
 
   const poweredBy = (
-    <p className="text-xs text-ink-faint">
+    <p className="text-xs text-ink-secondary">
       Powered by{" "}
       <a href={PHOTOROOM_URL} target="_blank" rel="noreferrer"
         className="text-blue-ink font-semibold hover:underline">Photoroom</a>.
@@ -98,12 +99,15 @@ export function BackgroundRemovalCard() {
           <div className="min-w-0 flex-1">
             <p className="font-semibold text-ink flex items-center gap-2">
               On
-              {bgRemoval.sandbox && (
-                <TagPill tone="yellow" title="The server is using Photoroom's test key, which watermarks every cutout">
-                  Test mode
-                </TagPill>
-              )}
+              {bgRemoval.sandbox && <TagPill tone="yellow">Test mode</TagPill>}
             </p>
+            {/* Said where a phone can read it: this used to be a hover
+                tooltip about the server's test key. */}
+            {bgRemoval.sandbox && (
+              <p className="text-sm text-ink-secondary">
+                Cutouts come back with a watermark for now.
+              </p>
+            )}
             {bgRemoval.limit > 0 && (
               <p className="text-sm text-ink-secondary" data-testid="bg-usage">
                 {bgRemoval.used} of {bgRemoval.limit} photos this month

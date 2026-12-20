@@ -19,7 +19,7 @@ export function ebayStatus(ebay, check = "ok") {
   if (check === "checking") return { tone: "muted", words: "Checking…" };
   if (check === "failed") return { tone: "muted", words: "Couldn't check just now" };
   if (ebay?.oauth_ready) return { tone: "muted", words: "Not connected", canConnect: true };
-  return { tone: "muted", words: "Connecting eBay isn't available yet" };
+  return { tone: "muted", words: "Connecting eBay isn't available right now" };
 }
 
 /** Any other marketplace's connection in words (Etsy, Depop). */
@@ -31,7 +31,7 @@ export function marketplaceStatus(m) {
   if (m.access_pending) return { tone: "muted", words: `Waiting for ${m.label} to approve your shop` };
   if (m.coming_soon) return { tone: "muted", words: "Coming soon" };
   if (m.oauth_ready) return { tone: "muted", words: "Not connected" };
-  return { tone: "muted", words: `Connecting ${m.label} isn't available yet` };
+  return { tone: "muted", words: `Connecting ${m.label} isn't available right now` };
 }
 
 const TONE_ICON = {

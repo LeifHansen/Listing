@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Field, Select } from "@/components/ui/fields";
 import { TagPill } from "@/components/ui/badges";
 import { useToast } from "@/components/ui/Toaster";
+import { ConnectUnavailable } from "./ConnectUnavailable";
 
 // Cross-posting marketplaces — every registered marketplace except eBay
 // (which has its own section at the top). One block per marketplace:
@@ -15,8 +16,9 @@ import { useToast } from "@/components/ui/Toaster";
 // them into the marketplace's own error page; configured but not connected
 // → Connect button; coming soon (credentials pending on the marketplace's
 // side) → a "Coming soon" pill; not configured on the server → the same
-// missing-env explainer the eBay card uses. Renders nothing while eBay is
-// the only marketplace registered.
+// "isn't available right now" box the eBay card uses (the missing settings
+// by name for a superadmin only). Renders nothing while eBay is the only
+// marketplace registered.
 export function MarketplaceConnections() {
   const { marketplaces, loadMarketplaces } = useApp();
   const { toast, confirm } = useToast();
@@ -105,7 +107,7 @@ export function MarketplaceConnections() {
                 ) : null
               ) : (
                 <p className="text-sm text-ink-secondary">
-                  Not set up on the server yet.
+                  Not available right now.
                 </p>
               )}
             </div>
@@ -141,22 +143,12 @@ export function MarketplaceConnections() {
             ) : null}
           </div>
           {!m.connected && !m.oauth_ready && !m.coming_soon && (
-            <div className="rounded-tile bg-warning-soft border border-warning/30 p-4 flex gap-3 mt-3">
-              <AlertTriangle size={18} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
-              <div className="text-sm min-w-0">
-                <p className="font-bold text-ink">
-                  “Sign in with {m.label}” isn’t set up on the server
-                </p>
-                <p className="text-ink-secondary mt-0.5">
-                  Missing on the server:{" "}
-                  {(m.oauth_missing || []).map((name, j) => (
-                    <span key={name}>
-                      {j > 0 && ", "}
-                      <code className="text-ink font-semibold">{name}</code>
-                    </span>
-                  ))}
-                </p>
-              </div>
+            <div className="mt-3">
+              <ConnectUnavailable
+                label={m.label}
+                consequence={`Until it is, listings can’t be cross-posted to ${m.label}.`}
+                missing={m.oauth_missing || []}
+              />
             </div>
           )}
           {!m.connected && m.access_unverified && (
