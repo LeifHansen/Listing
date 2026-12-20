@@ -355,6 +355,23 @@ def test_report_mode_serves_the_stranger_and_says_enforce_would_not(
     assert "not signed in" in lines[0] and "eBayPictureFetcher" in lines[0]
 
 
+def test_a_url_cannot_write_lines_of_its_own_into_the_report(
+        shop, monkeypatch, caplog):
+    """The report line quotes the photo's name, and the name is whatever the
+    URL says. A %0A in it arrives as a newline, and the rest of the name
+    would be a line of the sender's own making -- in the log the owner reads
+    to decide whether enforce is safe to turn on."""
+    monkeypatch.setattr(config, "MEDIA_ACCESS_MODE", "report")
+    with caplog.at_level(logging.INFO, logger="thryft"):
+        shop.nobody.get("/media/ebay-256000000001/optimized/img_000.jpg"
+                        "%0A2026-12-20%20INFO%20thryft:%20forged%0D")
+    lines = [r.getMessage() for r in caplog.records
+             if "enforce would refuse" in r.getMessage()]
+    assert len(lines) == 1, lines
+    assert "\n" not in lines[0] and "\r" not in lines[0], lines[0]
+    assert "img_000.jpg\\n2026-12-20 INFO thryft: forged\\r" in lines[0]
+
+
 def test_report_is_the_default(fresh_config, monkeypatch):
     monkeypatch.delenv("MEDIA_ACCESS_MODE", raising=False)
     cfg = fresh_config()

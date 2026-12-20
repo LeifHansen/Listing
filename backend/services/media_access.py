@@ -479,7 +479,7 @@ def authorize(request: Optional[Request], session_id: str, name: str,
                           ticket=ticket, identity=identity)
     except Exception:  # noqa: BLE001 - a broken check must not serve or crash
         log.exception("media access: the check failed for %s %s/%s",
-                      kind, session_id, name)
+                      kind, session_id, _printable(name))
         decision = Decision(False, "the check failed", unavailable=True)
     if decision.allowed:
         return Grant(cache_control=None if decision.public else PRIVATE)
@@ -504,8 +504,18 @@ def _report(request: Optional[Request], session_id: str, name: str, kind: str,
         return
     _REPORTED.put(key, True)
     log.info("media access: enforce would refuse %s %s/%s (%s; credential=%s; "
-             "agent=%s)", kind, session_id, name, decision.reason, credential,
-             agent)
+             "agent=%s)", kind, session_id, _printable(name), decision.reason,
+             credential, _printable(agent))
+
+
+def _printable(text: str) -> str:
+    """`text` for a log line, its control characters escaped. A photo's name
+    is whatever the URL says, and a %0A in it arrives here as a newline: left
+    as it is, the rest of the name would be a log line of the sender's own
+    making, under our timestamp."""
+    return "".join(ch if ch.isprintable() else
+                   ch.encode("unicode_escape").decode("ascii")
+                   for ch in str(text))
 
 
 # --- serving -------------------------------------------------------------------
@@ -586,7 +596,7 @@ def _nowhere_to_look(kind: str, session_id: str, name: str) -> Response:
         _STORAGE_DOWN_LOGGED.put("down", True)
         log.warning("media: storage is latched off; answering 503 for %s "
                     "%s/%s, and the like for a minute without saying so",
-                    kind, session_id, name)
+                    kind, session_id, _printable(name))
     return unavailable(kind)
 
 
@@ -623,7 +633,7 @@ def photo_response(request: Optional[Request], session_id: str, name: str,
         # Inside this branch, None means the PRESIGN failed -- the object
         # store is configured, so "there is nothing here" is not what
         # happened. This URL is what a publish hands eBay as <PictureURL>.
-        log.warning("media: couldn't sign a URL for %s", key)
+        log.warning("media: couldn't sign a URL for %s", _printable(key))
         return unavailable(PHOTO)
     return _nowhere_to_look(PHOTO, session_id, name)
 
