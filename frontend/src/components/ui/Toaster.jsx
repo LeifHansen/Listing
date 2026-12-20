@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { CheckCircle2, AlertTriangle, Info, X, XCircle } from "lucide-react";
@@ -25,6 +25,8 @@ export function ToastProvider({ children }) {
   // Toast actions already taken. The toast stays on screen while it animates
   // out, and a second tap landing on "Undo" in that moment must not undo twice.
   const taken = useRef(new Set());
+  const cancelButton = useRef(null);
+  const messageId = useId();
 
   const dismiss = useCallback((id) => {
     setToasts((t) => t.filter((x) => x.id !== id));
@@ -146,30 +148,37 @@ export function ToastProvider({ children }) {
         </div>,
         document.body,
       )}
+      {/* The confirm. Its two answers are the dialog's pinned footer, so a
+          long message never scrolls them out of reach, and its message is the
+          dialog's description, read out with the title. Focus starts on the
+          panel -- or, when the answer is one that cannot be taken back
+          (`danger`), on Cancel -- never on the confirm button, so the key
+          that opened it cannot answer it. The Dialog's press guard keeps the
+          second tap of a double tap from answering it. */}
       <Dialog
         open={!!confirmState}
         onClose={() => settle(false)}
         title={confirmState?.title || "Are you sure?"}
-      >
-        {confirmState && (
+        describedBy={confirmState?.message ? messageId : undefined}
+        initialFocus={confirmState?.danger ? cancelButton : undefined}
+        footer={confirmState && (
           <>
-            {confirmState.message && (
-              <p className="text-sm text-ink-secondary whitespace-pre-line mb-5">
-                {confirmState.message}
-              </p>
-            )}
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => settle(false)}>
-                {confirmState.cancelLabel || "Cancel"}
-              </Button>
-              <Button
-                variant={confirmState.danger ? "danger" : "primary"}
-                onClick={() => settle(true)}
-              >
-                {confirmState.confirmLabel || "Confirm"}
-              </Button>
-            </div>
+            <Button ref={cancelButton} variant="ghost" onClick={() => settle(false)}>
+              {confirmState.cancelLabel || "Cancel"}
+            </Button>
+            <Button
+              variant={confirmState.danger ? "danger" : "primary"}
+              onClick={() => settle(true)}
+            >
+              {confirmState.confirmLabel || "Confirm"}
+            </Button>
           </>
+        )}
+      >
+        {confirmState?.message && (
+          <p id={messageId} className="text-sm text-ink-secondary whitespace-pre-line break-words">
+            {confirmState.message}
+          </p>
         )}
       </Dialog>
     </ToastContext.Provider>
