@@ -68,12 +68,25 @@ def assert_session_owner(session_id: str, request: Request) -> None:
     "no such listing", one Neon blip would quietly disable the guard on every
     session-scoped endpoint at once, while the rest of the app (on-disk
     sessions, /media) kept serving. A brief 503 is the right trade.
+
+    A RESERVED id (`ebay-<item id>`, storage.is_reserved_id) is different:
+    only the store import creates one, always for its seller, so a reserved
+    id with no row -- or with a row nobody owns, which only this hole could
+    have made -- is not a logged-out draft but somebody else's listing that
+    has not been imported yet. It answers the same 404, so nobody can create
+    the row or the photo folder the import will later write the seller's
+    listing into. Inert without a database, where nothing is ever owned.
     """
+    from .. import storage
+
     rec = db.get_listing_strict(session_id)
     if rec is db.UNAVAILABLE:
         raise HTTPException(
             503, "Can't verify who this listing belongs to right now — "
                  "please try again in a moment.")
+    if (storage.is_reserved_id(session_id) and db.enabled()
+            and not (rec and rec.get("user_id"))):
+        raise HTTPException(404, "Listing not found")
     if rec and rec.get("user_id") and rec["user_id"] != uid(request):
         raise HTTPException(404, "Listing not found")
 
