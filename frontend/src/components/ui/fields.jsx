@@ -26,11 +26,25 @@ export function InfoTip({ text, label, className }) {
   return <Tip text={text} label={label} className={className} />;
 }
 
+// Explained — the same bubble, opened by pressing the thing it explains: a
+// chip ("AI: low", "Auction", "eBay import") whose meaning used to be a
+// `title` that only a mouse could reach. The chip becomes the button; its
+// own words are the button's name and the explanation is its description.
+// Without `text` the chip is drawn as it was, a plain label.
+//
+// A button cannot sit inside another button, so a chip on a card that is
+// itself a button stays plain there, and its explanation belongs somewhere
+// the card leads to.
+export function Explained({ text, children, className }) {
+  if (!text) return children;
+  return <Tip text={text} className={className}>{children}</Tip>;
+}
+
 const TIP_MARGIN = 12;      // kept clear of the screen's edges
 const TIP_GAP = 8;          // between the ⓘ and its bubble
 const TIP_WIDTH = 320;
 
-function Tip({ text, label, className }) {
+function Tip({ text, label, className, children }) {
   const [pinned, setPinned] = useState(false);    // opened by a press
   const [hovered, setHovered] = useState(false);  // opened by a mouse
   const [place, setPlace] = useState(null);
@@ -91,12 +105,13 @@ function Tip({ text, label, className }) {
   }, [open]);
 
   const name = typeof label === "string" && label ? `About ${label}` : "More information";
+  const chip = children != null;
   return (
     <>
       <button
         ref={trigger}
         type="button"
-        aria-label={name}
+        aria-label={chip ? undefined : name}
         aria-describedby={`${id}-text`}
         aria-expanded={open}
         onClick={(e) => {
@@ -108,13 +123,16 @@ function Tip({ text, label, className }) {
         }}
         onPointerEnter={(e) => { if (e.pointerType === "mouse") setHovered(true); }}
         onPointerLeave={(e) => { if (e.pointerType === "mouse") setHovered(false); }}
-        className={cn(
-          "hit-48 inline-grid place-items-center shrink-0 size-5 rounded-full align-middle",
-          "cursor-pointer text-ink-faint hover:text-ink-secondary aria-expanded:text-blue-ink",
-          className,
-        )}
+        className={chip
+          ? cn("hit-48 inline-flex max-w-full rounded-full align-middle text-left cursor-pointer",
+            className)
+          : cn(
+            "hit-48 inline-grid place-items-center shrink-0 size-5 rounded-full align-middle",
+            "cursor-pointer text-ink-faint hover:text-ink-secondary aria-expanded:text-blue-ink",
+            className,
+          )}
       >
-        <Info size={16} aria-hidden />
+        {chip ? children : <Info size={16} aria-hidden />}
       </button>
       {/* What a screen reader reads, open or not. `hidden`, not sr-only: a
           hidden element still describes whatever points at it, but is left
@@ -323,7 +341,10 @@ export function Toggle({ checked, onChange, label, help, note, disabled, classNa
         <span
           aria-hidden
           className={cn(
-            "absolute left-0.5 top-0.5 size-5 rounded-full bg-white shadow-card",
+            // The accent's own "on" colour: white on the light theme's
+            // tracks, near-black on the dark theme's, 3:1 or more on both
+            // (a literal white was 2.95 on the dark ON track).
+            "absolute left-0.5 top-0.5 size-5 rounded-full bg-on-accent shadow-card",
             "transition-transform duration-200 peer-checked:translate-x-5",
           )}
         />
