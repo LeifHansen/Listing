@@ -688,6 +688,31 @@ def _normalize_url(url: str) -> str:
     return url
 
 
+# --- package oauth: connect results the app has redeemed -------------------
+
+class SpentConnectResult(Base):
+    """One row per connect result the app has redeemed (services/connect_result).
+
+    A marketplace sign-in started from the app comes back to it as a signed,
+    five-minute note in a link. Redeeming one writes its id here first, and the
+    primary key is what makes the note single-use: a second redemption of the
+    same id loses the insert. Kept in the database rather than in the process
+    so a restart inside those five minutes cannot reopen a spent note.
+
+    Deliberately no account id and nothing else from the note: the row only
+    has to say "this id was used", and a row that names no one needs no part
+    in account deletion. Rows are useless once the note has expired, and each
+    redemption clears those away.
+    """
+
+    __tablename__ = "spent_connect_results"
+
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+
+# --- end of package oauth's models -------------------------------------------
+
+
 # Lightweight migrations for databases created before a column existed. Each
 # statement is guarded separately in _get_engine so an already-applied one does
 # not skip the rest.
@@ -4460,3 +4485,36 @@ def _knowledge_dict(row) -> dict:
         "last_fetched": row.last_fetched.isoformat() if row.last_fetched else "",
         "fetch_error": row.fetch_error,
     }
+
+
+# --- package oauth: connect results the app has redeemed -------------------
+
+def spend_connect_result(jti: str, expires_at: _dt.datetime) -> bool:
+    """Record that the app redeemed the connect result `jti`.
+
+    True the first time, False when that id was already spent. Raises
+    StorageUnavailable when the answer could not be written: a note whose
+    spending cannot be recorded is not redeemed, or single use would last only
+    as long as the database stayed up. With no database there are no accounts,
+    so nobody could have got this far; that is reported the same way rather
+    than waved through.
+    """
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise RuntimeError("no database configured")
+        with Session(eng) as s:
+            # Expired notes are refused before they get here, so their rows
+            # answer nothing any more. Cleared on the way in, which keeps the
+            # table as small as the number of connects in the last few minutes.
+            s.execute(delete(SpentConnectResult)
+                      .where(SpentConnectResult.expires_at < _now()))
+            s.add(SpentConnectResult(jti=str(jti)[:64], expires_at=expires_at))
+            s.commit()
+        return True
+    except IntegrityError:
+        return False
+    except Exception as exc:  # noqa: BLE001 - re-raised as a typed failure
+        log.warning(f"db: spend_connect_result failed: {exc}")
+        raise StorageUnavailable(
+            "Couldn't check that sign-in just now. Try again in a moment.") from exc

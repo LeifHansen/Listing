@@ -82,6 +82,8 @@ from .services import errorlog
 from .services.background import run_in_background
 from .routers import (admin as admin_routes, auth as auth_routes, deps,
                       inbox as inbox_routes, sale_events as sale_event_routes)
+from .routers import connect as connect_routes
+from .services import connect_result
 
 
 @asynccontextmanager
@@ -2161,6 +2163,7 @@ def _settle_owed_refunds() -> int:
 # were defined so they keep their place in the route order.
 
 app.include_router(auth_routes.router)
+app.include_router(connect_routes.router)
 
 
 # --- AI tokens (monetization) ----------------------------------------------
@@ -2388,7 +2391,10 @@ def account_delete(request: Request, response: Response, payload: dict) -> dict:
 
 
 EBAY_NONCE_COOKIE = "ebay_oauth_nonce"
-NATIVE_RETURN_COOKIE = "thryft_oauth_return"  # "app" when the flow started in the shell
+# How a flow that started in the shell goes home: "app" (installed builds,
+# whose connect runs in the app's own webview) or "link" (the system browser
+# and the app's URL scheme). Absent for the website.
+NATIVE_RETURN_COOKIE = "thryft_oauth_return"
 RETURN_ORIGIN_COOKIE = "thryft_oauth_origin"  # the app origin the flow started on
 
 
@@ -2397,9 +2403,13 @@ def connect_ticket(request: Request) -> dict:
     """A 60-second single-purpose credential for starting an OAuth connect
     flow from the native shell, where the connect NAVIGATION can carry
     neither the Bearer header nor the cross-origin session cookie. Scoped so
-    a leaked URL is useless for anything but opening a connect screen."""
+    a leaked URL is useless for anything but opening a connect screen.
+
+    `return_by_link` says this server understands `return=link` on the
+    connect routes (see _finish_connect): an app that finds it missing is
+    talking to a server that predates it, and keeps the in-webview flow."""
     uid = deps.signed_in_uid(request)
-    return {"ticket": auth.make_ticket(uid, "connect")}
+    return {"ticket": auth.make_ticket(uid, "connect"), "return_by_link": True}
 
 
 # --- the confirmation a ticket-started connect stops at ----------------------
@@ -2427,19 +2437,55 @@ CONNECT_CONFIRM_TTL = 600
 
 def _connect_identity(request: Request, ticket: str,
                       confirm: str) -> tuple[Optional[str], str]:
-    """(uid, how) for a connect request; `how` is "session", "ticket",
-    "confirmed", or "" when nobody could be identified."""
-    uid = deps.uid(request)
-    if uid:
-        return uid, "session"
+    """(uid, how) for a connect request.
+
+    `how` is "confirmed" (the confirm page's own Continue link), "ticket" (a
+    ticket this browser's session does not already vouch for), "session", or
+    "" when nothing named anyone. uid is None when what was offered did not
+    verify.
+
+    The account a flow is FOR is the one the app (or the second-hostname hop)
+    named, so a ticket outranks whatever session this browser holds. On
+    Android a Custom Tab shares Chrome's cookies, so the browser a connect
+    opens in may well be signed in to the website as somebody else; that
+    session used to win silently, attaching the store to the wrong account.
+    A session now only skips the confirm page when it names the ticket's own
+    account. Nor does it stand in for a ticket that failed to verify: that
+    ticket named somebody, and the seller is told it has expired rather than
+    connected to whoever this browser happens to be signed in as.
+    """
     if confirm:
         nonce = request.cookies.get(CONNECT_CONFIRM_COOKIE, "")
         if not nonce:
             return None, "confirmed"
         return auth.verify_ticket(confirm, f"connect-confirm:{nonce}"), "confirmed"
     if ticket:
-        return auth.verify_ticket(ticket, "connect"), "ticket"
-    return None, ""
+        named = auth.verify_ticket(ticket, "connect")
+        if named and named == deps.uid(request):
+            return named, "session"
+        return named, "ticket"
+    uid = deps.uid(request)
+    return (uid, "session") if uid else (None, "")
+
+
+def _connect_account_live(uid: str) -> bool:
+    """Whether `uid` is an account a marketplace account may join: it exists
+    and is not disabled. A ticket or a signed state outlives neither -- and
+    ebay_accounts.user_id has no foreign key, so a connect for an id that is
+    not a user would otherwise write a row for nobody. Raises
+    StorageUnavailable when the lookup could not run."""
+    user = db.get_user_by_id(uid)
+    return bool(user) and not user.get("disabled_at")
+
+
+def _browser_account(request: Request) -> Optional[dict]:
+    """The Thryft account this browser is signed in to here, if any. Only
+    ever used to SAY something (that it differs from the flow's account), so
+    a lookup that cannot run is treated as no session."""
+    try:
+        return auth.current_user(request)
+    except db.StorageUnavailable:
+        return None
 
 
 def _masked_email(email: str) -> str:
@@ -2475,27 +2521,44 @@ def _connect_page(title: str, body: str, actions: str,
 def _confirm_connect_page(request: Request, uid: str, label: str, path: str,
                           native: str, return_to: str) -> HTMLResponse:
     """Ask before a ticket-started flow goes on to the marketplace, naming the
-    Thryft account the marketplace account is about to be attached to."""
-    who = _masked_email((db.get_user_by_id(uid) or {}).get("email") or "")
+    Thryft account the marketplace account is about to be attached to -- and,
+    when this browser is signed in here as somebody else, saying so."""
+    user = db.get_user_by_id(uid)
+    if not user or user.get("disabled_at"):
+        # A ticket outlives the account it names. There is nobody for the
+        # marketplace account to join, so there is nothing to confirm.
+        log.warning("connect: ticket for an account that is gone or disabled")
+        return _connect_unavailable(request, label, native, return_to)
+    who = _masked_email(user.get("email") or "")
     nonce = secrets.token_urlsafe(24)
     params = {"confirm": auth.make_ticket(uid, f"connect-confirm:{nonce}",
                                           ttl_seconds=CONNECT_CONFIRM_TTL)}
     if _truthy(native):
         params["native"] = "1"
+    if _connect_mode(request, native) == "link":
+        params["return"] = "link"
     origin = (return_to or "").strip().rstrip("/")
     if origin and config.oauth_return_ok(origin):
         params["return_to"] = origin
     go = html_lib.escape(f"{path}?{urlencode(params)}")
-    back = html_lib.escape(f"{config.NATIVE_APP_ORIGIN}/" if _truthy(native) else "/")
+    back = html_lib.escape(_connect_back(request, native, return_to))
     name = html_lib.escape(label)
     account = (f"<strong>{html_lib.escape(who)}</strong>" if who
                else "<strong>the Thryft Shop account that sent you here</strong>")
+    elsewhere = ""
+    browser = _browser_account(request)
+    if browser and browser.get("id") != uid:
+        shown = _masked_email(browser.get("email") or "")
+        signed_in = (f"<strong>{html_lib.escape(shown)}</strong>" if shown
+                     else "a different account")
+        elsewhere = (f'\n<p style="margin:12px 0 0;line-height:1.5">This browser is signed in to Thryft Shop as {signed_in}. '
+                     f"The {name} account you approve will join {account}, not that one.</p>")
     button = ("display:inline-block;padding:12px 20px;border-radius:10px;"
               "text-decoration:none;font-weight:600")
     resp = _connect_page(
         f"Connect {label} to this account?",
         f"""<p style="margin:0 0 12px;line-height:1.5">You're about to connect your {name} account to the Thryft Shop account {account}. Whoever uses that Thryft Shop account will be able to list, change and end items on the {name} account you approve.</p>
-<p style="margin:0;line-height:1.5">If that isn't your account, stop here and close this page. Someone may have sent you this link to take over your {name} listings.</p>""",
+<p style="margin:0;line-height:1.5">If that isn't your account, stop here and close this page. Someone may have sent you this link to take over your {name} listings.</p>{elsewhere}""",
         f'<a href="{go}" style="{button};background:#2563eb;color:#fff">Continue to {name}</a>'
         f'<a href="{back}" style="{button};color:#334155;border:1px solid #cbd5e1">Cancel</a>')
     resp.set_cookie(CONNECT_CONFIRM_COOKIE, nonce, max_age=CONNECT_CONFIRM_TTL,
@@ -2504,15 +2567,106 @@ def _confirm_connect_page(request: Request, uid: str, label: str, path: str,
     return resp
 
 
-def _connect_confirm_refused(label: str, native: str) -> HTMLResponse:
+def _connect_mode(request: Request, native: str) -> str:
+    """How a connect being STARTED will hand the seller back: "link" (the
+    app, from the system browser, by its URL scheme), "app" (installed
+    builds: the app's own webview, by NATIVE_APP_ORIGIN) or "" (the
+    website). `return=link` is a parameter of its own because `native` was
+    only ever read as a yes/no (_truthy), so a new value of it would have
+    meant "no" to the server an installed build already talks to."""
+    if request.query_params.get("return", "") == "link":
+        return "link"
+    return "app" if _truthy(native) else ""
+
+
+def _connect_back_to(mode: str, return_to: str = "") -> str:
+    """Where a page in a connect's own tab sends the seller back to: the app
+    by its URL scheme (no note: nothing happened that the app must be told),
+    the installed app's own origin, or the website they came from."""
+    if mode == "link":
+        return connect_result.link()
+    if mode == "app":
+        return f"{config.NATIVE_APP_ORIGIN}/"
+    origin = (return_to or "").strip().rstrip("/")
+    return f"{origin}/" if origin and config.oauth_return_ok(origin) else "/"
+
+
+def _connect_back(request: Request, native: str, return_to: str = "") -> str:
+    """_connect_back_to for a connect being started, from its own request."""
+    return _connect_back_to(_connect_mode(request, native), return_to)
+
+
+def _connect_stop(title: str, sentence: str, back: str,
+                  status: int) -> HTMLResponse:
+    """A connect that cannot go on, said on a page with a way back -- never a
+    JSON body, which is all a seller would see of it in the flow's own
+    browser tab, with no way out but closing it."""
+    return _connect_page(
+        title,
+        f'<p style="margin:0;line-height:1.5">{html_lib.escape(sentence)}</p>',
+        f'<a href="{html_lib.escape(back)}" style="display:inline-block;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:600;background:#2563eb;color:#fff">Back to Thryft Shop</a>',
+        status=status)
+
+
+def _connect_confirm_refused(request: Request, label: str, native: str,
+                             return_to: str = "") -> HTMLResponse:
     """A confirm link that did not come from this browser's own confirmation
     page, or came from it too long ago. Never a reason to go on to eBay."""
-    back = html_lib.escape(f"{config.NATIVE_APP_ORIGIN}/" if _truthy(native) else "/")
-    return _connect_page(
+    return _connect_stop(
         "This link can't be used",
-        f'<p style="margin:0;line-height:1.5">It has expired, or it was opened from somewhere other than the page that asked you to confirm. Go back to Thryft Shop and press Connect {html_lib.escape(label)} again.</p>',
-        f'<a href="{back}" style="display:inline-block;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:600;background:#2563eb;color:#fff">Back to Thryft Shop</a>',
-        status=403)
+        "It has expired, or it was opened from somewhere other than the page "
+        f"that asked you to confirm. Go back to Thryft Shop and press Connect "
+        f"{label} again.",
+        _connect_back(request, native, return_to), 403)
+
+
+def _connect_unavailable(request: Request, label: str, native: str,
+                         return_to: str = "") -> HTMLResponse:
+    """A ticket or confirm link for an account that no longer exists or was
+    disabled."""
+    return _connect_stop(
+        "This link can't be used",
+        "The Thryft Shop account it was made for isn't available any more, so "
+        f"there is nothing to connect {label} to.",
+        _connect_back(request, native, return_to), 403)
+
+
+def _connect_refused(request: Request, label: str, how: str, native: str,
+                     return_to: str = "") -> HTMLResponse:
+    """Nobody could be named: a ticket that expired or was mangled, or a
+    browser with neither a ticket nor a session."""
+    if how == "ticket":
+        return _connect_stop(
+            "This link has expired",
+            "Connect links only work for a minute. Go back to Thryft Shop and "
+            f"press Connect {label} again.",
+            _connect_back(request, native, return_to), 401)
+    return _connect_stop(
+        "Sign in first",
+        f"Sign in to Thryft Shop, then press Connect {label} again.",
+        _connect_back(request, native, return_to), 401)
+
+
+def _connect_not_ready(request: Request, label: str, native: str,
+                       return_to: str = "") -> HTMLResponse:
+    """This server has no credentials for the marketplace. Not the seller's
+    to fix, and nothing they can retry; which settings are missing goes to
+    the log, not to them."""
+    return _connect_stop(
+        f"{label} isn't available right now",
+        f"Connecting {label} isn't set up on Thryft Shop at the moment, so "
+        "there's nothing to retry. It will appear in Settings when it is.",
+        _connect_back(request, native, return_to), 400)
+
+
+def _connect_storage_down(request: Request, label: str, native: str,
+                          return_to: str = "") -> HTMLResponse:
+    """The account lookup a connect starts with could not run."""
+    return _connect_stop(
+        "Couldn't start connecting",
+        f"We couldn't check your Thryft Shop account just now, so {label} "
+        "wasn't opened. Try again in a moment.",
+        _connect_back(request, native, return_to), 503)
 
 
 def _set_flow_cookie(resp, request: Request, name: str, value: str) -> None:
@@ -2523,11 +2677,18 @@ def _set_flow_cookie(resp, request: Request, name: str, value: str) -> None:
 
 
 def _mark_native_flow(resp, request: Request, native: str) -> None:
-    """Remember that this OAuth flow began inside the native shell, so the
-    callback can send the webview back into the app instead of leaving the
-    user stranded on the website. Rides a cookie exactly like the nonce."""
-    if _truthy(native):
-        _set_flow_cookie(resp, request, NATIVE_RETURN_COOKIE, "app")
+    """Remember how this OAuth flow goes home (_connect_mode), so the
+    callback can send the seller back into the app instead of leaving them
+    stranded on the website. Rides a cookie exactly like the nonce.
+
+    A website flow clears one left behind: a Custom Tab shares Chrome's
+    cookies, so an app flow abandoned at the marketplace would otherwise
+    send the next website connect in that browser off to the app."""
+    mode = _connect_mode(request, native)
+    if mode:
+        _set_flow_cookie(resp, request, NATIVE_RETURN_COOKIE, mode)
+    elif request.cookies.get(NATIVE_RETURN_COOKIE):
+        resp.delete_cookie(NATIVE_RETURN_COOKIE)
 
 
 def _request_origin(request: Request) -> str:
@@ -2559,6 +2720,8 @@ def _offsite_connect(request: Request, uid: str, path: str, native: str):
     params = {"ticket": auth.make_ticket(uid, "connect"), "return_to": here}
     if _truthy(native):
         params["native"] = "1"
+    if _connect_mode(request, native) == "link":
+        params["return"] = "link"
     log.info("connect: bouncing %s to the OAuth origin, returning to %s",
              path, here)
     return RedirectResponse(
@@ -2577,33 +2740,74 @@ def _mark_return_origin(resp, request: Request, return_to: str) -> None:
         _set_flow_cookie(resp, request, RETURN_ORIGIN_COOKIE, origin)
 
 
-def _finish_connect(request: Request, path: str):
-    """End an OAuth flow: plain redirect on the web; when the flow started in
-    the native shell, an interstitial that navigates the webview back to the
-    app's own origin. The interstitial (JS + a visible button) is used instead
-    of a bare 302 to a custom scheme because WKWebView handles an in-page
-    navigation to capacitor:// more reliably than a server redirect."""
-    if request.cookies.get(NATIVE_RETURN_COOKIE) != "app":
-        # A flow that began on another of this app's origins goes home to it,
-        # rather than leaving the seller on the callback host — where their
-        # session cookie does not exist, so they would appear logged out on a
-        # hostname they never chose. Re-checked against APP_ORIGINS because a
-        # cookie is the one thing here the browser could have been given
-        # elsewhere.
-        origin = request.cookies.get(RETURN_ORIGIN_COOKIE, "")
-        if config.oauth_return_ok(origin):
-            resp = RedirectResponse(f"{origin}{path}")
-            resp.delete_cookie(RETURN_ORIGIN_COOKIE)
-            return resp
-        return RedirectResponse(path)
-    target = f"{config.NATIVE_APP_ORIGIN}{path}"
-    script = f"location.replace({json.dumps(target)});"
+# What the page that hands a seller back to the app says about how their
+# connect ended, by the bucket of the website's landing for it
+# (connect_result.outcome_of). Outcome-true: the page used to say "All done"
+# whatever had happened, a refused or expired connect included.
+_CONNECT_ENDINGS = {
+    "connected": "Your {name} account is connected.",
+    "pending": ("{name} hasn't opened Thryft Shop up to your shop yet, so "
+                "nothing was connected. Cross-posting switches on as soon as "
+                "they do."),
+    "declined": "You didn't allow access on {name}, so nothing was connected.",
+    "expired": ("This sign-in expired or was already used, so nothing was "
+                "connected. Press Connect again in Thryft Shop."),
+    "network": ("We couldn't reach {name} just now, so nothing was "
+                "connected. Try again in a moment."),
+    "storage": ("{name} said yes, but we couldn't save the connection, so "
+                "nothing was connected. Try again in a moment."),
+    "config": ("{name} turned down this app's own sign-in, so nothing was "
+               "connected. Retrying won't help: it needs fixing on our side."),
+    "unknown": ("Something went wrong, so nothing was connected. Try again "
+                "from Thryft Shop."),
+}
+
+
+def _connect_label(marketplace: str) -> str:
+    provider = marketplaces.get(marketplace) if marketplace else None
+    return getattr(provider, "label", "") or "the marketplace"
+
+
+def _connect_ending(path: str) -> tuple[str, str]:
+    """(title, sentence) for the page that ends a connect on landing `path`."""
+    marketplace, status, why = connect_result.outcome_of(path)
+    if not status:
+        return "Returning to Thryft Shop", "Taking you back to Thryft Shop."
+    title = {"connected": "Connected",
+             "pending": "Not connected yet"}.get(status, "Not connected")
+    key = status if status in ("connected", "pending") else why
+    sentence = _CONNECT_ENDINGS.get(key) or _CONNECT_ENDINGS["unknown"]
+    return title, sentence.format(name=_connect_label(marketplace))
+
+
+def _connect_verified(request: Request, uid: str) -> None:
+    """Record, for _finish_connect, the account this request has verified --
+    a callback's state signature, this browser's nonce and a live account,
+    or the session or ticket a connect was refused under -- so a note for
+    the app is minted for that account and for nobody else. Carried on the
+    request rather than passed along, so that every way a flow ends keeps
+    going through the one same _finish_connect(request, landing) call."""
+    request.state.connect_account = uid
+
+
+def _verified_account(request: Request) -> Optional[str]:
+    return getattr(request.state, "connect_account", None)
+
+
+def _return_to_app(target: str, title: str, sentence: str) -> HTMLResponse:
+    """The page that hands the seller back to the app: a script that goes
+    there at once, and a visible button for a browser that will not follow a
+    scripted hop (or a seller who comes back to this tab later). A page
+    rather than a bare redirect: WKWebView handles an in-page navigation to
+    capacitor:// more reliably than a server redirect, and a browser may not
+    leave for an app's own URL scheme without a tap."""
+    script = f"location.replace({json.dumps(target)});".replace("<", "\\u003c")
     resp = HTMLResponse(f"""<!doctype html><html><head>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Returning to Thryft Shop…</title></head>
-<body style="font-family:-apple-system,sans-serif;display:grid;place-items:center;min-height:90vh;text-align:center">
-<div><p>All done — heading back to the app…</p>
-<p><a href="{target}" style="display:inline-block;padding:12px 20px;border-radius:10px;background:#2563eb;color:#fff;text-decoration:none">Return to Thryft Shop</a></p></div>
+<title>{html_lib.escape(title)} · Thryft Shop</title></head>
+<body style="font-family:-apple-system,sans-serif;display:grid;place-items:center;min-height:90vh;text-align:center;padding:0 24px">
+<div><p>{html_lib.escape(sentence)}</p>
+<p><a href="{html_lib.escape(target)}" style="display:inline-block;padding:12px 20px;border-radius:10px;background:#2563eb;color:#fff;text-decoration:none">Return to Thryft Shop</a></p></div>
 <script>{script}</script>
 </body></html>""")
     # This page's own policy. The app-wide one allows only index.html's
@@ -2616,6 +2820,78 @@ def _finish_connect(request: Request, path: str):
         f"default-src 'none'; script-src 'sha256-{digest}'; "
         "style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; "
         "frame-ancestors 'none'")
+    # A link-mode target carries a note; never let a cache or the back
+    # button keep it.
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+def _return_by_link(request: Request, path: str) -> HTMLResponse:
+    """The system browser's way back into the app: the app's URL scheme,
+    with a note of how the connect ended when an account was verified, and
+    bare ("look again") when none was."""
+    marketplace, status, why = connect_result.outcome_of(path)
+    uid = _verified_account(request)
+    note = (connect_result.mint(uid, marketplace, status, why)
+            if uid and status else None)
+    title, sentence = _connect_ending(path)
+    return _return_to_app(connect_result.link(note), title, sentence)
+
+
+def _landing_for_this_browser(request: Request, path: str) -> str:
+    """The website landing, unless it would tell this browser's account that
+    somebody else's connect succeeded.
+
+    A flow's account is the one its state names. A browser signed in here as
+    somebody else -- the seller switched accounts while at the marketplace,
+    or confirmed a link made for another account -- landed on "Connected to
+    eBay as @store" for a store that had joined that other account, and had
+    no reason to doubt it. It is told so instead (why=other_account)."""
+    flow_uid = _verified_account(request)
+    marketplace, status, _why = connect_result.outcome_of(path)
+    if not flow_uid or status != "connected":
+        return path
+    browser = _browser_account(request)
+    if not browser or browser.get("id") == flow_uid:
+        return path
+    log.info("connect: %s joined the flow's own account, not the one this "
+             "browser is signed in to", marketplace)
+    return connect_result.error_landing(marketplace, "other_account")
+
+
+def _finish_connect(request: Request, path: str, *, mode: Optional[str] = None):
+    """End an OAuth flow, handing the seller back the way it started.
+
+    `path` is the website's landing for how the flow ended (/?ebay=connected,
+    /?connect_error=etsy&why=declined, ...). The website gets a redirect
+    there, on the origin the flow began on. The installed app ("app") gets
+    a page that takes its webview back to NATIVE_APP_ORIGIN and that same
+    landing. The system browser ("link") gets a page that opens
+    <APP_URL_SCHEME>://connect?result=<note> (_return_by_link).
+
+    The mode is the flow's cookie unless `mode` says otherwise: a connect
+    turned back before it starts has not set one."""
+    if mode is None:
+        mode = request.cookies.get(NATIVE_RETURN_COOKIE, "")
+    if mode == "link":
+        resp = _return_by_link(request, path)
+    elif mode == "app":
+        title, sentence = _connect_ending(path)
+        resp = _return_to_app(f"{config.NATIVE_APP_ORIGIN}{path}", title,
+                              sentence)
+    else:
+        # A flow that began on another of this app's origins goes home to it,
+        # rather than leaving the seller on the callback host — where their
+        # session cookie does not exist, so they would appear logged out on a
+        # hostname they never chose. Re-checked against APP_ORIGINS because a
+        # cookie is the one thing here the browser could have been given
+        # elsewhere.
+        origin = request.cookies.get(RETURN_ORIGIN_COOKIE, "")
+        if config.oauth_return_ok(origin):
+            resp = RedirectResponse(f"{origin}{path}")
+            resp.delete_cookie(RETURN_ORIGIN_COOKIE)
+            return resp
+        return RedirectResponse(_landing_for_this_browser(request, path))
     resp.delete_cookie(NATIVE_RETURN_COOKIE)
     resp.delete_cookie(RETURN_ORIGIN_COOKIE)
     return resp
@@ -2624,24 +2900,34 @@ def _finish_connect(request: Request, path: str):
 @app.get("/api/ebay/connect")
 def ebay_connect(request: Request, ticket: str = "", native: str = "",
                  return_to: str = "", confirm: str = ""):
+    # Every refusal here is a page with a way back, not a JSON body: this is
+    # a top-level navigation in the flow's own tab (the system browser, for
+    # the app), and JSON there is a dead end.
     if not config.ebay_oauth_ready():
-        raise HTTPException(400, "eBay OAuth not configured (EBAY_CLIENT_ID/SECRET/RUNAME).")
-    uid, how = _connect_identity(request, ticket, confirm)
-    if how == "confirmed" and not uid:
-        return _connect_confirm_refused("eBay", native)
-    if not uid:
-        raise HTTPException(401, "Log in before connecting eBay.")
-    # eBay resolves EBAY_RUNAME to ONE accepted URL, so the callback lands on
-    # one origin whatever this request was addressed to. Start the flow there.
-    offsite = _offsite_connect(request, uid, "/api/ebay/connect", native)
-    if offsite is not None:
-        return offsite
-    # A ticket alone names whoever minted it, so ask before eBay is shown
-    # (see CONNECT_CONFIRM_COOKIE). After the hop above, so the page and its
-    # cookie are on the origin the rest of the flow runs on.
-    if how == "ticket":
-        return _confirm_connect_page(request, uid, "eBay", "/api/ebay/connect",
-                                     native, return_to)
+        log.warning("ebay connect: eBay OAuth is not configured")
+        return _connect_not_ready(request, "eBay", native, return_to)
+    try:
+        uid, how = _connect_identity(request, ticket, confirm)
+        if how == "confirmed" and not uid:
+            return _connect_confirm_refused(request, "eBay", native, return_to)
+        if not uid:
+            return _connect_refused(request, "eBay", how, native, return_to)
+        if how == "confirmed" and not _connect_account_live(uid):
+            return _connect_unavailable(request, "eBay", native, return_to)
+        # eBay resolves EBAY_RUNAME to ONE accepted URL, so the callback lands
+        # on one origin whatever this request was addressed to. Start the
+        # flow there.
+        offsite = _offsite_connect(request, uid, "/api/ebay/connect", native)
+        if offsite is not None:
+            return offsite
+        # A ticket alone names whoever minted it, so ask before eBay is shown
+        # (see CONNECT_CONFIRM_COOKIE). After the hop above, so the page and
+        # its cookie are on the origin the rest of the flow runs on.
+        if how == "ticket":
+            return _confirm_connect_page(request, uid, "eBay",
+                                         "/api/ebay/connect", native, return_to)
+    except db.StorageUnavailable:
+        return _connect_storage_down(request, "eBay", native, return_to)
     nonce = secrets.token_urlsafe(24)
     resp = RedirectResponse(ebay_auth.authorize_url(state=auth.make_state(uid, nonce)))
     # Bind the flow to this browser: the callback requires this cookie to match
@@ -2655,14 +2941,18 @@ def ebay_connect(request: Request, ticket: str = "", native: str = "",
 
 @app.get("/api/ebay/callback")
 def ebay_callback(request: Request, code: str = "", state: str = ""):
+    # A seller who says no on eBay's consent screen comes back with
+    # error=access_denied and no code. That is their choice, not an expired
+    # link, and they are told so.
+    declined = request.query_params.get("error", "") == "access_denied"
+    stale = "declined" if declined else "expired"
     verified = auth.verify_state(state)
-    if not code or not verified:
+    if not verified:
         # An unreadable state is a signature that no longer verifies (SECRET_KEY
         # rotated), a stale link, or a tampered one. All three want the same
         # thing from the seller: start again.
-        log.warning("ebay callback: %s", "no code" if not code
-                    else "state did not verify")
-        return _finish_connect(request, "/?ebay=error&why=expired")
+        log.warning("ebay callback: state did not verify")
+        return _finish_connect(request, f"/?ebay=error&why={stale}")
     uid, nonce = verified
     # The nonce in the signed state must match the cookie set at connect time,
     # so a callback can only bind an eBay account to the browser that started
@@ -2671,7 +2961,23 @@ def ebay_callback(request: Request, code: str = "", state: str = ""):
     if not cookie_nonce or cookie_nonce != nonce:
         log.warning("ebay callback: nonce mismatch (uid=%s) — cookie %s", uid,
                     "missing" if not cookie_nonce else "did not match")
+        return _finish_connect(request, f"/?ebay=error&why={stale}")
+    # A state outlives the account it names: one deleted or disabled while
+    # its seller was at eBay must not have a store attached to it.
+    try:
+        live = _connect_account_live(uid)
+    except db.StorageUnavailable:
+        return _finish_connect(request, "/?ebay=error&why=storage")
+    if not live:
+        log.warning("ebay callback: uid=%s is gone or disabled", uid)
         return _finish_connect(request, "/?ebay=error&why=expired")
+    _connect_verified(request, uid)
+    if not code:
+        log.warning("ebay callback: no code (uid=%s, %s)", uid,
+                    "declined" if declined else "no reason given")
+        resp = _finish_connect(request, f"/?ebay=error&why={stale}")
+        resp.delete_cookie(EBAY_NONCE_COOKIE)
+        return resp
     try:
         # NOT `tokens` — that is the billing module, imported at the top of
         # this file. Shadowing it here left the handler one added
@@ -15594,37 +15900,58 @@ def _marketplace_or_404(marketplace: str):
 def marketplace_connect(marketplace: str, request: Request,
                         ticket: str = "", native: str = "",
                         return_to: str = "", confirm: str = ""):
-    provider = _marketplace_or_404(marketplace)
+    # Pages, not JSON, for every refusal: see ebay_connect.
+    provider = marketplaces.get(marketplace)
+    if provider is None:
+        # The same "unknown" _marketplace_or_404 answers, for a key this
+        # deployment does not have or withholds.
+        return _connect_stop(
+            "Unknown marketplace",
+            "Thryft Shop doesn't connect to that marketplace.",
+            _connect_back(request, native, return_to), 404)
     if not provider.oauth_ready():
-        raise HTTPException(400, f"{provider.label} OAuth not configured "
-                                 f"(set {', '.join(provider.oauth_missing())}).")
-    uid, how = _connect_identity(request, ticket, confirm)
-    if how == "confirmed" and not uid:
-        return _connect_confirm_refused(provider.label, native)
-    if not uid:
-        raise HTTPException(401, f"Log in before connecting {provider.label}.")
-    # Refuse before the redirect, not after: a marketplace that only lets
-    # certain accounts authorize it (Etsy, pre-Commercial Access) says so on
-    # its OWN page, off-site, with no callback to us — so a seller sent there
-    # lands on a dead end we never hear about and cannot explain.
-    #
-    # Back into the app rather than a raw 403: the Settings button is already
-    # disabled for these sellers, so the way to arrive here is a roster
-    # fetched before the gate went up — and stranding them on an error page is
-    # the exact thing the gate exists to prevent.
-    pending, _ = marketplaces.access_pending(provider, uid)
-    if pending:
-        return _finish_connect(request, f"/?connect_pending={marketplace}")
-    # Etsy and Depop match redirect_uri exactly, so — like eBay's RuName — the
-    # callback comes back to one origin. Start the flow on it, not here.
-    offsite = _offsite_connect(request, uid, f"/api/{marketplace}/connect", native)
-    if offsite is not None:
-        return offsite
-    # The same stop as eBay's: a ticket alone asks first.
-    if how == "ticket":
-        return _confirm_connect_page(request, uid, provider.label,
-                                     f"/api/{marketplace}/connect", native,
-                                     return_to)
+        log.warning("%s connect: OAuth not configured (missing %s)", marketplace,
+                    ", ".join(provider.oauth_missing()))
+        return _connect_not_ready(request, provider.label, native, return_to)
+    try:
+        uid, how = _connect_identity(request, ticket, confirm)
+        if how == "confirmed" and not uid:
+            return _connect_confirm_refused(request, provider.label, native,
+                                            return_to)
+        if not uid:
+            return _connect_refused(request, provider.label, how, native,
+                                    return_to)
+        if how == "confirmed" and not _connect_account_live(uid):
+            return _connect_unavailable(request, provider.label, native,
+                                        return_to)
+        # Refuse before the redirect, not after: a marketplace that only lets
+        # certain accounts authorize it (Etsy, pre-Commercial Access) says so
+        # on its OWN page, off-site, with no callback to us — so a seller sent
+        # there lands on a dead end we never hear about and cannot explain.
+        #
+        # Back into the app rather than a raw 403: the Settings button is
+        # already disabled for these sellers, so the way to arrive here is a
+        # roster fetched before the gate went up — and stranding them on an
+        # error page is the exact thing the gate exists to prevent. No flow
+        # cookie has been set yet, so the way home is read from this request.
+        pending, _ = marketplaces.access_pending(provider, uid)
+        if pending:
+            _connect_verified(request, uid)
+            return _finish_connect(request, f"/?connect_pending={marketplace}",
+                                   mode=_connect_mode(request, native))
+        # Etsy and Depop match redirect_uri exactly, so — like eBay's RuName —
+        # the callback comes back to one origin. Start the flow on it, not here.
+        offsite = _offsite_connect(request, uid, f"/api/{marketplace}/connect",
+                                   native)
+        if offsite is not None:
+            return offsite
+        # The same stop as eBay's: a ticket alone asks first.
+        if how == "ticket":
+            return _confirm_connect_page(request, uid, provider.label,
+                                         f"/api/{marketplace}/connect", native,
+                                         return_to)
+    except db.StorageUnavailable:
+        return _connect_storage_down(request, provider.label, native, return_to)
     nonce = secrets.token_urlsafe(24)
     url, flow = provider.authorize_url(auth.make_state(uid, nonce))
     resp = RedirectResponse(url)
@@ -15642,10 +15969,22 @@ def marketplace_connect(marketplace: str, request: Request,
 @app.get("/api/{marketplace}/callback")
 def marketplace_callback(marketplace: str, request: Request,
                          code: str = "", state: str = ""):
-    provider = _marketplace_or_404(marketplace)
+    provider = marketplaces.get(marketplace)
+    if provider is None:
+        # Not echoed into a landing: the key is whatever the URL said.
+        return _connect_stop(
+            "Unknown marketplace",
+            "Thryft Shop doesn't connect to that marketplace.",
+            _connect_back_to(request.cookies.get(NATIVE_RETURN_COOKIE, ""),
+                             request.cookies.get(RETURN_ORIGIN_COOKIE, "")), 404)
+    # A decline (error=access_denied, no code) is the seller's choice, and
+    # is reported as one; anything else that fails here reads as before.
+    declined = request.query_params.get("error", "") == "access_denied"
+    failed = (f"/?connect_error={marketplace}&why=declined" if declined
+              else f"/?connect_error={marketplace}")
     verified = auth.verify_state(state)
-    if not code or not verified:
-        return _finish_connect(request, f"/?connect_error={marketplace}")
+    if not verified:
+        return _finish_connect(request, failed)
     uid, nonce = verified
     try:
         flow = json.loads(request.cookies.get(_flow_cookie(marketplace), "") or "{}")
@@ -15656,7 +15995,22 @@ def marketplace_callback(marketplace: str, request: Request,
     # flow (blocks CSRF authorization-code injection).
     if not flow.get("nonce") or flow.get("nonce") != nonce:
         log.warning("%s callback: nonce mismatch (uid=%s)", marketplace, uid)
-        return _finish_connect(request, f"/?connect_error={marketplace}")
+        return _finish_connect(request, failed)
+    # As on eBay's callback: no store for an account deleted or disabled
+    # while its seller was at the marketplace.
+    try:
+        live = _connect_account_live(uid)
+    except db.StorageUnavailable:
+        return _finish_connect(request,
+                               f"/?connect_error={marketplace}&why=storage")
+    if not live:
+        log.warning("%s callback: uid=%s is gone or disabled", marketplace, uid)
+        return _finish_connect(request, f"/?connect_error={marketplace}&why=expired")
+    _connect_verified(request, uid)
+    if not code:
+        resp = _finish_connect(request, failed)
+        resp.delete_cookie(_flow_cookie(marketplace))
+        return resp
     try:
         fields = provider.exchange_code(code, flow)
     except Exception as exc:  # noqa: BLE001 - the redirect is the error surface
