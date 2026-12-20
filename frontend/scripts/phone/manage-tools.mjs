@@ -366,6 +366,10 @@ export const legs = [
       const items = await page.evaluate(() => [...document.querySelectorAll('[role="menuitemradio"]')]
         .map((b) => b.textContent.trim()));
       t.expect(items.length === 11, `the Sort menu has ${items.length} orders`);
+      // An order whose name alone does not say what it does says so under
+      // it ("Auctions" alone left a seller guessing what came first).
+      t.expect(items.some((s) => s.includes("Ending soonest") && s.includes("Auctions closing first")),
+        `Ending soonest does not say what it puts first: ${items.find((s) => s.includes("Ending")) || "missing"}`);
       // Open, the menu stays on the screen and every order's name is drawn:
       // "Recommended" was 0px wide beside its hint, and the hint made a 320px
       // page 370px wide (audit MG-07).
