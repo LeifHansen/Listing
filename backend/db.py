@@ -264,6 +264,14 @@ class ListingRecord(Base):
     data: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+    # The row's revision: moves by one on every write that changes the row
+    # and on no other, so a client can say "only if nobody has written since
+    # the copy I hold" (If-Match on a save, expect_rev on a locked write).
+    # updated_at cannot carry that: the store sync dates a row by its eBay
+    # start time on purpose, so two different writes can leave the same
+    # stamp. Nullable with no server default so the model emits exactly what
+    # the boot-time ALTER adds; rows from before it read as revision 0.
+    rev: Mapped[Optional[int]] = mapped_column(default=0, nullable=True)
 
 
 class TokenAccount(Base):
@@ -774,6 +782,9 @@ _MIGRATIONS = (
     # store to hand back twenty rows. See ListingRecord.__table_args__.
     "CREATE INDEX IF NOT EXISTS ix_listings_user_updated "
     "ON listings (user_id, updated_at, id)",
+    # The listing's revision (ListingRecord.rev). DEFAULT 0 so every row that
+    # predates it reads as revision 0 and moves to 1 on its next write.
+    "ALTER TABLE listings ADD COLUMN rev INTEGER DEFAULT 0",
 )
 
 
@@ -883,6 +894,8 @@ def _record_to_dict(rec: ListingRecord) -> dict:
         "listing": rec.data,
         "created_at": rec.created_at.isoformat() if rec.created_at else None,
         "updated_at": rec.updated_at.isoformat() if rec.updated_at else None,
+        # Rows from before the column read as revision 0.
+        "rev": int(rec.rev or 0),
     }
 
 
@@ -905,7 +918,16 @@ def upsert_listing(
     listing's own start time, because stamping every row with "now" on every
     sync made 600 listings share one timestamp and destroyed the ordering the
     dashboard reads — recency has to come from the listing, not the sync.
-    A sync that changes nothing doesn't touch the row at all."""
+    A sync that changes nothing doesn't touch the row at all.
+
+    A write naming a seller who does not own the row writes NOTHING and
+    returns False. It used to decline to reassign the row and then overwrite
+    its status, title and document anyway, which put one seller's listing in
+    another seller's account (two logins on one eBay store, a reserved
+    `ebay-<item>` id claimed by a stranger). A write naming nobody -- the
+    system's own -- and a row nobody owns yet behave as before.
+
+    Every write that lands moves the row's revision (`rev`) by one."""
     try:
         eng = _get_engine()
         if eng is None:
@@ -914,18 +936,23 @@ def upsert_listing(
             rec = s.get(ListingRecord, listing_id)
             now = _now()
             if rec is None:
-                rec = ListingRecord(id=listing_id, created_at=when or now)
+                rec = ListingRecord(id=listing_id, created_at=when or now,
+                                    rev=0)
                 s.add(rec)
+            elif _owned_by_someone_else(rec, user_id):
+                _refused_for_owner("upsert_listing", listing_id)
+                return False
             elif rec.status == status and rec.data == listing:
                 return True  # nothing changed — leave updated_at where it was
             # Claim ownership only if unowned; never reassign a listing to
             # whoever happens to save it (session ids can leak in URLs).
-            if user_id is not None and rec.user_id in (None, user_id):
+            if user_id is not None and rec.user_id is None:
                 rec.user_id = user_id
             rec.status = status
             rec.title = (listing.get("title") or "")[:255]
             rec.data = listing
             rec.updated_at = when or now
+            rec.rev = int(rec.rev or 0) + 1
             s.commit()
             return True
     except Exception as exc:  # noqa: BLE001 - DB must never break a request
@@ -934,9 +961,11 @@ def upsert_listing(
 
 
 def mutate_listing_data(
-    listing_id: str, mutate, status: Optional[str] = None,
-    user_id: Optional[str] = None,
-) -> Optional[dict]:
+    listing_id: str, mutate, status=None,
+    user_id: Optional[str] = None, *,
+    expect_rev: Optional[int] = None,
+    when: Optional[_dt.datetime] = None,
+):
     """Read-modify-write the listing's JSON blob with the row LOCKED.
 
     `mutate(data)` receives the stored dict and returns the dict to persist
@@ -950,7 +979,29 @@ def mutate_listing_data(
     or Depop listing ids, or the refreshed eBay photo URLs.
 
     Returns the persisted dict, or None when there is no DB / the row is
-    missing / the write failed (callers keep their existing fallbacks).
+    missing / the write failed (callers keep their existing fallbacks). The
+    dict also carries `.rev` and `.updated_at`, the revision and stamp it
+    was persisted at, so a route can hand them to the client without a
+    second read.
+
+    A caller naming a seller who does not own the row gets None and its
+    `mutate` never sees the other seller's data (see upsert_listing).
+
+    `status` may be a callable: it receives the row's status as it is under
+    the lock and returns the one to write (None keeps it), so a save can
+    keep a live or sold stage judged on the row as it is now rather than on
+    an earlier read.
+
+    `expect_rev` is the revision the caller's copy was read at. When the row
+    has moved since, nothing is written, `mutate` is not called, and the
+    answer is a RevisionConflict -- falsy, so `if not data` still reads as
+    "did not land", carrying the record as it is now for the refusal to
+    show. Only a caller that passes `expect_rev` can get one.
+
+    `when` sets updated_at, as on upsert_listing (the store sync dates a row
+    by its eBay start time). A mutation that changes nothing -- same
+    document, same status, no owner to claim -- writes nothing: the revision
+    and the stamp stay where they were, so no client copy goes stale for it.
     """
     try:
         eng = _get_engine()
@@ -960,6 +1011,12 @@ def mutate_listing_data(
             rec = s.get(ListingRecord, listing_id, with_for_update=True)
             if rec is None:
                 return None
+            if _owned_by_someone_else(rec, user_id):
+                _refused_for_owner("mutate_listing_data", listing_id)
+                return None
+            current_rev = int(rec.rev or 0)
+            if expect_rev is not None and int(expect_rev) != current_rev:
+                return RevisionConflict(_record_to_dict(rec))
             # A DEEP copy, and the depth is the whole point. SQLAlchemy decides
             # whether a JSON column changed by comparing the new value to the
             # loaded one with ==. A shallow dict() shared every nested object
@@ -975,16 +1032,25 @@ def mutate_listing_data(
             data = mutate(copy.deepcopy(rec.data or {}))
             if data is None:
                 return None
+            new_status = status(rec.status) if callable(status) else status
+            # Claim ownership only if unowned — same rule as upsert_listing.
+            claim = user_id is not None and rec.user_id is None
+            if (data == rec.data and not claim
+                    and new_status in (None, rec.status)):
+                return _Persisted(data, current_rev, _stamp_text(rec))
             rec.data = data
             rec.title = (data.get("title") or "")[:255]
-            if status is not None:
-                rec.status = status
-            # Claim ownership only if unowned — same rule as upsert_listing.
-            if user_id is not None and rec.user_id in (None, user_id):
+            if new_status is not None:
+                rec.status = new_status
+            if claim:
                 rec.user_id = user_id
-            rec.updated_at = _now()
+            rec.updated_at = when or _now()
+            rec.rev = current_rev + 1
             s.commit()
-            return data
+            # Read back the two columns the answer carries, so the stamp is
+            # spelled exactly as every later read of the row spells it.
+            s.refresh(rec, attribute_names=["rev", "updated_at"])
+            return _Persisted(data, int(rec.rev or 0), _stamp_text(rec))
     except Exception as exc:  # noqa: BLE001 - DB must never break a request
         log.warning(f"db: mutate_listing_data failed: {exc}")
         return None
@@ -4460,3 +4526,57 @@ def _knowledge_dict(row) -> dict:
         "last_fetched": row.last_fetched.isoformat() if row.last_fetched else "",
         "fetch_error": row.fetch_error,
     }
+
+
+# ---------------------------------------------------------------------------
+# Listing writes: owner refusal and revisions (consistency).
+# ---------------------------------------------------------------------------
+
+class RevisionConflict:
+    """mutate_listing_data's answer when the row moved past `expect_rev`.
+
+    Falsy, so a caller's `if not data` still reads "did not land"; it is not
+    None, so a caller that passed `expect_rev` can tell "somebody wrote
+    since your copy" (answer 409 with `record`) from a failure (503) or a
+    missing row (404)."""
+
+    __slots__ = ("record",)
+
+    def __init__(self, record: dict):
+        self.record = record
+
+    def __bool__(self) -> bool:
+        return False
+
+    @property
+    def rev(self) -> int:
+        return int((self.record or {}).get("rev") or 0)
+
+    def __repr__(self) -> str:
+        return f"RevisionConflict(rev={self.rev})"
+
+
+class _Persisted(dict):
+    """A persisted listing document that also says which revision and stamp
+    it was persisted at. Still the plain dict every caller expects."""
+
+    def __init__(self, data: dict, rev: int, updated_at: Optional[str]):
+        super().__init__(data)
+        self.rev = rev
+        self.updated_at = updated_at
+
+
+def _stamp_text(rec: ListingRecord) -> Optional[str]:
+    return rec.updated_at.isoformat() if rec.updated_at else None
+
+
+def _owned_by_someone_else(rec: ListingRecord, user_id: Optional[str]) -> bool:
+    """True when the write names a seller and the row belongs to another."""
+    return (user_id is not None and rec.user_id is not None
+            and rec.user_id != user_id)
+
+
+def _refused_for_owner(writer: str, listing_id: str) -> None:
+    # The id only: never the document, and never either seller's id.
+    log.warning("db: %s refused a write to listing %s: it belongs to "
+                "another seller", writer, listing_id)
