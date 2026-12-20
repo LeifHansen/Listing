@@ -398,6 +398,28 @@ export const legs = [
     },
   },
   {
+    // The grid / list switch was two 32px circles 2px apart (audit MG-10).
+    name: "the grid and list switch is two thumb-sized buttons",
+    devices: ["se", "iphone"],
+    async run(t) {
+      const { page } = await manage(t);
+      const layout = '[role="group"][aria-label="Listing layout"]';
+      const boxes = await page.evaluate((sel) => [...document.querySelectorAll(`${sel} button`)]
+        .map((b) => {
+          const r = b.getBoundingClientRect();
+          return { name: b.getAttribute("aria-label"), w: r.width, h: r.height, left: r.left, right: r.right };
+        }), layout);
+      t.expect(boxes.length === 2, `the layout switch has ${boxes.length} buttons`);
+      for (const b of boxes) {
+        t.expect(b.w >= 47.5 && b.h >= 47.5, `${b.name} is ${Math.round(b.w)}x${Math.round(b.h)}`);
+        t.expect(b.left >= 0 && b.right <= t.screen.width,
+          `${b.name} spans ${Math.round(b.left)}-${Math.round(b.right)} on a ${t.screen.width}px screen`);
+      }
+      t.none(await page.evaluate((sel) => window.__phone.tapTargets({ scope: sel }), layout),
+        "layout switch too small to tap");
+    },
+  },
+  {
     name: "the saved views are a menu in the filter row on a phone",
     devices: ["se", "iphone"],
     themes: ["light", "dark"],
