@@ -20,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppProvider } from "@/store";
 import { ToastProvider } from "@/components/ui/Toaster";
-import { readLocal, writeLocal } from "@/lib/localPrefs";
+import { readAccountLocal, readLocal, writeLocal } from "@/lib/localPrefs";
 import { tellTheAi } from "@/test/openRows";
 import { UploadPhase } from "./UploadPhase";
 
@@ -57,6 +57,8 @@ function serverPausedOnOneItem({ after }) {
   let polls = 0;
   vi.stubGlobal("fetch", vi.fn((url, opts) => {
     const u = String(url);
+    // A signed-in seller: the store keeps a running batch under their account.
+    if (u.startsWith("/api/auth/me")) return ok({ user: { id: 7 } });
     if (u.endsWith("/split")) {
       splits.push(JSON.parse(opts.body));
       sorting = true;
@@ -151,13 +153,13 @@ describe("sorting a single upload into items at the question", () => {
     await settle(2);
     // Sorting, out loud, while the server works.
     expect(host.textContent).toContain("Sorting your photos into items");
-    await until(() => readLocal("bulk") !== null);
+    await until(() => readAccountLocal(7, "bulk") !== null);
 
     expect(splits).toEqual([{ notes: "a blue polo, a champagne bottle" }]);
     // The batch screen takes over: the store holds the job as a running
     // batch, and the uploader's own record of the question is gone, so a
     // reload lands on the batch rather than on the single-item question.
-    expect(JSON.parse(readLocal("bulk"))).toEqual({ jobId: "j1" });
+    expect(JSON.parse(readAccountLocal(7, "bulk"))).toEqual({ jobId: "j1" });
     expect(readLocal("ask")).toBeNull();
   });
 
@@ -178,7 +180,7 @@ describe("sorting a single upload into items at the question", () => {
     // still the uploader's own.
     expect(host.textContent).toContain("You told the AI: a polo");
     expect(readLocal("ask")).not.toBeNull();
-    expect(readLocal("bulk")).toBeNull();
+    expect(readAccountLocal(7, "bulk")).toBeNull();
     expect(button("It's more than one item")).toBeTruthy();
   });
 });
