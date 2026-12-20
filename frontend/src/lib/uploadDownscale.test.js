@@ -307,6 +307,33 @@ describe("preparing a pile", () => {
     const decoded = createImageBitmap.mock.calls.filter(([b]) => b instanceof File);
     expect(decoded.length).toBeLessThan(files.length);
   });
+
+  it("says nothing more about a pile once the caller has cancelled it", async () => {
+    // A photo already in hand when the cancel comes still finishes. Its
+    // "done" must not reach a caller that has moved on: the next pile's
+    // "Preparing 1 of 10" would be overwritten by this one's 2 of 4.
+    device({ memoryGb: 8, cores: 8 });
+    slowDecoder(4000, 3000);
+    stubCanvas();
+    const ctl = new AbortController();
+    const heard = [];
+    const files = [1, 2, 3, 4].map(() => jpegOf(4000, 3000));
+
+    const err = await downscaleAllForUpload(files, {
+      limit: 2,
+      signal: ctl.signal,
+      onProgress: ({ done }) => {
+        heard.push(done);
+        if (done === 1) ctl.abort();
+      },
+    }).catch((e) => e);
+    const byTheCancel = [...heard];
+    await new Promise((r) => setTimeout(r, 60));
+
+    expect(err.kind).toBe("aborted");
+    expect(byTheCancel).toEqual([0, 1]);
+    expect(heard).toEqual(byTheCancel);
+  });
 });
 
 describe("how big a photo is, from its first bytes", () => {

@@ -1131,11 +1131,18 @@ export async function downscaleAllForUpload(files, options = {}) {
   if (!files.length) return out;
   const total = files.length;
   let done = 0;
+  // Set once the caller has been told it was cancelled. The photos already
+  // in hand still finish, but their progress is no longer this caller's
+  // news: it may be showing the next pile by then.
+  let over = false;
   const report = () => {
-    if (!onProgress) return;
+    if (!onProgress || over) return;
     try { onProgress({ done, total }); } catch (e) { /* display-only */ }
   };
-  const stopped = () => cancelled("POST", { sent: false });
+  const stopped = () => {
+    over = true;
+    return cancelled("POST", { sent: false });
+  };
   if (signal?.aborted) throw stopped();
   report();
   // What this browser's decode does with the camera's tag, asked once for
