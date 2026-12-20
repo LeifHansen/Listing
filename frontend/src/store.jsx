@@ -14,7 +14,7 @@ import { DEFAULT_SORT, normalizeSort } from "@/lib/listingSort";
 import { DEFAULT_LIMITS, saleIndex } from "@/lib/saleEvents";
 import { isDraft } from "@/lib/listingsView";
 import { API_BASE, storeToken, storedToken, tokenReady } from "@/lib/platform";
-import { onConnectivityChange } from "@/lib/connectivity";
+import { connectivity, onConnectivityChange } from "@/lib/connectivity";
 import { isBackground, onBackground, onForeground } from "@/lib/appLifecycle";
 import { screenOnArrival, useScreenHistory } from "@/lib/back";
 import { useToast } from "@/components/ui/Toaster";
@@ -308,6 +308,29 @@ function appAway() {
   return document.hidden || isBackground();
 }
 
+// Resolves when the app is on screen again: at once if it already is. For
+// loops that watch a job, which have nobody to show progress to while the
+// app is away, and on a phone wake the radio with every read.
+function whenOnScreen() {
+  if (!appAway()) return Promise.resolve();
+  return new Promise((resolve) => {
+    let offForeground = () => {};
+    const check = () => {
+      if (appAway()) return;
+      document.removeEventListener("visibilitychange", check);
+      offForeground();
+      resolve();
+    };
+    document.addEventListener("visibilitychange", check);
+    offForeground = onForeground(check);
+  });
+}
+
+// A poll that has read this recently is not re-read by the app coming back
+// to the screen: coming back is announced several times over (the page, the
+// window, the native shell), and a glance at another app is not news.
+const POLL_FRESH_MS = 30000;
+
 // A token balance read this recently is still the balance: coming back to
 // the app re-reads it only past this.
 const TOKENS_FRESH_MS = 30000;
@@ -351,6 +374,43 @@ function readResume(userId) {
   } catch (e) {
     return null;
   }
+}
+
+// Jobs a seller started that run on the server for minutes -- a store
+// import, the AI writing both halves of a split -- kept under their account,
+// so that a reload, or the phone killing the app, no longer loses the only
+// thing watching them: the next launch confirmed as the same seller watches
+// them again. Past a couple of hours a record has nothing left to show: the
+// job ended long ago, and what it made is in the listings the launch read.
+const JOB_RESUME_MAX_MS = 2 * 60 * 60 * 1000;
+
+function readImportJob(userId) {
+  try {
+    const r = JSON.parse(readAccountLocal(userId, "import") || "null");
+    if (!r || !r.jobId || !Number.isFinite(r.at) || Date.now() - r.at > JOB_RESUME_MAX_MS) {
+      return null;
+    }
+    return r.jobId;
+  } catch (e) {
+    return null;
+  }
+}
+
+// [{ jobs: [jobId, ...], at }], one entry per split still being written.
+function readSplitJobs(userId) {
+  try {
+    const list = JSON.parse(readAccountLocal(userId, "splits") || "[]");
+    if (!Array.isArray(list)) return [];
+    return list.filter((s) => s && Array.isArray(s.jobs) && s.jobs.length
+      && Number.isFinite(s.at) && Date.now() - s.at <= JOB_RESUME_MAX_MS);
+  } catch (e) {
+    return [];
+  }
+}
+
+function writeSplitJobs(userId, list) {
+  if (list.length) writeAccountLocal(userId, "splits", JSON.stringify(list));
+  else clearAccountLocal(userId, "splits");
 }
 
 // What the eBay callback's ?why= means, in words a seller can act on. The
@@ -1035,10 +1095,14 @@ export function AppProvider({ children }) {
   // refresh. The bell in the TopBar renders items + the unread badge; a sold
   // notification's primary action opens that listing.
   const [notifications, setNotifications] = useState(NO_NOTIFICATIONS);
+  // When the bell was last read, so the app coming back re-reads it only
+  // once it could have changed (POLL_FRESH_MS).
+  const notificationsReadAt = useRef(0);
   const loadNotifications = useCallback(async () => {
     if (!user) { setNotifications(NO_NOTIFICATIONS); return; }
     try {
       const res = await api("/api/notifications");
+      notificationsReadAt.current = Date.now();
       // `checked` distinguishes "nothing has sold" from "we couldn't read
       // the notifications" — the bell states the first as fact.
       setNotifications({
@@ -1063,14 +1127,25 @@ export function AppProvider({ children }) {
     // tab, and the native shell sitting in the app switcher, woke once a
     // minute for a badge nobody was looking at. Coming back is now the thing
     // that refreshes it, so the bell is no less current than before.
+    //
+    // "Away" is the native shell's word as well as the page's (appAway): in
+    // the app switcher, or behind a call, the page is not hidden and the
+    // shell's timers were still ticking. And a return re-reads only a bell
+    // that has gone stale, since every return is announced more than once.
     loadNotifications();
     if (!user) return undefined;
-    const tick = () => { if (!document.hidden) loadNotifications(); };
+    const tick = () => {
+      if (appAway()) return;
+      if (Date.now() - notificationsReadAt.current < POLL_FRESH_MS) return;
+      loadNotifications();
+    };
     const t = setInterval(tick, 60000);
     document.addEventListener("visibilitychange", tick);
+    const offForeground = onForeground(tick);
     return () => {
       clearInterval(t);
       document.removeEventListener("visibilitychange", tick);
+      offForeground();
     };
   }, [user, loadNotifications]);
   const markNotificationsRead = useCallback(async (ids) => {
@@ -1108,12 +1183,14 @@ export function AppProvider({ children }) {
   const [threads, setThreads] = useState({});
 
   const messagingOn = !!(user && ebay.messaging_enabled);
+  const messagesReadAt = useRef(0);
   const loadMessages = useCallback(async () => {
     // A deployment with messaging off makes no network requests at all — the
     // flag is default-off precisely so it costs nothing until switched on.
     if (!messagingOn) { setMessages(NO_MESSAGES); return; }
     try {
       const res = await api("/api/messages");
+      messagesReadAt.current = Date.now();
       setMessages({
         conversations: res.conversations || [], unread: res.unread || 0,
         sources: res.sources || [], available: !!res.available,
@@ -1127,14 +1204,21 @@ export function AppProvider({ children }) {
     // it skips while the tab is hidden and catches up on return. Without that
     // every open tab would poll a marketplace API forever in the background,
     // and that quota is shared with publishing.
+    // Away and stale mean what they mean for the bell above.
     loadMessages();
     if (!messagingOn) return undefined;
-    const tick = () => { if (!document.hidden) loadMessages(); };
+    const tick = () => {
+      if (appAway()) return;
+      if (Date.now() - messagesReadAt.current < POLL_FRESH_MS) return;
+      loadMessages();
+    };
     const t = setInterval(tick, 60000);
     document.addEventListener("visibilitychange", tick);
+    const offForeground = onForeground(tick);
     return () => {
       clearInterval(t);
       document.removeEventListener("visibilitychange", tick);
+      offForeground();
     };
   }, [messagingOn, loadMessages]);
 
@@ -1471,10 +1555,18 @@ export function AppProvider({ children }) {
   }, [user, localCutout.usable, cutoutQueue]);
   // In the background the OS freezes the page anyway; pausing says so, and
   // means the photo in hand is not abandoned half way.
+  // The native shell says so before the page does (the app switcher never
+  // hides the page at all), so both are listened to.
   useEffect(() => {
-    const onVisibility = () => cutoutQueue.setPaused(document.hidden);
+    const onVisibility = () => cutoutQueue.setPaused(appAway());
     document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
+    const offBackground = onBackground(onVisibility);
+    const offForeground = onForeground(onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      offBackground();
+      offForeground();
+    };
   }, [cutoutQueue]);
   useEffect(() => () => {
     if (invalidateTimer.current) clearTimeout(invalidateTimer.current);
@@ -1486,18 +1578,22 @@ export function AppProvider({ children }) {
   // once it has gone stale — the refresh-on-focus every list-backed app does.
   // Gated on freshness so flicking between tabs isn't a fetch each time, and
   // on `user` because signed out there is nothing of theirs to load.
+  // The native shell's own "back on screen" counts too: a resume from the
+  // app switcher shows no page becoming visible.
   useEffect(() => {
     if (!user) return undefined;
     const refreshIfStale = () => {
-      if (document.hidden) return;
+      if (appAway()) return;
       if (Date.now() < listingsFreshUntil.current) return;
       loadListings({ quiet: true });
     };
     document.addEventListener("visibilitychange", refreshIfStale);
     window.addEventListener("focus", refreshIfStale);
+    const offForeground = onForeground(refreshIfStale);
     return () => {
       document.removeEventListener("visibilitychange", refreshIfStale);
       window.removeEventListener("focus", refreshIfStale);
+      offForeground();
     };
   }, [user, loadListings]);
 
@@ -1535,9 +1631,20 @@ export function AppProvider({ children }) {
     // disabled for as long as the tab stayed open. Forty minutes is past
     // the biggest store's real sync time, so it is a floor under the
     // pathological case, not a cap on the ordinary one.
-    const deadline = Date.now() + 40 * 60 * 1000;
+    //
+    // It is forty minutes of the app RUNNING, though. Off screen the loop
+    // waits for the seller to come back rather than read progress nobody
+    // sees, and a locked phone freezes timers outright, so one 2 s wait can
+    // end an hour later; either way that time is given back to the deadline.
+    // Measured on the clock, not counted from events: a frozen page fires
+    // none. A job that stalls while the seller watches still times out.
+    let deadline = Date.now() + 40 * 60 * 1000;
     for (;;) {
+      const waitFrom = Date.now();
       await new Promise((r) => setTimeout(r, 2000));
+      await whenOnScreen();
+      const lost = Date.now() - waitFrom - 2000;
+      if (lost > 5000) deadline += lost;
       // Signed out meanwhile: the job is not this session's to watch (and
       // its status route would only 404 into a "sync stopped" error).
       if (gen !== signOuts.current) return null;
@@ -1559,7 +1666,10 @@ export function AppProvider({ children }) {
         // that predates the mirror, say). Anything else is a blip worth
         // retrying — the import itself is still running server-side.
         missing = gone ? missing + 1 : 0;
-        fails += 1;
+        // A phone with no network at all has not lost the sync, which runs
+        // on the server either way: only reads that had a network to fail on
+        // count towards giving up. The wait goes on until one gets through.
+        if (connectivity() !== "offline") fails += 1;
         if (missing >= 2) {
           throw new Error("The sync stopped — the server lost track of it. "
                           + "Try Sync with eBay again.", { cause: e });
@@ -1630,10 +1740,16 @@ export function AppProvider({ children }) {
         .catch(() => {});
       // job_id: the import runs in the background and we watch it. A body with
       // the counts already in it is a server that still imports inline.
+      // Written down under the seller first, so a reload or a killed app
+      // finds it running and watches it again (see resumeImport).
+      if (started?.job_id) {
+        writeAccountLocal(user.id, "import", JSON.stringify({ jobId: started.job_id, at: Date.now() }));
+      }
       const res = started?.job_id ? await watchImport(started.job_id, gen) : started;
       // Signed out while it ran: nothing below is the next session's business
       // -- not its listings, its spinner, or the last seller's "synced" latch.
       if (signedOut()) return null;
+      clearAccountLocal(user.id, "import");
       await loadListings({ quiet: true });
       // "Sync with eBay" means the whole picture the seller is looking at,
       // and the badge on a card is as much a part of that as the card. Read
@@ -1657,6 +1773,7 @@ export function AppProvider({ children }) {
       return res;
     } catch (e) {
       if (signedOut()) return null;
+      clearAccountLocal(user.id, "import");
       setStoreSync({
         syncing: false, error: e.message, progress: null,
       });
@@ -1666,6 +1783,34 @@ export function AppProvider({ children }) {
       return { error: e.message };
     }
   }, [user, ebay.connected, loadListings, loadMetrics, loadSaleEvents, watchImport]);
+  // An import this seller started that was still running when the app last
+  // went (a reload, the phone killing it): the spinner and its progress come
+  // back, and the screen catches up when it ends, as if it had never gone.
+  // Before, the job ran on unwatched and the app said nothing until the
+  // seller pressed Sync again -- which the server answers with the same job.
+  const resumeImport = useCallback(async (uid, jobId) => {
+    // A sync of this session is already watching (the server hands a press
+    // made meanwhile the same job), or has finished: nothing to pick up.
+    if (syncedOnce.current) return;
+    syncedOnce.current = true;
+    const gen = signOuts.current;
+    setStoreSync((s) => ({ ...s, syncing: true, error: null, progress: null }));
+    try {
+      const res = await watchImport(jobId, gen);
+      if (gen !== signOuts.current) return;
+      clearAccountLocal(uid, "import");
+      await loadListings({ quiet: true });
+      loadMetrics();
+      loadSaleEvents({ quiet: true });
+      if (!res?.rateLimited) markAutoSynced(uid);
+      setStoreSync((s) => ({ ...s, syncing: false, error: null, progress: null }));
+    } catch (e) {
+      if (gen !== signOuts.current) return;
+      clearAccountLocal(uid, "import");
+      setStoreSync({ syncing: false, error: e.message, progress: null });
+      syncedOnce.current = false;
+    }
+  }, [watchImport, loadListings, loadMetrics, loadSaleEvents]);
   // Offer the mirror an automatic rebuild as soon as we have a user and a
   // connected eBay account — syncStore decides whether one is actually DUE,
   // and bails out immediately in every other case (including no user, no
@@ -1690,7 +1835,7 @@ export function AppProvider({ children }) {
   // skips the expensive per-item sweeps for these unforced calls, so what
   // runs here is the cheap finished-list pass that actually moves records.
   const reconcileStatuses = useCallback(async () => {
-    if (!user || !ebay.connected || document.hidden) return;
+    if (!user || !ebay.connected || appAway()) return;
     if (Date.now() - lastReconcile.current < 20 * 60000) return;
     lastReconcile.current = Date.now();
     try {
@@ -1700,11 +1845,13 @@ export function AppProvider({ children }) {
     } catch (e) { /* best-effort — the next pass tries again */ }
   }, [user, ebay.connected, loadListings]);
   useEffect(() => {
-    const onVisible = () => { if (!document.hidden) reconcileStatuses(); };
+    const onVisible = () => { if (!appAway()) reconcileStatuses(); };
     document.addEventListener("visibilitychange", onVisible);
+    const offForeground = onForeground(onVisible);
     const t = setInterval(reconcileStatuses, 30 * 60000);
     return () => {
       document.removeEventListener("visibilitychange", onVisible);
+      offForeground();
       clearInterval(t);
     };
   }, [reconcileStatuses]);
@@ -1930,14 +2077,24 @@ export function AppProvider({ children }) {
   // the AI lands, which is minutes away and must not be waited on here. The
   // caller closes an editor it has open on this listing: a chain is
   // rewriting it, and an autosave over the rewrite would undo it.
-  const splitListing = useCallback(async (id, body) => {
-    const res = await postJson(`/api/listings/${id}/split`, body);
-    loadListings({ quiet: true });
-    const jobs = Object.values(res.jobs || {}).filter(Boolean);
-    toast(`${res.photos} photo${res.photos === 1 ? "" : "s"} moved to a new draft — `
-      + (jobs.length > 1 ? "the AI is writing both listings now."
-        : "the AI is writing it now."), { kind: "success" });
+  //
+  // The AI's jobs are written down under the seller while they run, so a
+  // reload or a killed app does not lose the only thing that would tell the
+  // seller how they went: the next launch confirmed as the same seller
+  // watches them again (followSplit, from the account adoption).
+  const followingSplits = useRef(new Set());
+  const followSplit = useCallback((uid, jobs) => {
+    const key = jobs.join(" ");
+    if (followingSplits.current.has(key)) return;   // already being watched
+    followingSplits.current.add(key);
+    const gen = signOuts.current;
     Promise.allSettled(jobs.map((j) => pollJob(j))).then((outcomes) => {
+      followingSplits.current.delete(key);
+      // Signed out meanwhile: the next seller hears nothing of the last
+      // one's drafts. An expired session keeps the record, and the same
+      // seller signing back in hears it then.
+      if (gen !== signOuts.current) return;
+      writeSplitJobs(uid, readSplitJobs(uid).filter((s) => s.jobs.join(" ") !== key));
       loadListings({ quiet: true });
       const failed = outcomes.filter((o) => o.status === "rejected");
       if (failed.length) {
@@ -1950,8 +2107,19 @@ export function AppProvider({ children }) {
           : "The new listing is written — find it in Drafts.", { kind: "success" });
       }
     });
-    return res;
   }, [toast, loadListings]);
+  const splitListing = useCallback(async (id, body) => {
+    const res = await postJson(`/api/listings/${id}/split`, body);
+    loadListings({ quiet: true });
+    const jobs = Object.values(res.jobs || {}).filter(Boolean);
+    toast(`${res.photos} photo${res.photos === 1 ? "" : "s"} moved to a new draft — `
+      + (jobs.length > 1 ? "the AI is writing both listings now."
+        : "the AI is writing it now."), { kind: "success" });
+    const uid = userNow.current?.id;
+    if (jobs.length) writeSplitJobs(uid, [...readSplitJobs(uid), { jobs, at: Date.now() }]);
+    followSplit(uid, jobs);
+    return res;
+  }, [toast, loadListings, followSplit]);
 
   // Mass delete (drafts): one request for the whole selection.
   const bulkDeleteListings = useCallback(async (ids) => {
@@ -2108,6 +2276,19 @@ export function AppProvider({ children }) {
   useEffect(() => {
     if (confirmedId !== null) rememberAccount(user);
   }, [confirmedId, user]);
+  // The jobs the seller had running when the app last went (readImportJob,
+  // readSplitJobs), watched again now that the server says it is them.
+  // Running this again -- the server reachable again, a callback renewed --
+  // finds them already watched, or finished and crossed off.
+  useEffect(() => {
+    if (confirmedId === null) return;
+    const importJob = readImportJob(confirmedId);
+    if (importJob) resumeImport(confirmedId, importJob);
+    else clearAccountLocal(confirmedId, "import");
+    const splits = readSplitJobs(confirmedId);
+    writeSplitJobs(confirmedId, splits);   // without the ones too old to matter
+    splits.forEach((s) => followSplit(confirmedId, s.jobs));
+  }, [confirmedId, resumeImport, followSplit]);
   // A running batch is watched from the SHELL, not only from the queue screen.
   // The queue polls the full status while it's open, but a seller who walks
   // away from it (Home, Listings, a reload that lands elsewhere) left nothing
@@ -2122,7 +2303,13 @@ export function AppProvider({ children }) {
     let stopped = false;
     let misses = 0;
     let fails = 0;
+    // Off screen the heartbeat stops: nobody is looking at the banner, and on
+    // a phone every beat wakes the radio. It beats again the moment the app
+    // is back (onReturn below) rather than up to a beat later.
+    let resting = false;
     const tick = async () => {
+      if (stopped) return;
+      if (appAway()) { resting = true; return; }
       try {
         const j = await api(`/api/bulk/status/${jobId}/brief`);
         misses = 0;
@@ -2177,8 +2364,21 @@ export function AppProvider({ children }) {
       // doesn't mean a request every 5 seconds for as long as the tab is open.
       if (!stopped) timer = setTimeout(tick, fails ? 15000 : 5000);
     };
+    const onReturn = () => {
+      if (!resting || appAway()) return;
+      resting = false;
+      clearTimeout(timer);
+      tick();
+    };
     timer = setTimeout(tick, 5000);
-    return () => { stopped = true; clearTimeout(timer); };
+    document.addEventListener("visibilitychange", onReturn);
+    const offForeground = onForeground(onReturn);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onReturn);
+      offForeground();
+    };
   }, [activeBulk, bulkSettled, loadListings, cutoutQueue]);
 
   // The finished banner retires itself once there is nothing left to review:
