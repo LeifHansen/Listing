@@ -173,11 +173,32 @@ export function setPublishRun(next) {
   changed();
 }
 
+/* ── A publish nobody answered ─────────────────────────────────────────── */
+
+/* Drafts whose last publish got no answer, and that the store has not shown
+   live since. Kept here with the holds for the same reason: the check after
+   a lost answer runs for minutes, and its verdict ("eBay never confirmed
+   it — look before publishing again") must still be on the card when the
+   seller comes back to the grid. */
+const unanswered = new Set();
+
+export function markUnanswered(id, yes) {
+  const key = String(id);
+  if (yes === unanswered.has(key)) return;
+  if (yes) unanswered.add(key);
+  else unanswered.delete(key);
+  changed();
+}
+
+/** Did this draft's last publish go unanswered? */
+export const draftUnanswered = (id) => unanswered.has(String(id));
+
 /** Tests only: start from nothing. */
 export function resetDraftWork() {
   inFlight.clear();
   failures.clear();
   holds.clear();
+  unanswered.clear();
   run = null;
   changed();
 }
