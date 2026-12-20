@@ -18,23 +18,24 @@ import { cn } from "@/lib/utils";
    from views/Dashboard.jsx as it was; what changed is around it (where Home
    puts it, and when it asks the server). */
 
-// The last answer, so that walking back to Home is not a fresh
-// /api/insights round trip every time (CP-11). Keyed by the store's own
-// `listingsState` object: the store replaces it on every load and every
-// write, so an answer is only ever read back for the very store it was asked
-// about -- a sale, a publish, a batch or a refresh asks again. It is also
-// tied to the signed-in `user` it was asked for, and good for one minute.
+// The last answer per signed-in session, so that walking back to Home is not
+// a fresh /api/insights round trip every time (CP-11). Keyed by the `user`
+// object the store holds for the session -- a sign-in, a sign-out or another
+// account is a different object, and its answer is never read back for
+// anyone else -- and good for one minute, and only for the store shape it
+// was asked about: a sale, a publish or a batch changes the shape and asks
+// again at once.
 const ANSWERS = new WeakMap();
 const ANSWER_FRESH_MS = 60 * 1000;
 
-function cachedAnswer(user, store) {
-  const hit = user && store ? ANSWERS.get(store) : null;
-  if (!hit || hit.user !== user) return null;
+function cachedAnswer(user, shape) {
+  const hit = user ? ANSWERS.get(user) : null;
+  if (!hit || hit.shape !== shape) return null;
   return Date.now() - hit.at < ANSWER_FRESH_MS ? hit.answer : null;
 }
 
-function remember(user, store, answer) {
-  if (user && store) ANSWERS.set(store, { user, at: Date.now(), answer });
+function remember(user, shape, answer) {
+  if (user) ANSWERS.set(user, { shape, at: Date.now(), answer });
 }
 
 // The signed-out / no-suggestions list. A shared frozen constant so clearing
@@ -389,7 +390,7 @@ export function useSuggestions({ unreachable = false } = {}) {
   // The server's whole answer, or null before it has given one. An answer
   // for this very store from the last minute is used as it is: coming back
   // to Home is not a reason to ask again (see `ANSWERS`).
-  const [answer, setAnswer] = useState(() => cachedAnswer(user, listingsState));
+  const [answer, setAnswer] = useState(() => cachedAnswer(user, storeShape));
   // "What to do next" — ranked actions across the user's listings.
   const insights = answer?.recommendations || NO_INSIGHTS;
   // How many listings one run of each group's bulk action reaches, straight
@@ -436,14 +437,13 @@ export function useSuggestions({ unreachable = false } = {}) {
   // back on screen with its bulk button live.
   const insightsRequest = useRef(0);
   // The store the next question is about, for the cache. A ref, because the
-  // action handlers below ask again without knowing it, and because a new
-  // store object with the same shape is not a reason to ask (see below).
-  const storeNow = useRef(listingsState);
-  useEffect(() => { storeNow.current = listingsState; }, [listingsState]);
+  // action handlers below ask again without knowing it.
+  const shapeNow = useRef(storeShape);
+  useEffect(() => { shapeNow.current = storeShape; }, [storeShape]);
   const refreshInsights = useCallback(() => {
     if (!user) return;
     const seq = ++insightsRequest.current;
-    const askedOf = storeNow.current;
+    const askedOf = shapeNow.current;
     api("/api/insights")
       .then((r) => {
         if (seq !== insightsRequest.current) return;
@@ -458,11 +458,11 @@ export function useSuggestions({ unreachable = false } = {}) {
   // and not while what is on screen is the answer this Home opened with for
   // this very store and this session.
   const settled = listingsState.loaded || !listingsState.loading;
-  const reusedFor = useRef(answer ? { store: listingsState, user } : null);
+  const reusedFor = useRef(answer ? { user, shape: storeShape } : null);
   useEffect(() => {
     if (!settled || unreachable || !user) return;
     const reused = reusedFor.current;
-    if (reused && reused.store === storeNow.current && reused.user === user) return;
+    if (reused && reused.user === user && reused.shape === storeShape) return;
     reusedFor.current = null;
     refreshInsights();
   }, [refreshInsights, storeShape, settled, unreachable, user]);
