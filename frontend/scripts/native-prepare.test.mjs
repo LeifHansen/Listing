@@ -259,7 +259,9 @@ test("a store build offers no purchases, whatever the build machine has set", ()
   for (const platform of ["ios", "android"]) {
     const { env, purchases, dropped } = bundleEnv(machine, { platform, apiBase: "https://api.example", sha: "abc" });
     assert.equal(purchases, false);
-    assert.ok(!("VITE_NATIVE_PURCHASES" in env) && !("VITE_ANDROID_EXTERNAL_PURCHASES" in env), platform);
+    // Set to "", not left out: see the .env test below.
+    assert.equal(env.VITE_NATIVE_PURCHASES, "", platform);
+    assert.equal(env.VITE_ANDROID_EXTERNAL_PURCHASES, "", platform);
     assert.deepEqual(dropped.sort(), ["VITE_ANDROID_EXTERNAL_PURCHASES", "VITE_NATIVE_PURCHASES"]);
     assert.equal(env.VITE_NATIVE, "1");
     assert.equal(env.VITE_API_BASE, "https://api.example");
@@ -270,15 +272,41 @@ test("a store build offers no purchases, whatever the build machine has set", ()
   for (const value of ["", "0", "true", "yes", "ios"]) {
     const { env, purchases } = bundleEnv({ THRYFT_NATIVE_PURCHASES: value }, { platform: "ios", apiBase: "x", sha: "" });
     assert.equal(purchases, false, value);
-    assert.ok(!("VITE_NATIVE_PURCHASES" in env), value);
+    assert.equal(env.VITE_NATIVE_PURCHASES, "", value);
+    assert.equal(env.VITE_ANDROID_EXTERNAL_PURCHASES, "", value);
   }
+});
+
+// What the build itself sees: Vite reads .env files too (.env.local is
+// gitignored, so one can sit unseen on a release machine), and only a key the
+// process environment HAS outranks them. Run Vite's own loader with the
+// environment `npm run build` is given.
+test("a .env file on the build machine cannot switch purchases back on", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "np-env-"));
+  writeFileSync(path.join(dir, ".env.local"), "VITE_NATIVE_PURCHASES=1\n");
+  writeFileSync(path.join(dir, ".env.production"), "VITE_ANDROID_EXTERNAL_PURCHASES=1\n");
+  const seen = (env) => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e",
+    "const { loadEnv } = await import('vite');"
+    + "console.log(JSON.stringify(loadEnv('production', process.argv[1])));", dir],
+  { cwd: ROOT, env }).toString());
+  for (const platform of ["ios", "android"]) {
+    const off = seen(bundleEnv({ PATH: process.env.PATH }, { platform, apiBase: "x", sha: "" }).env);
+    assert.notEqual(off.VITE_NATIVE_PURCHASES, "1", platform);
+    assert.notEqual(off.VITE_ANDROID_EXTERNAL_PURCHASES, "1", platform);
+    assert.equal(off.VITE_NATIVE, "1", "the loader did read this environment");
+  }
+  const ios = seen(bundleEnv({ PATH: process.env.PATH, THRYFT_NATIVE_PURCHASES: "1" },
+    { platform: "ios", apiBase: "x", sha: "" }).env);
+  assert.equal(ios.VITE_NATIVE_PURCHASES, "1");
+  assert.notEqual(ios.VITE_ANDROID_EXTERNAL_PURCHASES, "1", "an iOS build never takes Android's flag");
 });
 
 test("a build asked for purchases says so in the bundle", () => {
   const ios = bundleEnv({ THRYFT_NATIVE_PURCHASES: "1" }, { platform: "ios", apiBase: "x", sha: "" });
   assert.equal(ios.purchases, true);
   assert.equal(ios.env.VITE_NATIVE_PURCHASES, "1");
-  assert.ok(!("VITE_ANDROID_EXTERNAL_PURCHASES" in ios.env));
+  assert.equal(ios.env.VITE_ANDROID_EXTERNAL_PURCHASES, "");
+  assert.deepEqual(ios.dropped, []);
   // Android also gets the flag lib/platform.js reads today.
   const android = bundleEnv({ THRYFT_NATIVE_PURCHASES: "1" }, { platform: "android", apiBase: "x", sha: "" });
   assert.equal(android.env.VITE_NATIVE_PURCHASES, "1");

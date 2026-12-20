@@ -373,19 +373,19 @@ export function addDeepLinkFilter(manifest, { scheme, host }) {
 // THIS build was asked for them: THRYFT_NATIVE_PURCHASES=1 sets
 // VITE_NATIVE_PURCHASES=1 (and, until the app reads that, the Android flag
 // lib/platform.js reads today). A purchase flag that merely happens to be in
-// the build machine's environment is dropped, never passed on: the whole
+// the build machine's environment is overridden, never passed on: the whole
 // environment used to go into the build, so one stray
 // VITE_ANDROID_EXTERNAL_PURCHASES=1 switched purchases on in a store binary.
+// Both flags are always set, "" for off, never left out: Vite reads .env
+// files as well (.env.local is gitignored, so one can sit unseen on a release
+// machine), and only a key the environment has outranks them.
 export function bundleEnv(env, { platform, apiBase, sha }) {
   const out = { ...env };
-  const dropped = ["VITE_NATIVE_PURCHASES", "VITE_ANDROID_EXTERNAL_PURCHASES"]
-    .filter((name) => name in out);
-  for (const name of dropped) delete out[name];
   const purchases = (env.THRYFT_NATIVE_PURCHASES || "").trim() === "1";
-  if (purchases) {
-    out.VITE_NATIVE_PURCHASES = "1";
-    if (platform === "android") out.VITE_ANDROID_EXTERNAL_PURCHASES = "1";
-  }
+  out.VITE_NATIVE_PURCHASES = purchases ? "1" : "";
+  out.VITE_ANDROID_EXTERNAL_PURCHASES = purchases && platform === "android" ? "1" : "";
+  const dropped = ["VITE_NATIVE_PURCHASES", "VITE_ANDROID_EXTERNAL_PURCHASES"]
+    .filter((name) => name in env && env[name] !== out[name]);
   // VITE_NATIVE compiles the browser's background-remover (onnxruntime-web,
   // ~29 MB of WebAssembly) out of the app: the app has its own on-device
   // engine in the native plugin (frontend/native/thryft-cutout).
@@ -499,7 +499,7 @@ function main(argv) {
   const { env, purchases, dropped } = bundleEnv(process.env, {
     platform, apiBase, sha: process.env.VITE_BUILD_SHA || gitSha() });
   for (const name of dropped) {
-    console.log(`==> Ignoring ${name} from the environment (set THRYFT_NATIVE_PURCHASES=1 to build with purchases)`);
+    console.log(`==> Ignoring ${name} from the environment: purchases come from THRYFT_NATIVE_PURCHASES alone`);
   }
   console.log(`==> Building the web bundle (API at ${apiBase})`);
   console.log(`==> Purchases in this build: ${purchases ? "ON (THRYFT_NATIVE_PURCHASES=1)" : "off"}`);
