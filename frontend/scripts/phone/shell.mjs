@@ -86,6 +86,41 @@ const cardTop = (page, title) => page.evaluate((text) => {
   return leaf ? Math.round(leaf.getBoundingClientRect().top) : null;
 }, title);
 
+/** The connection strip as it is drawn now: its words, where it sits
+ *  against the app bar (whichever header is showing), and anything that
+ *  overlaps it or is drawn over it. */
+const connectionStrip = (page) => page.evaluate(() => {
+  const region = document.querySelector('[data-banner="connection"]');
+  const strip = region?.firstElementChild;
+  const header = [...document.querySelectorAll("header")]
+    .find((h) => h.getBoundingClientRect().height > 0 && getComputedStyle(h).display !== "none");
+  const out = {
+    regions: document.querySelectorAll('[data-banner="connection"]').length,
+    role: region?.getAttribute("role"),
+    live: region?.getAttribute("aria-live"),
+    text: (region?.textContent || "").trim(),
+    appBarBottom: header ? Math.round(header.getBoundingClientRect().bottom) : 0,
+    covered: [],
+    onTop: true,
+  };
+  if (!strip) return out;
+  const r = strip.getBoundingClientRect();
+  Object.assign(out, { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right) });
+  const meets = (a) => a.width > 0 && a.height > 0 && a.left < r.right - 1 && a.right > r.left + 1 && a.top < r.bottom - 1 && a.bottom > r.top + 1;
+  for (const el of document.querySelectorAll("button, a[href], input, select, textarea, [role=button], [role=tab], [role=switch]")) {
+    if (strip.contains(el)) continue;
+    const a = el.getBoundingClientRect();
+    if (meets(a)) out.covered.push(`${el.tagName.toLowerCase()} "${(el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 30)}"`);
+  }
+  // Probe a row of points across the strip: each must hit the strip itself.
+  for (let i = 1; i < 6; i++) {
+    const x = r.left + (r.width * i) / 6;
+    const hit = document.elementFromPoint(x, r.top + r.height / 2);
+    if (!hit || !strip.contains(hit)) out.onTop = false;
+  }
+  return out;
+});
+
 export const legs = [
   {
     name: "no tab makes the page scroll sideways",
@@ -568,6 +603,79 @@ export const legs = [
       await t.shot(page, "manage-after-try-again");
       const others = app.errors.filter((e) => !/ManageView|dynamically imported module|Failed to load resource/i.test(e));
       t.none(others, "errors other than the blocked file");
+    },
+  },
+  {
+    name: "offline, one quiet strip under the app bar says so, covers nothing, and every tab still opens",
+    devices: ["se", "iphone", "landscape", "tablet"],
+    themes: ["light", "dark"],
+    allowErrors: true, // requests made offline fail, and the console says so; anything else is checked below
+    async run(t) {
+      const app = await t.open({ api: busy(t) });
+      const { page, context } = app;
+      // The tabs' files arrive while the app sits on Home (lib/lazyRoute).
+      await page.waitForFunction(() => ["NewListing", "ManageView", "SettingsView", "ShopMode"]
+        .every((f) => performance.getEntriesByType("resource").some((e) => e.name.includes(`/${f}-`))), null, { timeout: 8000 });
+      const before = await connectionStrip(page);
+      t.expect(before.regions === 1 && before.text === "", `online, the strip says "${before.text}" (${before.regions} regions)`);
+
+      await context.setOffline(true);
+      await settle(page, 400);
+      const shown = await connectionStrip(page);
+      t.expect(shown.text === "You're offline. Nothing can be sent until you reconnect.", `offline, the strip says "${shown.text}"`);
+      t.expect(shown.role === "status" && shown.live === "polite", `the strip is role=${shown.role}, aria-live=${shown.live}`);
+      t.expect(shown.top >= shown.appBarBottom - 1, `the strip (top ${shown.top}) is not under the app bar (bottom ${shown.appBarBottom})`);
+      t.expect(shown.left >= 0 && shown.right <= t.screen.width, `the strip runs off the screen: ${shown.left}..${shown.right}`);
+      t.none(shown.covered, "controls the strip overlaps");
+      t.expect(shown.onTop, "something is drawn over the strip");
+      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the page is wider than the screen with the strip up");
+      await t.shot(page, "home-offline");
+
+      for (const name of ["Shop", "List", "Manage", "Account", "Home"]) {
+        await t.tab(page, name);
+        const s = await page.evaluate(() => ({
+          loading: !!document.querySelector("main [data-route-loading]"),
+          failed: document.querySelector("main [role=alert] h2")?.textContent || null,
+          headings: document.querySelectorAll("main h1, main h2").length,
+          strip: (document.querySelector('[data-banner="connection"]')?.textContent || "").trim(),
+        }));
+        t.expect(!s.loading && !s.failed && s.headings > 0, `${name} did not open offline: ${JSON.stringify(s)}`);
+        t.expect(s.strip.startsWith("You're offline."), `on ${name} the strip says "${s.strip}"`);
+        const here = await connectionStrip(page);
+        t.none(here.covered, `controls the strip overlaps on ${name}`);
+      }
+      await t.tab(page, "Manage");
+      await t.shot(page, "manage-offline");
+
+      await context.setOffline(false);
+      await settle(page, 400);
+      const back = await connectionStrip(page);
+      t.expect(back.text === "Back online.", `back online, the strip says "${back.text}"`);
+      await t.shot(page, "back-online");
+      await settle(page, 4300);
+      const after = await connectionStrip(page);
+      t.expect(after.text === "", `the strip still says "${after.text}" long after the connection came back`);
+      const others = app.errors.filter((e) => !/ERR_INTERNET_DISCONNECTED|Failed to fetch|NetworkError|Failed to load resource|net::/i.test(e));
+      t.none(others, "errors that are not requests failing offline");
+    },
+  },
+  {
+    name: "at the largest text size the offline strip wraps inside the screen and still covers nothing",
+    devices: ["se", "iphone"],
+    allowErrors: true,
+    async run(t) {
+      const app = await t.open({ api: busy(t), textScale: 2 });
+      const { page, context } = app;
+      await context.setOffline(true);
+      await settle(page, 400);
+      const shown = await connectionStrip(page);
+      t.expect(shown.text.startsWith("You're offline."), `offline, the strip says "${shown.text}"`);
+      t.expect(shown.top >= shown.appBarBottom - 1, `the strip (top ${shown.top}) is not under the app bar (bottom ${shown.appBarBottom})`);
+      t.none(shown.covered, "controls the strip overlaps");
+      t.expect(shown.onTop, "something is drawn over the strip");
+      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the page is wider than the screen with the strip up");
+      await t.shot(page, "offline-200");
+      await context.setOffline(false);
     },
   },
 ];

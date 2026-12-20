@@ -13,6 +13,7 @@ import { useReopenListing } from "@/components/shell/useReopenListing";
 import { AuthDialog } from "@/components/AuthDialog";
 import { BulkBanner } from "@/components/BulkBanner";
 import { CutoutQueueBanner } from "@/components/CutoutQueueBanner";
+import { OfflineBanner } from "@/components/OfflineBanner";
 import { TokensDialog } from "@/components/TokensDialog";
 import { AiConsentDialog } from "@/components/AiConsentDialog";
 import { Dashboard } from "@/views/Dashboard";
@@ -154,6 +155,10 @@ function Main() {
         <MobileHeader onSearch={setSearch} />
         <TopBar onSearch={setSearch} onManageEbay={() => openSettings("ebay-account")} />
 
+        {/* No connection, or no answer from the server: one quiet strip,
+            first under the app bar and in the page's flow, so it covers
+            nothing (see the component for what it may and may not say). */}
+        <OfflineBanner />
         <CutoutQueueBanner />
         {activeBulk && view !== "new" && (
           <BulkBanner
