@@ -1,14 +1,15 @@
-/* The redesigned Settings page, end to end through the real store.
+/* The Account screen's settings, end to end through the real store.
  *
  * What it pins:
- *   - the sections and the jump nav are there, in eBay's order;
+ *   - the groups and the jump nav are there, and every section a deep link
+ *     names keeps its anchor;
  *   - a switch that saves itself PATCHes one key and shows "Saved";
  *   - a failed save snaps the switch back and says why, inline;
  *   - the Best Offer limits appear only when offers are on, refuse an
  *     inverted pair before anything is sent, and save both in one POST;
  *   - unread defaults offer no Save button at all (the smoke test asserts
  *     the same on the built app);
- *   - a deep link opens the "More" row it names and scrolls to it. */
+ *   - a deep link opens the row it names and scrolls to it. */
 import { act, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -102,14 +103,19 @@ describe("the Settings page", () => {
   beforeEach(() => { localStorage.clear(); });
   afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = ""; });
 
-  it("lays the sections out in eBay's order with a jump nav", async () => {
+  it("groups the sections under a jump nav, and keeps every anchor a link lands on", async () => {
     vi.stubGlobal("fetch", vi.fn(server(() => json({ prefs: {} }), [])));
     const s = await mount();
+    // The Account screen's groups, top to bottom (the desktop's jump nav; a
+    // phone shows the same groups as headed lists of rows).
     const nav = s.host.querySelector('nav[aria-label="Settings sections"]');
     expect([...nav.querySelectorAll("button")].map((b) => b.textContent)).toEqual([
-      "eBay account", "Shipping", "Returns & payment", "Selling defaults", "More", "Danger zone",
+      "Selling", "Marketplaces", "Photos & AI", "Profile", "Help & legal", "Sign-in",
+      "Delete account",
     ]);
-    for (const id of ["ebay-account", "shipping", "returns-payment", "selling-defaults", "more", "danger"]) {
+    // Every section the rest of the app links to is still where it was.
+    for (const id of ["ebay-account", "shipping", "returns-payment", "selling-defaults",
+      "teach-ai", "appearance", "account", "danger"]) {
       expect(s.host.querySelector(`#settings-${id}`), id).toBeTruthy();
     }
     // No page-wide Save: every control answers for itself.
@@ -187,7 +193,7 @@ describe("the Settings page", () => {
     await act(async () => { s.root.unmount(); });
   });
 
-  it("opens the More row a deep link names and scrolls to it", async () => {
+  it("opens the row a deep link names and scrolls to it", async () => {
     vi.stubGlobal("fetch", vi.fn(server(() => json({ prefs: {} }), [])));
     const scrolled = [];
     Element.prototype.scrollIntoView = function scrollIntoView() { scrolled.push(this.id); };
