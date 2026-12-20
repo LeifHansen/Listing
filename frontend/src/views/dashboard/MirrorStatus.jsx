@@ -19,6 +19,9 @@ const BUTTON = cn(LINE, "min-h-11 touch:min-h-12 touch:text-15 -my-1 font-semibo
 // A status line can wrap onto two or three lines at a large text size; its
 // icon stays beside the first of them rather than floating to the middle.
 const STATUS = "flex items-start gap-1.5 text-14 font-medium text-ink-secondary";
+// Icons are sized in em, so they grow with the text they mark: a fixed 16px
+// icon beside 200% text reads as a speck.
+const ICON = "size-[1.15em]";
 const OnFirstLine = ({ children }) => (
   <span className="flex h-[1lh] shrink-0 items-center">{children}</span>
 );
@@ -33,8 +36,10 @@ export function MirrorStatus({ className }) {
     return (
       <div className={className}>
         <button type="button" onClick={() => openSettings("ebay-account")} className={BUTTON}>
-          <Store size={16} className="shrink-0" aria-hidden />
-          Connect eBay to see your store here
+          <span className="flex items-start gap-1.5">
+            <OnFirstLine><Store size={16} className={ICON} aria-hidden /></OnFirstLine>
+            <span>Connect eBay to see your store here</span>
+          </span>
         </button>
       </div>
     );
@@ -51,7 +56,7 @@ export function MirrorStatus({ className }) {
     return (
       <div className={className}>
         <p className={STATUS} role="status">
-          <OnFirstLine><Loader2 size={16} className="animate-spin" aria-hidden /></OnFirstLine>
+          <OnFirstLine><Loader2 size={16} className={cn(ICON, "animate-spin")} aria-hidden /></OnFirstLine>
           <span>{`Syncing your eBay store…${detail}`}</span>
         </p>
       </div>
@@ -61,7 +66,7 @@ export function MirrorStatus({ className }) {
     return (
       <div className={cn("flex flex-wrap items-center gap-x-3", className)}>
         <p className={STATUS}>
-          <OnFirstLine><RefreshCw size={16} className="text-warning-ink" aria-hidden /></OnFirstLine>
+          <OnFirstLine><RefreshCw size={16} className={cn(ICON, "text-warning-ink")} aria-hidden /></OnFirstLine>
           <span>Store sync hit a snag.</span>
         </p>
         {syncStore && (
@@ -81,7 +86,7 @@ export function MirrorStatus({ className }) {
       <p className={STATUS}>
         <OnFirstLine>
           <CheckCircle2 size={16}
-            className={mirror.kind === "partial" ? "text-ink-faint" : "text-success-ink"}
+            className={cn(ICON, mirror.kind === "partial" ? "text-ink-faint" : "text-success-ink")}
             aria-hidden />
         </OnFirstLine>
         <span>{mirror.text}</span>

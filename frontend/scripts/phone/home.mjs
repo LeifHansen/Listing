@@ -41,8 +41,21 @@ function busy(t) {
   return api;
 }
 
+// A seller who has just signed up: nothing listed and eBay not connected yet.
+const NOT_CONNECTED = {
+  "/api/ebay/status": { connected: false, env: "production", oauth_ready: true, messaging_enabled: false },
+  "/api/marketplaces": { marketplaces: [{ key: "ebay", connected: false, label: "eBay" }] },
+};
+
 const STATES = {
-  "a new account": { api: (t) => t.makeApi({ drafts: 0 }), next: "List your first item" },
+  "a new account": {
+    api: (t) => t.makeApi({ drafts: 0, extra: NOT_CONNECTED }),
+    next: "List your first item",
+  },
+  "a visitor who has not signed in": {
+    api: (t) => t.makeApi({ user: false, drafts: 0 }),
+    next: "List your first item",
+  },
   "drafts needing a detail": { api: (t) => t.makeApi({ drafts: 6, live: 2 }), next: "6 drafts need a detail" },
   "a busy account": { api: busy, next: "3 drafts need a detail" },
   "a server outage": {
