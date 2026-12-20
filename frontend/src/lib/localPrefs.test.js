@@ -1,5 +1,9 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
-import { readLocal, writeLocal, clearLocal } from "./localPrefs";
+import {
+  readLocal, writeLocal, clearLocal, accountKey, readAccountLocal,
+  writeAccountLocal, clearAccountLocal, forgetAccount, forgetOtherAccounts,
+  forgetUnscopedAccountData,
+} from "./localPrefs";
 
 describe("localPrefs", () => {
   beforeEach(() => localStorage.clear());
@@ -63,5 +67,104 @@ describe("localPrefs", () => {
       removeItem() { throw new DOMException("read-only"); },
     });
     expect(readLocal("theme")).toBe("dark");
+  });
+});
+
+/* A seller's own values are kept under their account, so that one prefix is
+ * everything of theirs: a sign-out sweeps it, and a different seller signing
+ * in on the same phone sweeps everyone else's. The device's preferences (the
+ * theme, grid or list) are not a seller's and must survive both. */
+describe("account-scoped values", () => {
+  beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps one seller's value apart from another's under the same name", () => {
+    writeAccountLocal(7, "bulk", '{"jobId":"a"}');
+    writeAccountLocal(8, "bulk", '{"jobId":"b"}');
+    expect(readAccountLocal(7, "bulk")).toBe('{"jobId":"a"}');
+    expect(readAccountLocal(8, "bulk")).toBe('{"jobId":"b"}');
+    expect(localStorage.getItem("thryft-u:7:bulk")).toBe('{"jobId":"a"}');
+    expect(accountKey(7, "bulk")).toBe("thryft-u:7:bulk");
+  });
+
+  it("refuses to read or write without an account, rather than share one key", () => {
+    expect(writeAccountLocal(null, "bulk", "x")).toBe(false);
+    expect(writeAccountLocal("", "bulk", "x")).toBe(false);
+    expect(readAccountLocal(undefined, "bulk")).toBe(null);
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("clears one name for one seller and nothing else", () => {
+    writeAccountLocal(7, "bulk", "a");
+    writeAccountLocal(7, "resume", "r");
+    writeAccountLocal(8, "bulk", "b");
+    clearAccountLocal(7, "bulk");
+    expect(readAccountLocal(7, "bulk")).toBe(null);
+    expect(readAccountLocal(7, "resume")).toBe("r");
+    expect(readAccountLocal(8, "bulk")).toBe("b");
+  });
+
+  it("forgets everything of one seller's, in both storages, and keeps the device's", () => {
+    writeAccountLocal(7, "bulk", "a");
+    writeAccountLocal(7, "resume", "r");
+    sessionStorage.setItem("thryft-u:7:draft", "d");
+    writeAccountLocal(8, "bulk", "b");
+    writeLocal("theme", "dark");
+    forgetAccount(7);
+    expect(readAccountLocal(7, "bulk")).toBe(null);
+    expect(readAccountLocal(7, "resume")).toBe(null);
+    expect(sessionStorage.getItem("thryft-u:7:draft")).toBe(null);
+    expect(readAccountLocal(8, "bulk")).toBe("b");
+    expect(readLocal("theme")).toBe("dark");
+  });
+
+  it("does not take seller 17's keys when it forgets seller 1", () => {
+    // The prefix ends at the colon, so one id is never a prefix of another.
+    writeAccountLocal(1, "bulk", "one");
+    writeAccountLocal(17, "bulk", "seventeen");
+    forgetAccount(1);
+    expect(readAccountLocal(17, "bulk")).toBe("seventeen");
+  });
+
+  it("forgets every other seller's keys when one is confirmed, and keeps theirs", () => {
+    writeAccountLocal(7, "bulk", "a");
+    writeAccountLocal(8, "bulk", "b");
+    writeAccountLocal(9, "resume", "c");
+    sessionStorage.setItem("thryft-u:9:draft", "d");
+    writeLocal("listings-layout", "list");
+    forgetOtherAccounts(8);
+    expect(readAccountLocal(8, "bulk")).toBe("b");
+    expect(readAccountLocal(7, "bulk")).toBe(null);
+    expect(readAccountLocal(9, "resume")).toBe(null);
+    expect(sessionStorage.getItem("thryft-u:9:draft")).toBe(null);
+    expect(readLocal("listings-layout")).toBe("list");
+  });
+
+  it("drops the seller data still kept under device keys, under either name", () => {
+    localStorage.setItem("thryft-ask", '{"jobId":"q"}');
+    localStorage.setItem("quickflip-bulk", '{"jobId":"old"}');
+    localStorage.setItem("thryft-publish-marketplaces", '["ebay"]');
+    writeLocal("theme", "dark");
+    forgetUnscopedAccountData();
+    expect(localStorage.getItem("thryft-ask")).toBe(null);
+    expect(localStorage.getItem("quickflip-bulk")).toBe(null);
+    expect(localStorage.getItem("thryft-publish-marketplaces")).toBe(null);
+    expect(readLocal("theme")).toBe("dark");
+  });
+
+  it("never throws when storage refuses", () => {
+    vi.stubGlobal("localStorage", {
+      get length() { throw new DOMException("denied"); },
+      key() { throw new DOMException("denied"); },
+      getItem() { throw new DOMException("denied"); },
+      setItem() { throw new DOMException("denied"); },
+      removeItem() { throw new DOMException("denied"); },
+    });
+    expect(writeAccountLocal(7, "bulk", "a")).toBe(false);
+    expect(readAccountLocal(7, "bulk")).toBe(null);
+    expect(() => clearAccountLocal(7, "bulk")).not.toThrow();
+    expect(() => forgetAccount(7)).not.toThrow();
+    expect(() => forgetOtherAccounts(7)).not.toThrow();
+    expect(() => forgetUnscopedAccountData()).not.toThrow();
   });
 });
