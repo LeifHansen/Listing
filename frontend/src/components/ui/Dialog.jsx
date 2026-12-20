@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useMemo, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { X } from "lucide-react";
@@ -44,6 +44,49 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), selec
 // What a held-down Enter or Space would press over and over.
 const PRESSABLE = 'button, a[href], summary, [role="button"], [role="menuitem"], [role="option"], '
   + '[role="tab"], [role="switch"], input[type="checkbox"], input[type="radio"]';
+
+// The part of the page that is actually on the screen, while it differs
+// from the box a fixed element is drawn in. On iOS the keyboard covers the
+// page without making it shorter, and a page that is even slightly wider
+// than the phone is zoomed out to fit, so a layer pinned to the "bottom"
+// ends below the bottom of the glass: on a 320px phone the confirm's
+// Delete and Cancel were cut off by 9px. While they differ, the scrim is
+// laid over the visible part instead (and, since that already leaves the
+// keyboard out, the keyboard inset inside it is 0).
+function visibleFrameKey() {
+  const vv = window.visualViewport;
+  if (!vv) return "";
+  const same = vv.offsetTop === 0 && vv.offsetLeft === 0
+    && Math.abs(vv.height - window.innerHeight) < 1 && Math.abs(vv.width - window.innerWidth) < 1;
+  return same ? "" : [vv.offsetTop, vv.offsetLeft, vv.width, vv.height].join(",");
+}
+function watchVisibleFrame(changed) {
+  const vv = window.visualViewport;
+  if (!vv) return () => {};
+  vv.addEventListener("resize", changed);
+  vv.addEventListener("scroll", changed);
+  window.addEventListener("resize", changed);
+  return () => {
+    vv.removeEventListener("resize", changed);
+    vv.removeEventListener("scroll", changed);
+    window.removeEventListener("resize", changed);
+  };
+}
+const watchNothing = () => () => {};
+const noFrame = () => "";
+
+function useVisibleFrame(open) {
+  const key = useSyncExternalStore(
+    open ? watchVisibleFrame : watchNothing,
+    open ? visibleFrameKey : noFrame,
+    noFrame,
+  );
+  return useMemo(() => {
+    if (!key) return undefined;
+    const [top, left, width, height] = key.split(",").map(Number);
+    return { top, left, width, height, right: "auto", bottom: "auto", "--keyboard-inset": "0px" };
+  }, [key]);
+}
 
 // Dialog — floating card over a soft scrim. Closes on Escape and on backdrop
 // click, but only when the press STARTED on the backdrop (a press-drag-release
@@ -111,6 +154,7 @@ export function Dialog({
   // A ref rather than asking twelve call sites to useCallback: the requirement
   // is that a dialog survives its owner re-rendering, and that has to hold
   // here, once, rather than at every call site for ever.
+  const frame = useVisibleFrame(open);
   const closeRef = useRef(onClose);
   const focusRef = useRef(initialFocus);
   useEffect(() => { closeRef.current = onClose; focusRef.current = initialFocus; });
@@ -206,6 +250,7 @@ export function Dialog({
             phoneSheet && "max-sm:justify-end max-sm:px-0 max-sm:pb-[var(--keyboard-inset)]",
             fullOnMobile && "max-sm:p-0 max-sm:pb-[var(--keyboard-inset)] max-sm:place-items-stretch max-sm:items-stretch",
           )}
+          style={frame}
           // The guard sits in front of every control in the dialog, the
           // backdrop and Close included: a tap that began before the dialog
           // had settled is the tail of the press that opened it.
