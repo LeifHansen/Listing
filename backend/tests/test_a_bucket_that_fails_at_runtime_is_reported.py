@@ -267,6 +267,7 @@ def test_the_operator_sees_why(started):
 
 def test_ready_reports_a_bucket_that_fails_after_boot(started):
     pytest.importorskip("fastapi")
+    pytest.importorskip("PIL")
     from fastapi.testclient import TestClient
 
     from backend import main
@@ -292,6 +293,7 @@ def test_the_offload_pass_stops_asking_a_failing_bucket(started, caplog):
     import os
 
     pytest.importorskip("fastapi")
+    pytest.importorskip("PIL")
     from backend import config, main
 
     photos = config.SESSIONS_DIR / "abc123" / "optimized"

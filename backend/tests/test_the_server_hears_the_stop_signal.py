@@ -98,6 +98,11 @@ def _free_port() -> int:
 @pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM],
                          ids=["SIGINT", "SIGTERM"])
 def test_the_image_command_shuts_the_server_down(tmp_path, signum):
+    # The real server: uvicorn's own script beside this interpreter, and an
+    # app that imports Pillow. The narrow "Lint + unit tests" job has
+    # neither; the job with every requirement runs this.
+    pytest.importorskip("uvicorn")
+    pytest.importorskip("PIL")
     port = _free_port()
     data = tmp_path / "data"
     env = {key: value for key, value in os.environ.items()

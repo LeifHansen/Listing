@@ -32,6 +32,7 @@ import time
 import pytest
 
 pytest.importorskip("fastapi")
+pytest.importorskip("PIL")
 
 from fastapi.testclient import TestClient  # noqa: E402
 

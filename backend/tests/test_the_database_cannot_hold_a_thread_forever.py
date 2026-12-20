@@ -46,7 +46,9 @@ SOCKET_BOUNDS = {"connect_timeout": 3, "keepalives": 1, "keepalives_idle": 30,
 def engine_for(dbmod, monkeypatch):
     """Build the engine for a URL and return (create_engine's arguments,
     the engine). The engine is real but never connects: the boot's DDL is
-    taken out, so no test here reaches for a network."""
+    taken out, so no test here reaches for a network. It still needs the
+    driver installed: building a psycopg engine imports it."""
+    pytest.importorskip("psycopg")
     calls: list[dict] = []
     real = dbmod.create_engine
 
