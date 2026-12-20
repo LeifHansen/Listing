@@ -1,6 +1,6 @@
 import {
-  createContext, forwardRef, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef,
-  useState,
+  createContext, forwardRef, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo,
+  useRef, useState,
 } from "react";
 import { createPortal } from "react-dom";
 import { AlertCircle, AlertTriangle, Info, XCircle } from "lucide-react";
@@ -45,18 +45,25 @@ const TIP_MARGIN = 12;      // kept clear of the screen's edges
 const TIP_GAP = 8;          // between the ⓘ and its bubble
 const TIP_WIDTH = 320;
 
-function Tip({ text, label, className, children }) {
+/** The bubble behind every tip: where it goes, what closes it, and what a
+ *  screen reader reads. The caller draws its own trigger: `trigger` is its
+ *  ref, `hover` its pointer handlers, `toggle` what a press does, `open`
+ *  its aria-expanded and `textId` its aria-describedby. <TipText> goes next
+ *  to the trigger, never inside it. Used by the ⓘ, by chips that explain
+ *  themselves, and by a Button that says why it is disabled. */
+export function useTip(text) {
   const [pinned, setPinned] = useState(false);    // opened by a press
   const [hovered, setHovered] = useState(false);  // opened by a mouse
   const [place, setPlace] = useState(null);
   const trigger = useRef(null);
   const bubble = useRef(null);
   const id = useId();
-  const open = pinned || hovered;
+  const open = !!text && (pinned || hovered);
 
-  // Where the bubble goes: centred under the ⓘ, pulled in from the screen's
-  // edges, and flipped above when there is no room below (the keyboard, the
-  // tab bar and the bottom of a short phone all take that room away).
+  // Where the bubble goes: centred under the trigger, pulled in from the
+  // screen's edges, and flipped above when there is no room below (the
+  // keyboard, the tab bar and the bottom of a short phone all take that room
+  // away).
   useLayoutEffect(() => {
     if (!open || !trigger.current) { setPlace(null); return; }
     const at = trigger.current.getBoundingClientRect();
@@ -79,7 +86,7 @@ function Tip({ text, label, className, children }) {
     if (!open) return undefined;
     const close = () => { setPinned(false); setHovered(false); };
     const onDown = (e) => {
-      // A press on the ⓘ itself is the button's own business (it toggles).
+      // A press on the trigger itself is the trigger's own business (it toggles).
       if (trigger.current?.contains(e.target)) return;
       close();
     };
@@ -105,41 +112,25 @@ function Tip({ text, label, className, children }) {
     };
   }, [open]);
 
-  const name = typeof label === "string" && label ? `About ${label}` : "More information";
-  const chip = children != null;
+  const toggle = useCallback(() => { setPinned((was) => !was); setHovered(false); }, []);
+  const hover = useMemo(() => ({
+    onPointerEnter: (e) => { if (e.pointerType === "mouse") setHovered(true); },
+    onPointerLeave: (e) => { if (e.pointerType === "mouse") setHovered(false); },
+  }), []);
+  return { trigger, bubble, open, place, textId: `${id}-text`, toggle, hover };
+}
+
+/** The words of a tip: a hidden description that is always there, and the
+ *  bubble while it is open. */
+export function TipText({ text, textId, open, place, bubble }) {
+  if (!text) return null;
   return (
     <>
-      <button
-        ref={trigger}
-        type="button"
-        aria-label={chip ? undefined : name}
-        aria-describedby={`${id}-text`}
-        aria-expanded={open}
-        onClick={(e) => {
-          // In a <label> a click would otherwise also land on the field.
-          e.preventDefault();
-          e.stopPropagation();
-          setPinned((was) => !was);
-          setHovered(false);
-        }}
-        onPointerEnter={(e) => { if (e.pointerType === "mouse") setHovered(true); }}
-        onPointerLeave={(e) => { if (e.pointerType === "mouse") setHovered(false); }}
-        className={chip
-          ? cn("hit-48 inline-flex max-w-full rounded-full align-middle text-left cursor-pointer",
-            className)
-          : cn(
-            "hit-48 inline-grid place-items-center shrink-0 size-5 rounded-full align-middle",
-            "cursor-pointer text-ink-faint hover:text-ink-secondary aria-expanded:text-blue-ink",
-            className,
-          )}
-      >
-        {chip ? children : <Info size={16} aria-hidden />}
-      </button>
       {/* What a screen reader reads, open or not. `hidden`, not sr-only: a
           hidden element still describes whatever points at it, but is left
           out of the name of a <label> it happens to sit inside -- and this
           sits inside every Field's. */}
-      <span id={`${id}-text`} hidden>{text}</span>
+      <span id={textId} hidden>{text}</span>
       {open && createPortal(
         <div
           ref={bubble}
@@ -158,6 +149,41 @@ function Tip({ text, label, className, children }) {
         </div>,
         document.body,
       )}
+    </>
+  );
+}
+
+function Tip({ text, label, className, children }) {
+  const { trigger, bubble, open, place, textId, toggle, hover } = useTip(text);
+  const name = typeof label === "string" && label ? `About ${label}` : "More information";
+  const chip = children != null;
+  return (
+    <>
+      <button
+        ref={trigger}
+        type="button"
+        aria-label={chip ? undefined : name}
+        aria-describedby={textId}
+        aria-expanded={open}
+        {...hover}
+        onClick={(e) => {
+          // In a <label> a click would otherwise also land on the field.
+          e.preventDefault();
+          e.stopPropagation();
+          toggle();
+        }}
+        className={chip
+          ? cn("hit-48 inline-flex max-w-full rounded-full align-middle text-left cursor-pointer",
+            className)
+          : cn(
+            "hit-48 inline-grid place-items-center shrink-0 size-5 rounded-full align-middle",
+            "cursor-pointer text-ink-faint hover:text-ink-secondary aria-expanded:text-blue-ink",
+            className,
+          )}
+      >
+        {chip ? children : <Info size={16} aria-hidden />}
+      </button>
+      <TipText text={text} textId={textId} open={open} place={place} bubble={bubble} />
     </>
   );
 }

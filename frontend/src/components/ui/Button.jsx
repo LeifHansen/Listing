@@ -1,8 +1,9 @@
-import { forwardRef } from "react";
+import { forwardRef, useCallback } from "react";
 import { cva } from "class-variance-authority";
 import { motion } from "framer-motion";
 import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { TipText, useTip } from "./fields";
 
 // Sizes are two things at once: what the button looks like with a mouse, and
 // what a finger needs. With a mouse they are what they have always been (36,
@@ -48,24 +49,54 @@ const buttonVariants = cva(
 );
 
 // ActionButton — the app's one button. Tiny lift on hover, soft press.
+//
+// `disabledReason`: why a disabled button cannot be pressed right now ("10
+// views saved — delete one to make room"). A disabled button is dead to the
+// pointer and skipped by the keyboard, so a reason in its `title` could not
+// be read by anyone -- not even with a mouse. With a reason the button is
+// only marked disabled (aria-disabled): it can be focused and pressed, a
+// press opens the reason beside it instead of doing anything, and a screen
+// reader hears the reason as its description. It is the same element either
+// way, so a button that becomes enabled keeps its focus.
 export const Button = forwardRef(function Button(
-  { className, variant, size, loading, children, disabled, ...props },
+  { className, variant, size, loading, children, disabled, disabledReason, onClick, ...props },
   ref,
 ) {
+  const explains = !!disabledReason && !!disabled && !loading;
+  const reason = explains ? disabledReason : null;
+  const { trigger, bubble, open, place, textId, toggle, hover } = useTip(reason);
+  const setRef = useCallback((node) => {
+    trigger.current = node;
+    if (typeof ref === "function") ref(node);
+    else if (ref) ref.current = node;
+  }, [ref, trigger]);
+  const describedBy = [props["aria-describedby"], explains && textId]
+    .filter(Boolean).join(" ") || undefined;
   return (
-    <motion.button
-      ref={ref}
-      type="button"
-      whileHover={{ y: -1 }}
-      whileTap={{ scale: 0.97 }}
-      transition={{ duration: 0.15, ease: "easeOut" }}
-      className={cn(buttonVariants({ variant, size }), className)}
-      disabled={disabled || loading}
-      aria-busy={loading || undefined}
-      {...props}
-    >
-      {loading && <Loader2 className="animate-spin" aria-hidden />}
-      {children}
-    </motion.button>
+    <>
+      <motion.button
+        ref={setRef}
+        type="button"
+        whileHover={explains ? undefined : { y: -1 }}
+        whileTap={explains ? undefined : { scale: 0.97 }}
+        transition={{ duration: 0.15, ease: "easeOut" }}
+        className={cn(buttonVariants({ variant, size }),
+          explains && "opacity-50 shadow-none cursor-help", className)}
+        disabled={explains ? undefined : (disabled || loading)}
+        aria-disabled={explains || undefined}
+        aria-expanded={explains ? open : undefined}
+        aria-busy={loading || undefined}
+        {...props}
+        aria-describedby={describedBy}
+        {...(explains ? hover : null)}
+        onClick={explains
+          ? (e) => { e.preventDefault(); toggle(); }
+          : onClick}
+      >
+        {loading && <Loader2 className="animate-spin" aria-hidden />}
+        {children}
+      </motion.button>
+      <TipText text={reason} textId={textId} open={open} place={place} bubble={bubble} />
+    </>
   );
 });
