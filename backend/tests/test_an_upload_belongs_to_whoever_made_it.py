@@ -168,14 +168,24 @@ def test_an_owner_record_that_fails_does_not_refuse_the_sellers_photos(two):
 
 
 def test_ids_a_deleted_account_could_not_forget_stay_closed(two):
+    """A forget that fails leaves the rows, and a row naming an account that
+    is no longer there closes its id to everyone.
+
+    The second half uses an account id with no user behind it rather than
+    db.delete_user: account deletion is to forget these rows in its own
+    transaction (handed to its owner), after which an id that could not be
+    forgotten is not something delete_user leaves behind."""
     sid = storage.new_session_id()
     db = two["db"]
     assert db.record_session_owner(sid, two["ids"]["alice"])
     with two["mp"].context() as m:
         m.setattr(db, "_get_engine", _unreachable)
         assert db.forget_session_owners(two["ids"]["alice"]) == 0
-    assert db.delete_user(two["ids"]["alice"]) is not None
+    assert db.session_owner(sid) == two["ids"]["alice"]
 
+    left = storage.new_session_id()
+    assert db.record_session_owner(left, "u-an-account-since-deleted")
     for who in ("bob", "nobody", "alice"):
-        assert _save(two[who], sid).status_code == 404, who
-    assert db.get_listing(sid) is None
+        assert _save(two[who], left).status_code == 404, who
+        assert _add_photo(two[who], left).status_code == 404, who
+    assert db.get_listing(left) is None
