@@ -5,6 +5,7 @@ import { CheckCircle2, AlertTriangle, Info, X, XCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
+import { useVisibleFrame } from "./visibleFrame";
 
 // Toasts + async confirm dialogs, replacing the old alert()/confirm() calls.
 const ToastContext = createContext(null);
@@ -137,6 +138,11 @@ export function ToastProvider({ children }) {
   // one -- the app shell and nearly every screen.
   const value = useMemo(() => ({ toast, confirm }), [toast, confirm]);
 
+  // Watched all the time, not only while a toast is up: the last toast's
+  // exit would otherwise jump from the visible part to the page's edges as
+  // it went.
+  const frame = useVisibleFrame(true);
+
   return (
     <ToastContext.Provider value={value}>
       {children}
@@ -145,86 +151,91 @@ export function ToastProvider({ children }) {
           anchored there lands on top of both — so in the phone shell it comes
           down from the top instead (from under the status bar and the app
           bar: `--top-chrome`), and only takes the bottom-right corner in the
-          desktop shell, where there is room for it. */}
+          desktop shell, where there is room for it.
+          The stack sits in a layer that covers the part of the page that is
+          on the glass (visibleFrame.js): pinned to the page itself, a toast
+          on a page wider than the phone ran off both sides of the screen. */}
       {createPortal(
         <>
-          <div className="fixed z-[60] top-[calc(var(--top-chrome)+0.5rem)] left-[var(--gutter-left)] right-[var(--gutter-right)] sm:left-auto sm:w-96 desk:top-auto desk:bottom-4 desk:right-4 desk:pb-[var(--safe-bottom)] flex flex-col gap-2 pointer-events-none">
-            <AnimatePresence>
-              {toasts.map((t) => {
-                const [Icon, color] = ICONS[t.kind] || ICONS.info;
-                return (
-                  <motion.div
-                    key={t.id}
-                    layout
-                    initial={{ opacity: 0, y: 16, scale: 0.97 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 8, scale: 0.97 }}
-                    transition={{ duration: 0.2, ease: "easeOut" }}
-                    // Announced by the standing regions below, not by itself:
-                    // a live region inserted already full is the one screen
-                    // readers are least sure to read, and two would read it
-                    // twice.
-                    role="status"
-                    aria-live="off"
-                    onPointerEnter={() => hold(t.id, "hover", true)}
-                    onPointerLeave={() => hold(t.id, "hover", false)}
-                    onFocus={() => hold(t.id, "focus", true)}
-                    onBlur={(e) => {
-                      if (!e.currentTarget.contains(e.relatedTarget)) hold(t.id, "focus", false);
-                    }}
-                    /* Not pointer-events-auto, and this is the whole point: a
-                       toast is an announcement, not a control. Tap-to-dismiss
-                       made every message an invisible tap trap over whatever it
-                       covered -- and what it covers is decided by where the app
-                       happens to have put its buttons. An eBay rejection raises
-                       an 8-second, screen-wide error toast directly over the
-                       editor's Publish button, so the seller's next tap
-                       dismissed the toast (taking the explanation with it) and
-                       published nothing. Nothing happened, twice over.
-                       The buttons below are the only parts that take a tap;
-                       everything else passes straight through to the page. */
-                    className={cn(
-                      "bg-card border border-line rounded-tile shadow-float",
-                      "p-4 flex items-start gap-3",
-                    )}
-                  >
-                    <Icon size={19} className={cn("shrink-0 mt-0.5", color)} aria-hidden />
-                    <div className="min-w-0 flex-1 text-sm">
-                      {t.title && <p className="font-bold text-ink">{t.title}</p>}
-                      <p className="text-ink-secondary whitespace-pre-line break-words">{t.message}</p>
-                    </div>
-                    {t.action && (
-                      <Button
-                        variant="soft"
-                        size="sm"
-                        className="pointer-events-auto shrink-0 -my-1"
-                        onClick={() => {
-                          if (taken.current.has(t.id)) return;
-                          taken.current.add(t.id);
-                          dismiss(t.id);
-                          t.action.onClick?.();
-                        }}
-                      >
-                        {t.action.label}
-                      </Button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => dismiss(t.id)}
-                      aria-label="Dismiss"
+          <div className="fixed inset-0 z-[60] pointer-events-none" style={frame}>
+            <div className="absolute top-[calc(var(--top-chrome)+0.5rem)] left-[var(--gutter-left)] right-[var(--gutter-right)] sm:left-auto sm:w-96 desk:top-auto desk:bottom-4 desk:right-4 desk:pb-[var(--safe-bottom)] flex flex-col gap-2 pointer-events-none">
+              <AnimatePresence>
+                {toasts.map((t) => {
+                  const [Icon, color] = ICONS[t.kind] || ICONS.info;
+                  return (
+                    <motion.div
+                      key={t.id}
+                      layout
+                      initial={{ opacity: 0, y: 16, scale: 0.97 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 8, scale: 0.97 }}
+                      transition={{ duration: 0.2, ease: "easeOut" }}
+                      // Announced by the standing regions below, not by itself:
+                      // a live region inserted already full is the one screen
+                      // readers are least sure to read, and two would read it
+                      // twice.
+                      role="status"
+                      aria-live="off"
+                      onPointerEnter={() => hold(t.id, "hover", true)}
+                      onPointerLeave={() => hold(t.id, "hover", false)}
+                      onFocus={() => hold(t.id, "focus", true)}
+                      onBlur={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget)) hold(t.id, "focus", false);
+                      }}
+                      /* Not pointer-events-auto, and this is the whole point: a
+                         toast is an announcement, not a control. Tap-to-dismiss
+                         made every message an invisible tap trap over whatever it
+                         covered -- and what it covers is decided by where the app
+                         happens to have put its buttons. An eBay rejection raises
+                         an 8-second, screen-wide error toast directly over the
+                         editor's Publish button, so the seller's next tap
+                         dismissed the toast (taking the explanation with it) and
+                         published nothing. Nothing happened, twice over.
+                         The buttons below are the only parts that take a tap;
+                         everything else passes straight through to the page. */
                       className={cn(
-                        // 36px drawn, 48px to the thumb.
-                        "pointer-events-auto hit-48 shrink-0 -m-1.5 ml-auto grid place-items-center",
-                        "size-9 rounded-full cursor-pointer text-ink-secondary",
-                        "hover:bg-bg-sunken hover:text-ink transition-colors",
+                        "bg-card border border-line rounded-tile shadow-float",
+                        "p-4 flex items-start gap-3",
                       )}
                     >
-                      <X size={18} aria-hidden />
-                    </button>
-                  </motion.div>
-                );
-              })}
-            </AnimatePresence>
+                      <Icon size={19} className={cn("shrink-0 mt-0.5", color)} aria-hidden />
+                      <div className="min-w-0 flex-1 text-sm">
+                        {t.title && <p className="font-bold text-ink">{t.title}</p>}
+                        <p className="text-ink-secondary whitespace-pre-line break-words">{t.message}</p>
+                      </div>
+                      {t.action && (
+                        <Button
+                          variant="soft"
+                          size="sm"
+                          className="pointer-events-auto shrink-0 -my-1"
+                          onClick={() => {
+                            if (taken.current.has(t.id)) return;
+                            taken.current.add(t.id);
+                            dismiss(t.id);
+                            t.action.onClick?.();
+                          }}
+                        >
+                          {t.action.label}
+                        </Button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => dismiss(t.id)}
+                        aria-label="Dismiss"
+                        className={cn(
+                          // 36px drawn, 48px to the thumb.
+                          "pointer-events-auto hit-48 shrink-0 -m-1.5 ml-auto grid place-items-center",
+                          "size-9 rounded-full cursor-pointer text-ink-secondary",
+                          "hover:bg-bg-sunken hover:text-ink transition-colors",
+                        )}
+                      >
+                        <X size={18} aria-hidden />
+                      </button>
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
+            </div>
           </div>
           {/* The live regions, on the page from the start: VoiceOver and
               TalkBack read what is added to a region they already know about

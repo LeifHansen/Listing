@@ -7,10 +7,11 @@
  * shut (MG-01) only existed between two real taps: the first opened "Delete
  * this listing?" and the second, 150-400 ms later, pressed its Delete.
  *
- * The later legs hold the rest of the shared layer: the segmented control's
- * chosen option (Segmented.jsx), the focus ring and the theme's native
- * controls (tokens.css), and a chip and a field that say what they mean
- * without colour (badges.jsx, fields.jsx). */
+ * The later legs hold the rest of the shared layer: a toast that stays on
+ * the glass over a page wider than the phone (visibleFrame.js), the
+ * segmented control's chosen option (Segmented.jsx), the focus ring and the
+ * theme's native controls (tokens.css), and a chip and a field that say what
+ * they mean without colour (badges.jsx, fields.jsx). */
 
 const drafts = (t) => t.makeApi({ drafts: 6 });
 const deletes = (app) => app.requests.filter((q) => q.method === "DELETE").length;
@@ -303,6 +304,53 @@ export const legs = [
       await t.shot(page, "toast");
       await page.waitForTimeout(5600);
       t.expect(await toast.count() === 1 || text.length < 70, "a toast went before five and a half seconds");
+    },
+  },
+  {
+    // A page that is wider than the phone is laid out wider than the glass:
+    // at 200% text on the SE the editor is 447px wide with the screen showing
+    // 52-372 of it. Whatever screen does that, a toast raised over it must
+    // still be on the glass, not pinned to the edges of the page. The leg
+    // makes the page too wide itself, so it holds whichever screen does it.
+    name: "a toast stays on the glass when the page under it is wider than the phone",
+    devices: ["se", "iphone"],
+    themes: ["light"],
+    async run(t) {
+      const app = await t.open({ api: drafts(t) });
+      const { page } = app;
+      const del = await firstDraftDelete(t, page);
+      await page.evaluate(() => {
+        const wide = document.createElement("div");
+        wide.id = "too-wide";
+        wide.style.cssText = "width: 520px; height: 1px";
+        document.querySelector("main")?.appendChild(wide) || document.body.appendChild(wide);
+      });
+      await page.waitForTimeout(300);
+      // Look at the right-hand part of the page, the way a reader drags it.
+      await page.evaluate(() => document.getElementById("too-wide").scrollIntoView({ block: "nearest", inline: "end" }));
+      await page.waitForTimeout(300);
+      const before = await page.evaluate(() => ({ inner: innerWidth, left: visualViewport.offsetLeft }));
+      t.expect(before.inner > t.screen.width && before.left > 0,
+        `the page did not get wider than the phone (${before.inner}px, glass at ${before.left})`);
+      await del.click();
+      await settle(page);
+      await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
+      const toast = page.locator('[role="status"][aria-live="off"]').first();
+      const shown = await toast.waitFor({ timeout: 4000 }).then(() => true, () => false);
+      t.expect(shown, "deleting a draft raised no toast");
+      if (!shown) return;
+      await page.waitForTimeout(400);
+      const m = await page.evaluate(() => {
+        const r = document.querySelector('[role="status"][aria-live="off"]').getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom,
+                 glassLeft: visualViewport.offsetLeft, glassRight: visualViewport.offsetLeft + visualViewport.width,
+                 glassTop: visualViewport.offsetTop, glassBottom: visualViewport.offsetTop + visualViewport.height };
+      });
+      t.expect(m.left >= m.glassLeft - 0.5 && m.right <= m.glassRight + 0.5,
+        `the toast spans ${Math.round(m.left)}-${Math.round(m.right)} where the screen shows ${Math.round(m.glassLeft)}-${Math.round(m.glassRight)}`);
+      t.expect(m.top >= m.glassTop - 0.5 && m.bottom <= m.glassBottom + 0.5,
+        `the toast runs ${Math.round(m.top)}-${Math.round(m.bottom)} where the screen shows ${Math.round(m.glassTop)}-${Math.round(m.glassBottom)}`);
+      await t.shot(page, "toast-on-a-wide-page");
     },
   },
   {
