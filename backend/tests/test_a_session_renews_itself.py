@@ -24,7 +24,7 @@ pytest.importorskip("PIL")
 
 from fastapi.testclient import TestClient
 
-from backend import auth, config, main, ratelimit
+from backend import auth, config, crypto, main, ratelimit
 
 jwt = pytest.importorskip("jwt")
 
@@ -55,18 +55,21 @@ def _now() -> int:
 
 def _token(uid, age_days, signed_in_days_ago=None, sid="session-1",
            legacy=False) -> str:
-    """A session token minted `age_days` ago, as make_token would have."""
+    """A session token minted `age_days` ago, as make_token would have --
+    or, `legacy`, as the code before session ids and the session key did."""
     issued = _now() - int(age_days * DAY)
     claims = {"sub": uid, "iat": issued, "exp": issued + 30 * DAY}
-    if not legacy:
-        started = _now() - int((signed_in_days_ago or age_days) * DAY)
-        claims.update(sid=sid, auth_time=started,
-                      exp=min(claims["exp"], started + 180 * DAY))
-    return jwt.encode(claims, config.SECRET_KEY, algorithm="HS256")
+    if legacy:
+        return jwt.encode(claims, config.SECRET_KEY, algorithm="HS256")
+    started = _now() - int((signed_in_days_ago or age_days) * DAY)
+    claims.update(sid=sid, auth_time=started,
+                  exp=min(claims["exp"], started + 180 * DAY))
+    return jwt.encode(claims, crypto.purpose_key("session"), algorithm="HS256")
 
 
 def _claims(token):
-    return jwt.decode(token, config.SECRET_KEY, algorithms=["HS256"])
+    """A token this app minted: always under the session key."""
+    return jwt.decode(token, crypto.purpose_key("session"), algorithms=["HS256"])
 
 
 def _by_bearer(client, token):
@@ -166,7 +169,7 @@ def test_past_the_cap_there_is_no_renewal(client, uid):
     issued = _now() - 8 * DAY
     old = jwt.encode({"sub": uid, "iat": issued, "exp": issued + 30 * DAY,
                       "sid": "s", "auth_time": _now() - 181 * DAY},
-                     config.SECRET_KEY, algorithm="HS256")
+                     crypto.purpose_key("session"), algorithm="HS256")
 
     res = _by_bearer(client, old)
 
@@ -207,12 +210,14 @@ def test_a_disabled_account_is_not_renewed(client, uid, dbmod):
 def test_a_token_from_before_sessions_had_ids_renews_into_the_same_session(
         client, uid):
     """It is known by the second it was minted in; the renewal keeps that,
-    so logging out with either ends both."""
+    so logging out with either ends both. It was signed with the key every
+    token had then; the renewal moves it to the session key."""
     old = _token(uid, age_days=8, legacy=True)
 
     fresh = _by_bearer(client, old).json()["token"]
 
-    assert _claims(fresh)["sid"] == f"iat:{_claims(old)['iat']}"
+    issued = jwt.decode(old, config.SECRET_KEY, algorithms=["HS256"])["iat"]
+    assert _claims(fresh)["sid"] == f"iat:{issued}"
     client.post("/api/auth/logout",
                 headers={"Authorization": f"Bearer {fresh}"})
     assert _by_bearer(client, old).json()["user"] is None

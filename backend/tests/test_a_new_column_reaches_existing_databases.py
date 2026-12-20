@@ -92,6 +92,8 @@ SHIPPED = {
     "password_resets": (
         "created_at", "expires_at", "id", "token_hash", "used_at", "user_id",
     ),
+    # Connect tickets already used, until they expire: create_all makes it.
+    "spent_tickets": ("expires_at", "jti"),
     "notifications": (
         "body", "created_at", "data", "dedupe_key", "id", "kind",
         "listing_id", "read_at", "title", "user_id",

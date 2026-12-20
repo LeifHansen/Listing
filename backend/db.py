@@ -716,6 +716,18 @@ class PasswordReset(Base):
         DateTime(timezone=True), nullable=True)
 
 
+class SpentTicket(Base):
+    """A single-use ticket that has been used (auth.verify_ticket), kept
+    until the moment it would have expired anyway; a copy of its URL then
+    finds it here. Holds the ticket's random id and that moment, nothing
+    else, so it names no account and needs no cascade."""
+    __tablename__ = "spent_tickets"
+
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True),
+                                                     index=True)
+
+
 # Lightweight migrations for databases created before a column existed. Each
 # statement is guarded separately in _get_engine so an already-applied one does
 # not skip the rest.
@@ -1699,6 +1711,39 @@ def revoke_sessions(user_id: str,
         raise StorageUnavailable(
             "Couldn't sign out your other sessions just now. Try again in a "
             "moment.") from exc
+
+
+_TICKET_UNAVAILABLE = ("Couldn't check that link just now (database error). "
+                       "Try again in a moment.")
+
+
+def spend_ticket(jti: str, expires_at: int) -> bool:
+    """Record a single-use ticket as used. True the first time; False when
+    it was spent already. `expires_at` is the ticket's own end (epoch
+    seconds): the row is pruned after it, when the ticket is refused for its
+    age anyway. Two uses at once cannot both win: the id is the primary key.
+
+    RAISES on a storage failure, and with no database: an unrecorded spend
+    is no spend, and a ticket must not be honoured twice for want of one."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise StorageUnavailable(_TICKET_UNAVAILABLE)
+        ends = _dt.datetime.fromtimestamp(int(expires_at), _dt.timezone.utc)
+        with Session(eng) as s:
+            s.execute(delete(SpentTicket).where(SpentTicket.expires_at < _now()))
+            s.add(SpentTicket(jti=jti, expires_at=ends))
+            try:
+                s.commit()
+            except IntegrityError:
+                s.rollback()
+                return False
+        return True
+    except StorageUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+        log.warning(f"db: spend_ticket failed: {exc}")
+        raise StorageUnavailable(_TICKET_UNAVAILABLE) from exc
 
 
 # --- password reset and change ------------------------------------------------

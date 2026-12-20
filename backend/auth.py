@@ -12,6 +12,7 @@ import hmac
 import re
 import secrets
 import string
+import time
 import uuid
 from typing import Optional
 
@@ -19,7 +20,7 @@ import bcrypt
 import jwt
 from fastapi import Request, Response
 
-from . import config, db
+from . import config, crypto, db
 
 COOKIE_NAME = "thryft_session"
 TOKEN_TTL_DAYS = 30
@@ -239,7 +240,7 @@ def make_token(user_id: str, valid_from=None, *, sid: Optional[str] = None,
     rv = _epoch(valid_from)
     if rv is not None:
         payload["rv"] = rv
-    return jwt.encode(payload, config.SECRET_KEY, algorithm="HS256")
+    return jwt.encode(payload, crypto.purpose_key("session"), algorithm="HS256")
 
 
 def session_id(claims: dict) -> str:
@@ -383,16 +384,37 @@ def _decode_session(token: str) -> Optional[dict]:
     if not token:
         return None
     try:
-        payload = jwt.decode(token, config.SECRET_KEY, algorithms=["HS256"])
+        payload = jwt.decode(token, crypto.purpose_key("session"),
+                             algorithms=["HS256"])
+    except jwt.InvalidSignatureError:
+        payload = _decode_legacy_session(token)
     except Exception:  # noqa: BLE001 - expired/invalid token -> anonymous
         return None
-    # A connect ticket (make_ticket) is signed with the same key and decodes
+    # A connect ticket (make_ticket) was signed with the same key and decoded
     # just as cleanly, so without this it WAS a session: the 60-second
     # credential that rides a redirect's query string -- into browser history
     # and the access log -- signed its holder in as the seller, who could then
-    # mint a fresh ticket every minute and stay signed in indefinitely. Only a
-    # session token lacks `purpose`; verify_ticket refuses the other direction.
+    # mint a fresh ticket every minute and stay signed in indefinitely. Tickets
+    # have their own key now, but one minted before that still decodes under
+    # the legacy fallback, and only a session token lacks `purpose`;
+    # verify_ticket refuses the other direction.
     if not isinstance(payload, dict) or "purpose" in payload:
+        return None
+    return payload
+
+
+def _decode_legacy_session(token: str) -> Optional[dict]:
+    """A session token signed with SECRET_KEY itself, as every token was
+    before each job took its own key (crypto.purpose_key): accepted so the
+    deploy signs nobody out, and only in the shape those tokens had -- no
+    `sid`, which every token minted since carries. They lived 30 days and a
+    renewal re-signs one under the session key, so 30 days after the deploy
+    none is left and this fallback can go."""
+    try:
+        payload = jwt.decode(token, config.SECRET_KEY, algorithms=["HS256"])
+    except Exception:  # noqa: BLE001 - expired/invalid token -> anonymous
+        return None
+    if not isinstance(payload, dict) or "sid" in payload:
         return None
     return payload
 
@@ -469,6 +491,17 @@ def _revoked(payload: dict, user: dict) -> bool:
     return int(issued) <= cut
 
 
+# A ticket for one of these purposes is spent by its first use. A connect
+# ticket rides a URL -- into history, logs, a screen someone else can see --
+# and until it was spent, a copy started a second connect for the seller
+# for as long as it lived. The confirm token a connect page issues
+# ("connect-confirm:<nonce>") is NOT spent: it only works in the browser
+# holding the page's SameSite=Strict nonce cookie, so a replay from
+# anywhere else fails already, and spending it would turn a double-click on
+# "Continue" into a dead link.
+SINGLE_USE_PURPOSES = frozenset({"connect"})
+
+
 def make_ticket(user_id: str, purpose: str, ttl_seconds: int = 60) -> str:
     """A short-lived, single-purpose credential for a top-level NAVIGATION.
 
@@ -478,27 +511,71 @@ def make_ticket(user_id: str, purpose: str, ttl_seconds: int = 60) -> str:
     in a URL would park a long-lived credential in every access log, so the
     navigation instead carries this: 60 seconds, one declared purpose, useless
     for anything else.
-    """
-    now = _dt.datetime.now(_dt.timezone.utc)
+
+    Signed with the tickets' own key, so neither a session token nor an OAuth
+    state can be made to pass for one, or one for them. `jti` names it for
+    SINGLE_USE_PURPOSES; `rv` is the account's session generation, as in a
+    session token, so cancelling the account's sessions ends its tickets.
+    Reads the account for that, and RAISES StorageUnavailable if it cannot."""
+    now = int(time.time())
     payload = {"sub": user_id, "purpose": purpose, "iat": now,
-               "exp": now + _dt.timedelta(seconds=ttl_seconds)}
-    return jwt.encode(payload, config.SECRET_KEY, algorithm="HS256")
+               "exp": now + int(ttl_seconds), "jti": secrets.token_urlsafe(12)}
+    user = db.get_user_by_id(user_id) if user_id else None
+    rv = _epoch((user or {}).get("sessions_valid_from"))
+    if rv is not None:
+        payload["rv"] = rv
+    return jwt.encode(payload, crypto.purpose_key("ticket"), algorithm="HS256")
 
 
 def verify_ticket(ticket: str, purpose: str) -> Optional[str]:
-    """The user id from a valid, unexpired ticket minted for `purpose`."""
+    """The user id from a valid, unexpired ticket minted for `purpose`, for
+    an account that can still sign in.
+
+    Revocable: a ticket is refused once its account is gone or disabled, or
+    has cancelled its sessions since the ticket was minted (log out
+    everywhere, a password reset or change) -- the rule a session token
+    follows (_revoked). A ticket for one of SINGLE_USE_PURPOSES is spent
+    here, by the first use that gets this far.
+
+    RAISES StorageUnavailable when the account or the spend cannot be
+    checked: an outage is not a forged ticket, and the seller is told so."""
     try:
-        payload = jwt.decode(ticket, config.SECRET_KEY, algorithms=["HS256"])
-        if payload.get("purpose") != purpose:
-            return None
-        return payload.get("sub") or None
+        payload = jwt.decode(ticket, crypto.purpose_key("ticket"),
+                             algorithms=["HS256"],
+                             options={"require": ["exp", "iat", "sub", "jti"]})
     except Exception:  # noqa: BLE001 - expired/garbled -> not authenticated
         return None
+    if not isinstance(payload, dict) or payload.get("purpose") != purpose:
+        return None
+    user_id = payload.get("sub")
+    if not isinstance(user_id, str) or not user_id:
+        return None
+    user = db.get_user_by_id(user_id)
+    if user is None or user.get("disabled_at"):
+        return None
+    try:
+        if _revoked(payload, user):
+            return None
+    except (TypeError, ValueError):
+        return None
+    if purpose in SINGLE_USE_PURPOSES and not db.spend_ticket(
+            str(payload["jti"]), int(payload["exp"])):
+        return None
+    return user_id
 
 
-def _state_sig(user_id: str, nonce: str) -> str:
-    msg = f"{user_id}.{nonce}".encode()
-    return hmac.new(config.SECRET_KEY.encode(), msg, hashlib.sha256).hexdigest()[:32]
+# How long an OAuth state is good for: the life the flow's nonce cookie has
+# always had. The state used to carry no time at all.
+STATE_TTL_SECONDS = 600
+
+
+def _state_sig(user_id: str, nonce: str, issued: str) -> str:
+    """The state's MAC: its own key, and a label in the message, so no JWT
+    and no other MAC this app computes can be reshaped into a state that
+    verifies (they shared SECRET_KEY and the `a.b` shape before)."""
+    msg = f"oauth-state:{user_id}.{nonce}.{issued}".encode()
+    return hmac.new(crypto.purpose_key("oauth-state"), msg,
+                    hashlib.sha256).hexdigest()[:32]
 
 
 def make_state(user_id: str, nonce: str) -> str:
@@ -508,18 +585,25 @@ def make_state(user_id: str, nonce: str) -> str:
     the callback requires the two to match, which prevents a CSRF login-binding
     attack (an attacker feeding a victim their own eBay authorization code).
     """
-    return f"{user_id}.{nonce}.{_state_sig(user_id, nonce)}"
+    issued = str(int(time.time()))
+    return f"{user_id}.{nonce}.{issued}.{_state_sig(user_id, nonce, issued)}"
 
 
 def verify_state(state: str) -> Optional[tuple[str, str]]:
-    """Return (user_id, nonce) from a signed state, or None if missing/tampered."""
+    """Return (user_id, nonce) from a signed state no older than
+    STATE_TTL_SECONDS, or None if missing, tampered or stale. A state minted
+    before it carried a time fails closed: a flow in progress at the deploy
+    starts again."""
     parts = (state or "").split(".")
-    if len(parts) != 3:
+    if len(parts) != 4:
         return None
-    user_id, nonce, sig = parts
-    if not user_id or not nonce or not sig:
+    user_id, nonce, issued, sig = parts
+    if not user_id or not nonce or not sig or not issued.isdigit():
         return None
-    if not hmac.compare_digest(sig, _state_sig(user_id, nonce)):
+    if not hmac.compare_digest(sig, _state_sig(user_id, nonce, issued)):
+        return None
+    age = time.time() - int(issued)
+    if age > STATE_TTL_SECONDS or age < -60:
         return None
     return user_id, nonce
 
