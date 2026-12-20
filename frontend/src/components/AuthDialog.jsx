@@ -96,9 +96,10 @@ export function authFailure(err, mode) {
 // A real <form>: Enter in either field submits it (the email field's Enter
 // moves on to the password first while that is empty -- its key reads
 // "Next"), a password manager sees a log-in being sent, and the phone's
-// keyboard shows "Go" in the password field. Each error sits under the field
-// it is about and is announced; focus goes to the first field that needs
-// fixing.
+// keyboard shows "Go" in the password field. The form sends itself on Return
+// rather than leaving it to the browser, so it is one submission the same
+// way in every web view. Each error sits under the field it is about and is
+// announced; focus goes to the first field that needs fixing.
 export function AuthDialog() {
   // `afterLogin` is a useRef created in the store; renamed to the `...Ref`
   // convention here so the React Compiler can tell it is a ref (it loses that
@@ -211,6 +212,22 @@ export function AuthDialog() {
     }
   };
 
+  const onReturn = (e) => {
+    if (e.key !== "Enter" || e.nativeEvent?.isComposing || e.target.tagName !== "INPUT") return;
+    // "Next" means next while there is somewhere to go: with the password
+    // still empty, Return in the email field moves there instead of sending
+    // a form that can only come back with "Enter your password".
+    if (e.target === emailRef.current && !password) {
+      e.preventDefault();
+      passwordRef.current?.focus();
+      return;
+    }
+    const form = e.currentTarget;
+    if (typeof form.requestSubmit !== "function") return; // the browser's own Return does it
+    e.preventDefault();
+    form.requestSubmit();
+  };
+
   const submitLabel = busy
     ? (signup ? "Creating account…" : "Logging in…")
     : (signup ? "Create account" : "Log in");
@@ -257,7 +274,8 @@ export function AuthDialog() {
       <div role="tabpanel" id={panelId} aria-labelledby={tabId(mode)}>
         {/* method="post" only so that a submit which somehow escaped the
             handler could never put a password in an address. */}
-        <form method="post" noValidate onSubmit={submit} className="flex flex-col gap-4 keyboard:gap-3">
+        <form method="post" noValidate onSubmit={submit} onKeyDown={onReturn}
+          className="flex flex-col gap-4 keyboard:gap-3">
           <Field label="Email" error={errors.email}>
             <Input
               ref={emailRef}
@@ -272,14 +290,6 @@ export function AuthDialog() {
               placeholder="you@email.com"
               value={email}
               onChange={(e) => { setEmail(e.target.value); edited("email"); }}
-              onKeyDown={(e) => {
-                // "Next" means next while there is somewhere to go: with the
-                // password still empty, Enter moves there instead of sending
-                // a form that can only come back with "Enter your password".
-                if (e.key !== "Enter" || e.nativeEvent?.isComposing || password) return;
-                e.preventDefault();
-                passwordRef.current?.focus();
-              }}
             />
           </Field>
           <Field

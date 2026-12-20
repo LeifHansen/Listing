@@ -158,13 +158,47 @@ describe("the log-in dialog is a form", () => {
     expect(event.defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(passwordBox());
     expect(calls).toHaveLength(0);
-    // With the password typed, the same Enter is left to the form to submit.
+    // With the password typed, the same Enter sends the form, once: the
+    // form does it, and keeps the browser from doing it a second time.
     await act(async () => { type(passwordBox(), "correct horse"); emailBox().focus(); });
     await act(async () => {
       event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
       emailBox().dispatchEvent(event);
     });
+    await wait();
+    expect(event.defaultPrevented).toBe(true);
+    expect(calls.map((c) => c.path)).toEqual(["/api/auth/login"]);
+  });
+
+  it("Return in the password field sends the form once, in any web view", async () => {
+    // Shop mode's Buy waits on exactly this: signed out, the seller types a
+    // password, presses Return, and the buy resumes once they are in.
+    await openDialog("login");
+    await fill("a@example.com", "correct horse");
+    let event;
+    await act(async () => {
+      passwordBox().focus();
+      event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      passwordBox().dispatchEvent(event);
+    });
+    await wait();
+    await wait();
+    expect(event.defaultPrevented).toBe(true);
+    expect(calls.map((c) => c.path)).toEqual(["/api/auth/login"]);
+    expect(app.user?.id).toBe(7);
+  });
+
+  it("leaves Return alone while a word is still being composed", async () => {
+    await openDialog("login");
+    await fill("a@example.com", "correct horse");
+    let event;
+    await act(async () => {
+      event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, isComposing: true });
+      passwordBox().dispatchEvent(event);
+    });
+    await wait();
     expect(event.defaultPrevented).toBe(false);
+    expect(calls).toHaveLength(0);
   });
 
   it("cannot be sent twice while the first is on its way", async () => {
