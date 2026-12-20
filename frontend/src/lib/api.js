@@ -6,8 +6,10 @@ import {
   tokenPurchasesAllowed, tokenReady,
 } from "@/lib/platform";
 import { noteRequestId } from "@/lib/clientErrors";
-import { connectivity, reportReachable, reportUnreachable } from "@/lib/connectivity";
-import { backgroundCount, isBackground } from "@/lib/appLifecycle";
+import {
+  connectivity, onConnectivityChange, reportReachable, reportUnreachable,
+} from "@/lib/connectivity";
+import { backgroundCount, isBackground, onForeground } from "@/lib/appLifecycle";
 import {
   decodeAppliesOrientation, drawOriented, fileHead, isJpeg, jpegOrientation,
   orientedSize,
@@ -511,8 +513,88 @@ function transientFailure(e) {
   return e?.status == null || e.status >= 500 || e.status === 429;
 }
 
+// What a poll that stopped waiting says, by default. It is shared by every
+// job the app watches (end and relist, price drops, offers, crossposts, a
+// store import, adding photos), so it names none of them; a caller with
+// something better to say passes `stalledMessage`.
+export const STALLED_MESSAGE = "This is taking longer than usual, so we've "
+  + "stopped waiting. It may still finish — check again in a minute before "
+  + "starting it over.";
+// The identify flows' own version, for them to pass as `stalledMessage`.
+export const IDENTIFY_STALLED_MESSAGE = "The AI is taking longer than usual. "
+  + "Your photos are still here — tap Identify with AI to try again, or check "
+  + "Drafts in a moment; it may have finished.";
+// A job the server had been reporting on and then no longer knows. It keeps
+// only the most recent jobs in memory, finished ones evicted first, so a
+// phone that slept through the end of its job can come back to a 404 for
+// work that is done.
+const LOST_TRACK_MESSAGE = "We lost track of this while it was running. It "
+  + "may have finished — check before starting it again.";
+
+// A gap this much longer than a timer asked for means the page was frozen
+// under it (a locked phone that sent no visibility event first).
+const FROZEN_SLACK_MS = 5000;
+// After a read that failed, the wait doubles from the poll's own interval up
+// to this, with jitter either side of it.
+const POLL_BACKOFF_CAP_MS = 8000;
+
+export function pollBackoffMs(intervalMs, failures, random = Math.random) {
+  const cap = Math.max(intervalMs, POLL_BACKOFF_CAP_MS);
+  const base = Math.min(cap, intervalMs * 2 ** Math.max(0, failures - 1));
+  return base / 2 + random() * base;
+}
+
+function stopListening(stops) {
+  for (const stop of stops.splice(0)) {
+    try { stop(); } catch (e) { /* nothing to undo */ }
+  }
+}
+
+// Resolves when the app is on screen and the device has a network — at once
+// if it already is. A poll waits here rather than ask a question nobody can
+// hear the answer to (and on Android, where a hidden webview's timers keep
+// running, rather than spend the battery asking).
+function whenActive(signal) {
+  const active = () => !isBackground() && connectivity() !== "offline";
+  if (active()) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const stops = [];
+    const check = () => { if (active()) { stopListening(stops); resolve(); } };
+    stops.push(onForeground(check), onConnectivityChange(check));
+    if (signal) {
+      const onAbort = () => {
+        stopListening(stops);
+        reject(cancelled("GET", { sent: false }));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      stops.push(() => signal.removeEventListener("abort", onAbort));
+    }
+  });
+}
+
+// The pause between two reads. It ends early when the app comes back on
+// screen, so a poll that was waiting when the phone locked asks the moment
+// it is unlocked instead of finishing its nap first.
+function nap(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const stops = [];
+    const timer = setTimeout(() => { stopListening(stops); resolve(); }, ms);
+    stops.push(() => clearTimeout(timer));
+    stops.push(onForeground(() => { stopListening(stops); resolve(); }));
+    if (signal) {
+      const onAbort = () => {
+        stopListening(stops);
+        reject(cancelled("GET", { sent: false }));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      stops.push(() => signal.removeEventListener("abort", onAbort));
+    }
+  });
+}
+
 export async function pollJob(jobId, {
-  intervalMs = 1500, timeoutMs = 240000, onUpdate, stopWhen,
+  intervalMs = 1500, timeoutMs = 240000, onUpdate, stopWhen, signal,
+  stalledMessage = STALLED_MESSAGE,
 } = {}) {
   // `stopWhen(status)` (optional) is the other way out of this loop: it
   // resolves with the RAW STATUS instead of a result, for a job that has
@@ -529,23 +611,77 @@ export async function pollJob(jobId, {
   // multi-stage chain used to blow a fixed 240s budget while the server was
   // still working. `onUpdate(status)` (optional) sees every raw status so
   // callers can render live stage progress.
+  //
+  // And only time the app could SEE counts. A phone locked for five minutes
+  // used to come back to a deadline that had run out while nothing was
+  // running, so the first read after the unlock — the one most likely to
+  // fail, on a radio still waking up — ended the wait with "Network error"
+  // although the next read would have returned the finished job. Now the
+  // poll waits while the app is off screen or the device has no network,
+  // asks at once on the way back, and starts the stage deadline again from
+  // there; a read the suspension cut off is asked again, not reported.
+  //
+  // `signal` (optional) stops the wait; it then rejects with kind "aborted".
   let deadline = Date.now() + timeoutMs;
   let lastSeen = "";
+  let answered = false;  // the server has reported on this job at least once
+  let resumed = false;   // the app was away, frozen or offline while waiting
+  let departures = backgroundCount();
+  let failures = 0;
+  const cameBack = () => {
+    resumed = true;
+    departures = backgroundCount();
+    deadline = Date.now() + timeoutMs;
+  };
+  const napFor = async (ms) => {
+    const started = Date.now();
+    await nap(ms, signal);
+    if (Date.now() - started > ms + FROZEN_SLACK_MS) cameBack();
+  };
   for (;;) {
+    if (signal?.aborted) throw cancelled("GET", { sent: false });
+    if (isBackground() || connectivity() === "offline") {
+      await whenActive(signal);
+      cameBack();
+    }
+    if (backgroundCount() !== departures) cameBack();
+    const askedAt = Date.now();
     let j;
     try {
-      j = await api(`/api/bulk/status/${jobId}`);
+      j = await api(`/api/bulk/status/${jobId}`, { signal });
     } catch (e) {
+      if (e?.kind === "aborted") throw e;
+      // Cut off by a suspension, or by a freeze long past the read's own
+      // deadline: says nothing about the job or the server. Ask again — the
+      // top of the loop waits for the app to be back first.
+      if (e?.interrupted || backgroundCount() !== departures
+          || Date.now() - askedAt > DEFAULT_TIMEOUT_MS + FROZEN_SLACK_MS) {
+        cameBack();
+        continue;
+      }
+      // A job the server was reporting on, or one we were away from, that it
+      // no longer knows: it may well have finished (see LOST_TRACK_MESSAGE).
+      // A first read that 404s is an id the server never had, and says so.
+      if (e?.status === 404 && (answered || resumed)) {
+        throw requestError(LOST_TRACK_MESSAGE, {
+          kind: "http", status: 404, unknownOutcome: true, cause: e,
+        });
+      }
       // A status read that failed is not a job that failed: the work goes on
       // on the server either way. A phone changing networks, or the minute a
       // deploy restarts the machine, used to end the wait with "Couldn't …"
       // while the job carried on. So a dropped connection or a server error
       // is asked again until the same stage deadline; an answer the server
-      // gave on purpose (no such job, the session is gone) ends it.
+      // gave on purpose (no such job, the session is gone) ends it. Each
+      // failure waits a little longer than the last, so a server on its way
+      // back up is not met by every phone at once.
       if (!transientFailure(e) || Date.now() > deadline) throw e;
-      await new Promise((r) => setTimeout(r, intervalMs));
+      failures += 1;
+      await napFor(pollBackoffMs(intervalMs, failures));
       continue;
     }
+    answered = true;
+    failures = 0;
     if (onUpdate) {
       try { onUpdate(j); } catch { /* display-only */ }
     }
@@ -560,12 +696,11 @@ export async function pollJob(jobId, {
       deadline = Date.now() + timeoutMs;
     }
     if (Date.now() > deadline) {
-      throw new Error(
-        "The AI is taking longer than usual. Your photos are still here — "
-        + "tap Identify with AI to try again, or check Drafts in a moment; it may have finished.",
-      );
+      const err = requestError(stalledMessage, { kind: "timeout", unknownOutcome: true });
+      err.stalled = true;
+      throw err;
     }
-    await new Promise((r) => setTimeout(r, intervalMs));
+    await napFor(intervalMs);
   }
 }
 
