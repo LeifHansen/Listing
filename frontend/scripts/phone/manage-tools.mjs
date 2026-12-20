@@ -155,6 +155,18 @@ const clippedButtons = (page, scope) => page.evaluate((sel) => [...document.quer
     || [...b.querySelectorAll(".truncate")].some((x) => x.scrollWidth > x.clientWidth + 1))
   .map((b) => b.innerText.trim()), scope);
 
+/* The page is no wider than the screen. The harness compares the page with
+   `innerWidth`, but a phone browser widens its layout viewport to take in a
+   page that is too wide, and `innerWidth` widens with it -- 336 for a 336px
+   page on a 320px screen -- so that comparison alone never fires. The
+   screen's own width is the measure. */
+async function flat(t, page, what) {
+  const named = await page.evaluate(() => window.__phone.overflow());
+  const width = await page.evaluate(() => document.documentElement.scrollWidth);
+  const wide = named || width > t.screen.width + 0.5;
+  t.expect(!wide, `${what}: the page is ${width}px wide on a ${t.screen.width}px screen${named ? ` ${JSON.stringify(named)}` : ""}`);
+}
+
 const closeSheet = async (page) => {
   await page.locator('[role="dialog"] button', { hasText: /^Cancel$/ }).first().click();
   await page.waitForTimeout(400);
@@ -311,7 +323,7 @@ export const legs = [
         "filter row and chips too small to tap");
       t.none(await page.evaluate(() => window.__phone.smallText({ scope: "[data-filter-bar]" })),
         "filter row text too small");
-      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the page scrolls sideways");
+      await flat(t, page, "the page scrolls sideways");
       t.none(await t.axe(page, { include: ["[data-filter-bar]"] }), "axe, filter row with a filter on");
       await t.shot(page, "chips");
     },
@@ -323,7 +335,7 @@ export const legs = [
       const { page } = await manage(t, { textScale: 2 });
       await filtersButton(page).click();
       await settle(page);
-      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the sheet scrolls sideways at 200%");
+      await flat(t, page, "the sheet scrolls sideways at 200%");
       t.none(await sheetTargets(page), "controls in the sheet too small to tap at 200%");
       const show = await page.evaluate(() => {
         const b = [...document.querySelectorAll('[role="dialog"] button')]
@@ -354,6 +366,27 @@ export const legs = [
       const items = await page.evaluate(() => [...document.querySelectorAll('[role="menuitemradio"]')]
         .map((b) => b.textContent.trim()));
       t.expect(items.length === 11, `the Sort menu has ${items.length} orders`);
+      // Open, the menu stays on the screen and every order's name is drawn:
+      // "Recommended" was 0px wide beside its hint, and the hint made a 320px
+      // page 370px wide (audit MG-07).
+      const menu = await page.evaluate(() => {
+        // The box the name is drawn in (a range would measure the words
+        // even where their box clips them away).
+        const width = (el) => {
+          const first = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
+          const box = first?.parentElement;
+          if (!box) return 0;
+          return box.scrollWidth > box.clientWidth + 1 ? 0 : Math.round(box.getBoundingClientRect().width);
+        };
+        const list = document.querySelector('[role="menu"]').getBoundingClientRect();
+        return { left: list.left, right: list.right,
+                 unnamed: [...document.querySelectorAll('[role="menuitemradio"]')]
+                   .filter((b) => width(b) < 20).map((b) => b.textContent.trim()) };
+      });
+      t.expect(menu.left >= 0 && menu.right <= t.screen.width, `the Sort menu spans ${Math.round(menu.left)}-${Math.round(menu.right)}`);
+      t.expect(!menu.unnamed.length, `orders drawn without their name: ${menu.unnamed.join(" | ")}`);
+      await flat(t, page, "with Sort open the page scrolls sideways");
+      await t.shot(page, "sort-open");
       await page.getByRole("menuitemradio", { name: /Price: low to high/ }).click();
       await page.waitForTimeout(200);
       const now = await page.locator('[data-filter-bar] button[aria-label^="Sort:"]').innerText();
@@ -426,7 +459,7 @@ export const legs = [
       t.expect(stuck.top >= (t.screen.insets.top || 0) && stuck.top >= chrome - 0.5,
         `stuck, the bar's top is at ${Math.round(stuck.top)}, under the status bar (${t.screen.insets.top}) or the top bar (${Math.round(chrome)})`);
       t.expect(stuck.height <= t.screen.height / 5, `stuck, the bar is ${Math.round(stuck.height)}px tall`);
-      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the page scrolls sideways");
+      await flat(t, page, "the page scrolls sideways");
       await t.shot(page, "bar-stuck");
     },
   },
@@ -526,7 +559,7 @@ export const legs = [
     async run(t) {
       const { page } = await manage(t, { textScale: 2 });
       await tickLive(page, 2);
-      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the page scrolls sideways at 200%");
+      await flat(t, page, "the page scrolls sideways at 200%");
       // A label cut short (the ellipsis), or a button pushed past the bar.
       const clipped = await page.evaluate(() => {
         const bar = document.querySelector("[data-bulk-bar]").getBoundingClientRect();
@@ -542,7 +575,7 @@ export const legs = [
       await t.shot(page, "bar-200");
       await page.locator('[data-bulk-bar] button[aria-label="Lower prices…"]').click();
       await settle(page);
-      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the Lower prices sheet scrolls sideways at 200%");
+      await flat(t, page, "the Lower prices sheet scrolls sideways at 200%");
       const s = await sheetState(page);
       t.expect(s && !s.typing, "the Lower prices sheet took focus into its box at 200%");
       await t.shot(page, "sheet-lower-200");
@@ -607,7 +640,7 @@ export const legs = [
       t.expect(card.hub >= 48, `"Open in Seller Hub" is ${card.hub}px tall`);
       t.expect(card.why, "why a sale is managed in Seller Hub is not written on its card");
       t.expect(card.names.every((n) => !n.cut), `a sale's name is cut off: ${JSON.stringify(card.names)}`);
-      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the Sales list scrolls sideways");
+      await flat(t, page, "the Sales list scrolls sideways");
       t.none(await t.axe(page, { include: ["[data-sales]"] }), "axe, Sales list");
       await t.shot(page, "sales");
 
@@ -732,7 +765,7 @@ export const legs = [
       t.none(await pageTargets(page, "[data-sold-archive]"), "sold record controls too small to tap");
       t.none(await page.evaluate(() => window.__phone.unnamed({ scope: "[data-sold-archive]" })),
         "unnamed sold record controls");
-      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the sold record scrolls sideways");
+      await flat(t, page, "the sold record scrolls sideways");
       t.none(await t.axe(page, { include: ["[data-sold-archive]"] }), "axe, sold record");
       await page.evaluate(() => window.scrollTo(0, 0));
       await settle(page, 200);
@@ -744,7 +777,7 @@ export const legs = [
     devices: ["se", "iphone"],
     async run(t) {
       const { page } = await openSales(t, { textScale: 2 });
-      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the Sales list scrolls sideways at 200%");
+      await flat(t, page, "the Sales list scrolls sideways at 200%");
       t.none(await page.evaluate(() => window.__phone.tapTargets({ scope: "[data-sales]" })),
         "Sales controls too small to tap at 200%");
       t.none(await clippedButtons(page, "[data-sales]"), "Sales button words cut off at 200%");
@@ -753,14 +786,14 @@ export const legs = [
       await settle(page);
       const s = await sheetState(page);
       t.expect(s && s.top >= 0 && s.bottom <= t.screen.height + 0.5, "the New sale sheet runs off the screen at 200%");
-      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the New sale sheet scrolls sideways at 200%");
+      await flat(t, page, "the New sale sheet scrolls sideways at 200%");
       t.none(await clippedButtons(page, '[role="dialog"]'), "New sale button words cut off at 200%");
       t.none(await scrolledTargets(page), "New sale controls too small to tap at 200%");
       await t.shot(page, "new-sale-200");
 
       const sold = await openSold(t, { textScale: 2 });
       if (!sold) return;
-      t.expect(!(await sold.evaluate(() => window.__phone.overflow())), "the sold record scrolls sideways at 200%");
+      await flat(t, sold, "the sold record scrolls sideways at 200%");
       const head = await sold.evaluate(() => Math.round(document
         .querySelector("[data-sold-archive] .flow-header").getBoundingClientRect().height));
       t.expect(head <= t.screen.height / 4, `at 200% the record's sticky header is ${head}px tall`);
