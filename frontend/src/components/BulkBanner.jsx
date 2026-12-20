@@ -20,8 +20,10 @@ import { cn } from "@/lib/utils";
 // machine's — hence the amber and the verb.
 export function BulkBanner({ done = false, awaiting = false, onReview, onDismiss }) {
   return (
-    <div className={cn(
-      "mb-4 w-full flex items-center gap-3 rounded-card border p-4 text-sm text-ink",
+    // The padding is the row button's, not the banner's: the whole strip is
+    // the tap target (it was the 21px line of text in the middle of it).
+    <div data-banner="bulk" className={cn(
+      "mb-4 w-full flex items-center gap-1 rounded-card border text-sm text-ink",
       done ? "bg-success-soft border-success/30"
         : awaiting ? "bg-warning-soft border-warning/40"
           : "bg-blue-soft border-blue/30",
@@ -29,7 +31,7 @@ export function BulkBanner({ done = false, awaiting = false, onReview, onDismiss
       <button
         type="button"
         onClick={onReview}
-        className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer"
+        className="flex-1 min-w-0 min-h-12 flex items-center gap-3 p-4 text-left cursor-pointer rounded-card"
       >
         {done
           ? <CheckCircle2 size={17} className="text-success-ink shrink-0" aria-hidden />
@@ -57,12 +59,16 @@ export function BulkBanner({ done = false, awaiting = false, onReview, onDismiss
         </span>
       </button>
       {done && onDismiss && (
+        // Drawn small so the sentence keeps the row; `hit-48` takes a
+        // finger's 48px around it on a touch screen (it was a 28px target).
+        // The grown area reaches 10px to its left, into the 16px of padding
+        // that ends the row's own button: none of that button's words.
         <button
           type="button"
           onClick={onDismiss}
           aria-label="Dismiss"
           title="Dismiss"
-          className="shrink-0 grid place-items-center size-7 rounded-full text-ink-secondary
+          className="hit-48 shrink-0 grid place-items-center size-7 mr-3 rounded-full text-ink-secondary
                      hover:text-ink hover:bg-black/5 cursor-pointer transition-colors"
         >
           <X size={15} aria-hidden />

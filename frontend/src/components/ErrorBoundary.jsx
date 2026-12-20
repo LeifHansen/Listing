@@ -38,25 +38,31 @@ export class ErrorBoundary extends Component {
     // something in the tree is broken, so it must not depend on the design
     // system, the store, the toaster, or anything else that might be the
     // thing that just failed.
+    //
+    // Sized for a phone: the panel starts below the status bar (the shells
+    // draw the page under it), the text is at reading size, and Reload is a
+    // full finger's height. It only promises what is true: what the server
+    // has is safe; something typed a moment ago may not have reached it.
     return (
       <div role="alert" style={{
-        padding: "2rem", margin: "2rem auto", maxWidth: "32rem",
+        padding: "2rem 1.5rem", margin: "0 auto", maxWidth: "32rem",
+        paddingTop: "max(3rem, calc(var(--safe-top, 0px) + 2rem))",
         fontFamily: "system-ui, sans-serif", textAlign: "center",
       }}>
-        <h1 style={{ fontSize: "1.125rem", marginBottom: "0.5rem" }}>
+        <h1 style={{ fontSize: "1.25rem", lineHeight: 1.3, marginBottom: "0.75rem" }}>
           This screen ran into a problem
         </h1>
-        <p style={{ fontSize: "0.875rem", lineHeight: 1.5, opacity: 0.75 }}>
-          Nothing you were working on has been lost — it is saved on the
-          server. Reloading usually clears this.
+        <p style={{ fontSize: "1rem", lineHeight: 1.5 }}>
+          Your saved listings are safe on the server. Reloading usually
+          fixes this.
         </p>
         <button
           type="button"
           onClick={() => window.location.reload()}
           style={{
-            marginTop: "1.25rem", padding: "0.5rem 1.25rem",
-            fontSize: "0.875rem", cursor: "pointer", borderRadius: "0.5rem",
-            border: "1px solid currentColor", background: "transparent",
+            marginTop: "1.5rem", minHeight: "3rem", minWidth: "8rem", padding: "0.75rem 1.5rem",
+            fontSize: "1rem", fontWeight: 600, cursor: "pointer", borderRadius: "0.75rem",
+            border: "1px solid currentColor", background: "transparent", color: "inherit",
           }}
         >
           Reload

@@ -400,4 +400,101 @@ export const legs = [
       t.expect(!(await editorOpen(page)), "a start a day later reopened an old listing");
     },
   },
+
+  /* ── The system's bars, the sides of a landscape phone, small controls ─ */
+  {
+    name: "the status bar's icons and the browser's bar follow the app's theme, not the phone's",
+    devices: ["android"],
+    themes: ["light", "dark"],
+    async run(t) {
+      const dark = t.theme === "dark";
+      const colour = (d) => (d ? "#101a2e" : "#f8f3e7");
+      const app = await t.open({ api: busy(t) });
+      const { page } = app;
+      const meta = () => page.evaluate(() => document.querySelector('meta[name="theme-color"]')?.content);
+      t.expect(await meta() === colour(dark), `the browser's bar is ${await meta()} on the ${t.theme} theme`);
+      // The phone is set the other way round from the app.
+      await page.emulateMedia({ colorScheme: dark ? "light" : "dark" });
+      await asNative(app, "android");
+      const bars = () => page.evaluate(() => window.__cap.bars.at(-1));
+      t.expect(await bars() === (dark ? "DARK" : "LIGHT"),
+        `on the ${t.theme} theme the status bar was set to ${await bars()}`);
+      // The seller switches the theme in the app.
+      await t.tab(page, "Account");
+      await page.getByRole("button", { name: /Appearance/ }).click();
+      await settle(page, 400);
+      await page.getByRole("switch", { name: /Dark mode/ }).evaluate((el) => el.click());
+      await settle(page, 300);
+      t.expect(await bars() === (dark ? "LIGHT" : "DARK"), `after switching, the status bar is ${await bars()}`);
+      t.expect(await meta() === colour(!dark), `after switching, the browser's bar is ${await meta()}`);
+      await t.shot(page, "theme-switched");
+    },
+  },
+  {
+    name: "a phone on its side keeps every control out of the notch and the page inside the screen",
+    devices: ["landscape"],
+    async run(t) {
+      const { page } = await t.open({ api: t.makeApi({ drafts: 3, live: 8, messaging: true, unread: 2 }) });
+      const { left = 0, right = 0 } = t.screen.insets;
+      const inTheInsets = () => page.evaluate(([l, r]) => {
+        const CONTROLS = "button, a[href], input, select, textarea, summary, [role=button], [role=link], [role=tab], [role=switch], [role=checkbox]";
+        const found = new Set();
+        const xs = [2, l / 2, l - 2, innerWidth - r + 2, innerWidth - r / 2, innerWidth - 2];
+        for (const x of xs) {
+          for (let y = 1; y < innerHeight; y += 8) {
+            const c = document.elementFromPoint(x, y)?.closest?.(CONTROLS);
+            if (!c) continue;
+            // The control as drawn. A small one's grown tap area (hit-48)
+            // may reach a few pixels in; what it shows may not.
+            const b = c.getBoundingClientRect();
+            if (b.left >= l - 0.5 && b.right <= innerWidth - r + 0.5) continue;
+            found.add(`${c.tagName.toLowerCase()} "${(c.getAttribute("aria-label") || c.textContent || "").trim().slice(0, 30)}" drawn at x ${Math.round(b.left)}-${Math.round(b.right)}`);
+          }
+        }
+        return [...found];
+      }, [left, right]);
+      for (const name of TABS) {
+        await t.tab(page, name);
+        const over = await page.evaluate(() => window.__phone.overflow());
+        t.expect(!over, `${name} is wider than the screen: ${JSON.stringify(over)}`);
+        t.none(await inTheInsets(), `controls on ${name} drawn inside the side insets`);
+        await page.evaluate(() => window.scrollTo(0, 400));
+        await settle(page, 300);
+        t.none(await inTheInsets(), `controls on ${name}, scrolled, drawn inside the side insets`);
+      }
+      await t.tab(page, "List");
+      await tapCard(page, "Vintage item number 1 ");
+      t.none(await inTheInsets(), "controls in the open listing drawn inside the side insets");
+      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the open listing is wider than the screen");
+      await t.shot(page, "editor");
+    },
+  },
+  {
+    name: "the shell's small controls take a finger: the bulk banner's dismiss and every notification row",
+    devices: ["se", "iphone"],
+    themes: ["light", "dark"],
+    async run(t) {
+      const notifications = [1, 2, 3].map((i) => ({
+        id: i, kind: i === 1 ? "sold" : "info", title: `Sold: Vintage item number ${i}`,
+        body: "Ship it by Friday.", read: i > 1, listing_id: `l${i}`, created_at: "2026-08-30T10:00:00Z",
+      }));
+      const { page } = await t.open({
+        api: t.makeApi({ drafts: 2, live: 3, unread: 1, notifications }),
+        storage: { "thryft-bulk": JSON.stringify({ jobId: "j1", done: true }) },
+      });
+      await t.tab(page, "Manage");
+      const banner = await page.evaluate(() => !!document.querySelector('[data-banner="bulk"]'));
+      t.expect(banner, "the finished batch's banner is not on Manage");
+      t.none(await page.evaluate(() => window.__phone.tapTargets({ scope: '[data-banner="bulk"]' })),
+        "bulk banner controls that cannot be tapped cleanly");
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.getByRole("button", { name: /^Notifications/ }).click();
+      await settle(page, 450);
+      t.expect(await page.evaluate(() => document.querySelectorAll("[role=dialog] li button").length) === 3,
+        "the sheet does not list the three notifications as buttons");
+      t.none(await page.evaluate(() => window.__phone.tapTargets({ scope: "[role=dialog]" })),
+        "notification sheet controls that cannot be tapped cleanly");
+      await t.shot(page, "notifications");
+    },
+  },
 ];

@@ -98,7 +98,7 @@ export function MobileHeader({ onSearch }) {
       {searching ? (
         <form
           role="search"
-          className="flex flex-1 min-w-0 items-center gap-1 -ml-2"
+          className="flex flex-1 min-w-0 items-center gap-1 ml-[calc(min(0.5rem,var(--gutter-left)-var(--safe-left))*-1)]"
           // Enter means "I'm done typing": put the keyboard away and leave
           // the filtered list in view. The filter is already applied.
           onSubmit={(e) => { e.preventDefault(); input.current?.blur(); }}
@@ -149,7 +149,11 @@ export function MobileHeader({ onSearch }) {
               <img src={BRAND_LOGO} alt="Thryft Shop" className="h-11 w-auto object-contain" />
             </span>
           )}
-          <div className="flex items-center shrink-0 -mr-2">
+          {/* The icons' own padding lines their glyphs up with the gutter,
+              so the row reaches 8px into it -- except where the gutter IS the
+              screen's inset (a phone on its side, the notch's edge): a
+              control drawn there is under the sensor housing. */}
+          <div className="flex items-center shrink-0 mr-[calc(min(0.5rem,var(--gutter-right)-var(--safe-right))*-1)]">
             {user ? (
               <>
                 <Button variant="ghost" size="icon" onClick={openSearch}
