@@ -67,6 +67,13 @@
  *                          back, and does not count that time against the
  *                          job. STALLED_MESSAGE is its default sentence;
  *                          IDENTIFY_STALLED_MESSAGE is the identify flows'.
+ * downscaleAllForUpload(files, { onProgress, signal, limit })
+ *                          Prepares a pile for upload. onProgress gets
+ *                          { done, total } at the start and after each photo;
+ *                          a number in place of the options is `limit`, as it
+ *                          always was. As many photos at once as the device's
+ *                          memory and cores allow (decodeBudget), costed from
+ *                          each photo's header (headerPixels).
  * startConnect(path)       a marketplace OAuth connect (native: ticket and
  *                          shell=ios|android, see connectUrl)
  */
@@ -74,7 +81,7 @@ import {
   ensureAiConsent, grantAiConsent, hasAiConsent,
 } from "@/lib/aiConsent";
 import {
-  API_BASE, apiUrl, forgetToken, nativePlatform, storedToken,
+  API_BASE, apiUrl, forgetToken, isNative, nativePlatform, storedToken,
   tokenPurchasesAllowed, tokenReady,
 } from "@/lib/platform";
 import { noteRequestId } from "@/lib/clientErrors";
@@ -898,11 +905,21 @@ const CANVAS_COLOR = "#ffffff";  // services/images.WHITE (255, 255, 255)
 // which is the photo's own size in a browser that applied the tag, and the
 // sensor's in one that did not. The probe below is decoded through this
 // same function, so what it says is true of the path a real photo takes.
+// `close` lets the decoded pixels go; it may be called more than once.
+function once(fn) {
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    fn();
+  };
+}
+
 async function decodePhoto(blob) {
   try {
     const bmp = await createImageBitmap(blob, { imageOrientation: "from-image" });
     return { source: bmp, width: bmp.width, height: bmp.height,
-             close: () => bmp.close?.() };
+             close: once(() => bmp.close?.()) };
   } catch (e) {
     const el = await new Promise((resolve, reject) => {
       const url = URL.createObjectURL(blob);
@@ -911,8 +928,10 @@ async function decodePhoto(blob) {
       img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("decode failed")); };
       img.src = url;
     });
+    // Dropping the source is what lets the browser release the decoded
+    // pixels now rather than whenever the element is collected.
     return { source: el, width: el.naturalWidth, height: el.naturalHeight,
-             close() {} };
+             close: once(() => el.removeAttribute?.("src")) };
   }
 }
 
@@ -946,47 +965,200 @@ export async function downscaleForUpload(file, appliesTag) {
       orientation = jpegOrientation(head);
     }
     const photo = await decodePhoto(file);
-    const [w, h] = orientedSize(photo.width, photo.height, orientation);
-    const scale = Math.min(1, MAX_UPLOAD_SIDE / Math.max(w, h));
-    // Small enough to send as it is — with its tag on, so the server turns
-    // it whatever this browser would have done.
-    if (scale >= 1 && file.size < 2 * 1024 * 1024) { photo.close(); return file; }
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(w * scale));
-    canvas.height = Math.max(1, Math.round(h * scale));
-    const ctx = canvas.getContext("2d");
-    ctx.fillStyle = CANVAS_COLOR;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    drawOriented(ctx, photo.source, orientation, canvas.width, canvas.height);
-    photo.close();
-    const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.9));
-    if (!blob) return file;
-    const name = (file.name || "photo").replace(/\.\w+$/, "") + ".jpg";
-    return new File([blob], name, { type: "image/jpeg" });
+    let canvas = null;
+    try {
+      const [w, h] = orientedSize(photo.width, photo.height, orientation);
+      const scale = Math.min(1, MAX_UPLOAD_SIDE / Math.max(w, h));
+      // Small enough to send as it is — with its tag on, so the server turns
+      // it whatever this browser would have done.
+      if (scale >= 1 && file.size < 2 * 1024 * 1024) return file;
+      canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = CANVAS_COLOR;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      drawOriented(ctx, photo.source, orientation, canvas.width, canvas.height);
+      // The full-size decode is done with as soon as it is drawn.
+      photo.close();
+      const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.9));
+      if (!blob) return file;
+      const name = (file.name || "photo").replace(/\.\w+$/, "") + ".jpg";
+      return new File([blob], name, { type: "image/jpeg" });
+    } finally {
+      // Released here, on every way out, rather than left to the collector:
+      // a decode is up to 192 MB at 48MP, and iOS counts canvas memory
+      // against a fixed allowance that a pile of photos runs out of long
+      // before anything gets collected. A canvas gives its pixels back when
+      // it is sized to nothing.
+      photo.close();
+      if (canvas) { canvas.width = 0; canvas.height = 0; }
+    }
   } catch (e) {
     return file; // never block the upload on a client-side optimization
   }
+}
+
+// How many pixels a photo will decode to, read off the start of its file:
+// JPEG (the frame header), PNG (IHDR), GIF, BMP, WebP (VP8, VP8L, VP8X) and
+// HEIC/AVIF (the largest 'ispe' box: an iPhone HEIC is a grid of tiles,
+// each with its own). null when the bytes do not say.
+export function headerPixels(buffer) {
+  const v = new DataView(buffer);
+  const n = v.byteLength;
+  const u16 = (o, le = false) => (o + 2 <= n ? v.getUint16(o, le) : 0);
+  const u32 = (o, le = false) => (o + 4 <= n ? v.getUint32(o, le) : 0);
+  const u24 = (o) => (o + 3 <= n ? v.getUint8(o) | (v.getUint8(o + 1) << 8) | (v.getUint8(o + 2) << 16) : 0);
+  const area = (w, h) => (w > 0 && h > 0 ? w * h : null);
+  if (u16(0) === 0xffd8) {
+    let o = 2;
+    while (o + 9 <= n) {
+      if (v.getUint8(o) !== 0xff) return null;
+      const marker = v.getUint8(o + 1);
+      if (marker === 0xff) { o += 1; continue; }
+      // SOF0-SOF15, less the three markers in that range that are not frames.
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+        return area(u16(o + 7), u16(o + 5));
+      }
+      if (marker === 0xda || marker === 0xd9) return null;
+      o += 2 + u16(o + 2);
+    }
+    return null;
+  }
+  if (u32(0) === 0x89504e47 && u32(12) === 0x49484452) return area(u32(16), u32(20));
+  if (u32(0) === 0x47494638) return area(u16(6, true), u16(8, true));
+  if (u16(0) === 0x424d && n >= 26) {
+    return area(Math.abs(v.getInt32(18, true)), Math.abs(v.getInt32(22, true)));
+  }
+  if (u32(0) === 0x52494646 && u32(8) === 0x57454250) {
+    const chunk = u32(12);
+    if (chunk === 0x56503820) return area(u16(26, true) & 0x3fff, u16(28, true) & 0x3fff);
+    if (chunk === 0x5650384c) {
+      const bits = u32(21, true);
+      return area((bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1);
+    }
+    if (chunk === 0x56503858) return area(u24(24) + 1, u24(27) + 1);
+    return null;
+  }
+  if (u32(4) === 0x66747970) {
+    let best = 0;
+    for (let o = 0; o + 16 <= n; o += 1) {
+      if (u32(o) === 0x69737065) best = Math.max(best, u32(o + 8) * u32(o + 12));
+    }
+    return best || null;
+  }
+  return null;
+}
+
+const MB = 1024 * 1024;
+// What one photo in hand costs besides its decode: the canvas it is drawn
+// on, at most MAX_UPLOAD_SIDE square.
+const CANVAS_BYTES = MAX_UPLOAD_SIDE * MAX_UPLOAD_SIDE * 4;
+
+function coarsePointer() {
+  try {
+    return !!globalThis.matchMedia?.("(pointer: coarse)")?.matches;
+  } catch (e) {
+    return false;
+  }
+}
+
+// How much decoded photo this device is given to hold at once while a pile
+// is prepared, and how many photos it works on side by side.
+//
+// A decoded photo costs width x height x 4 bytes: 48 MB at 12MP, 192 MB at
+// 48MP. Four at once — what this always did — is near 800 MB of 48MP
+// decodes before the canvases, and a webview's content process on an older
+// phone is killed well below that, taking the whole pile with it. The
+// allowance follows the memory the browser reports (Chrome's
+// navigator.deviceMemory, in GB, capped at 8); a phone that does not say
+// (Safari, iOS webviews) gets the cautious figure and a desktop that does
+// not say the old one. Never more photos at once than there are cores to
+// spare, and never more than four.
+export function decodeBudget(nav = globalThis.navigator) {
+  const memoryGb = Number(nav?.deviceMemory);
+  const phone = isNative() || coarsePointer();
+  let bytes;
+  if (Number.isFinite(memoryGb) && memoryGb > 0) {
+    bytes = Math.min(768 * MB, Math.max(128 * MB, memoryGb * 64 * MB));
+  } else {
+    bytes = phone ? 256 * MB : 768 * MB;
+  }
+  const cores = Number(nav?.hardwareConcurrency);
+  const slots = Number.isFinite(cores) && cores > 0
+    ? Math.min(4, Math.max(1, cores - 1)) : 2;
+  return { bytes, slots };
+}
+
+// What preparing `file` will hold at its peak: its decode, read off the
+// header where it can be, plus the canvas. A header that does not say is
+// costed from the file's size at eight pixels a byte, which is more than
+// any camera's JPEG or HEIC decodes to — erring toward fewer at once.
+async function decodeCost(file) {
+  let pixels = null;
+  try {
+    pixels = headerPixels(await fileHead(file, 64 * 1024));
+  } catch (e) { /* unreadable head: cost it by size */ }
+  if (!pixels) pixels = Math.max(1, file.size || 0) * 8;
+  return pixels * 4 + CANVAS_BYTES;
 }
 
 // Downscale a whole pile before upload, a few photos at a time. Decoding is
 // the expensive part — each in-flight photo holds a full-resolution bitmap —
 // so kicking off 250 at once (a full bulk batch) freezes the tab and can
 // crash it on phones. Order is preserved.
-export async function downscaleAllForUpload(files, limit = 4) {
+//
+// downscaleAllForUpload(files, { onProgress, signal, limit })
+//   onProgress({ done, total })  after each photo, and once at the start
+//   signal                       stops starting new photos; rejects with
+//                                kind "aborted"
+//   limit                        the most at once (a number in place of the
+//                                options does the same, as it always did)
+// How many run at once follows decodeBudget(): a photo starts when a slot is
+// free and its decode fits in what is left of the allowance — and one always
+// runs, however large, so a single 100MP photo is not stuck behind itself.
+export async function downscaleAllForUpload(files, options = {}) {
+  const { onProgress, signal, limit } = typeof options === "number"
+    ? { limit: options } : (options || {});
   const out = new Array(files.length);
   if (!files.length) return out;
+  const total = files.length;
+  let done = 0;
+  const report = () => {
+    if (!onProgress) return;
+    try { onProgress({ done, total }); } catch (e) { /* display-only */ }
+  };
+  const stopped = () => cancelled("POST", { sent: false });
+  if (signal?.aborted) throw stopped();
+  report();
   // What this browser's decode does with the camera's tag, asked once for
   // the whole pile rather than once per photo.
   const appliesTag = await decodeAppliesOrientation(decodePhoto);
-  let next = 0;
-  const worker = async () => {
-    for (;;) {
-      const i = next++;
-      if (i >= files.length) return;
-      out[i] = await downscaleForUpload(files[i], appliesTag);
+  const budget = decodeBudget();
+  const slots = Math.max(1, Math.min(budget.slots, limit ?? budget.slots));
+  const running = new Set();
+  let held = 0;
+  for (let i = 0; i < total; i += 1) {
+    if (signal?.aborted) throw stopped();
+    const cost = await decodeCost(files[i]);
+    while (running.size >= slots || (running.size > 0 && held + cost > budget.bytes)) {
+      await Promise.race(running);
     }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, files.length) }, worker));
+    if (signal?.aborted) throw stopped();
+    held += cost;
+    const task = downscaleForUpload(files[i], appliesTag)
+      .catch(() => files[i])
+      .then((file) => { out[i] = file; })
+      .finally(() => {
+        running.delete(task);
+        held -= cost;
+        done += 1;
+        report();
+      });
+    running.add(task);
+  }
+  await Promise.all(running);
+  if (signal?.aborted) throw stopped();
   return out;
 }
 
