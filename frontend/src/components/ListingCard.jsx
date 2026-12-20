@@ -766,6 +766,9 @@ export const ListingCard = memo(function ListingCard({
   const motionProps = {
     type: "button",
     onClick: () => onOpen?.(item.id),
+    // What a list moves the focus to when it brings this card on screen
+    // (the grid's "Show more").
+    "data-listing-open": "",
     // Colour alone is never the whole message: it can't be read by a screen
     // reader and it isn't there for anyone who can't tell amber from cream.
     // The same fact reaches the accessible name and the hover tooltip.

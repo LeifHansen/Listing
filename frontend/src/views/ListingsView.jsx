@@ -1,4 +1,6 @@
-import { lazy, Suspense, useCallback, useMemo, useState } from "react";
+import {
+  lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState,
+} from "react";
 import { motion } from "framer-motion";
 import {
   PlusCircle, Store, LogIn, AlertTriangle, ArrowRightLeft, RefreshCcw,
@@ -38,6 +40,7 @@ import { DraftCategoryEdit } from "@/views/listing/CategoryQuickPick";
 import { DraftFormatEdit } from "@/views/listing/FormatQuickPick";
 import { DraftPriceEdit } from "@/views/listing/PriceQuickEdit";
 import { canQuickEdit, QuickEditPanel } from "@/views/listing/QuickEdit";
+import { useRenderWindow } from "@/lib/useRenderWindow";
 
 // Fetched when the seller first opens it, not with the app: only a seller
 // with Etsy connected can, and most of them only now and then.
@@ -301,6 +304,13 @@ export function ListingsView({ search = "" }) {
     filterListings(base, listingFilters, undefined, { metricsById, saleByListing }),
     listingsSort, metricsById,
   ), [base, listingFilters, listingsSort, metricsById, saleByListing]);
+
+  // Which list the grid is showing, for its render window: a different tab,
+  // marketplace, search, filter, order or layout is a different list, which
+  // starts again from its first cards; the same list coming back (from the
+  // editor, from another tab of the app) comes back as long as it was.
+  const windowKey = ["manage", tabId, marketId, q, JSON.stringify(listingFilters),
+    listingsSort, listingsLayout].join("|");
 
   // The category pickers' choices, counted off `base` (see above).
   const storeCats = useStoreCategories();
@@ -637,88 +647,14 @@ export function ListingsView({ search = "" }) {
     );
   } else {
     body = (
-      <div className={gridClass}>
-        {items.map((item, i) => (
-          <motion.div
-            key={item.id}
-            /* Two rows of the grid per card, shared across the row of cards
-               (subgrid): the card, then whatever opens under it. The cards
-               in a row still line up — the first track is as tall as the
-               tallest of them — and a Quick edit panel opening under one
-               card grows only the second track, so the cards beside it keep
-               their size instead of stretching to match it. */
-            className={list ? undefined : "row-span-2 grid grid-rows-subgrid"}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, delay: Math.min(i * 0.03, 0.3) }}
-          >
-            <ListingCard className={list ? undefined : "h-full"} layout={listingsLayout}
-              item={item} onOpen={openListing} onDelete={askDelete}
-              onEnd={isLive(item) ? askEnd : undefined}
-              ending={endingId === item.id}
-              /* Draft and live cards: a sold record offers Relist from its
-                 archive instead, and a find was never a listing to copy. */
-              onDuplicate={(isDraft(item) || isLive(item) || item.status === "ended")
-                ? duplicateListing : undefined}
-              /* Drafts only, like the category and format controls below: a
-                 live listing's photos are the copy eBay already took. */
-              onRotate={isDraft(item) ? rotateListingPhoto : undefined}
-              skipped={skippedDraftIds.has(item.id)}
-              stale={isLive(item)
-                && dayAge(listedAt(item)) >= STALE_DAYS}
-              meta={sortMeta(item, listingsSort)}
-              sale={saleByListing.get(item.id)}
-              metrics={metricsById[item.id]}
-              showEbayChip={otherMarketplaces}
-              selectable={selectable && isLive(item)}
-              selected={!!liveSelection[item.id]}
-              onSelect={toggleLive}
-              /* Everything the grid can still change: live listings, drafts
-                 and finds. A sale or an ended listing opens the editor, as
-                 it always has — eBay does not revise a finished item. */
-              onQuickEdit={canQuickEdit(item) ? toggleQuickEdit : undefined}
-              quickEditOpen={!!quickEditing[item.id]} />
-            {/* Under the card. In the grid this is the card's second track,
-                and it carries the space down to the next row even when it
-                holds nothing (pb-4, the row gap the grid does not have). */}
-            <div className={cn(
-              "flex flex-col gap-1.5 pt-1.5",
-              list ? "empty:hidden" : "pb-4 empty:pt-0",
-            )}>
-              {/* The Quick edit panel, straight under the toggle that opened
-                  it. It saves a draft; on a live listing it saves AND sends
-                  the change to eBay, so the card and the listing never
-                  disagree (see QuickEdit). */}
-              {quickEditing[item.id] && canQuickEdit(item) && (
-                <QuickEditPanel item={item} layout={listingsLayout}
-                  onClose={() => toggleQuickEdit(item.id)} />
-              )}
-              {/* Drafts carry their category on the card here too — the "All"
-                  tab mixes them in with live listings, and a draft is exactly
-                  where the category is still wrong and still free to fix. It
-                  also decides which conditions eBay accepts, so it is the one
-                  field worth fixing before Publish. */}
-              {isDraft(item) && (
-                <DraftCategoryEdit item={item} className={cn(list && "sm:w-72")} />
-              )}
-              {/* And how it sells. The same one control the drafts strip and
-                  the dashboard carry, on drafts only — a live listing's format
-                  is fixed once eBay has accepted it. */}
-              {isDraft(item) && (
-                <DraftFormatEdit item={item} className={cn(list && "sm:w-72")} />
-              )}
-              {/* And what it asks — the field its format actually uses, plus
-                  eBay's own comps behind one tap. Drafts only here: a live
-                  listing's price is changed from its Quick edit, which sends
-                  it to eBay in the same breath — a number changed by this
-                  control would be saved here and nowhere else. */}
-              {isDraft(item) && (
-                <DraftPriceEdit item={item} className={cn(list && "sm:w-72")} />
-              )}
-            </div>
-          </motion.div>
-        ))}
-      </div>
+      <ListingGrid items={items} layout={listingsLayout} className={gridClass}
+        windowKey={windowKey} openListing={openListing} askDelete={askDelete}
+        askEnd={askEnd} endingId={endingId} duplicateListing={duplicateListing}
+        rotateListingPhoto={rotateListingPhoto} skippedDraftIds={skippedDraftIds}
+        listingsSort={listingsSort} saleByListing={saleByListing}
+        metricsById={metricsById} otherMarketplaces={otherMarketplaces}
+        selectable={selectable} liveSelection={liveSelection} toggleLive={toggleLive}
+        quickEditing={quickEditing} toggleQuickEdit={toggleQuickEdit} />
     );
   }
 
@@ -934,3 +870,155 @@ export function ListingsView({ search = "" }) {
     </div>
   );
 }
+
+// How many cards at the top of a freshly shown grid come in with the small
+// staggered rise. The rest mount still: a few hundred animations started at
+// once was part of what made opening this tab slow, and nobody sees the
+// cards below the first screen arrive anyway.
+const ENTRANCE = 12;
+
+/* The cards, a step at a time (lib/useRenderWindow): the first forty, then
+   forty more whenever the end of what is rendered comes within a screen or
+   two of the seller's thumb, and a "Show more" for anyone who gets to the end
+   another way. Everything that works on the whole list (the tab counts,
+   "Showing N of M", Select all, the bulk bar) still works on `items`, not on
+   what happens to be rendered.
+
+   Its own memo'd component so a background poll that re-renders the view
+   (a bell badge, a sync tick) skips the grid when nothing it shows changed. */
+const ListingGrid = memo(function ListingGrid({
+  items, layout, className, windowKey,
+  openListing, askDelete, askEnd, endingId, duplicateListing, rotateListingPhoto,
+  skippedDraftIds, listingsSort, saleByListing, metricsById, otherMarketplaces,
+  selectable, liveSelection, toggleLive, quickEditing, toggleQuickEdit,
+}) {
+  const list = layout === "list";
+  const { count, hasMore, more, sentinelRef } = useRenderWindow(items.length, { key: windowKey });
+
+  // The cards that rise in are the first few the grid mounted with, and only
+  // those, for as long as it is mounted: a card whose element changed type
+  // under the same key would be unmounted and mounted again, so the choice is
+  // made once. Another tab or a search shows its cards without the rise.
+  const [risers] = useState(() => new Set(items.slice(0, ENTRANCE).map((i) => i.id)));
+
+  // "Show more" moves the focus to the first of the cards it brought, so a
+  // keyboard or screen reader is not left on a button that has moved away.
+  const grid = useRef(null);
+  const focusFrom = useRef(null);
+  const showMore = () => {
+    focusFrom.current = count;
+    more();
+  };
+  useEffect(() => {
+    if (focusFrom.current == null || count <= focusFrom.current) return;
+    grid.current?.querySelector(`[data-row="${focusFrom.current}"] [data-listing-open]`)?.focus();
+    focusFrom.current = null;
+  }, [count]);
+  const captionId = useId();
+
+  return (
+    <>
+      <div ref={grid} className={className}>
+        {items.slice(0, count).map((item, i) => {
+          const rise = risers.has(item.id);
+          const Cell = rise ? motion.div : "div";
+          return (
+            <Cell
+              key={item.id}
+              data-row={i}
+              /* Two rows of the grid per card, shared across the row of cards
+                 (subgrid): the card, then whatever opens under it. The cards
+                 in a row still line up — the first track is as tall as the
+                 tallest of them — and a Quick edit panel opening under one
+                 card grows only the second track, so the cards beside it keep
+                 their size instead of stretching to match it. */
+              className={list ? undefined : "row-span-2 grid grid-rows-subgrid"}
+              {...(rise ? {
+                initial: { opacity: 0, y: 10 },
+                animate: { opacity: 1, y: 0 },
+                transition: { duration: 0.22, delay: Math.min(i * 0.03, 0.3) },
+              } : {})}
+            >
+              <ListingCard className={list ? undefined : "h-full"} layout={layout}
+                item={item} onOpen={openListing} onDelete={askDelete}
+                onEnd={isLive(item) ? askEnd : undefined}
+                ending={endingId === item.id}
+                /* Draft and live cards: a sold record offers Relist from its
+                   archive instead, and a find was never a listing to copy. */
+                onDuplicate={(isDraft(item) || isLive(item) || item.status === "ended")
+                  ? duplicateListing : undefined}
+                /* Drafts only, like the category and format controls below: a
+                   live listing's photos are the copy eBay already took. */
+                onRotate={isDraft(item) ? rotateListingPhoto : undefined}
+                skipped={skippedDraftIds.has(item.id)}
+                stale={isLive(item)
+                  && dayAge(listedAt(item)) >= STALE_DAYS}
+                meta={sortMeta(item, listingsSort)}
+                sale={saleByListing.get(item.id)}
+                metrics={metricsById[item.id]}
+                showEbayChip={otherMarketplaces}
+                selectable={selectable && isLive(item)}
+                selected={!!liveSelection[item.id]}
+                onSelect={toggleLive}
+                /* Everything the grid can still change: live listings, drafts
+                   and finds. A sale or an ended listing opens the editor, as
+                   it always has — eBay does not revise a finished item. */
+                onQuickEdit={canQuickEdit(item) ? toggleQuickEdit : undefined}
+                quickEditOpen={!!quickEditing[item.id]} />
+              {/* Under the card. In the grid this is the card's second track,
+                  and it carries the space down to the next row even when it
+                  holds nothing (pb-4, the row gap the grid does not have). */}
+              <div className={cn(
+                "flex flex-col gap-1.5 pt-1.5",
+                list ? "empty:hidden" : "pb-4 empty:pt-0",
+              )}>
+                {/* The Quick edit panel, straight under the toggle that opened
+                    it. It saves a draft; on a live listing it saves AND sends
+                    the change to eBay, so the card and the listing never
+                    disagree (see QuickEdit). */}
+                {quickEditing[item.id] && canQuickEdit(item) && (
+                  <QuickEditPanel item={item} layout={layout}
+                    onClose={() => toggleQuickEdit(item.id)} />
+                )}
+                {/* Drafts carry their category on the card here too — the "All"
+                    tab mixes them in with live listings, and a draft is exactly
+                    where the category is still wrong and still free to fix. It
+                    also decides which conditions eBay accepts, so it is the one
+                    field worth fixing before Publish. */}
+                {isDraft(item) && (
+                  <DraftCategoryEdit item={item} className={cn(list && "sm:w-72")} />
+                )}
+                {/* And how it sells. The same one control the drafts strip and
+                    the dashboard carry, on drafts only — a live listing's format
+                    is fixed once eBay has accepted it. */}
+                {isDraft(item) && (
+                  <DraftFormatEdit item={item} className={cn(list && "sm:w-72")} />
+                )}
+                {/* And what it asks — the field its format actually uses, plus
+                    eBay's own comps behind one tap. Drafts only here: a live
+                    listing's price is changed from its Quick edit, which sends
+                    it to eBay in the same breath — a number changed by this
+                    control would be saved here and nowhere else. */}
+                {isDraft(item) && (
+                  <DraftPriceEdit item={item} className={cn(list && "sm:w-72")} />
+                )}
+              </div>
+            </Cell>
+          );
+        })}
+      </div>
+      {hasMore && (
+        // The sentinel the window watches, and the way on for anyone who
+        // reaches the end of the rendered cards before it fires.
+        <div ref={sentinelRef} className="flex flex-col items-center gap-1.5 pb-4">
+          <Button variant="soft" size="md" onClick={showMore} aria-describedby={captionId}>
+            Show more listings
+          </Button>
+          <p id={captionId} className="text-13 text-ink-secondary tabular-nums">
+            {count} of {items.length} shown — more arrive as you scroll
+          </p>
+        </div>
+      )}
+    </>
+  );
+});
