@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { motion } from "framer-motion";
 import { Button } from "@/components/ui/Button";
 import { Toggle } from "@/components/ui/fields";
 import { DurationField, PercentField, percentOk } from "./DiscountFields";
+import { PanelActions, PanelFrame, useInSheet, useSubmitOnce } from "./sheet";
 
 /* "Apply discount…": a quick sale over the ticks — how much off, for how
  * long — that eBay runs and ends on its own, with the old price struck
@@ -17,39 +17,33 @@ export function DiscountPanel({ count, inOtherSales = 0, limits, busy, onSubmit,
   const [move, setMove] = useState(false);
   const [opened] = useState(() => Date.now());
   const ok = percentOk(percent, limits);
+  const sheet = useInSheet();
+  const submitOnce = useSubmitOnce(onSubmit);
   const end = new Date(opened + days * 86400000);
   const endLabel = end.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   return (
-    <motion.div
-      initial={{ height: 0, opacity: 0 }}
-      animate={{ height: "auto", opacity: 1 }}
-      exit={{ height: 0, opacity: 0 }}
-      transition={{ duration: 0.18, ease: "easeOut" }}
-      className="overflow-hidden"
-    >
-      <div className="rounded-[13px] border border-line bg-bg-sunken p-3.5 flex flex-col gap-3">
-        <PercentField value={percent} onChange={setPercent} limits={limits} disabled={busy} />
-        <DurationField value={days} onChange={setDays} limits={limits} disabled={busy} />
-        <p className="text-12 text-ink-secondary">
-          Ends {endLabel}.
+    <PanelFrame className="flex flex-col gap-3">
+      <PercentField value={percent} onChange={setPercent} limits={limits} disabled={busy} />
+      <DurationField value={days} onChange={setDays} limits={limits} disabled={busy} />
+      <p className="text-12 text-ink-secondary">
+        Ends {endLabel}.
+      </p>
+      {inOtherSales > 0 && (
+        <Toggle checked={move} onChange={setMove}
+          label={`Move the ${inOtherSales} already in another sale`} />
+      )}
+      {!ok && percent !== "" && (
+        <p role="alert" className="text-12 font-semibold text-error-ink">
+          Pick a whole number from {limits.min_percent} to {limits.max_percent}%.
         </p>
-        {inOtherSales > 0 && (
-          <Toggle checked={move} onChange={setMove}
-            label={`Move the ${inOtherSales} already in another sale`} />
-        )}
-        {!ok && percent !== "" && (
-          <p className="text-12 font-semibold text-error-ink">
-            Pick a whole number from {limits.min_percent} to {limits.max_percent}%.
-          </p>
-        )}
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" size="sm" loading={busy} disabled={busy || !ok}
-            onClick={() => onSubmit({ percent: Number(percent), days, move })}>
-            {ok ? `Put ${count} on sale at ${percent}% off` : `Put ${count} on sale`}
-          </Button>
-          <Button variant="ghost" size="sm" disabled={busy} onClick={onCancel}>Cancel</Button>
-        </div>
-      </div>
-    </motion.div>
+      )}
+      <PanelActions>
+        <Button variant="primary" size={sheet ? "md" : "sm"} loading={busy} disabled={busy || !ok}
+          onClick={() => submitOnce({ percent: Number(percent), days, move })}>
+          {ok ? `Put ${count} on sale at ${percent}% off` : `Put ${count} on sale`}
+        </Button>
+        <Button variant="ghost" size={sheet ? "md" : "sm"} disabled={busy} onClick={onCancel}>Cancel</Button>
+      </PanelActions>
+    </PanelFrame>
   );
 }
