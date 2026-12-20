@@ -363,6 +363,9 @@ describe("a scan in a shop", () => {
     expect(text()).toContain("20 listings for sale now");
     expect(text()).toContain("not proof of what it sells for");
     expect(text()).not.toContain("Sold prices");
+    // No single number in large type from what other sellers hope to get.
+    expect(text()).not.toContain("Suggested list price");
+    expect(text()).not.toContain("$29.99");
   });
 
   it("does not report a failed lookup as a market with nothing in it, and can ask again",
@@ -433,8 +436,8 @@ describe("a scan in a shop", () => {
 
   it("explains itself in a sentence on the screen, not in a tooltip", async () => {
     await mount();
-    expect(host.textContent).toContain("Snap a find to see what it is and what it lists and sells for on eBay.");
-    expect(host.textContent).toContain("only still frames are sent, never the sound");
+    expect(host.textContent).toContain("Snap a find to see what it is and what it sells for on eBay");
+    expect(host.textContent).toContain("Filming a shelf sends still frames only, never the sound.");
     expect(host.querySelector("[title]")).toBeNull();
   });
 });
@@ -624,6 +627,10 @@ describe("saving a find", () => {
     expect(text()).not.toContain("Sell tab");
     expect(probe()).not.toContain("tab=finds");
     expect(host.textContent).toContain("Pyrex Spring Blossom bowl");
+    // The saved record is not written again from here; where to add what
+    // was paid is said instead.
+    expect(host.textContent).toContain("You can add what you paid later, from the find on the Manage tab.");
+    expect([...host.querySelectorAll("input")].some((i) => i.getAttribute("inputmode") === "decimal")).toBe(false);
   });
 
   it("the toast's View waits for the reload, so the Finds tab exists when it gets there",

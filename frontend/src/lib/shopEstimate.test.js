@@ -91,6 +91,14 @@ describe("asking prices", () => {
     expect(e.short).toBe("Asking $15–$50");
   });
 
+  it("get no headline number, however many there are", () => {
+    // A suggested price in large type above "Typically listed at" read as
+    // what the item is worth; from asking prices it is not.
+    const e = describeEstimate({ answer: answerFrom([asking({ count: 200 })], 29.99) });
+    expect(e.headline).toBeNull();
+    expect(e.headlineValue).toBeNull();
+  });
+
   it("are never rated better than some evidence, however many there are", () => {
     const e = describeEstimate({ answer: answerFrom([asking({ count: 200 })]) });
     expect(e.confidence.level).toBe("some");

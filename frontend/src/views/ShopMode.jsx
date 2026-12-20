@@ -93,6 +93,15 @@ function previewOf(file) {
   }
 }
 
+// The desktop shell's width (styles/tokens.css, --breakpoint-desk).
+function wide() {
+  try {
+    return window.matchMedia?.("(min-width: 64rem)")?.matches === true;
+  } catch (e) {
+    return false;
+  }
+}
+
 function reducedMotion() {
   try {
     return window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
@@ -408,8 +417,10 @@ export function ShopMode() {
     const before = seen.current;
     seen.current = { live: tripLive, current: tripCurrent, shelf: tripShelf };
     const behavior = reducedMotion() ? "auto" : "smooth";
+    const desk = wide();
     const bring = (box, heading) => {
-      box?.scrollIntoView?.({ block: "start", behavior });
+      const target = desk ? box : heading || box;
+      target?.scrollIntoView?.({ block: desk ? "nearest" : "start", behavior });
       heading?.focus?.({ preventScroll: true });
     };
     const now = tripLive;
@@ -608,9 +619,9 @@ export function ShopMode() {
         {/* The phone's app bar already says "Shop Mode" (MobileHeader). */}
         <h1 className="text-xl sm:text-2xl font-bold text-ink max-desk:sr-only">Shop Mode</h1>
         <p className="text-15 text-ink-secondary max-w-prose">
-          Snap a find to see what it is and what it lists and sells for on eBay. Save the
-          ones you buy to Finds, or start a listing from them.
-          {shelfReady && " A shelf scan films a slow pan: only still frames are sent, never the sound."}
+          Snap a find to see what it is and what it sells for on eBay, then save it to Finds
+          or start a listing.
+          {shelfReady && " Filming a shelf sends still frames only, never the sound."}
         </p>
       </div>
 
@@ -651,11 +662,8 @@ export function ShopMode() {
             <h2 className="text-lg font-bold text-ink">Camera access is off</h2>
             <p className="text-15 text-ink-secondary">{cameraHelp()}</p>
             <p className="text-15 text-ink-secondary">
-              Until then, you can scan a photo you already have.
+              Until then, Choose a photo scans one you already have.
             </p>
-            <Button variant="secondary" onClick={() => open(libraryRef)} disabled={busy}>
-              <Images aria-hidden /> Choose a photo
-            </Button>
           </div>
         </Card>
       )}
@@ -715,8 +723,8 @@ export function ShopMode() {
 
       {nothingYet && aiReady && (
         <Card className="p-0">
-          <div className="flex flex-col items-center text-center gap-3 py-10 px-6">
-            <ShopModeIllustration />
+          <div className="flex flex-col items-center text-center gap-3 py-6 sm:py-10 px-6">
+            <ShopModeIllustration className="size-28 sm:size-40" />
             <h2 className="text-lg font-bold text-ink">Nothing scanned yet</h2>
             <p className="text-15 text-ink-secondary max-w-sm text-balance">
               Point your camera at a find. Your scans stay here for the day, so you can
@@ -791,6 +799,7 @@ function DeskScanCard({ icon: Icon, tone, label, detail, onClick, disabled }) {
 const ScanBar = ({ ref, busy, label, icon: Icon, onPrimary, onLibrary, onShelf }) => (
   <div
     ref={ref}
+    data-scan-bar=""
     className={cn(
       "fixed inset-x-0 bottom-[calc(var(--bottom-chrome)+0.75rem)] z-30 page-gutter",
       "desk:hidden keyboard:hidden immersive:hidden pointer-events-none",
@@ -912,9 +921,9 @@ function Estimate({ entry, note, onRecheck }) {
     );
   }
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-1">
       <span className={cn(
-        "self-start inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-semibold",
+        "self-start inline-flex items-center gap-1.5 rounded-full px-3 py-0.5 text-sm font-semibold",
         chipClasses(est.kind),
       )}>
         {est.kind === "sold" ? <CircleCheck className="size-4" aria-hidden /> : <Tag className="size-4" aria-hidden />}
@@ -1001,20 +1010,25 @@ const ResultCard = ({ ref, headingRef, entry, note, onSave, onList, onRecheck, o
   const kept = entry.state === "saved" || entry.state === "listing";
   const condition = entry.condition ? conditionSummary({ condition: entry.condition }) : "";
   return (
-    <Card ref={ref} className="p-4 sm:p-6 flex flex-col gap-4">
-      <div className="flex gap-3 sm:gap-5 items-start">
+    <Card ref={ref} className="p-4 sm:p-6 flex flex-col gap-3 sm:gap-4">
+      <div className="flow-root">
         {img && (
-          <img src={img} alt="" className="size-16 sm:size-28 rounded-tile object-cover border border-line shrink-0" />
+          <img
+            src={img} alt=""
+            className="float-left mr-3 mb-1 sm:mr-5 size-14 sm:size-28 rounded-tile object-cover border border-line"
+          />
         )}
-        <div className="min-w-0 flex-1 flex flex-col gap-1.5">
-          <h2 ref={headingRef} tabIndex={-1} className="text-lg font-bold text-ink leading-snug outline-none">
-            {entry.title || "We couldn't tell what this is"}
-          </h2>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            {condition && <span className="text-15 text-ink-secondary">{condition}</span>}
-            {entry.confidence && <ConfidenceBadge level={entry.confidence} />}
-          </div>
-        </div>
+        <h2 ref={headingRef} tabIndex={-1} className="text-lg font-bold text-ink leading-snug outline-none">
+          {entry.title || "We couldn't tell what this is"}
+        </h2>
+        {(condition || entry.confidence) && (
+          // Inline, not a flex row: a flex row beside the photo would be
+          // squeezed into the column next to it; this wraps around it.
+          <p className="mt-1 text-15 leading-relaxed text-ink-secondary">
+            {condition && <span className="mr-2">{condition}</span>}
+            {entry.confidence && <ConfidenceBadge level={entry.confidence} className="align-middle" />}
+          </p>
+        )}
       </div>
 
       {entry.title ? (
@@ -1066,11 +1080,14 @@ const ResultCard = ({ ref, headingRef, entry, note, onSave, onList, onRecheck, o
       </div>
 
       {kept ? (
-        entry.paid != null && (
-          <p className="text-15 text-ink-secondary">
-            You paid {exactMoney(entry.paid, entry.currency)}. Saved with the find.
-          </p>
-        )
+        // Saved: the record is the seller's now, and may already have been
+        // edited, so this screen does not write to it again. Where to change
+        // it is said instead.
+        <p className="text-15 text-ink-secondary">
+          {entry.paid != null
+            ? `You paid ${exactMoney(entry.paid, entry.currency)}. Saved with the find.`
+            : "You can add what you paid later, from the find on the Manage tab."}
+        </p>
       ) : (
         entry.title && <PaidField entry={entry} />
       )}

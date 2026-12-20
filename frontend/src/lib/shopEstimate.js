@@ -14,10 +14,14 @@
  * items it was measured over and (for sales) over what period, and how far
  * to trust it, in words:
  *
- *   - A headline ("Suggested list price") only when there are at least four
- *     comparables. Under four, pricing.py's range is simply the cheapest to
- *     the dearest of a handful, and a single confident number from two sales
- *     is the invented precision the audit (DA-05) asked to stop.
+ *   - A headline ("Suggested list price") only from SALES, and only when
+ *     there are at least four. Under four, pricing.py's range is simply the
+ *     cheapest to the dearest of a handful, and a single confident number
+ *     from two sales is the invented precision the audit (DA-05) asked to
+ *     stop. From asking prices there is no headline at all: a charm-priced
+ *     median of what other sellers hope to get, in large type above the
+ *     range, read as what the item is worth -- which is the mistake the
+ *     screen used to invite. The range and its words say what is known.
  *   - The range rounded to whole units from $10 up. "$12.5" is a raw float,
  *     and "$12.47" implies a precision a quartile of a dozen listings does
  *     not have. Under $10 cents still matter, so they stay.
@@ -217,7 +221,7 @@ export function describeEstimate({ answer, looked = true, failed = false,
   }
   const kind = primary.sold ? "sold" : "asking";
   const firm = primary.count >= FIRM_COUNT;
-  const headlineValue = firm ? number(suggestion?.price) : null;
+  const headlineValue = firm && primary.sold ? number(suggestion?.price) : null;
   const span = moneyRange(primary.low, primary.high, cur);
   // When there are sales AND live listings, the listings are worth a line of
   // their own: they are the competition the seller would be listing into.
