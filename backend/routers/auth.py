@@ -12,6 +12,7 @@ import hashlib
 import html
 import re
 import secrets
+import time
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
@@ -28,11 +29,16 @@ BAD_EMAIL = "Enter a valid email address."
 
 
 def _signed_in(request: Request, response: Response, user: dict) -> dict:
-    """Start a session for `user`: ONE token, in the cookie and the answer."""
+    """Start a session for `user`: ONE token, in the cookie, and in the
+    answer for a client that authenticates with it (auth.may_hold_token:
+    an app shell, or a client with no Origin -- never a web page)."""
     token = auth.start_session(user)
     auth.set_session_cookie(response, user["id"],
                             secure=request.url.scheme == "https", token=token)
-    return {"user": auth.public_user(user), "token": token}
+    body = {"user": auth.public_user(user)}
+    if auth.may_hold_token(request):
+        body["token"] = token
+    return body
 
 
 @router.post("/api/auth/signup")
@@ -89,9 +95,27 @@ def auth_login(request: Request, response: Response, payload: dict) -> dict:
 
 
 @router.post("/api/auth/logout")
-def auth_logout(response: Response) -> dict:
-    """Sign out THIS browser. The token itself stays valid until it expires —
-    see /api/auth/logout-everywhere for the one that cancels it."""
+def auth_logout(request: Request, response: Response) -> dict:
+    """Sign out THIS session: on the server, not only in this browser.
+
+    The token this request carries (cookie or Bearer) names its session, and
+    the session is recorded as ended on the account's row
+    (db.revoke_session), so the token -- and every renewed copy of it -- is
+    refused from now on, wherever a copy of it is. Other devices stay
+    signed in; /api/auth/logout-everywhere ends those too.
+
+    Always answers {"ok": true} and clears the cookie. A record that could
+    not be written is logged and the device is still signed out: nobody
+    trying to leave is answered with an error. "Sign out everywhere" is the
+    strict control."""
+    claims = auth.presented_session(request)
+    if claims and claims.get("sub"):
+        try:
+            db.revoke_session(str(claims["sub"]), auth.session_id(claims),
+                              auth.session_ends(claims))
+        except Exception as exc:  # noqa: BLE001 - the device still signs out
+            log.warning("logout: the session's end was not recorded: %s",
+                        _why(exc))
     auth.clear_session_cookie(response)
     return {"ok": True}
 
@@ -123,9 +147,28 @@ def auth_logout_everywhere(request: Request, response: Response) -> dict:
 
 
 @router.get("/api/auth/me")
-def auth_me(request: Request) -> dict:
+def auth_me(request: Request, response: Response) -> dict:
+    """Who is signed in, and a fresh token for a session in use.
+
+    Every client asks this when it starts. When the token it presented is a
+    week old (auth.renewed_token), the answer renews the session: a new
+    cookie for a browser, `token` in the JSON for an app holding a Bearer
+    token, which it stores in place of the old one. Same session, same
+    sign-in time, capped at 180 days from the sign-in."""
     user = auth.current_user(request)
-    return {"user": auth.public_user(user) if user else None}
+    if not user:
+        return {"user": None}
+    body = {"user": auth.public_user(user)}
+    renewed = auth.renewed_token(request)
+    if renewed:
+        token, expires = renewed
+        if getattr(request.state, "auth_via", "") == "cookie":
+            auth.set_session_cookie(
+                response, user["id"], secure=request.url.scheme == "https",
+                token=token, max_age=max(1, expires - int(time.time())))
+        else:
+            body["token"] = token
+    return body
 
 
 # --- getting back in ----------------------------------------------------------

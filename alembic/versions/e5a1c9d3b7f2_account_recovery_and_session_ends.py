@@ -1,9 +1,13 @@
-"""password_resets table
+"""password_resets table, users.revoked_sids
 
 Password recovery by emailed link: one row per link, holding only the
 SHA-256 of the token the link carries, its expiry and when it was spent.
 Counted per account, which caps how many links a stranger can have sent to
 anyone's inbox.
+
+users.revoked_sids: the sessions an account logged out of, as [sid, until]
+pairs, read with the row every authenticated request already reads. NULL
+means none. Existing databases also get it from db._MIGRATIONS.
 
 Revision ID: e5a1c9d3b7f2
 Revises: d7f2b9a4c815
@@ -35,9 +39,11 @@ def upgrade() -> None:
                     ['token_hash'], unique=True)
     op.create_index(op.f('ix_password_resets_user_id'), 'password_resets',
                     ['user_id'], unique=False)
+    op.add_column('users', sa.Column('revoked_sids', sa.JSON(), nullable=True))
 
 
 def downgrade() -> None:
+    op.drop_column('users', 'revoked_sids')
     op.drop_index(op.f('ix_password_resets_user_id'),
                   table_name='password_resets')
     op.drop_index(op.f('ix_password_resets_token_hash'),

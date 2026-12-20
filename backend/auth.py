@@ -10,6 +10,7 @@ import datetime as _dt
 import hashlib
 import hmac
 import re
+import secrets
 import string
 import uuid
 from typing import Optional
@@ -22,6 +23,34 @@ from . import config, db
 
 COOKIE_NAME = "thryft_session"
 TOKEN_TTL_DAYS = 30
+# A session in use renews itself (renewed_token): once the token a request
+# was accepted under is RENEW_AFTER_DAYS old, GET /api/auth/me hands back a
+# fresh one for the same session. However much it is used, no token of a
+# session lives past SESSION_MAX_DAYS from the sign-in that started it.
+RENEW_AFTER_DAYS = 7
+SESSION_MAX_DAYS = 180
+_DAY = 86400
+
+
+def native_origins() -> tuple[str, ...]:
+    """The origins the iOS and Android shells' pages live on. They call this
+    API cross-origin with a Bearer token, because the cookie never travels
+    there. The CORS list, the crash answer's CORS headers and the session
+    token in a JSON answer are for these origins and no others."""
+    return tuple(dict.fromkeys((config.NATIVE_APP_ORIGIN,
+                                "capacitor://localhost", "https://localhost",
+                                "http://localhost")))
+
+
+def may_hold_token(request: Request) -> bool:
+    """Should this answer carry the session token in its JSON?
+
+    A browser keeps its session in the HttpOnly cookie, where no script can
+    read it; handing the same credential to the page in JSON undoes that.
+    Browsers send Origin on every POST, so a request with no Origin, or one
+    from an app shell, gets the token, and a web page does not (AU-12)."""
+    origin = request.headers.get("origin")
+    return not origin or origin in native_origins()
 
 
 # bcrypt reads at most 72 bytes of a password. bcrypt 4 dropped the rest
@@ -185,7 +214,9 @@ def public_user(user: dict) -> dict:
             "created_at": user.get("created_at")}
 
 
-def make_token(user_id: str, valid_from=None) -> str:
+def make_token(user_id: str, valid_from=None, *, sid: Optional[str] = None,
+               auth_time: Optional[int] = None,
+               expires: Optional[int] = None) -> str:
     """Mint a session token: the cookie's value on the web, and the Bearer
     credential native clients send.
 
@@ -193,13 +224,70 @@ def make_token(user_id: str, valid_from=None) -> str:
     session starts. It goes in as `rv`, the generation the token belongs to,
     and the token is good exactly while that is still the account's stamp --
     so a session can start in the very second the account's other sessions
-    were revoked (see _revoked)."""
-    now = _dt.datetime.now(_dt.timezone.utc)
-    payload = {"sub": user_id, "iat": now, "exp": now + _dt.timedelta(days=TOKEN_TTL_DAYS)}
+    were revoked (see _revoked).
+
+    `sid` names the session and `auth_time` is when its sign-in happened. A
+    sign-in leaves both out (a new session, starting now); a renewal passes
+    the session's own, so a logout ends every token the session was ever
+    given (see session_id). `expires` is a renewal's end, already capped."""
+    now = int(_dt.datetime.now(_dt.timezone.utc).timestamp())
+    started = int(auth_time) if auth_time is not None else now
+    end = (int(expires) if expires is not None
+           else min(now + TOKEN_TTL_DAYS * _DAY, started + SESSION_MAX_DAYS * _DAY))
+    payload = {"sub": user_id, "iat": now, "exp": end,
+               "sid": sid or secrets.token_urlsafe(9), "auth_time": started}
     rv = _epoch(valid_from)
     if rv is not None:
         payload["rv"] = rv
     return jwt.encode(payload, config.SECRET_KEY, algorithm="HS256")
+
+
+def session_id(claims: dict) -> str:
+    """The session a decoded token belongs to: its `sid`, or, for a token
+    minted before sessions carried one, the second it was issued in -- which
+    the cookie's token and the JSON's shared when one sign-in minted both.
+    A renewal keeps this, so one logout ends every copy."""
+    sid = claims.get("sid")
+    if isinstance(sid, str) and sid:
+        return sid
+    return f"iat:{claims.get('iat')}"
+
+
+def _started(claims: dict) -> int:
+    """When the token's session signed in (its `iat` when it predates
+    `auth_time`)."""
+    return int(claims.get("auth_time") or claims.get("iat") or 0)
+
+
+def session_ends(claims: dict) -> int:
+    """The latest moment any token of this session can be valid: the cap,
+    counted from its sign-in. A logout's record lasts this long, so no
+    renewed copy outlives it."""
+    return _started(claims) + SESSION_MAX_DAYS * _DAY
+
+
+def renewed_token(request: Request) -> Optional[tuple[str, int]]:
+    """(token, expires) for the session this request was ACCEPTED under,
+    when its token is RENEW_AFTER_DAYS old and the session can still gain
+    time before its cap; None otherwise.
+
+    Reads only what current_user recorded, so a session it refused --
+    revoked, logged out, disabled, expired -- is never extended. The fresh
+    token keeps the session's id and sign-in time and is minted under the
+    account's current generation."""
+    claims = getattr(request.state, "auth_claims", None)
+    user = getattr(request.state, "auth_user", None)
+    if not claims or not user:
+        return None
+    now = int(_dt.datetime.now(_dt.timezone.utc).timestamp())
+    if now - int(claims.get("iat") or 0) < RENEW_AFTER_DAYS * _DAY:
+        return None
+    expires = min(now + TOKEN_TTL_DAYS * _DAY, session_ends(claims))
+    if expires <= max(int(claims.get("exp") or 0), now):
+        return None
+    return make_token(user["id"], user.get("sessions_valid_from"),
+                      sid=session_id(claims), auth_time=_started(claims),
+                      expires=expires), expires
 
 
 def start_session(user: dict) -> str:
@@ -209,13 +297,16 @@ def start_session(user: dict) -> str:
 
 
 def set_session_cookie(response: Response, user_id: str, secure: bool,
-                       token: Optional[str] = None) -> None:
+                       token: Optional[str] = None,
+                       max_age: Optional[int] = None) -> None:
     """Put the session in the cookie: `token` when the caller has minted it
-    (so the cookie and the JSON answer carry ONE session), else a new one."""
+    (so the cookie and the JSON answer carry ONE session), else a new one.
+    `max_age`: a renewal's remaining life, when it is shorter than a new
+    session's."""
     response.set_cookie(
         COOKIE_NAME,
         token or make_token(user_id),
-        max_age=TOKEN_TTL_DAYS * 24 * 3600,
+        max_age=max_age if max_age is not None else TOKEN_TTL_DAYS * _DAY,
         httponly=True,
         samesite="lax",
         secure=secure,
@@ -252,26 +343,8 @@ def current_user(request: Request) -> Optional[dict]:
     # round-trip to Neon — several serial cross-region queries per publish.
     if hasattr(request.state, "auth_user"):
         return request.state.auth_user
-    token = request.cookies.get(COOKIE_NAME)
-    if not token:
-        authz = request.headers.get("Authorization", "")
-        if authz.startswith("Bearer "):
-            token = authz[7:].strip()
-    if not token:
-        request.state.auth_user = None
-        return None
-    try:
-        payload = jwt.decode(token, config.SECRET_KEY, algorithms=["HS256"])
-    except Exception:  # noqa: BLE001 - expired/invalid token -> anonymous
-        request.state.auth_user = None
-        return None
-    # A connect ticket (make_ticket) is signed with the same key and decodes
-    # just as cleanly, so without this it WAS a session: the 60-second
-    # credential that rides a redirect's query string -- into browser history
-    # and the access log -- signed its holder in as the seller, who could then
-    # mint a fresh ticket every minute and stay signed in indefinitely. Only a
-    # session token lacks `purpose`; verify_ticket refuses the other direction.
-    if not isinstance(payload, dict) or "purpose" in payload:
+    payload, via = _presented(request)
+    if payload is None:
         request.state.auth_user = None
         return None
     # Deliberately outside a catch-all, and deliberately before the memo is
@@ -288,8 +361,76 @@ def current_user(request: Request) -> Optional[dict]:
     # StorageUnavailable path above is untouched.
     if user is not None and user.get("disabled_at"):
         revoked = True
+    # A session its owner logged out of (POST /api/auth/logout): the list
+    # rides on the row just read, so this costs no query either.
+    if user is not None and not revoked and _logged_out(payload, user):
+        revoked = True
+    if user is not None:
+        # The server's own bookkeeping, never part of what a handler sees.
+        user = {k: v for k, v in user.items() if k != "revoked_sids"}
     request.state.auth_user = None if revoked else user
+    if request.state.auth_user is not None:
+        # What renewed_token reads: the claims this request was accepted
+        # under, and whether they came in the cookie or a Bearer header.
+        request.state.auth_claims = payload
+        request.state.auth_via = via
     return request.state.auth_user
+
+
+def _decode_session(token: str) -> Optional[dict]:
+    """The claims of a valid, unexpired SESSION token; None for anything
+    else, a ticket included."""
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, config.SECRET_KEY, algorithms=["HS256"])
+    except Exception:  # noqa: BLE001 - expired/invalid token -> anonymous
+        return None
+    # A connect ticket (make_ticket) is signed with the same key and decodes
+    # just as cleanly, so without this it WAS a session: the 60-second
+    # credential that rides a redirect's query string -- into browser history
+    # and the access log -- signed its holder in as the seller, who could then
+    # mint a fresh ticket every minute and stay signed in indefinitely. Only a
+    # session token lacks `purpose`; verify_ticket refuses the other direction.
+    if not isinstance(payload, dict) or "purpose" in payload:
+        return None
+    return payload
+
+
+def _presented(request: Request) -> tuple[Optional[dict], str]:
+    """The session token a request carries, decoded, and how it came.
+
+    The cookie first (the web app), then the Bearer header (the shells). A
+    cookie that does not decode -- a stale one from an old key, a garbled
+    one -- no longer hides a header that does (AU-15c)."""
+    cookie = request.cookies.get(COOKIE_NAME)
+    if cookie:
+        payload = _decode_session(cookie)
+        if payload is not None:
+            return payload, "cookie"
+    authz = request.headers.get("Authorization", "")
+    if authz.startswith("Bearer "):
+        payload = _decode_session(authz[7:].strip())
+        if payload is not None:
+            return payload, "bearer"
+    return None, ""
+
+
+def presented_session(request: Request) -> Optional[dict]:
+    """The claims of the session token this request carries, checked for
+    signature and expiry only: what a logout needs to name the session it
+    ends, whatever state the account is in."""
+    return _presented(request)[0]
+
+
+def _logged_out(claims: dict, user: dict) -> bool:
+    """Was this token's session ended by a logout (db.revoke_session)?"""
+    entries = user.get("revoked_sids") or ()
+    if not entries:
+        return False
+    sid = session_id(claims)
+    return any(isinstance(e, (list, tuple)) and e and e[0] == sid
+               for e in entries)
 
 
 def _revoked(payload: dict, user: dict) -> bool:

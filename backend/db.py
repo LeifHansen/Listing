@@ -97,6 +97,14 @@ class User(Base):
     # reason as sessions_valid_from.
     disabled_at: Mapped[Optional[_dt.datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True)
+    # Sessions this account logged out of, as [sid, until] pairs: the
+    # session's id (auth.session_id) and the epoch second after which no
+    # token of it can be valid anyway. On this row because the row is
+    # already read on every authenticated request, for the same reason as
+    # sessions_valid_from. Kept short (revoke_session): past
+    # REVOKED_SESSIONS_KEPT the account's generation moves on instead, and a
+    # new generation empties it. NULL = none.
+    revoked_sids: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
     created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
 
 
@@ -794,6 +802,9 @@ _MIGRATIONS = (
     # store to hand back twenty rows. See ListingRecord.__table_args__.
     "CREATE INDEX IF NOT EXISTS ix_listings_user_updated "
     "ON listings (user_id, updated_at, id)",
+    # The sessions an account logged out of (User.revoked_sids). NULL means
+    # none, which is every existing row.
+    "ALTER TABLE users ADD COLUMN revoked_sids JSON",
 )
 
 
@@ -1305,6 +1316,10 @@ def _user_to_dict(u: User) -> dict:
             # effect on the next request — no JWT claim to wait out.
             "role": getattr(u, "role", None) or "user",
             "disabled_at": getattr(u, "disabled_at", None),
+            # The sessions logged out of, for auth.current_user, which drops
+            # this key before any handler sees the dict.
+            "revoked_sids": [list(e) for e in (getattr(u, "revoked_sids", None)
+                                               or [])],
             "created_at": u.created_at.isoformat()}
 
 
@@ -1591,7 +1606,64 @@ def _next_session_stamp(u: "User",
         stamp = max(stamp, previous.replace(microsecond=0)
                     + _dt.timedelta(seconds=1))
     u.sessions_valid_from = stamp
+    # Every token of an older generation is refused already, so the single
+    # sessions logged out of before it need no remembering.
+    u.revoked_sids = None
     return stamp
+
+
+# How many logged-out sessions an account's row remembers (revoke_session).
+REVOKED_SESSIONS_KEPT = 50
+
+
+def revoke_session(user_id: str, sid: str, until: int) -> None:
+    """End ONE session of an account: the one a logout came from.
+
+    Records [sid, until] on the row, where `until` is the epoch second after
+    which no token of the session can be valid anyway (auth.session_ends),
+    and drops entries already past theirs. A session already listed keeps
+    the later of its two ends. When the list would pass
+    REVOKED_SESSIONS_KEPT, the account moves to a new generation instead,
+    which ends EVERY session -- failing closed, so the row read on every
+    request stays small. An unknown account is a no-op: it has no sessions.
+
+    RAISES on a storage failure. The logout route catches it: an ordinary
+    sign-out still clears the device, and "Sign out everywhere" remains the
+    strict control."""
+    now = int(_now().timestamp())
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise StorageUnavailable(
+                "Couldn't record the sign-out just now (database error).")
+        with Session(eng) as s:
+            u = s.get(User, user_id, with_for_update=True)
+            if u is None:
+                return
+            ends: dict[str, int] = {}
+            for entry in u.revoked_sids or []:
+                if (isinstance(entry, (list, tuple)) and len(entry) == 2
+                        and isinstance(entry[0], str)):
+                    try:
+                        ends[entry[0]] = max(int(entry[1]),
+                                             ends.get(entry[0], 0))
+                    except (TypeError, ValueError):
+                        continue
+            ends[sid] = max(int(until), ends.get(sid, 0))
+            live = [[k, v] for k, v in ends.items() if v > now]
+            if len(live) > REVOKED_SESSIONS_KEPT:
+                _next_session_stamp(u)
+            else:
+                # A new list, not an edit of the old one: the JSON column
+                # notices assignment, not mutation.
+                u.revoked_sids = live
+            s.commit()
+    except StorageUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+        log.warning(f"db: revoke_session failed: {exc}")
+        raise StorageUnavailable(
+            "Couldn't record the sign-out just now (database error).") from exc
 
 
 def revoke_sessions(user_id: str,
