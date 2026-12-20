@@ -74,6 +74,7 @@ from .services.experts.base import NO_MATCH, Reference
 from .services.experts.art import comps as art_comps
 from .services.experts.art import roster as art_roster
 from .services import crosspost, inventory_mirror
+from .services import listing_writes
 from .services import cutout_api, cutouts
 from .services import etsy as etsy_service
 from .services import deletion_queue
@@ -7065,6 +7066,12 @@ def identify(session_id: str, request: Request) -> dict:
     names = storage.list_optimized(session_id)
     if not names:
         raise HTTPException(404, "No optimized images found for this session.")
+    # A scan rewrites the listing from its photos. One that is live, sold,
+    # ended or in the inventory would come back a draft with no eBay id, and
+    # the next publish would list the item a second time. Before the charge.
+    stage = (db.get_listing(session_id) or {}).get("status")
+    if not listing_writes.may_redraft(stage):
+        return listing_writes.not_a_draft(stage)
     paths = [opt_dir / n for n in names]
     spent = deps.charge_ai(request, "identify")
     # Once per scan, as the identify job does: strategy, defaults and the
@@ -7118,7 +7125,6 @@ def identify(session_id: str, request: Request) -> dict:
     # Google's range, the eBay comps, then the item's own tag — each only
     # ever raising. See _price_draft.
     _price_draft(result.listing, google, uid, prefs)
-    storage.save_listing(session_id, result.listing)
     # A SCAN, not a draft. This route is Shop Mode's alone (the pipeline
     # drafts through /api/identify-async), and the seller who triggered it is
     # standing in a shop deciding whether to buy the thing in their hand --
@@ -7127,8 +7133,17 @@ def identify(session_id: str, request: Request) -> dict:
     # the session id is bound to its owner before any media URL carrying it
     # exists; "Buy" promotes it to "unlisted" (/api/inventory/add) and that is
     # the first point the seller has asked for anything. See db.SCANNED.
-    db.upsert_listing(session_id, result.listing.model_dump(),
-                      status=db.SCANNED, user_id=deps.uid(request))
+    #
+    # Written only while the listing is still a draft or a scan, judged on
+    # the row as it is now: one published while the AI looked is left alone.
+    saved = listing_writes.write_if_status(
+        session_id, result.listing.model_dump(),
+        may_write=listing_writes.may_redraft, status=db.SCANNED,
+        user_id=deps.uid(request), store=db)
+    if isinstance(saved, listing_writes.StatusMoved):
+        tokens.refund(spent)
+        return listing_writes.not_a_draft(saved.status)
+    storage.save_listing(session_id, result.listing)
     return result.model_dump()
 
 
@@ -7197,18 +7212,31 @@ def autofill_specifics(session_id: str, req: PublishRequest, request: Request) -
     # eBay. Restoring also marks the specifics just added as dirty, which is
     # what gets them onto a live listing at the next revise.
     prev = _restore_server_state(session_id, listing, stored_rec or {})
-    storage.save_listing(session_id, listing)
-    # _sticky_status, not a second hand-written copy of the rule. This was the
-    # one status write that re-implemented it, and it listed only
-    # ("published", "ended") -- so autofill silently demoted a "live", "sold"
-    # or "unlisted" record to "draft", dropping it out of the Sold and Finds
-    # tabs. Autofill also runs by itself when the editor opens
-    # (IdentifyResult.specifics_autofilled), so nobody had to click anything.
-    db.upsert_listing(session_id, listing.model_dump(),
-                      status=_sticky_status(prev), user_id=deps.uid(request))
+    # Onto the listing as it is NOW, not as it was before the AI call: only
+    # the fields this copy changed against that earlier read are written --
+    # the specifics, the stamp, whatever the editor itself changed -- and the
+    # stage is never touched. Autofill runs by itself when the editor opens
+    # a fresh draft, and a publish that finished while it waited came back a
+    # draft with no eBay id, to be listed a second time.
+    #
+    # _sticky_status is what a plain write (no database, or no row yet)
+    # still gets: the one status rule, rather than the hand-written copy
+    # that listed only ("published", "ended") and demoted "live", "sold" and
+    # "unlisted" records to "draft".
+    saved = listing_writes.save_changes(
+        session_id, stored_rec, listing.model_dump(),
+        fallback_status=_sticky_status(prev), user_id=deps.uid(request),
+        store=db)
+    if db.enabled() and not saved:
+        tokens.refund(spent)
+        raise errors.StorageUnavailable(
+            "Couldn't save the filled-in details just now. Try again in a "
+            "moment — you weren't charged for this one.")
+    storage.save_listing(session_id, listing_writes.as_listing(saved, listing))
     log.info("autofill-specifics: session=%s added=%d", session_id, added)
     return {"item_specifics": [s.model_dump() for s in listing.item_specifics],
-            "added": added, "enriched_at": listing.enriched_at}
+            "added": added, "enriched_at": listing.enriched_at,
+            **listing_writes.revision_of(saved)}
 
 
 def _specifics_filled(before: list[tuple[str, str]], before_brand: str,
@@ -11000,8 +11028,29 @@ def _run_identify_job(job_id: str, session_id: str, uid: Optional[str],
         # unless the seller typed the price on the review step.
         _price_draft(result.listing, google, uid, prefs,
                      seller_price=storage.load_item_price(session_id))
+        # The redraft replaces the listing, so it lands only while the
+        # listing is still a draft, judged on the row as it is at the write
+        # rather than when the job started: a publish or a sale that landed
+        # while the AI worked is newer than anything this draft knows, and
+        # writing over it erased the eBay id and turned a live listing back
+        # into a draft. Ends like the other failures: a sentence, and the
+        # charge back.
+        saved = listing_writes.write_if_status(
+            session_id, result.listing.model_dump(),
+            may_write=listing_writes.may_redraft, status="draft", user_id=uid,
+            store=db)
+        if isinstance(saved, listing_writes.StatusMoved):
+            tokens.refund(spent)
+            log.info("identify job %s: %s is %s now; redraft not saved",
+                     job_id, session_id, saved.status)
+            _bulk_set(job_id, done=True,
+                      error=listing_writes.redraft_overtaken(saved.status))
+            return
+        if db.enabled() and not saved:
+            raise errors.StorageUnavailable(
+                "Couldn't save the new draft just now. Your photos are safe "
+                "— try again in a moment.")
         storage.save_listing(session_id, result.listing)
-        db.upsert_listing(session_id, result.listing.model_dump(), status="draft", user_id=uid)
         _bulk_set(job_id, done=True, phase="done", result=result.model_dump())
     except errors.StorageUnavailable as exc:
         # Same as the synchronous route: refund, and report it as what it is
@@ -11125,6 +11174,11 @@ def identify_async(session_id: str, request: Request) -> dict:
     deps.assert_session_owner(session_id, request)
     if not storage.list_optimized(session_id):
         raise HTTPException(404, "No optimized images found for this session.")
+    # "Start over" is for drafts; the dashboard offering it only on drafts
+    # was the only thing keeping it there. See identify.
+    stage = (db.get_listing(session_id) or {}).get("status")
+    if not listing_writes.may_redraft(stage):
+        return listing_writes.not_a_draft(stage)
     uid = deps.uid(request)
     spent = deps.charge_ai(request, "identify")  # up front: a broke caller 402s here
     return {"job_id": _start_identify_job(session_id, uid, spent)}
@@ -12735,9 +12789,11 @@ def _enrich_one(rec: dict, uid: str, creds: Optional[dict], base_url: str,
             # question and give the same answer — the loop a seller reads,
             # correctly, as the button not working. Nothing else on the
             # listing changed, so there is nothing to push to eBay.
-            storage.save_listing(rid, listing)
-            db.upsert_listing(rid, listing.model_dump(),
-                              status=_sticky_status(rec), user_id=uid)
+            if not listing_writes.save_fill(
+                    rid, rec, listing, fallback_status=_sticky_status(rec),
+                    user_id=uid, store=db):
+                tokens.refund(spent)
+                return {"message": listing_writes.FILL_NOT_SAVED}
             return {"skip": "Nothing the photos could answer — this one needs you."}
 
         if status in ("published", "live") and creds:
@@ -12765,9 +12821,11 @@ def _enrich_one(rec: dict, uid: str, creds: Optional[dict], base_url: str,
                     "filled": filled}
         # A draft (or a seller with no eBay connection): the fill is still
         # worth keeping, it just has nowhere to go yet.
-        storage.save_listing(rid, listing)
-        db.upsert_listing(rid, listing.model_dump(), status=_sticky_status(rec),
-                          user_id=uid)
+        if not listing_writes.save_fill(
+                rid, rec, listing, fallback_status=_sticky_status(rec),
+                user_id=uid, store=db):
+            tokens.refund(spent)
+            return {"message": listing_writes.FILL_NOT_SAVED}
         return {"ok": True, "added": added, "settled": settled, "pushed": False,
                 "filled": filled}
     finally:

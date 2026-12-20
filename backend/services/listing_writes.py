@@ -18,7 +18,9 @@ record it read, onto the row as it is under the lock:
 * `dirty_fields` by set arithmetic: the marks the writer cleared are
   cleared, the ones it added are added, and marks somebody else added
   meanwhile stay;
-* the status only when the writer changed it, and never off `sold`.
+* the status only when the writer changed it and the row is still at the
+  status the writer read (a publish or a sale that landed meanwhile is
+  newer than anything the writer knew), and never off `sold`.
 
 Two writers changing the SAME field are still last-writer-wins; that is
 what the revision (`expect_rev`, the `If-Match` precondition below) is for.
@@ -40,13 +42,15 @@ from __future__ import annotations
 import copy
 import datetime as _dt
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from .. import db as _db
+from .. import storage
 from ..models import Listing
+from .dirty_fields import comparable_field
 
 # The status a save never moves a row off (see the module note).
 SOLD = "sold"
@@ -139,17 +143,22 @@ def apply_changes(stored: Optional[dict], base: Optional[dict],
 
 def _status_after(current: Optional[str], base_status: Optional[str],
                   status: Optional[str]) -> Optional[str]:
-    """The status to write: the writer's, only when it changed it, and never
-    off `sold` -- a sold listing is an archive record of one sale."""
+    """The status to write: the writer's, only when it changed it, only while
+    the row is still at the status the writer read (a publish, a sale or an
+    end that landed meanwhile is newer than anything this writer knew), and
+    never off `sold` -- a sold listing is an archive record of one sale."""
     if status is None or status == base_status:
         return None
-    if current == SOLD and status != SOLD:
+    if current != base_status:
+        return None
+    if current == SOLD:
         return None
     return status
 
 
 def save_changes(listing_id: str, base: Optional[dict], new: dict, *,
                  status: Optional[str] = None,
+                 fallback_status: Optional[str] = None,
                  user_id: Optional[str] = None,
                  when: Optional[_dt.datetime] = None,
                  expect_rev: Optional[int] = None,
@@ -158,7 +167,11 @@ def save_changes(listing_id: str, base: Optional[dict], new: dict, *,
 
     `base` is the RECORD the writer read (`{"listing": ..., "status": ...}`),
     `new` the document it would have written, `status` the status it would
-    have written. Returns the persisted document (truthy, with `.rev` and
+    have written (None: the stage is not this writer's to touch).
+    `fallback_status` is the status the writer passed to `upsert_listing`
+    before this helper existed; it is what a plain upsert -- no database, or
+    no row yet -- is still given, so those paths write exactly what they
+    always did. Returns the persisted document (truthy, with `.rev` and
     `.updated_at` from the database), a falsy `db.RevisionConflict` when
     `expect_rev` no longer matches, or a falsy value when the write did not
     land. `store` is the db module the caller holds (main's, which a test may
@@ -167,9 +180,9 @@ def save_changes(listing_id: str, base: Optional[dict], new: dict, *,
     store = store if store is not None else _db
     base_doc = (base or {}).get("listing") or {}
     base_status = (base or {}).get("status")
+    plain_status = fallback_status or status or base_status or "draft"
     if not store.enabled():
-        return store.upsert_listing(listing_id, new,
-                                    status=status or base_status or "draft",
+        return store.upsert_listing(listing_id, new, status=plain_status,
                                     user_id=user_id,
                                     **({"when": when} if when else {}))
     extra: dict = {}
@@ -197,11 +210,119 @@ def save_changes(listing_id: str, base: Optional[dict], new: dict, *,
         # The client wrote from a revision of a row that is gone now.
         kind = getattr(store, "RevisionConflict", None)
         return kind(None) if kind is not None else None
-    landed = store.upsert_listing(listing_id, new,
-                                  status=status or base_status or "draft",
+    landed = store.upsert_listing(listing_id, new, status=plain_status,
                                   user_id=user_id,
                                   **({"when": when} if when else {}))
     return new if landed else None
+
+
+def as_listing(saved: Any, fallback: Listing) -> Listing:
+    """The copy to mirror to disk after a write: the document the database
+    persisted when it answered with one (it carries what other writers saved
+    meanwhile), the writer's own copy otherwise (no database)."""
+    if isinstance(saved, dict) and saved:
+        try:
+            return Listing(**{k: v for k, v in saved.items()
+                              if k in Listing.model_fields})
+        except Exception:  # noqa: BLE001 - the writer's copy is still sound
+            return fallback
+    return fallback
+
+
+def revision_of(saved: Any) -> dict:
+    """`rev` and `updated_at` of a persisted write, for the answer; empty when
+    the write has none to give (no database)."""
+    rev = getattr(saved, "rev", None)
+    if not isinstance(rev, int):
+        return {}
+    return {"rev": rev, "updated_at": getattr(saved, "updated_at", None)}
+
+
+FILL_NOT_SAVED = ("The filled-in details couldn't be saved just now. Try "
+                  "this listing again in a moment.")
+
+
+def save_fill(listing_id: str, base: Optional[dict], listing: Listing, *,
+              fallback_status: str, user_id: Optional[str] = None,
+              store: Any = None) -> bool:
+    """A fill's write (bulk "Fill in details", "Finish everything"): the
+    fields the fill changed against `base`, the record it read before the AI
+    call, onto the row as it is now; then the on-disk copy. False when a
+    database is configured and the write did not land."""
+    store = store if store is not None else _db
+    saved = save_changes(listing_id, base, listing.model_dump(),
+                         fallback_status=fallback_status, user_id=user_id,
+                         store=store)
+    if store.enabled() and not saved:
+        return False
+    storage.save_listing(listing_id, as_listing(saved, listing))
+    return True
+
+
+class StatusMoved:
+    """The falsy answer of `write_if_status`: the row is at a stage that
+    write may not touch. Carries the record as it is now."""
+
+    __slots__ = ("record",)
+
+    def __init__(self, record: Optional[dict]):
+        self.record = record
+
+    def __bool__(self) -> bool:
+        return False
+
+    @property
+    def status(self) -> Optional[str]:
+        return (self.record or {}).get("status")
+
+
+_WRITE_TRIES = 3
+
+
+def write_if_status(listing_id: str, document: dict, *,
+                    may_write: Callable[[Optional[str]], bool],
+                    status: str, user_id: Optional[str] = None,
+                    store: Any = None):
+    """Write `document` whole onto `listing_id` -- only while the row's status
+    still passes `may_write`, or as a new row when there is none.
+
+    For a writer whose result replaces the listing (a redraft from the
+    photos) and so must not land on a listing that has since become
+    something else -- published, sold, ended -- while it worked. The status
+    is judged on a fresh read and the write is made at that read's revision,
+    so a row that moves in between is read and judged again rather than
+    overwritten.
+
+    Returns the persisted document (truthy), a falsy `StatusMoved` carrying
+    the record when the row is at a stage it may not touch, or a falsy value
+    when the write did not land. Without a database it is the plain upsert
+    the caller made before, with the same arguments.
+    """
+    store = store if store is not None else _db
+    if not store.enabled():
+        return store.upsert_listing(listing_id, document, status=status,
+                                    user_id=user_id)
+    unavailable = getattr(store, "UNAVAILABLE", None)
+    for _ in range(_WRITE_TRIES):
+        rec = store.get_listing_strict(listing_id)
+        if rec is None:
+            # Nothing to judge: a first draft. Created with the arguments
+            # the writer always used.
+            landed = store.upsert_listing(listing_id, document, status=status,
+                                          user_id=user_id)
+            return document if landed else None
+        if rec is unavailable:
+            return None
+        if not may_write(rec.get("status")):
+            return StatusMoved(rec)
+        result = store.mutate_listing_data(
+            listing_id, lambda _stored: copy.deepcopy(document),
+            status=status, user_id=user_id,
+            expect_rev=int(rec.get("rev") or 0))
+        if is_conflict(result, store):
+            continue        # moved since the read: judge it again
+        return result
+    return None
 
 
 def is_conflict(result, store: Any = None) -> bool:
@@ -213,15 +334,71 @@ def is_conflict(result, store: Any = None) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# A refusal a seller can read
+# ---------------------------------------------------------------------------
+
+def refusal(status_code: int, code: str, detail: str, **extra) -> JSONResponse:
+    """A refusal with a top-level `code` and a plain-sentence `detail`.
+
+    Returned by the route rather than raised: an HTTPException answers
+    `{"detail": ...}` and nothing else, and an installed app shows `detail`
+    as text, so a refusal that needs a `code` beside it is built here and
+    keeps `detail` a sentence."""
+    return JSONResponse(status_code=status_code,
+                        content={"code": code, "detail": detail, **extra})
+
+
+# ---------------------------------------------------------------------------
+# A redraft (Start over, a scan) is for drafts
+# ---------------------------------------------------------------------------
+
+NOT_A_DRAFT_DETAIL = (
+    "Only a draft can be started over, and this listing isn't a draft any "
+    "more. Duplicate it and edit the copy instead.")
+
+_STAGE_WORDS = {"published": "went live", "live": "went live",
+                "sold": "sold", "ended": "ended",
+                "unlisted": "was moved to your inventory"}
+
+
+def may_redraft(status: Optional[str]) -> bool:
+    """Whether a listing at `status` may be rewritten from its photos: a
+    draft, a scan, a dry run, or no row yet. A listing that is live, sold,
+    ended or in the inventory is a marketplace's or a sale's record, and a
+    redraft would turn it back into a draft with no marketplace id."""
+    from ..marketplaces.state import STICKY_STATUSES
+    return (status or "") not in STICKY_STATUSES
+
+
+def not_a_draft(status: Optional[str]) -> JSONResponse:
+    """409 not_a_draft: Start over (or a scan) sent at a listing that is not
+    a draft."""
+    return refusal(409, "not_a_draft", NOT_A_DRAFT_DETAIL, status=status)
+
+
+def redraft_overtaken(status: Optional[str]) -> str:
+    """The sentence a redraft ends with when its listing stopped being a
+    draft while the AI worked, and so was left as it is."""
+    what = _STAGE_WORDS.get(status or "", "stopped being a draft")
+    return (f"This listing {what} while the AI was redrafting it, so the new "
+            "draft wasn't saved over it. You weren't charged for the redraft.")
+
+
+# ---------------------------------------------------------------------------
 # The client's precondition: If-Match / base_updated_at
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class Precondition:
-    """Which copy of the listing the client says it is writing from."""
+    """Which copy of the listing the client says it is writing from.
+
+    `invalid` is a precondition that was sent but could not be read: the
+    route answers it with `bad_precondition()` once it has checked who is
+    asking (a dependency cannot answer for the route)."""
 
     rev: Optional[int] = None
     updated_at: Optional[str] = None
+    invalid: bool = False
 
     @property
     def given(self) -> bool:
@@ -229,18 +406,22 @@ class Precondition:
 
 
 NO_PRECONDITION = Precondition()
+_UNREADABLE = Precondition(invalid=True)
+
+BAD_PRECONDITION_DETAIL = (
+    "The version this change was made from could not be read. Reload the "
+    "listing and try again.")
 
 
-def _refuse_precondition() -> HTTPException:
-    return HTTPException(400, {
-        "code": "bad_precondition",
-        "detail": "The version this change was made from could not be read. "
-                  "Reload the listing and try again."})
+def bad_precondition() -> JSONResponse:
+    """400 bad_precondition: an If-Match or base_updated_at that says nothing
+    this server can compare."""
+    return refusal(400, "bad_precondition", BAD_PRECONDITION_DETAIL)
 
 
 def parse_if_match(raw: Optional[str]) -> Optional[int]:
     """The revision in an If-Match header: `5`, `"5"` or `W/"5"`. None for no
-    header or `*` (any revision). Anything else is a client mistake: 400."""
+    header or `*` (any revision). Raises ValueError for anything else."""
     text = (raw or "").strip()
     if not text or text == "*":
         return None
@@ -248,7 +429,7 @@ def parse_if_match(raw: Optional[str]) -> Optional[int]:
         text = text[2:].strip()
     text = text.strip('"').strip()
     if not text.isdigit() or len(text) > 12:
-        raise _refuse_precondition()
+        raise ValueError("unreadable If-Match")
     return int(text)
 
 
@@ -258,8 +439,12 @@ async def precondition(request: Request) -> Precondition:
     `If-Match: <rev>` outranks `base_updated_at`, a top-level field of the
     JSON body that a client already holding only the listing's `updated_at`
     may send. The body is read from the request's own cache, so the route's
-    body parsing is untouched."""
-    rev = parse_if_match(request.headers.get("if-match"))
+    body parsing is untouched. Neither sent: NO_PRECONDITION, and the route
+    behaves exactly as it did before this existed."""
+    try:
+        rev = parse_if_match(request.headers.get("if-match"))
+    except ValueError:
+        return _UNREADABLE
     if rev is not None:
         return Precondition(rev=rev)
     try:
@@ -270,7 +455,7 @@ async def precondition(request: Request) -> Precondition:
     if stamp is None or stamp == "":
         return NO_PRECONDITION
     if not isinstance(stamp, str) or _instant(stamp) is None:
-        raise _refuse_precondition()
+        return _UNREADABLE
     return Precondition(updated_at=stamp)
 
 
@@ -298,16 +483,15 @@ class ListingChanged(Exception):
 
 
 def changed_response(record: Optional[dict]) -> JSONResponse:
-    """409 listing_changed, with the current copy for the client to rebase on."""
+    """409 listing_changed, with the current copy for the client to rebase on
+    (`listing` is null when the listing was deleted)."""
     rec = record or {}
-    return JSONResponse(status_code=409, content={
-        "code": "listing_changed",
-        "detail": CHANGED_DETAIL if record else GONE_DETAIL,
-        "listing": rec.get("listing") if record else None,
-        "rev": int(rec.get("rev") or 0),
-        "status": rec.get("status"),
-        "updated_at": rec.get("updated_at"),
-    })
+    return refusal(
+        409, "listing_changed", CHANGED_DETAIL if record else GONE_DETAIL,
+        listing=rec.get("listing") if record else None,
+        rev=int(rec.get("rev") or 0),
+        status=rec.get("status"),
+        updated_at=rec.get("updated_at"))
 
 
 def expected_rev(pre: Precondition, record: Optional[dict]) -> Optional[int]:
@@ -339,3 +523,49 @@ def check(pre: Precondition, record: Optional[dict]) -> None:
     """For a route that only CHECKS the precondition before its own writes
     (publish): raises ListingChanged when the record has moved."""
     expected_rev(pre, record)
+
+
+# ---------------------------------------------------------------------------
+# PATCH's `_base`: what the client believes is stored
+# ---------------------------------------------------------------------------
+
+def _through_model(doc: dict, overrides: dict) -> Optional[dict]:
+    """`doc` with `overrides` laid over it, as `Listing` spells it; None when
+    the model refuses the result."""
+    known = {k: v for k, v in {**(doc or {}), **overrides}.items()
+             if k in Listing.model_fields}
+    try:
+        return Listing(**known).model_dump()
+    except Exception:  # noqa: BLE001 - the caller falls back to raw values
+        return None
+
+
+def base_conflicts(stored: Optional[dict], base: dict,
+                   fields) -> list[dict]:
+    """The fields among `fields` whose stored value is not what the client
+    believed (`base[field]`), each as `{"field", "theirs"}`.
+
+    Both sides are put through `Listing` over the stored document before
+    they are compared, so 25 and 25.0 are one price and a field the row has
+    never held is its default; a value the model refuses is compared as
+    sent. A field the client sent no belief about is not judged. `theirs` is
+    the stored value as `Listing` spells it -- what the answer's `listing`
+    carries -- so the client can show it beside its own.
+    """
+    stored = dict(stored or {})
+    judged = [f for f in fields if f in base]
+    if not judged:
+        return []
+    now = _through_model(stored, {}) or stored
+    believed = _through_model(stored, {f: base[f] for f in judged})
+    out: list[dict] = []
+    for name in judged:
+        if believed is not None:
+            mine = believed.get(name)
+        else:
+            alone = _through_model(stored, {name: base[name]})
+            mine = alone.get(name) if alone is not None else base[name]
+        theirs = now.get(name, stored.get(name))
+        if comparable_field(name, theirs) != comparable_field(name, mine):
+            out.append({"field": name, "theirs": copy.deepcopy(theirs)})
+    return out
