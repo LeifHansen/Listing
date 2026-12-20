@@ -3,11 +3,17 @@ import { useApp } from "@/store";
 import { Menu } from "@/components/ui/Menu";
 import { DEFAULT_SORT, SORTS, sortLabel } from "@/lib/listingSort";
 
-/* The Manage grid's order (lib/listingSort). "Sort: Newest listed" from
- * small screens up, so the order on screen is always named; an icon on a
- * phone, where the row has room for one more control and no more. The
- * button is filled while anything other than the default is on — the same
- * "something is different from usual" signal the Filters button gives. */
+/* The Manage grid's order (lib/listingSort). The button always says which
+ * order is on: "Sort: Newest listed" from small screens up, and the order's
+ * name beside the sort arrows on a phone, where "Sort:" is the one word the
+ * row can spare. It used to be the arrows alone there, with the order only
+ * in the button's accessible name -- a phone showed a grid in some order
+ * and no way to see which.
+ *
+ * The button is filled while anything other than the default is on — the
+ * same "something is different from usual" signal the Filters button
+ * gives. A long name is cut with an ellipsis rather than pushing the row
+ * wider than the screen. */
 export function SortMenu() {
   const { listingsSort, setListingsSort } = useApp();
   const name = sortLabel(listingsSort);
@@ -16,6 +22,8 @@ export function SortMenu() {
       label={`Sort: ${name}`}
       size="sm"
       variant={listingsSort === DEFAULT_SORT ? "ghost" : "soft"}
+      className="min-w-0 max-w-full"
+      triggerClassName="min-w-0 max-w-full"
       items={SORTS.map((s) => ({
         key: s.id,
         label: s.label,
@@ -25,7 +33,9 @@ export function SortMenu() {
       }))}
     >
       <ArrowUpDown aria-hidden />
-      <span className="hidden sm:inline">Sort: {name}</span>
+      <span className="truncate" data-sort-name="">
+        <span className="hidden sm:inline">Sort: </span>{name}
+      </span>
     </Menu>
   );
 }
