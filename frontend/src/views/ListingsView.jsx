@@ -1,5 +1,6 @@
 import {
   lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState,
+  useSyncExternalStore,
 } from "react";
 import { motion } from "framer-motion";
 import {
@@ -24,7 +25,9 @@ import { ListingCardSkeleton } from "@/components/ui/Skeleton";
 import { ViewToggle } from "@/components/ui/ViewToggle";
 import { Segmented } from "@/components/ui/Segmented";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { ListingsIllustration } from "@/components/ui/illustrations";
+import { ListingsIllustration, StateIllustration } from "@/components/ui/illustrations";
+import { InfoTip } from "@/components/ui/fields";
+import { readLocal } from "@/lib/localPrefs";
 import { cn, formatMoney } from "@/lib/utils";
 import { bulkToast, endingSummary } from "@/lib/bulkActions";
 import { hasSalePrice, saleProceeds, soldUnits } from "@/lib/sales";
@@ -70,12 +73,18 @@ const CrosspostWizard = lazy(() => import("@/views/crosspost/CrosspostWizard")
    heights, glued together with negative margins, and read as noise before a
    single card. */
 
+// The empty states' drawings, from the mobile state kit: an empty shelf for a
+// tab with nothing on it, and a search that came back empty for a question
+// that did (components/ui/illustrations, StateIllustration).
+const InventoryArt = (props) => <StateIllustration name="empty-inventory" {...props} />;
+const SearchArt = (props) => <StateIllustration name="empty-search" {...props} />;
+
 export const TABS = [
   {
     id: "active", label: "Active", statuses: ["published", "live"],
     sub: "Everything currently live on eBay — created here or imported",
     empty: {
-      illustration: ListingsIllustration, title: "Nothing live yet",
+      illustration: InventoryArt, title: "Nothing live yet",
       action: { label: "Create Listing", icon: PlusCircle, go: "new" },
     },
   },
@@ -83,7 +92,7 @@ export const TABS = [
     id: "finds", label: "Finds", statuses: ["unlisted"],
     sub: "Shop Mode finds waiting to become listings",
     empty: {
-      illustration: ListingsIllustration, title: "No unlisted finds",
+      illustration: InventoryArt, title: "No unlisted finds",
       message: "Items you buy in Shop Mode land here.",
       action: { label: "Open Shop Mode", icon: Store, go: "shop" },
     },
@@ -102,7 +111,7 @@ export const TABS = [
     sub: "Everything you sold, plus your listings that ended — relist one or "
       + "leave it, we clear it out after a month",
     empty: {
-      illustration: ListingsIllustration, title: "Nothing finished yet",
+      illustration: InventoryArt, title: "Nothing finished yet",
       message: "Sales stay here. Ended listings clear after a month.",
     },
   },
@@ -115,7 +124,7 @@ export const TABS = [
     sub: "Your whole store — everything live, plus drafts, finds and the "
       + "archive (finished listings sit at the end)",
     empty: {
-      illustration: ListingsIllustration, title: "No listings yet",
+      illustration: InventoryArt, title: "No listings yet",
       action: { label: "Create Listing", icon: PlusCircle, go: "new" },
     },
   },
@@ -152,6 +161,11 @@ const LOWER_PRICES = {
     + "you ticked it is skipped.",
 };
 
+// What the Inactive tab's profit line adds up, for its ⓘ and its tooltip.
+const PROFIT_EXPLAINED = "What each item sold for minus what you paid, before fees & "
+  + "shipping — only items with a 'You paid' amount count. Where eBay hasn't reported "
+  + "the sale amount, the asking price stands in.";
+
 // "Send offers to watchers…": eBay's own floor (5%) and this app's ceiling
 // (50%), the same as the dashboard's group button — a buyer takes one of
 // these with a single tap, so the ceiling is lower than a price cut's.
@@ -163,12 +177,78 @@ const SEND_OFFERS = {
     + "price doesn't change. Listings nobody is watching are skipped.",
 };
 
+// The dense list is a phone's layout until the seller picks one (MG-12): on a
+// screen too narrow for two columns, the grid is one card per screen. A pick
+// is remembered (the store writes it), and from then on it is what shows,
+// list or grid, at any width. The store's own default is "grid", which is
+// right for a desktop; this decides for the narrow screen that has never
+// been asked.
+const NARROW = "(max-width: 639px)";
+const narrowNow = () => (typeof window !== "undefined" && window.matchMedia
+  ? window.matchMedia(NARROW).matches : false);
+function onNarrowChange(notify) {
+  const query = typeof window !== "undefined" && window.matchMedia
+    ? window.matchMedia(NARROW) : null;
+  query?.addEventListener?.("change", notify);
+  return () => query?.removeEventListener?.("change", notify);
+}
+
+// A pick of the layout the store already holds ("grid", its default, picked
+// on a phone that was showing the list) changes no state there, so every
+// screen reading the layout is told about a pick directly.
+let layoutPicks = 0;
+const pickListeners = new Set();
+const onPick = (notify) => {
+  pickListeners.add(notify);
+  return () => pickListeners.delete(notify);
+};
+const pickCount = () => layoutPicks;
+
+/* [layout, choose]: the layout Manage shows, and how the seller picks one. */
+export function useListingsLayout() {
+  const { listingsLayout, setListingsLayout } = useApp();
+  const narrow = useSyncExternalStore(onNarrowChange, narrowNow, () => false);
+  useSyncExternalStore(onPick, pickCount, pickCount);
+  const chosen = readLocal("listings-layout") != null;
+  const choose = useCallback((mode) => {
+    setListingsLayout(mode);
+    layoutPicks += 1;
+    pickListeners.forEach((notify) => notify());
+  }, [setListingsLayout]);
+  return [!chosen && narrow ? "list" : listingsLayout, choose];
+}
+
+// The tabs row scrolls sideways on a phone, and nothing said so: the saved
+// views after the tabs started off-screen with no fade or arrow. This says
+// which ends have more beyond them, so the row can fade there.
+function useScrollEdges() {
+  const [node, ref] = useState(null);
+  const [edges, setEdges] = useState({ start: false, end: false });
+  useEffect(() => {
+    if (!node) return undefined;
+    const measure = () => {
+      const start = node.scrollLeft > 1;
+      const end = node.scrollLeft + node.clientWidth < node.scrollWidth - 1;
+      setEdges((was) => (was.start === start && was.end === end ? was : { start, end }));
+    };
+    measure();
+    node.addEventListener("scroll", measure, { passive: true });
+    const sizes = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    sizes?.observe(node);
+    return () => {
+      node.removeEventListener("scroll", measure);
+      sizes?.disconnect();
+    };
+  }, [node]);
+  return [edges, ref];
+}
+
 export function ListingsView({ search = "" }) {
   const {
     listingsState, openListing, setView, startNew, user, openAuth, deleteListing,
     rotateListingPhoto, duplicateListing,
     ebay, loadListings, loadMoreListings, metricsById, skippedDraftIds,
-    listingsTab, setListingsTab, listingsLayout, setListingsLayout,
+    listingsTab, setListingsTab,
     listingFilters, clearListingFilters, listingsSort,
     saleEvents, saleByListing, adoptSaleEvents,
     health,
@@ -176,6 +256,7 @@ export function ListingsView({ search = "" }) {
     marketplaces, connectedMarketplaces,
   } = useApp();
   const { confirm, toast } = useToast();
+  const [listingsLayout, setListingsLayout] = useListingsLayout();
 
   const list = listingsLayout === "list";
   // One class for every collection this view renders (cards and skeletons
@@ -192,6 +273,8 @@ export function ListingsView({ search = "" }) {
   const tabId = STALE_TABS[listingsTab] || listingsTab || "active";
   const tab = TABS.find((t) => t.id === tabId) || TABS[0];
   const pick = (t) => setListingsTab(t);
+  const [tabEdges, tabsRef] = useScrollEdges();
+  const tabsId = useId();
 
   // Memoized on the items, like `base` below: the app context re-renders this
   // view on every background poll, and each of these walks the whole store
@@ -614,7 +697,7 @@ export function ListingsView({ search = "" }) {
     body = (
       <Card className="p-0">
         <EmptyState
-          illustration={tab.empty.illustration}
+          illustration={ListingsIllustration}
           title="Log in to see your listings"
           action={
             <Button variant="primary" size="lg" onClick={() => openAuth()}>
@@ -649,7 +732,7 @@ export function ListingsView({ search = "" }) {
     body = (
       <Card className="p-0">
         <EmptyState
-          illustration={tab.empty.illustration}
+          illustration={q || filtered ? SearchArt : tab.empty.illustration}
           title={q || filtered ? "No matches" : tab.empty.title}
           message={
             q && filtered
@@ -721,46 +804,73 @@ export function ListingsView({ search = "" }) {
   })() : null;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3 desk:gap-4">
       {/* The pipeline: one tab per lifecycle stage, with live counts, and the
           grid/list toggle at the row's right end — a viewing preference that
           is remembered across visits. "Finds" only appears once Shop Mode has
           produced any. Each tab says what it holds on hover; the row used to
-          end in an ⓘ carrying the same sentence. */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 overflow-x-auto min-w-0 -mx-1 px-1 pb-0.5">
-          {TABS.filter((t) => t.id !== "finds" || counts.finds > 0).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => pick(t.id)}
-              aria-pressed={tabId === t.id}
-              title={t.sub}
-              className={cn(
-                "shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-13",
-                "font-semibold cursor-pointer transition-colors duration-150 border",
-                tabId === t.id
-                  ? "bg-blue text-on-accent border-blue"
-                  : "bg-card text-ink-secondary border-line hover:text-ink hover:border-line-strong",
-              )}
-            >
-              {t.label}
-              <span className={cn(
-                "font-display tabular-nums text-11 font-bold rounded-full px-1.5 min-w-5 h-5 grid place-items-center",
-                tabId === t.id ? "bg-white/20" : "bg-bg-sunken",
-              )}>
-                {/* Same rule as the card below and the dashboard tiles: these
-                    are counted off a page that a failed read left empty, so
-                    during an outage every tab would badge a confident 0 --
-                    directly above a card explaining that the listings could
-                    not be loaded. A number nobody could measure is a dash. */}
-                {view.kind === "unavailable" ? "—" : counts[t.id]}
-              </span>
-            </button>
-          ))}
-          <SavedViewTabs />
+          end in an ⓘ carrying the same sentence.
+
+          On a phone: the toggle is in the ⋯ on the Listings / Sales row
+          (ManageView), so the tabs and the saved views have the whole width;
+          the row fades at an edge that has more beyond it; the pills are a
+          finger tall; and what a tab holds is the pill's description for a
+          screen reader everywhere, and a line under the row where it states
+          a consequence (Inactive clears itself out). */}
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-3">
+          <div ref={tabsRef} data-tabs-row=""
+            className={cn("flex items-center gap-1.5 overflow-x-auto min-w-0 -mx-1 px-1 pb-0.5",
+              tabEdges.end && !tabEdges.start
+                && "[mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)]",
+              tabEdges.start && !tabEdges.end
+                && "[mask-image:linear-gradient(to_left,black_calc(100%-2.5rem),transparent)]",
+              tabEdges.start && tabEdges.end
+                && "[mask-image:linear-gradient(to_right,transparent,black_2.5rem,black_calc(100%-2.5rem),transparent)]")}>
+            {TABS.filter((t) => t.id !== "finds" || counts.finds > 0).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => pick(t.id)}
+                aria-pressed={tabId === t.id}
+                aria-describedby={`${tabsId}-${t.id}`}
+                title={t.sub}
+                className={cn(
+                  "shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-13",
+                  "touch:h-12 touch:px-4",
+                  "font-semibold cursor-pointer transition-colors duration-150 border",
+                  tabId === t.id
+                    ? "bg-blue text-on-accent border-blue"
+                    : "bg-card text-ink-secondary border-line hover:text-ink hover:border-line-strong",
+                )}
+              >
+                {t.label}
+                <span className={cn(
+                  "font-display tabular-nums text-11 font-bold rounded-full px-1.5 min-w-5 h-5 grid place-items-center",
+                  tabId === t.id ? "bg-white/20" : "bg-bg-sunken",
+                )}>
+                  {/* Same rule as the card below and the dashboard tiles: these
+                      are counted off a page that a failed read left empty, so
+                      during an outage every tab would badge a confident 0 --
+                      directly above a card explaining that the listings could
+                      not be loaded. A number nobody could measure is a dash. */}
+                  {view.kind === "unavailable" ? "—" : counts[t.id]}
+                </span>
+              </button>
+            ))}
+            <SavedViewTabs />
+          </div>
+          {/* The tabs' descriptions: referenced by each pill, never shown or
+              read on their own. */}
+          <div hidden>
+            {TABS.map((t) => <span key={t.id} id={`${tabsId}-${t.id}`}>{t.sub}</span>)}
+          </div>
+          <ViewToggle value={listingsLayout} onChange={setListingsLayout}
+            className="max-desk:hidden" />
         </div>
-        <ViewToggle value={listingsLayout} onChange={setListingsLayout} />
+        {tab.id === "inactive" && (
+          <p className="desk:hidden text-13 text-ink-secondary">{tab.sub}</p>
+        )}
       </div>
 
       {/* The cut on top of the tab, and the named views that keep one. The
@@ -865,15 +975,18 @@ export function ListingsView({ search = "" }) {
       )}
 
       {profit && (
-        <p className="text-13 text-ink-secondary flex items-center gap-1.5">
+        <p className="text-13 text-ink-secondary flex flex-wrap items-center gap-1.5">
           <strong className={profit.total >= 0 ? "text-success-ink" : "text-warning-ink"}
-            title="What each item sold for minus what you paid, before fees & shipping — only items with a 'You paid' amount count. Where eBay hasn't reported the sale amount, the asking price stands in.">
+            title={PROFIT_EXPLAINED}>
             {profit.total >= 0 ? "+" : "−"}{formatMoney(Math.abs(profit.total), profit.currency)} profit
           </strong>
           <span>· {profit.count} item{profit.count === 1 ? "" : "s"}</span>
           {profit.approx > 0 && (
             <span>· {profit.approx} at the asking price</span>
           )}
+          {/* The sum's working, behind an ⓘ a finger can press: the tooltip
+              above was all a phone had, and a phone cannot hover. */}
+          <InfoTip label="profit" text={PROFIT_EXPLAINED} />
         </p>
       )}
 

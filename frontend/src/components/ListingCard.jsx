@@ -934,7 +934,10 @@ export const ListingCard = memo(function ListingCard({
               currency={metrics.offer_currency || l.currency}
               expiresAt={metrics.offer_expires_at} />
           )}
-          {showOrigin && <OriginBadge item={item} />}
+          {/* Not on a phone's row: it is one more chip on a line that wraps
+              there, and what it means (which edits each kind allows) was
+              only ever in its tooltip. The tile keeps it on its photo. */}
+          {showOrigin && <OriginBadge item={item} className="max-desk:hidden" />}
           {stale && <StaleChip />}
           {needsInfo && <NeedsInfoChip title={needsInfoWhy} />}
           {/* After the blockers: they say what to fix, this says how far to
