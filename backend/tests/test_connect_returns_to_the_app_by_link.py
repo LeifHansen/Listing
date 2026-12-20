@@ -449,6 +449,26 @@ def test_a_marketplace_not_open_to_the_seller_yet_says_so(world, depop, monkeypa
         "marketplace": "depop", "status": "pending", "why": ""}
 
 
+def test_a_server_not_set_up_for_the_marketplace_says_so_and_opens_the_app(
+        world, monkeypatch):
+    """No marketplace credentials on this server: nothing the seller can fix
+    or retry. A page in words, not a JSON body, that names the screen the
+    app calls Account settings, with one way out: back into the app."""
+    monkeypatch.setattr(main.config, "ebay_oauth_ready", lambda: False)
+    alice = world.seller("alice@example.com")
+    ticket = alice.app.post("/api/auth/connect-ticket").json()["ticket"]
+
+    page = _browser().get("/api/ebay/connect", params={
+        "ticket": ticket, "native": "1", "return": "link"})
+
+    assert page.status_code == 400
+    assert page.headers["content-type"].startswith("text/html")
+    words = unescape(page.text)
+    assert "eBay isn't available right now" in words
+    assert "in Account settings" in words and "in Settings" not in words
+    assert _link(page.text, "Back to Thryft Shop") == APP_LINK
+
+
 # --- what did not change ------------------------------------------------------------
 
 def test_installed_builds_still_go_back_into_their_webview(world):

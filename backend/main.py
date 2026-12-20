@@ -2702,7 +2702,8 @@ def _connect_not_ready(request: Request, label: str, native: str,
     return _connect_stop(
         f"{label} isn't available right now",
         f"Connecting {label} isn't set up on Thryft Shop at the moment, so "
-        "there's nothing to retry. It will appear in Settings when it is.",
+        "there's nothing to retry. It will appear in Account settings when "
+        "it is.",
         _connect_back(request, native, return_to), 400)
 
 
