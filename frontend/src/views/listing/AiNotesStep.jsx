@@ -17,6 +17,7 @@ import { PhotoRow } from "./review/PhotoRow";
 import { PriceBox } from "./review/PriceBox";
 import { Mark, nameMark } from "./review/marks";
 import { UNDO_MS, useDeferredRemovals } from "./review/useRemovals";
+import { useBigText } from "./review/useBigText";
 
 // The prices moved to review/prices.js; their callers and tests import them
 // from here, as before.
@@ -314,7 +315,9 @@ function ItemRow({ item, index, thumb, entry, googleOn, note, open, collapsible,
       ) : (
         <div className="flex min-w-[12rem] flex-1 items-center gap-3">{text}</div>
       )}
-      <div className="ml-auto flex items-start gap-2 touch:gap-3">
+      {/* And wraps again inside, Retry under the price, when the type is
+          large enough that the two do not fit side by side. */}
+      <div className="ml-auto flex flex-wrap items-start justify-end gap-2 touch:gap-3">
         <PriceBox index={index} inputId={inputId} typed={typedPrice} auto={auto}
           unsure={unsure} found={done} locked={locked} onChange={onPrice} />
         <Button variant="secondary" size="sm" onClick={onRetry}
@@ -807,8 +810,15 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
   // are ticked for a merge), and says how tall it is while it is: the page
   // pads itself clear of it, so it never sits on the last line, and a field
   // brought into view lands above it rather than behind it.
+  //
+  // Not with large type, though. At 200% "Approve and Continue" wraps to
+  // three lines, and a pinned footer took a third of a small phone's screen
+  // away from the lines it is there to approve (and at the end of the pile
+  // rode up under the app bar). There it waits at the end of the list,
+  // where the seller who has read every line arrives anyway.
   const footer = useRef(null);
-  const pinned = rows.length > 2 || pickedRows.length > 0;
+  const bigText = useBigText();
+  const pinned = !bigText && (rows.length > 2 || pickedRows.length > 0);
   useActionBar(footer, pinned);
 
   if (!rows.length) return null;
@@ -839,12 +849,10 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
               </h2>
               <p className="text-13 text-ink-secondary">
                 {googleOn
-                  ? "Each line is what the AI thinks the item is, with a suggested price. "
-                    + "Wrong? Press Retry and say what it is. "
+                  ? "Wrong? Press Retry and say what it is. "
                   : "Add notes tells the AI what the photos can't show. "}
-                Tap a line for its photos, to merge it with another line
-                that&apos;s the same thing, or to leave it out. Nothing is
-                drafted until you approve.
+                Tap a line to see its photos, merge it or leave it out.
+                Nothing is drafted until you approve.
               </p>
             </div>
           </div>

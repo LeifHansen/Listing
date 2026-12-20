@@ -59,10 +59,11 @@ export function PriceBox({ index, inputId, typed, auto, unsure, found, locked, o
 
   return (
     <div className="flex flex-col items-end gap-0.5">
-      <label htmlFor={inputId} className="sr-only">{`Price for item ${index + 1}`}</label>
-      <div className={cn(
+      {/* The whole box is the input's label, so a tap on its edge or on the
+          "$" lands in the field rather than beside it. */}
+      <label htmlFor={inputId} className={cn(
         "flex items-center gap-0.5 h-9 w-[6.75rem] touch:h-12 touch:w-[7.5rem]",
-        "rounded-[10px] border bg-card px-2.5",
+        "rounded-[10px] border bg-card px-2.5 cursor-text",
         "focus-within:ring-2 focus-within:ring-blue/30 focus-within:border-blue",
         invalid ? "border-error" : "border-line-control",
         locked && "opacity-60",
@@ -83,7 +84,8 @@ export function PriceBox({ index, inputId, typed, auto, unsure, found, locked, o
           className="min-w-0 w-full h-full bg-transparent text-right text-15 font-bold
             text-ink outline-none placeholder:font-semibold placeholder:text-ink-faint"
         />
-      </div>
+        <span className="sr-only">{`Price for item ${index + 1}`}</span>
+      </label>
       {note && <span id={noteId} className="contents">{note}</span>}
     </div>
   );
