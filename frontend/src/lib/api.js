@@ -2,7 +2,8 @@ import {
   ensureAiConsent, grantAiConsent, hasAiConsent,
 } from "@/lib/aiConsent";
 import {
-  API_BASE, apiUrl, forgetToken, storedToken, tokenPurchasesAllowed, tokenReady,
+  API_BASE, apiUrl, forgetToken, nativePlatform, storedToken,
+  tokenPurchasesAllowed, tokenReady,
 } from "@/lib/platform";
 import { noteRequestId } from "@/lib/clientErrors";
 import { connectivity, reportReachable, reportUnreachable } from "@/lib/connectivity";
@@ -17,14 +18,28 @@ import {
 // navigation is cross-origin and carries neither the Bearer header nor a
 // cookie, so it first mints a 60-second single-purpose ticket and rides that;
 // native=1 tells the callback to steer the webview back into the app.
+//
+// shell= says WHICH app. The two shells serve their pages from different
+// origins (iOS capacitor://localhost, Android https://localhost) and the
+// server used to send every native flow back to one configured origin, so on
+// one of the two platforms the seller was left on "heading back to the app…"
+// with a button that did nothing. The server picks the origin from a fixed
+// map keyed by this value; it never echoes it, so it cannot become a
+// redirect target.
 export async function startConnect(path) {
   if (!API_BASE) {
     window.location.href = path;
     return;
   }
   const { ticket } = await postJson("/api/auth/connect-ticket", {});
-  window.location.href = apiUrl(
-    `${path}?ticket=${encodeURIComponent(ticket)}&native=1`);
+  window.location.href = connectUrl(path, ticket);
+}
+
+// Where a native connect flow starts: the server's address for `path`, with
+// the ticket and the shell it came from.
+export function connectUrl(path, ticket) {
+  return apiUrl(`${path}?ticket=${encodeURIComponent(ticket)}&native=1`
+    + `&shell=${encodeURIComponent(nativePlatform())}`);
 }
 
 // Paths that transmit the user's photos onward to the AI provider. Apple's
