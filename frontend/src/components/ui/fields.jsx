@@ -1,8 +1,9 @@
 import {
-  createContext, forwardRef, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
+  createContext, forwardRef, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef,
+  useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, Info } from "lucide-react";
+import { AlertCircle, AlertTriangle, Info, XCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 // InfoTip — a small ⓘ that shows its text when it is pressed.
@@ -184,13 +185,38 @@ const controlClasses = cn(
 const lineClasses = "h-11 touch:h-12 text-15";
 
 // What a Field tells the control inside it: which elements describe it (the
-// consequence note, the error) and whether it is in error. The control reads
-// this rather than being handed ids, so `<Field error="…"><Input/></Field>`
-// is announced properly with no wiring at the call site.
+// consequence note, the flag, the error) and whether it is in error. The
+// control reads this rather than being handed ids, so
+// `<Field error="…"><Input/></Field>` is announced properly with no wiring
+// at the call site. The control tells the Field one thing back: how it is
+// flagged (`needsFix`), so the label row can say so in more than colour.
 const FieldContext = createContext(null);
+
+// `needsFix` arrives as true, "true" (the editor's fixLevel) or "warn".
+function fixLevelOf(needsFix) {
+  if (needsFix === true || needsFix === "true") return "true";
+  if (needsFix === "warn") return "warn";
+  return undefined;
+}
+
+// What the two flags say, to a screen reader and beside the label's icon.
+// Red: the marketplace or the server named this field in a refusal. Amber:
+// our own rules say it is required and still empty.
+const FIX_WORDS = {
+  true: "Refused, fix this to publish",
+  warn: "Needed to publish",
+};
 
 function useFieldProps(props, needsFix) {
   const field = useContext(FieldContext);
+  const key = useId();
+  const level = fixLevelOf(needsFix);
+  const report = field?.reportFix;
+  useLayoutEffect(() => {
+    if (!report) return undefined;
+    report(key, level);
+    return () => report(key, undefined);
+  }, [report, key, level]);
   const described = [props["aria-describedby"], field?.describedBy].filter(Boolean).join(" ");
   // Named by the label's own words. The <label> around the control would
   // name it too, but with everything else in the label row read into the
@@ -200,7 +226,7 @@ function useFieldProps(props, needsFix) {
   return {
     "aria-labelledby": named || undefined,
     "aria-describedby": described || undefined,
-    "aria-invalid": props["aria-invalid"] ?? (field?.invalid || needsFix === true || undefined),
+    "aria-invalid": props["aria-invalid"] ?? (field?.invalid || level === "true" || undefined),
   };
 }
 
@@ -219,13 +245,41 @@ function useFieldProps(props, needsFix) {
 //
 // The note and the error are tied to the control as its description, so a
 // screen reader hears them with the field rather than somewhere after it.
+//
+// A flagged control (`needsFix` on the Input, Select or Textarea) used to be
+// told from the others by its border colour alone, and the two flags from
+// each other by red against amber. The label row now carries the flag's
+// shape too -- a circled cross for refused, a triangle for needed -- and its
+// words, which also describe the control. An `error` says it in full, so
+// with one the flag stays out of the way.
 export function Field({ label, hint, help, note, error, children, className }) {
   const id = useId();
   const labelId = `${id}-label`;
   const noteId = `${id}-note`;
+  const fixId = `${id}-fix`;
   const errorId = `${id}-error`;
-  const describedBy = [note && noteId, error && errorId].filter(Boolean).join(" ");
-  const field = { describedBy, invalid: !!error, labelledBy: label ? labelId : undefined };
+  const [fixes, setFixes] = useState({});
+  const reportFix = useCallback((key, level) => setFixes((was) => {
+    if (was[key] === level) return was;
+    const next = { ...was };
+    if (level) next[key] = level;
+    else delete next[key];
+    return next;
+  }), []);
+  const levels = Object.values(fixes);
+  const fix = levels.includes("true") ? "true" : levels.includes("warn") ? "warn" : undefined;
+  const flagged = !!fix && !error;
+  const describedBy = [note && noteId, flagged && fixId, error && errorId].filter(Boolean).join(" ");
+  const field = {
+    describedBy, invalid: !!error, labelledBy: label ? labelId : undefined, reportFix,
+  };
+  const flag = flagged && (
+    <span id={fixId} className={cn("inline-flex shrink-0",
+      fix === "true" ? "text-error-ink" : "text-warning-ink")}>
+      {fix === "true" ? <XCircle size={15} aria-hidden /> : <AlertTriangle size={15} aria-hidden />}
+      <span className="sr-only">{FIX_WORDS[fix]}</span>
+    </span>
+  );
   return (
     <label className={cn("flex flex-col gap-1.5 min-w-0", className)}>
       {label && (
@@ -234,12 +288,14 @@ export function Field({ label, hint, help, note, error, children, className }) {
             {label}
             {hint && <span className="font-normal text-ink-faint"> {hint}</span>}
           </span>
+          {flag}
           <InfoTip text={help} label={label} />
         </span>
       )}
       <FieldContext.Provider value={field}>
         {children}
       </FieldContext.Provider>
+      {!label && flag}
       {note && (
         <span id={noteId} className="text-13 leading-snug text-ink-secondary">{note}</span>
       )}

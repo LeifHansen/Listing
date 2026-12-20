@@ -35,6 +35,7 @@ const describedBy = (el) => (el.getAttribute("aria-describedby") || "").split(" 
 const namedBy = (el) => (el.getAttribute("aria-labelledby") || "").split(" ")
   .filter(Boolean).map((id) => document.getElementById(id)?.textContent || "").join(" ");
 const press = (el) => act(() => { el.click(); });
+const namedById = (el) => (el.getAttribute("aria-labelledby") || "").split(" ")[0];
 
 beforeEach(() => { document.body.innerHTML = ""; });
 afterEach(() => {
@@ -231,6 +232,50 @@ describe("Field", () => {
     const [refused, predicted] = host.querySelectorAll("input");
     expect(refused.getAttribute("aria-invalid")).toBe("true");
     expect(predicted.hasAttribute("aria-invalid")).toBe(false);
+  });
+
+  it("treats the editor's \"true\" like true: a refused field is invalid", () => {
+    mount(<Field label="Title"><Input needsFix="true" /></Field>);
+    expect(host.querySelector("input").getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("says a flagged field is flagged by its shape and in words, not by its border alone", () => {
+    mount(<Field label="Weight"><Input needsFix="warn" /></Field>);
+    const input = host.querySelector("input");
+    const flag = host.querySelector('[id$="-fix"]');
+    // Beside the label, with an icon a colour-blind eye still sees.
+    expect(flag.closest("span.flex")).toBe(host.querySelector(`#${CSS.escape(namedById(input))}`).parentElement);
+    expect(flag.querySelector("svg")).not.toBeNull();
+    expect(describedBy(input)).toContain("Needed to publish");
+    // The border keeps its colour too.
+    expect(input.getAttribute("data-fix")).toBe("warn");
+  });
+
+  it("tells a refused field from a predicted one by its shape as well as its colour", () => {
+    mount(<div>
+      <Field label="Title"><Input needsFix="true" /></Field>
+      <Field label="Price"><Input needsFix="warn" /></Field>
+    </div>);
+    const [refused, predicted] = host.querySelectorAll('[id$="-fix"]');
+    const shape = (flag) => flag.querySelector("svg").getAttribute("class");
+    expect(shape(refused)).not.toBe(shape(predicted));
+    const [title, price] = host.querySelectorAll("input");
+    expect(describedBy(title)).toContain("Refused, fix this to publish");
+    expect(describedBy(price)).toContain("Needed to publish");
+  });
+
+  it("leaves the flag out when an error already says what is wrong", () => {
+    mount(<Field label="Title" error="Every listing needs a title."><Input needsFix="true" /></Field>);
+    expect(host.querySelector('[id$="-fix"]')).toBeNull();
+    expect(describedBy(host.querySelector("input"))).toBe("Every listing needs a title.");
+  });
+
+  it("drops the flag once the control is no longer flagged", () => {
+    mount(<Field label="Title"><Input needsFix="warn" /></Field>);
+    expect(host.querySelector('[id$="-fix"]')).not.toBeNull();
+    act(() => { root.render(<Field label="Title"><Input /></Field>); });
+    expect(host.querySelector('[id$="-fix"]')).toBeNull();
+    expect(host.querySelector("input").hasAttribute("aria-describedby")).toBe(false);
   });
 
   it("gives every text control a 16px floor on a phone", () => {
