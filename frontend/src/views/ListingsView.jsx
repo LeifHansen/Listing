@@ -43,7 +43,7 @@ import { DraftCategoryEdit } from "@/views/listing/CategoryQuickPick";
 import { DraftFormatEdit } from "@/views/listing/FormatQuickPick";
 import { DraftPriceEdit } from "@/views/listing/PriceQuickEdit";
 import { canQuickEdit, QuickEditPanel } from "@/views/listing/QuickEdit";
-import { useRenderWindow } from "@/lib/useRenderWindow";
+import { rememberedRows, useRenderWindow } from "@/lib/useRenderWindow";
 
 // Fetched when the seller first opens it, not with the app: only a seller
 // with Etsy connected can, and most of them only now and then.
@@ -770,7 +770,7 @@ export function ListingsView({ search = "" }) {
   }
 
   const hasItems = user && listingsState.dbConfigured && items.length > 0;
-  const needsEbay = ebay.connected ? undefined : "Connect eBay under Settings first.";
+  const needsEbay = ebay.connected ? undefined : "Connect eBay in Account settings first.";
 
   // Where a listing lives — the second cut, for a seller on more than one
   // marketplace. "eBay only" is the crosspost's own shopping list. Rendered
@@ -928,7 +928,7 @@ export function ListingsView({ search = "" }) {
               title: etsy.connected ? undefined
                 : etsy.access_pending
                   ? etsy.access_pending_note
-                  : "Connect Etsy under Settings → Cross-posting marketplaces first." },
+                  : "Connect Etsy under Account → More → Cross-posting marketplaces first." },
             { key: "remove-sale", place: "more", icon: <BadgeX aria-hidden />,
               label: inAnySale.length
                 ? `Remove from sale (${inAnySale.length})` : "Remove from sale",
@@ -1043,8 +1043,12 @@ const ListingGrid = memo(function ListingGrid({
   // The cards that rise in are the first few the grid mounted with, and only
   // those, for as long as it is mounted: a card whose element changed type
   // under the same key would be unmounted and mounted again, so the choice is
-  // made once. Another tab or a search shows its cards without the rise.
-  const [risers] = useState(() => new Set(items.slice(0, ENTRANCE).map((i) => i.id)));
+  // made once. Another tab or a search shows its cards without the rise, and
+  // so does a list the seller is coming back to (closing a listing, or
+  // returning to Manage, mounts the grid again): it is the page they left,
+  // being put back where it was.
+  const [risers] = useState(() => (rememberedRows(windowKey)
+    ? new Set() : new Set(items.slice(0, ENTRANCE).map((i) => i.id))));
 
   // "Show more" moves the focus to the first of the cards it brought, so a
   // keyboard or screen reader is not left on a button that has moved away.

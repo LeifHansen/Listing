@@ -145,4 +145,19 @@ describe("coming back to the same list", () => {
 
     expect(rendered()).toBe(120);
   });
+
+  it("puts the cards back without making them rise in a second time", async () => {
+    // The first visit's top cards come in with a small rise: their opacity
+    // is the animation's to set, from 0 up. The page the seller left, put
+    // back, just is: no opacity of its own at any moment.
+    const firstCard = () => document.querySelector('[data-row="0"]');
+    await open(store(60));
+    expect(firstCard().style.opacity).not.toBe("");
+
+    await q.unmount();
+    await open(store(60));
+
+    expect(firstCard().style.opacity).toBe("");
+    expect(rendered()).toBe(40);
+  });
 });
