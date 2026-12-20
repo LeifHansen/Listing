@@ -5454,11 +5454,11 @@ def sync_profile_from_ebay(request: Request) -> dict:
         # "" is "we don't know", not a name. Written anyway, pressing "Sync
         # from eBay" erased a username and email the app already had, and a
         # blank username makes listing_sync.owns scope nothing.
-        for field, value in (("ebay_username", ident["username"]),
-                             ("ebay_email", ident["email"]),
-                             ("ebay_user_id", ident.get("user_id"))):
+        for column, value in (("ebay_username", ident["username"]),
+                              ("ebay_email", ident["email"]),
+                              ("ebay_user_id", ident.get("user_id"))):
             if value:
-                fields[field] = value
+                fields[column] = value
     except Exception as exc:  # noqa: BLE001 - identity scope may be missing
         log.info("profile sync: identity fetch failed for %s: %s", uid, exc)
     # Only fill policy/location gaps — never overwrite explicit selections.
