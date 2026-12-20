@@ -282,12 +282,14 @@ _FACTS = _Recent(_CACHE_SECONDS, _CACHE_SIZE)
 _ACCOUNTS = _Recent(_CACHE_SECONDS, _CACHE_SIZE)
 _CALLERS = _Recent(_CACHE_SECONDS, _CACHE_SIZE)
 _REPORTED = _Recent(600.0, _CACHE_SIZE)
+_STORAGE_DOWN_LOGGED = _Recent(60.0, 1)
 
 
 def reset_caches() -> None:
     """Forget every remembered owner, account and caller (tests; an operator
     who wants a change to apply this second)."""
-    for cache in (_FACTS, _ACCOUNTS, _CALLERS, _REPORTED):
+    for cache in (_FACTS, _ACCOUNTS, _CALLERS, _REPORTED,
+                  _STORAGE_DOWN_LOGGED):
         cache.clear()
 
 
@@ -567,6 +569,27 @@ def _headers(grant: Grant) -> dict:
     return {"Cache-Control": grant.cache_control} if grant.cache_control else {}
 
 
+def _nowhere_to_look(kind: str, session_id: str, name: str) -> Response:
+    """No copy on the volume and no bucket to redirect to.
+
+    That is a 404 only when no bucket is configured at all. With the
+    credentials set, objstore.enabled() reads False only while a failed
+    start or a network blip has latched storage off for a few minutes, and
+    the file is most likely in the bucket. So the answer is "try again
+    shortly", which eBay's ingestion comes back for, not "there is no such
+    photo", which it acts on by dropping the picture (IN-08).
+    """
+    if not config.r2_configured():
+        return not_found()
+    seen, _ = _STORAGE_DOWN_LOGGED.get("down")
+    if not seen:
+        _STORAGE_DOWN_LOGGED.put("down", True)
+        log.warning("media: storage is latched off; answering 503 for %s "
+                    "%s/%s, and the like for a minute without saying so",
+                    kind, session_id, name)
+    return unavailable(kind)
+
+
 def photo_response(request: Optional[Request], session_id: str, name: str,
                    path: Path, grant: Grant) -> Response:
     """The photo itself: the local file (answering conditional requests), or
@@ -602,7 +625,7 @@ def photo_response(request: Optional[Request], session_id: str, name: str,
         # happened. This URL is what a publish hands eBay as <PictureURL>.
         log.warning("media: couldn't sign a URL for %s", key)
         return unavailable(PHOTO)
-    return not_found()
+    return _nowhere_to_look(PHOTO, session_id, name)
 
 
 def video_response(session_id: str, name: str, path: Path,
@@ -623,4 +646,4 @@ def video_response(session_id: str, name: str, path: Path,
         log.warning("media: couldn't sign a URL for video %s/%s",
                     session_id, name)
         return unavailable(VIDEO)
-    return not_found()
+    return _nowhere_to_look(VIDEO, session_id, name)

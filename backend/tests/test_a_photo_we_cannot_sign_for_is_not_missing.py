@@ -12,10 +12,17 @@ of who is asking: this URL is what a publish hands eBay as `<PictureURL>`, and
 eBay's ingestion reads 404 as "there is no such photo" and drops or rejects it,
 while a 5xx is something it will come back for.
 
+The same holds while the bucket is down. A failed start or a network blip
+latches storage off for a few minutes, and `objstore.enabled()` reads False
+for that time; the route then fell through to the 404 meant for an install
+with no bucket at all (IN-08 in the infrastructure audit). It answers 503
+with Retry-After now, for a photo and for a video.
+
 Everything else about the route is unchanged: no local file and no object
-store really is a 404. Public-URL mode signs like presigned mode: it used to
-redirect to the bucket's public URL, a permanent copy of a draft's photo for
-anyone (ME-02 in the media audit), and a listing photo never gets one now.
+store configured really is a 404. Public-URL mode signs like presigned mode:
+it used to redirect to the bucket's public URL, a permanent copy of a draft's
+photo for anyone (ME-02 in the media audit), and a listing photo never gets
+one now.
 """
 from __future__ import annotations
 
@@ -36,8 +43,13 @@ def client(monkeypatch, tmp_path):
     return main, TestClient(main.app, raise_server_exceptions=False)
 
 
-def _r2(main, monkeypatch, *, enabled=True, public=False, url=None):
+def _r2(main, monkeypatch, *, enabled=True, public=False, url=None,
+        configured=None):
+    """Storage as the route sees it. `configured` without `enabled` is the
+    latch: credentials set, bucket unreachable for now."""
     monkeypatch.setattr(main.objstore, "enabled", lambda: enabled)
+    monkeypatch.setattr(main.config, "r2_configured",
+                        lambda: enabled if configured is None else configured)
     monkeypatch.setattr(main.config, "r2_public_urls", lambda: public)
     monkeypatch.setattr(main.objstore, "key_for", lambda sid, name: f"{sid}/{name}")
     monkeypatch.setattr(main.objstore, "url_for", lambda key, expires=0: url)
@@ -93,3 +105,52 @@ def test_a_local_file_still_wins(client, monkeypatch, tmp_path):
     _r2(main, monkeypatch, url=None)
     res = api.get("/media/s1/optimized/img_000.jpg", follow_redirects=False)
     assert res.status_code == 200 and res.content == b"\xff\xd8\xff local"
+
+
+def _no_public_url(key):
+    raise AssertionError(f"a listing photo was given a public URL: {key}")
+
+
+def _temporarily_unavailable(res):
+    assert res.status_code == 503, f"answered {res.status_code}: {res.text[:160]}"
+    assert res.headers.get("retry-after", "").isdigit()
+    assert res.json()["code"] == "media_unavailable"
+
+
+def test_a_bucket_that_is_down_for_now_is_not_a_missing_photo(client,
+                                                               monkeypatch):
+    main, api = client
+    _r2(main, monkeypatch, enabled=False, configured=True)
+    _temporarily_unavailable(
+        api.get("/media/s1/optimized/img_000.jpg", follow_redirects=False))
+
+
+def test_a_bucket_that_is_down_in_public_url_mode_is_not_a_missing_photo(
+        client, monkeypatch):
+    """The infrastructure audit suggested redirecting to the public URL here,
+    since that needs no client. A listing photo has none any more (ME-02),
+    so this is the same honest 503."""
+    main, api = client
+    _r2(main, monkeypatch, enabled=False, configured=True, public=True)
+    monkeypatch.setattr(main.objstore, "public_url", _no_public_url)
+    _temporarily_unavailable(
+        api.get("/media/s1/optimized/img_000.jpg?v=abc123",
+                follow_redirects=False))
+
+
+def test_a_bucket_that_is_down_for_now_is_not_a_missing_video(client,
+                                                               monkeypatch):
+    main, api = client
+    _r2(main, monkeypatch, enabled=False, configured=True)
+    _temporarily_unavailable(
+        api.get("/media/s1/video/video_0123456789abcdef.mp4",
+                follow_redirects=False))
+
+
+def test_no_object_store_and_no_local_video_is_still_missing(client,
+                                                             monkeypatch):
+    main, api = client
+    _r2(main, monkeypatch, enabled=False)
+    res = api.get("/media/s1/video/video_0123456789abcdef.mp4",
+                  follow_redirects=False)
+    assert res.status_code == 404
