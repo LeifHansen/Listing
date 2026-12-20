@@ -13,8 +13,10 @@
    Renders a FRAGMENT: the parent supplies the grid, so the same control sits
    in the editor's condition row and in a card's quick-edit panel. Step 1 is
    one cell; each second-step answer is another. */
+import { useId, useState } from "react";
 import { Field, Input, Select } from "@/components/ui/fields";
 import { cn } from "@/lib/utils";
+import { FieldProblem, Required } from "./Section";
 import {
   CONDITIONS, conditionLabel, descriptorProblems, descriptorsFor, fitDescriptors,
   hasDescriptors, withDescriptor,
@@ -47,12 +49,27 @@ function conditionOptions(conditions, current) {
  *                    control(s) get. Only the control that is actually wrong
  *                    rings: the step-1 select when the condition is missing
  *                    or refused, a second-step control when its answer is.
+ *                    The ring is never the only sign: the same control gets
+ *                    words under it saying what to do.
+ * @param problem     what to say under step 1 when it is the one that is
+ *                    wrong (the blocker's sentence); the second-step words
+ *                    are worked out here, per answer.
+ * @param describedBy ids of anything else that describes step 1 (the AI
+ *                    suggestion line in the editor).
  * @param cellClassName the grid placement of every cell, from the parent.
  */
 export function ConditionPicker({
   conditions, checked = true, condition, descriptors, onChange, fixLevel,
-  cellClassName,
+  problem, describedBy, cellClassName,
 }) {
+  // What a free-text answer shows while it is being typed. The stored
+  // answer is fitted (lib/conditions trims it, as eBay will), and a field
+  // that showed the stored answer swallowed every space as it was typed:
+  // "AB 12" could not be entered a character at a time. The draft is the
+  // text as typed; it is dropped on blur, when the fitted answer shows.
+  const [typing, setTyping] = useState({});
+  const ids = useId();
+  const step1ProblemId = `${ids}-problem`;
   const list = Array.isArray(conditions) ? conditions : [];
   const current = String(condition || "");
   const options = conditionOptions(list, current);
@@ -86,48 +103,90 @@ export function ConditionPicker({
   const question = twoStep && list.length <= 3
     ? list.map((c) => c.label || conditionLabel(c.enum)).join(" or ") + "?"
     : undefined;
-  const help = checked === false
-    ? "We couldn’t check which conditions eBay allows in this category, so these are the general ones."
+  // A consequence, so it is in view rather than behind the ⓘ (decision D1):
+  // a condition picked from the general list can still be refused at
+  // publish (eBay error 25021).
+  const note = checked === false
+    ? "We couldn’t check which conditions eBay allows in this category, so "
+      + "these are the general ones. eBay may refuse one it doesn’t take here."
     : undefined;
+  const step1Problem = step1Fix && (problem?.text
+    || (!current ? "Pick the item's condition." : ""));
+  // The words under a second-step answer, only while the section is marked:
+  // the ring and the words appear together.
+  const problemFor = (d) => {
+    if (!fixFor(d)) return "";
+    const p = problems.find((x) => x.descriptor.id === d.id);
+    if (!p) return "";
+    if (p.problem === "not_offered") {
+      return `eBay doesn't offer that ${d.name.toLowerCase()} here. Choose another.`;
+    }
+    return d.free_text ? `Enter the ${d.name.toLowerCase()}.` : `Choose the ${d.name.toLowerCase()}.`;
+  };
 
   return (
     <>
-      <Field label="Condition" hint={question && `(${question})`}
-        help={help} className={cellClassName}>
+      <Field label="Condition"
+        hint={<>{question && `(${question}) `}<Required /></>}
+        note={note} className={cellClassName}>
         <Select
           value={current}
           needsFix={step1Fix}
+          aria-required="true"
+          aria-invalid={step1Fix === "true" || undefined}
+          aria-describedby={[step1Problem && step1ProblemId, describedBy]
+            .filter(Boolean).join(" ") || undefined}
           onChange={(e) => pickCondition(e.target.value)}
         >
           {options.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
         </Select>
+        <FieldProblem id={step1ProblemId} level={step1Problem ? step1Fix : undefined}>
+          {step1Problem}
+        </FieldProblem>
       </Field>
-      {meta.map((d) => (
-        <Field key={d.id} label={d.name}
-          hint={d.required ? undefined : "(optional)"}
-          className={cn(cellClassName, d.free_text && "col-span-2")}>
-          {d.free_text ? (
-            <Input
-              placeholder={d.required ? d.name : `${d.name} (optional)`}
-              maxLength={d.max_length || undefined}
-              value={valueOf(d)}
-              needsFix={fixFor(d)}
-              onChange={(e) => answer(d, e.target.value)}
-            />
-          ) : (
-            <Select
-              value={valueOf(d)}
-              needsFix={fixFor(d)}
-              onChange={(e) => answer(d, e.target.value)}
-            >
-              <option value="">Choose…</option>
-              {(d.values || []).map((v) => (
-                <option key={v.id} value={v.id}>{v.name}</option>
-              ))}
-            </Select>
-          )}
-        </Field>
-      ))}
+      {meta.map((d) => {
+        const words = problemFor(d);
+        const wordsId = `${ids}-${d.id}-problem`;
+        const draft = typing[d.id];
+        return (
+          <Field key={d.id} label={d.name}
+            hint={d.required ? <Required /> : "(optional)"}
+            className={cn(cellClassName, d.free_text && "col-span-2")}>
+            {d.free_text ? (
+              <Input
+                placeholder={d.required ? d.name : `${d.name} (optional)`}
+                maxLength={d.max_length || undefined}
+                value={draft ?? valueOf(d)}
+                needsFix={fixFor(d)}
+                aria-required={d.required ? "true" : undefined}
+                aria-invalid={fixFor(d) === "true" || undefined}
+                aria-describedby={words ? wordsId : undefined}
+                onChange={(e) => {
+                  const text = e.target.value;
+                  setTyping((t) => ({ ...t, [d.id]: text }));
+                  answer(d, text);
+                }}
+                onBlur={() => setTyping(({ [d.id]: _gone, ...rest }) => rest)}
+              />
+            ) : (
+              <Select
+                value={valueOf(d)}
+                needsFix={fixFor(d)}
+                aria-required={d.required ? "true" : undefined}
+                aria-invalid={fixFor(d) === "true" || undefined}
+                aria-describedby={words ? wordsId : undefined}
+                onChange={(e) => answer(d, e.target.value)}
+              >
+                <option value="">Choose…</option>
+                {(d.values || []).map((v) => (
+                  <option key={v.id} value={v.id}>{v.name}</option>
+                ))}
+              </Select>
+            )}
+            <FieldProblem id={wordsId} level={words ? fixFor(d) : undefined}>{words}</FieldProblem>
+          </Field>
+        );
+      })}
     </>
   );
 }

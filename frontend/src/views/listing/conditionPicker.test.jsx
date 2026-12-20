@@ -104,12 +104,27 @@ describe("where eBay asks one question", () => {
     await mount({ conditions: null, checked: false, condition: "USED_GOOD", descriptors: [],
       onChange: () => {} });
     expect(selects()[0].value).toBe("USED_GOOD");
-    // The help is behind the ⓘ beside the label (fields.InfoTip): a button,
-    // described by the help itself, so it is read without being opened.
-    const tip = host.querySelector("button[aria-describedby]");
-    expect(tip.getAttribute("aria-label")).toMatch(/^About /);
-    expect(document.getElementById(tip.getAttribute("aria-describedby")).textContent)
-      .toContain("couldn’t check");
+    // A consequence -- a pick from the general list can still be refused at
+    // publish -- so it is visible text under the field, not behind the ⓘ
+    // (decision D1), and it describes the dropdown.
+    const select = selects()[0];
+    const note = document.getElementById(
+      select.getAttribute("aria-describedby").split(" ")
+        .find((id) => document.getElementById(id)?.textContent.includes("couldn’t check")));
+    expect(note.textContent).toContain("eBay may refuse");
+    expect(host.querySelector("button[aria-label^='About ']")).toBeNull();
+  });
+
+  it("marks the condition as required, and says what to do when it is missing", async () => {
+    await mount({ conditions: null, condition: "", descriptors: [], fixLevel: "warn",
+      onChange: () => {} });
+    const select = selects()[0];
+    expect(select.getAttribute("aria-required")).toBe("true");
+    expect(select.closest("label").textContent).toContain("Required");
+    const words = document.getElementById(select.getAttribute("aria-describedby").split(" ")[0]);
+    expect(words.textContent).toContain("Pick the item's condition.");
+    // Amber words for a gap our own rules see; nothing announced on open.
+    expect(words.getAttribute("role")).toBeNull();
   });
 });
 

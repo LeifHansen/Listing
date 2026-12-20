@@ -208,7 +208,8 @@ export function FieldProblem({ id, level, children, className }) {
   const refused = level === "true";
   const Icon = refused ? AlertCircle : AlertTriangle;
   return (
-    <p
+    // A span, drawn as a block: it may sit inside a Field's <label>.
+    <span
       id={id}
       role={refused ? "alert" : undefined}
       data-field-problem={refused ? "refused" : "missing"}
@@ -220,7 +221,7 @@ export function FieldProblem({ id, level, children, className }) {
     >
       <Icon size={15} className="shrink-0 mt-[0.15em]" aria-hidden />
       <span className="min-w-0">{children}</span>
-    </p>
+    </span>
   );
 }
 
