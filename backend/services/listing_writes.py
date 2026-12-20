@@ -20,7 +20,8 @@ record it read, onto the row as it is under the lock:
   meanwhile stay;
 * the status only when the writer changed it and the row is still at the
   status the writer read (a publish or a sale that landed meanwhile is
-  newer than anything the writer knew), and never off `sold`.
+  newer than anything the writer knew), and never off `sold`; a sale the
+  marketplace reported is the one status that lands regardless.
 
 Two writers changing the SAME field are still last-writer-wins; that is
 what the revision (`expect_rev`, the `If-Match` precondition below) is for.
@@ -149,12 +150,19 @@ def _status_after(current: Optional[str], base_status: Optional[str],
     """The status to write: the writer's, only when it changed it, only while
     the row is still at the status the writer read (a publish, a sale or an
     end that landed meanwhile is newer than anything this writer knew), and
-    never off `sold` -- a sold listing is an archive record of one sale."""
+    never off `sold` -- a sold listing is an archive record of one sale.
+
+    The one status that lands whatever happened meanwhile is `sold` itself:
+    a sale is the marketplace's fact, newer than any stage the writer could
+    have missed, and the caller goes on to archive the listing (its photos
+    are purged) on the strength of it."""
     if status is None or status == base_status:
         return None
-    if current != base_status:
-        return None
     if current == SOLD:
+        return None
+    if status == SOLD:
+        return SOLD
+    if current != base_status:
         return None
     return status
 
@@ -184,7 +192,9 @@ def save_changes(listing_id: str, base: Optional[dict], new: dict, *,
     base_doc = (base or {}).get("listing") or {}
     base_status = (base or {}).get("status")
     plain_status = fallback_status or status or base_status or "draft"
-    if not store.enabled():
+    locked = getattr(store, "mutate_listing_data", None)
+    if not store.enabled() or locked is None:
+        # No database -- or a stand-in store that only knows the plain write.
         return store.upsert_listing(listing_id, new, status=plain_status,
                                     user_id=user_id,
                                     **({"when": when} if when else {}))
@@ -200,14 +210,18 @@ def save_changes(listing_id: str, base: Optional[dict], new: dict, *,
     def _status(current: Optional[str]) -> Optional[str]:
         return _status_after(current, base_status, status)
 
-    result = store.mutate_listing_data(listing_id, _apply, status=_status,
-                                       user_id=user_id, **extra)
+    # No callable when the writer moves no stage: the row's status is then
+    # simply not touched, and a stand-in that only knows plain statuses
+    # reads it as the None it is.
+    result = locked(
+        listing_id, _apply, status=_status if status is not None else None,
+        user_id=user_id, **extra)
     if result is not None:
         return result
     # None is "no such row" or "the write failed". Only a row that is not
     # there is created, with the arguments the caller used before this
     # helper existed; a failure stays a failure.
-    if store.get_listing_strict(listing_id) is not None:
+    if _row_is_there(store, listing_id):
         return None
     if expect_rev:
         # The client wrote from a revision of a row that is gone now.
@@ -225,6 +239,41 @@ def revision_of_record(record: Any) -> dict:
     if not isinstance(record, dict) or not isinstance(record.get("rev"), int):
         return {}
     return {"rev": record["rev"], "updated_at": record.get("updated_at")}
+
+
+def snapshot(record: Any) -> dict:
+    """A deep copy of a record, for a writer about to change its own copy in
+    place: the base `save_changes` compares against has to be the record as
+    it was read, not the same object after the writer's edits."""
+    return copy.deepcopy(dict(record or {}))
+
+
+def mutate_or_fallback(listing_id: str, mutate: Callable[[dict], Any], *,
+                       fallback: Callable[[], Any],
+                       user_id: Optional[str] = None,
+                       status: Any = None, store: Any = None):
+    """`mutate` on the row under its lock -- or, where there is no database
+    or no row, `fallback()`: the write the caller made before this helper
+    existed, so a deployment without a database and every test stand-in see
+    exactly that. Returns the persisted document, what `fallback` returned,
+    or None when the locked write did not land."""
+    store = store if store is not None else _db
+    locked = getattr(store, "mutate_listing_data", None)
+    if store.enabled() and locked is not None:
+        result = locked(listing_id, mutate, status=status, user_id=user_id)
+        if result is not None:
+            return result
+        if _row_is_there(store, listing_id):
+            return None
+    return fallback()
+
+
+def _row_is_there(store: Any, listing_id: str) -> bool:
+    """After a locked write answered None: is that because the write failed
+    (a row is there, or the read could not tell -- either way nothing may be
+    written blind over it) rather than because there is no row at all?"""
+    strict = getattr(store, "get_listing_strict", None)
+    return strict is not None and strict(listing_id) is not None
 
 
 def as_listing(saved: Any, fallback: Listing) -> Listing:

@@ -88,6 +88,8 @@ def test_a_field_the_writer_removed_is_removed():
     ("published", "draft", "draft", None),          # the writer did not move it
     ("sold", "sold", "published", None),            # never off sold
     ("draft", "draft", None, None),                 # not the writer's to touch
+    ("ended", "published", "sold", "sold"),         # a sale lands regardless
+    ("sold", "published", "sold", None),            # ...and once is enough
 ])
 def test_the_status_moves_only_when_the_writer_moved_it(current, base, wanted,
                                                         written):

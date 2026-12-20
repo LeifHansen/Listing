@@ -55,6 +55,12 @@ def merging(monkeypatch, tmp_path):
         monkeypatch.setattr(main.db, "get_listing", lambda i: rows.get(i))
         monkeypatch.setattr(main.db, "upsert_listing",
                             lambda *_a, **_k: save_lands)
+        # The master is written under its row lock now; the stand-in lands
+        # (or not) exactly as its upsert does.
+        monkeypatch.setattr(
+            main.db, "mutate_listing_data",
+            lambda lid, fn, *_a, **_k: (fn(dict(rows[lid]["listing"]))
+                                        if save_lands and lid in rows else None))
         monkeypatch.setattr(main.db, "delete_listing",
                             lambda sid, *_a, **_k: deleted.append(sid) or True)
         resp = TestClient(main.app).post(
