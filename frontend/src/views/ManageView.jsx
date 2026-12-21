@@ -65,8 +65,11 @@ export function ManageView({ search = "" }) {
       {/* Listings, or the seller's eBay sales (discounts). One screen, two
           halves, rather than a seventh nav item: a sale is something done TO
           listings, and the two are a tap apart. */}
+      {/* Wraps rather than overflows: at the largest text sizes on a small
+          phone the switch and the ⋯ do not fit side by side, and the ⋯ (its
+          ml-auto) then takes its own line at the right edge. */}
       {user && (
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Segmented size="md" label="Manage" value={section} onChange={setManageSection}
             className="self-start touch:[&>button]:h-12 touch:[&>button]:px-5"
             options={[

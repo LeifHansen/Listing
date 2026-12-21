@@ -62,8 +62,11 @@ export function NextActionCard({ next, onGo, onLogin, signedOut = false, art }) 
   if (isProblem(next)) {
     return (
       <Card className="p-5">
+        {/* The drawing gives way on the narrowest phones: beside it the
+            words had half the card's width, wrapped to six lines, and pushed
+            the one button the card exists for under the tab bar. */}
         <div className="flex items-start gap-4">
-          {art && <StateIllustration name={art} className="w-20 -my-1" />}
+          {art && <StateIllustration name={art} className="w-20 -my-1 max-[359px]:hidden" />}
           <div className="min-w-0 flex-1">
             <h2 className="text-17 font-bold leading-snug text-ink">{next.title}</h2>
             <p id={detailId} className="mt-1 text-14 text-ink-secondary">{next.detail}</p>

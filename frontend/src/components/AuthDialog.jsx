@@ -475,15 +475,25 @@ export function AuthDialog() {
               </button>
             </span>
           </Field>
+          {/* Under the field it is about, where people look for it, and
+              above the button: with the keyboard up and the text at its
+              largest, anything below "Log in" pushes it off the end of the
+              little of the dialog still showing. The text is small; the
+              tap area is a finger's (hit-48). */}
+          {!signup && (
+            <button type="button" onClick={toForgot}
+              className={cn(
+                "hit-48 self-end py-1 text-15 font-semibold text-blue-ink cursor-pointer",
+                "underline-offset-2 hover:underline rounded-sm",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue/40",
+              )}>
+              Forgot password?
+            </button>
+          )}
           {formError}
           <Button ref={submitRef} type="submit" variant="primary" size="lg" className="w-full" loading={busy}>
             {submitLabel}
           </Button>
-          {!signup && (
-            <Button type="button" variant="ghost" size="lg" className="w-full" onClick={toForgot}>
-              Forgot password?
-            </Button>
-          )}
           {/* Shown in both modes: these links are the only way to reach the
               policies from the native app, which has no address bar. */}
           <p className="text-13 text-ink-secondary text-center text-balance">

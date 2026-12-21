@@ -4,7 +4,6 @@ import { api } from "@/lib/api";
 import { Dialog } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 import { Field, Select, Toggle } from "@/components/ui/fields";
-import { cn } from "@/lib/utils";
 
 /**
  * What "Create my policies" is about to promise on the seller's behalf.
@@ -67,7 +66,23 @@ export function PolicyTermsDialog({ open, onClose, onConfirm, options = {}, busy
   const dayWord = (d) => (d === 0 ? "Same business day" : `${d} business day${d === 1 ? "" : "s"}`);
 
   return (
-    <Dialog open={open} onClose={onClose} wide fullOnMobile title="What these policies will say">
+    <Dialog open={open} onClose={onClose} wide fullOnMobile title="What these policies will say"
+      footer={(
+        // The answers, in the dialog's own footer: outside the part that
+        // scrolls, so at the largest text sizes they never sit over the
+        // pickers they answer for (sticky inside the scroller, they took
+        // more than half of it on a small phone).
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button
+            variant="primary"
+            disabled={state.status !== "ready" || busy}
+            onClick={() => onConfirm(state.data.options)}
+          >
+            {busy ? "Creating…" : "Create these policies"}
+          </Button>
+        </>
+      )}>
 
       {shown && (
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -151,23 +166,6 @@ export function PolicyTermsDialog({ open, onClose, onConfirm, options = {}, busy
         </div>
       )}
 
-      {/* The answers, pinned to the bottom of the screen on a phone. Sticky
-          inside the dialog's own scroller, which is above the shell's
-          chrome, so the dialog's edge is the edge. */}
-      <div className={cn(
-        "flex flex-wrap justify-end gap-3 mt-6",
-        "max-sm:sticky max-sm:bottom-0 max-sm:z-10 max-sm:-mx-4 max-sm:bg-card max-sm:px-4",
-        "max-sm:border-t max-sm:border-line max-sm:pt-3 max-sm:pb-[max(0.75rem,var(--safe-bottom))]",
-      )}>
-        <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
-        <Button
-          variant="primary"
-          disabled={state.status !== "ready" || busy}
-          onClick={() => onConfirm(state.data.options)}
-        >
-          {busy ? "Creating…" : "Create these policies"}
-        </Button>
-      </div>
     </Dialog>
   );
 }
