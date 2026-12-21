@@ -237,6 +237,42 @@ WHY_A_BLANK_IS_SAFE = {
     "all_listing_ids":
         "answers None, not an empty set, so the orphan sweep skips rather than deletes",
 
+    # --- who an id with no listing row yet belongs to (db.SessionOwner) ---
+    "session_owner":
+        "answers UNAVAILABLE, not None, for a configured database that would "
+        "not answer, and deps.assert_session_owner refuses that with a 503: "
+        "the same fail-closed answer it gives when the listing row is unreadable",
+    "record_session_owner":
+        "returns False and records nothing; its one caller (upload_more) goes "
+        "on, so that id is guarded from its first listing row, as every id was "
+        "before the table existed: a narrower guard while the database fails, "
+        "never a claim about the seller and never a refusal of their photos",
+    "forget_session_owners":
+        "returns 0 and the rows stay. A row left behind names an account that "
+        "no longer exists, so the owner check refuses that id to everyone "
+        "(404) rather than opening it; the row holds two random ids and a "
+        "time, nothing the seller wrote",
+
+    # --- the publish attempt ledger (db.PublishAttempt) -------------------
+    "settle_publish_attempt":
+        "returns False and the attempt stays as it was. A create left pending "
+        "is read as unknown once it is older than any publish takes, and an "
+        "unknown one is looked for on the marketplace before anything is sent "
+        "again, so a lost settle costs a lookup, never a second listing",
+    "record_publish_answer":
+        "returns False and the answer is not kept. A repeated request with the "
+        "same key then finds the attempt itself (confirmed, refused or still "
+        "unknown) and is answered from that without anything being sent; "
+        "only the wording of the first answer is lost",
+    "sweep_stale_publish_attempts":
+        "returns [] and the pending rows stay pending. The publish gate reads "
+        "a pending row past the same age as unknown on its own, so a missed "
+        "sweep delays only the listing's 'can't confirm' mark, not the check",
+    "forget_publish_attempts":
+        "returns 0 and the rows stay. They hold listing ids, marketplace keys "
+        "and the item ids a marketplace already published, nothing the seller "
+        "wrote, and running it again removes them",
+
     # --- work queues, where a worker's answer is 'nothing to do now' ------
     "pending_media_purges":
         "a worker that cannot look has nothing to do this pass; the count is separate",

@@ -273,6 +273,14 @@ class ListingRecord(Base):
     data: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+    # The row's revision: moves by one on every write that changes the row
+    # and on no other, so a client can say "only if nobody has written since
+    # the copy I hold" (If-Match on a save, expect_rev on a locked write).
+    # updated_at cannot carry that: the store sync dates a row by its eBay
+    # start time on purpose, so two different writes can leave the same
+    # stamp. Nullable with no server default so the model emits exactly what
+    # the boot-time ALTER adds; rows from before it read as revision 0.
+    rev: Mapped[Optional[int]] = mapped_column(default=0, nullable=True)
 
 
 class TokenAccount(Base):
@@ -792,6 +800,66 @@ class AiUsage(Base):
     kind: Mapped[str] = mapped_column(String(24), primary_key=True)
     units: Mapped[int] = mapped_column(default=0)
     micros: Mapped[int] = mapped_column(BigInteger, default=0)
+
+class SessionOwner(Base):
+    """Who a session id was put to work for, from the moment it was.
+
+    A listing row records its owner, but an upload's first row is only
+    written when its identify job ends -- or never, while the job waits for
+    the seller's notes -- and until then every session-scoped route's owner
+    check passed for anyone holding the id. deps.assert_session_owner reads
+    this whenever there is no listing row; once there is one, the row
+    decides. A logged-out upload records nothing.
+    """
+    __tablename__ = "session_owners"
+
+    session_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+
+
+class PublishAttempt(Base):
+    """One create sent to a marketplace (or about to be), and what came back.
+
+    Written BEFORE the create goes out and settled by its answer: `pending`
+    while it is on the wire, then `confirmed` (the marketplace named the
+    listing it made), `failed` (it refused, or the request never left) or
+    `unknown` (it went out and the answer did not come back). An unknown
+    create is looked for on the marketplace before anything is sent again;
+    see services/publish_attempts.
+
+    `ux_publish_attempts_open` is the part an in-memory lock cannot be: at
+    most one open (pending or unknown) create per listing per marketplace,
+    whichever process, machine or restart is asking. `client_key` is the
+    key the client sent with the publish (or one the server made up), so a
+    repeated request can be answered with the first one's result.
+
+    Only creates are recorded: a revise or an end is answered for by the
+    listing it names, and repeating one does not make a second listing.
+    """
+    __tablename__ = "publish_attempts"
+    __table_args__ = (
+        UniqueConstraint("listing_id", "marketplace", "client_key",
+                         name="uq_publish_attempts_key"),
+        Index("ux_publish_attempts_open", "listing_id", "marketplace",
+              unique=True,
+              postgresql_where=text("state IN ('pending', 'unknown')"),
+              sqlite_where=text("state IN ('pending', 'unknown')")),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    listing_id: Mapped[str] = mapped_column(String(64), index=True)
+    user_id: Mapped[Optional[str]] = mapped_column(String(64), index=True,
+                                                   nullable=True)
+    marketplace: Mapped[str] = mapped_column(String(16))
+    operation: Mapped[str] = mapped_column(String(16))
+    client_key: Mapped[str] = mapped_column(String(64))
+    remote_key: Mapped[str] = mapped_column(String(64))
+    state: Mapped[str] = mapped_column(String(16))
+    remote_id: Mapped[str] = mapped_column(String(64))
+    result: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    error: Mapped[str] = mapped_column(String(300))
+    started_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
 
 
@@ -884,6 +952,10 @@ _MIGRATIONS = (
     # The sessions an account logged out of (User.revoked_sids). NULL means
     # none, which is every existing row.
     "ALTER TABLE users ADD COLUMN revoked_sids JSON",
+
+    # The listing's revision (ListingRecord.rev). DEFAULT 0 so every row that
+    # predates it reads as revision 0 and moves to 1 on its next write.
+    "ALTER TABLE listings ADD COLUMN rev INTEGER DEFAULT 0",
 )
 
 
@@ -1003,12 +1075,14 @@ def _record_to_dict(rec: ListingRecord) -> dict:
         "listing": rec.data,
         "created_at": rec.created_at.isoformat() if rec.created_at else None,
         "updated_at": rec.updated_at.isoformat() if rec.updated_at else None,
+        # Rows from before the column read as revision 0.
+        "rev": int(rec.rev or 0),
     }
 
 
 def upsert_listing(
     listing_id: str, listing: dict, status: str = "draft", user_id: Optional[str] = None,
-    when: Optional[_dt.datetime] = None,
+    when: Optional[_dt.datetime] = None, *, expect_rev: Optional[int] = None,
 ) -> bool:
     """Create or update a listing row. Never raises.
 
@@ -1025,27 +1099,62 @@ def upsert_listing(
     listing's own start time, because stamping every row with "now" on every
     sync made 600 listings share one timestamp and destroyed the ordering the
     dashboard reads — recency has to come from the listing, not the sync.
-    A sync that changes nothing doesn't touch the row at all."""
+    A sync that changes nothing doesn't touch the row at all.
+
+    A write naming a seller who does not own the row writes NOTHING and
+    returns False. It used to decline to reassign the row and then overwrite
+    its status, title and document anyway, which put one seller's listing in
+    another seller's account (two logins on one eBay store, a reserved
+    `ebay-<item>` id claimed by a stranger). A write naming nobody -- the
+    system's own -- and a row nobody owns yet behave as before.
+
+    Every write that lands moves the row's revision (`rev`) by one.
+
+    `expect_rev` is the revision the caller composed `listing` from: the row
+    is read locked, and when it has moved since -- or is gone -- nothing is
+    written and the answer is a falsy RevisionConflict carrying the row as
+    it is now (None when it is gone), so the caller can compose again from
+    that instead of writing its stale copy back. The store sync uses this.
+    """
     try:
         eng = _get_engine()
         if eng is None:
             return False
         with Session(eng) as s:
-            rec = s.get(ListingRecord, listing_id)
+            if expect_rev is None:
+                rec = s.get(ListingRecord, listing_id)
+            else:
+                rec = s.get(ListingRecord, listing_id, with_for_update=True)
+                if rec is None:
+                    return RevisionConflict(None)
+                if (not _owned_by_someone_else(rec, user_id)
+                        and int(rec.rev or 0) != int(expect_rev)):
+                    return RevisionConflict(_record_to_dict(rec))
             now = _now()
             if rec is None:
-                rec = ListingRecord(id=listing_id, created_at=when or now)
+                rec = ListingRecord(id=listing_id, created_at=when or now,
+                                    rev=0)
                 s.add(rec)
+            elif _owned_by_someone_else(rec, user_id):
+                _refused_for_owner("upsert_listing", listing_id)
+                return False
             elif rec.status == status and rec.data == listing:
                 return True  # nothing changed — leave updated_at where it was
             # Claim ownership only if unowned; never reassign a listing to
             # whoever happens to save it (session ids can leak in URLs).
-            if user_id is not None and rec.user_id in (None, user_id):
+            if user_id is not None and rec.user_id is None:
                 rec.user_id = user_id
             rec.status = status
             rec.title = (listing.get("title") or "")[:255]
             rec.data = listing
             rec.updated_at = when or now
+            # Counted by the database against the row as the UPDATE finds
+            # it. Without `expect_rev` the read above is not locked, and a
+            # locked write landing between it and this one used to leave
+            # both writes at the same number -- two documents under one
+            # revision, which If-Match cannot tell apart.
+            rec.rev = (1 if rec in s.new
+                       else func.coalesce(ListingRecord.rev, 0) + 1)
             s.commit()
             return True
     except Exception as exc:  # noqa: BLE001 - DB must never break a request
@@ -1054,9 +1163,11 @@ def upsert_listing(
 
 
 def mutate_listing_data(
-    listing_id: str, mutate, status: Optional[str] = None,
-    user_id: Optional[str] = None,
-) -> Optional[dict]:
+    listing_id: str, mutate, status=None,
+    user_id: Optional[str] = None, *,
+    expect_rev: Optional[int] = None,
+    when: Optional[_dt.datetime] = None,
+):
     """Read-modify-write the listing's JSON blob with the row LOCKED.
 
     `mutate(data)` receives the stored dict and returns the dict to persist
@@ -1070,7 +1181,29 @@ def mutate_listing_data(
     or Depop listing ids, or the refreshed eBay photo URLs.
 
     Returns the persisted dict, or None when there is no DB / the row is
-    missing / the write failed (callers keep their existing fallbacks).
+    missing / the write failed (callers keep their existing fallbacks). The
+    dict also carries `.rev` and `.updated_at`, the revision and stamp it
+    was persisted at, so a route can hand them to the client without a
+    second read.
+
+    A caller naming a seller who does not own the row gets None and its
+    `mutate` never sees the other seller's data (see upsert_listing).
+
+    `status` may be a callable: it receives the row's status as it is under
+    the lock and returns the one to write (None keeps it), so a save can
+    keep a live or sold stage judged on the row as it is now rather than on
+    an earlier read.
+
+    `expect_rev` is the revision the caller's copy was read at. When the row
+    has moved since, nothing is written, `mutate` is not called, and the
+    answer is a RevisionConflict -- falsy, so `if not data` still reads as
+    "did not land", carrying the record as it is now for the refusal to
+    show. Only a caller that passes `expect_rev` can get one.
+
+    `when` sets updated_at, as on upsert_listing (the store sync dates a row
+    by its eBay start time). A mutation that changes nothing -- same
+    document, same status, no owner to claim -- writes nothing: the revision
+    and the stamp stay where they were, so no client copy goes stale for it.
     """
     try:
         eng = _get_engine()
@@ -1080,6 +1213,12 @@ def mutate_listing_data(
             rec = s.get(ListingRecord, listing_id, with_for_update=True)
             if rec is None:
                 return None
+            if _owned_by_someone_else(rec, user_id):
+                _refused_for_owner("mutate_listing_data", listing_id)
+                return None
+            current_rev = int(rec.rev or 0)
+            if expect_rev is not None and int(expect_rev) != current_rev:
+                return RevisionConflict(_record_to_dict(rec))
             # A DEEP copy, and the depth is the whole point. SQLAlchemy decides
             # whether a JSON column changed by comparing the new value to the
             # loaded one with ==. A shallow dict() shared every nested object
@@ -1095,16 +1234,25 @@ def mutate_listing_data(
             data = mutate(copy.deepcopy(rec.data or {}))
             if data is None:
                 return None
+            new_status = status(rec.status) if callable(status) else status
+            # Claim ownership only if unowned — same rule as upsert_listing.
+            claim = user_id is not None and rec.user_id is None
+            if (data == rec.data and not claim
+                    and new_status in (None, rec.status)):
+                return _Persisted(data, current_rev, _stamp_text(rec))
             rec.data = data
             rec.title = (data.get("title") or "")[:255]
-            if status is not None:
-                rec.status = status
-            # Claim ownership only if unowned — same rule as upsert_listing.
-            if user_id is not None and rec.user_id in (None, user_id):
+            if new_status is not None:
+                rec.status = new_status
+            if claim:
                 rec.user_id = user_id
-            rec.updated_at = _now()
+            rec.updated_at = when or _now()
+            rec.rev = current_rev + 1
             s.commit()
-            return data
+            # Read back the two columns the answer carries, so the stamp is
+            # spelled exactly as every later read of the row spells it.
+            s.refresh(rec, attribute_names=["rev", "updated_at"])
+            return _Persisted(data, int(rec.rev or 0), _stamp_text(rec))
     except Exception as exc:  # noqa: BLE001 - DB must never break a request
         log.warning(f"db: mutate_listing_data failed: {exc}")
         return None
@@ -5360,3 +5508,384 @@ def ai_usage(period: str, scope: str = "app") -> Optional[list[dict]]:
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: ai_usage failed: {exc}")
         return None
+
+
+# ---------------------------------------------------------------------------
+# Listing writes: owner refusal and revisions (consistency).
+# ---------------------------------------------------------------------------
+
+class RevisionConflict:
+    """mutate_listing_data's answer when the row moved past `expect_rev`.
+
+    Falsy, so a caller's `if not data` still reads "did not land"; it is not
+    None, so a caller that passed `expect_rev` can tell "somebody wrote
+    since your copy" (answer 409 with `record`) from a failure (503) or a
+    missing row (404)."""
+
+    __slots__ = ("record",)
+
+    def __init__(self, record: dict):
+        self.record = record
+
+    def __bool__(self) -> bool:
+        return False
+
+    @property
+    def rev(self) -> int:
+        return int((self.record or {}).get("rev") or 0)
+
+    def __repr__(self) -> str:
+        return f"RevisionConflict(rev={self.rev})"
+
+
+class _Persisted(dict):
+    """A persisted listing document that also says which revision and stamp
+    it was persisted at. Still the plain dict every caller expects."""
+
+    def __init__(self, data: dict, rev: int, updated_at: Optional[str]):
+        super().__init__(data)
+        self.rev = rev
+        self.updated_at = updated_at
+
+
+def _stamp_text(rec: ListingRecord) -> Optional[str]:
+    return rec.updated_at.isoformat() if rec.updated_at else None
+
+
+def _owned_by_someone_else(rec: ListingRecord, user_id: Optional[str]) -> bool:
+    """True when the write names a seller and the row belongs to another."""
+    return (user_id is not None and rec.user_id is not None
+            and rec.user_id != user_id)
+
+
+def _refused_for_owner(writer: str, listing_id: str) -> None:
+    # The id only: never the document, and never either seller's id.
+    log.warning("db: %s refused a write to listing %s: it belongs to "
+                "another seller", writer, listing_id)
+
+
+def record_session_owner(session_id: str, user_id: Optional[str]) -> bool:
+    """Record that `session_id` is `user_id`'s (see SessionOwner). Never moves
+    an id another account already holds, and records nothing for a
+    logged-out caller. True when the id is this account's afterwards."""
+    if not session_id or not user_id:
+        return False
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return False
+        with Session(eng) as s:
+            row = s.get(SessionOwner, session_id)
+            if row is not None:
+                return row.user_id == user_id
+            s.add(SessionOwner(session_id=session_id, user_id=user_id,
+                               created_at=_now()))
+            s.commit()
+            return True
+    except Exception as exc:  # noqa: BLE001 - two first writers: one wins
+        log.warning(f"db: record_session_owner failed: {exc}")
+        return False
+
+
+def session_owner(session_id: str):
+    """The account `session_id` was recorded for: its user id, None when
+    nobody was recorded (or there is no database), UNAVAILABLE when a
+    database is configured but the read failed -- the owner check fails
+    closed on that, as it does for the listing row."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return None
+        with Session(eng) as s:
+            row = s.get(SessionOwner, session_id)
+            return row.user_id if row is not None else None
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: session_owner failed: {exc}")
+        return UNAVAILABLE
+
+
+def forget_session_owners(user_id: str) -> int:
+    """Remove every id recorded for `user_id` (an account being deleted).
+    Returns how many went; 0 with no database or on a failure."""
+    if not user_id:
+        return 0
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return 0
+        with Session(eng) as s:
+            gone = s.execute(delete(SessionOwner)
+                             .where(SessionOwner.user_id == user_id)).rowcount
+            s.commit()
+            return int(gone or 0)
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: forget_session_owners failed: {exc}")
+        return 0
+
+
+# ---------------------------------------------------------------------------
+# Publish attempts (publish): see PublishAttempt.
+# ---------------------------------------------------------------------------
+
+# The states a create can be in that still need an answer: on the wire, or
+# sent and never answered for. At most one per listing per marketplace.
+OPEN_ATTEMPT_STATES = ("pending", "unknown")
+ATTEMPT_STATES = ("pending", "confirmed", "failed", "unknown")
+
+_ATTEMPT_UNREADABLE = ("We couldn't check this listing's last publish just "
+                       "now, so nothing was sent. Try again in a moment.")
+
+
+def _aware(value: Optional[_dt.datetime]) -> Optional[_dt.datetime]:
+    """SQLite hands timestamps back without a zone; they were written UTC."""
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=_dt.timezone.utc)
+    return value
+
+
+def _attempt_record(row: PublishAttempt) -> dict:
+    started, updated = _aware(row.started_at), _aware(row.updated_at)
+    return {
+        "id": row.id, "listing_id": row.listing_id, "user_id": row.user_id,
+        "marketplace": row.marketplace, "operation": row.operation,
+        "client_key": row.client_key, "remote_key": row.remote_key or "",
+        "state": row.state, "remote_id": row.remote_id or "",
+        "result": copy.deepcopy(row.result) if row.result else None,
+        "error": row.error or "",
+        "started_at": started.isoformat() if started else "",
+        "updated_at": updated.isoformat() if updated else "",
+    }
+
+
+def _open_attempt_row(s: Session, listing_id: str, marketplace: str):
+    return s.execute(
+        select(PublishAttempt)
+        .where(PublishAttempt.listing_id == listing_id,
+               PublishAttempt.marketplace == marketplace,
+               PublishAttempt.state.in_(OPEN_ATTEMPT_STATES))
+        .limit(1)).scalar_one_or_none()
+
+
+def _keyed_attempt_row(s: Session, listing_id: str, marketplace: str,
+                       client_key: str):
+    return s.execute(
+        select(PublishAttempt)
+        .where(PublishAttempt.listing_id == listing_id,
+               PublishAttempt.marketplace == marketplace,
+               PublishAttempt.client_key == client_key)
+        .limit(1)).scalar_one_or_none()
+
+
+def begin_publish_attempt(listing_id: str, user_id: Optional[str],
+                          marketplace: str, *, operation: str,
+                          client_key: str, remote_key: str = ""):
+    """Write down that a create is about to be sent, before it is.
+
+    ("opened", attempt)  recorded as pending: send it.
+    ("replay", attempt)  this client key was already used for this listing on
+                         this marketplace: that attempt, and nothing new. A
+                         FAILED attempt under the same key is the exception:
+                         nothing was made, so it is reopened and answered
+                         "opened".
+    ("busy", attempt)    another create for this listing is still open
+                         (pending or unknown): that one.
+    None                 no database: there is no ledger, and the caller
+                         does what it did before there was one.
+
+    RAISES StorageUnavailable when the ledger could not be written. Nothing
+    has been sent yet, so refusing costs a retry; sending with no record of
+    it is the thing this table exists to stop.
+    """
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return None
+        now = _now()
+        with Session(eng) as s:
+            prior = _keyed_attempt_row(s, listing_id, marketplace, client_key)
+            if prior is not None and prior.state != "failed":
+                return "replay", _attempt_record(prior)
+            busy = _open_attempt_row(s, listing_id, marketplace)
+            if busy is not None:
+                return "busy", _attempt_record(busy)
+            if prior is None:
+                prior = PublishAttempt(
+                    id=_uuid.uuid4().hex, listing_id=listing_id,
+                    user_id=user_id, marketplace=marketplace,
+                    client_key=client_key)
+                s.add(prior)
+            prior.operation = operation
+            prior.remote_key = remote_key or ""
+            prior.state = "pending"
+            prior.remote_id = ""
+            prior.result = None
+            prior.error = ""
+            prior.started_at = now
+            prior.updated_at = now
+            try:
+                s.commit()
+            except IntegrityError:
+                # Another process opened one, or used this key, between the
+                # read above and this write: the indexes decided, and its
+                # attempt is the answer.
+                s.rollback()
+                taken = (_open_attempt_row(s, listing_id, marketplace)
+                         or _keyed_attempt_row(s, listing_id, marketplace,
+                                               client_key))
+                if taken is None:
+                    raise
+                verdict = "replay" if taken.client_key == client_key else "busy"
+                return verdict, _attempt_record(taken)
+            return "opened", _attempt_record(prior)
+    except Exception as exc:  # noqa: BLE001 - see the docstring
+        log.warning(f"db: begin_publish_attempt failed: {exc}")
+        raise StorageUnavailable(_ATTEMPT_UNREADABLE) from exc
+
+
+def settle_publish_attempt(attempt_id: str, state: str, *, remote_id: str = "",
+                           error: str = "", only_from: Sequence[str] = ()) -> bool:
+    """Move an attempt to `state` ("confirmed" | "failed" | "unknown"),
+    recording the marketplace's listing id and why it failed when there is
+    one. `only_from`, when given, is the states it may be moved out of: a
+    check that found the listing must not overwrite a seller who settled it
+    a moment earlier. True when the row moved."""
+    if state not in ATTEMPT_STATES or not attempt_id:
+        return False
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return False
+        with Session(eng) as s:
+            row = s.get(PublishAttempt, attempt_id)
+            if row is None or (only_from and row.state not in only_from):
+                return False
+            row.state = state
+            if remote_id:
+                row.remote_id = str(remote_id)[:64]
+            if error or state != "failed":
+                row.error = (error or "")[:300]
+            row.updated_at = _now()
+            s.commit()
+            return True
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: settle_publish_attempt failed: {exc}")
+        return False
+
+
+def record_publish_answer(attempt_id: str, answer: dict) -> bool:
+    """Keep the answer a publish gave, so the same key asked again gets the
+    same answer without anything being sent. True when it was kept."""
+    if not attempt_id:
+        return False
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return False
+        with Session(eng) as s:
+            row = s.get(PublishAttempt, attempt_id)
+            if row is None:
+                return False
+            row.result = copy.deepcopy(answer)
+            row.updated_at = _now()
+            s.commit()
+            return True
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: record_publish_answer failed: {exc}")
+        return False
+
+
+def open_publish_attempt(listing_id: str, marketplace: str) -> Optional[dict]:
+    """The listing's open (pending or unknown) create on `marketplace`, or
+    None. RAISES on a read failure: this is the read a publish decides
+    "may I send a create?" from, and None would say yes."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return None
+        with Session(eng) as s:
+            row = _open_attempt_row(s, listing_id, marketplace)
+            return _attempt_record(row) if row is not None else None
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: open_publish_attempt failed: {exc}")
+        raise StorageUnavailable(_ATTEMPT_UNREADABLE) from exc
+
+
+def get_publish_attempt(listing_id: str, marketplace: str,
+                        client_key: str) -> Optional[dict]:
+    """The attempt this client key opened, or None. RAISES on a read
+    failure: None would let a repeated request be sent as a new one."""
+    if not client_key:
+        return None
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return None
+        with Session(eng) as s:
+            row = _keyed_attempt_row(s, listing_id, marketplace, client_key)
+            return _attempt_record(row) if row is not None else None
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: get_publish_attempt failed: {exc}")
+        raise StorageUnavailable(_ATTEMPT_UNREADABLE) from exc
+
+
+def publish_attempts_for(listing_id: str, limit: int = 20) -> list[dict]:
+    """The listing's attempts, newest first. RAISES on a read failure: an
+    empty list would tell the seller nothing is in doubt."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return []
+        with Session(eng) as s:
+            rows = s.execute(
+                select(PublishAttempt)
+                .where(PublishAttempt.listing_id == listing_id)
+                .order_by(PublishAttempt.started_at.desc(), PublishAttempt.id)
+                .limit(max(1, min(int(limit), 100)))).scalars().all()
+            return [_attempt_record(r) for r in rows]
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: publish_attempts_for failed: {exc}")
+        raise StorageUnavailable(_ATTEMPT_UNREADABLE) from exc
+
+
+def sweep_stale_publish_attempts(older_than_s: float) -> list[dict]:
+    """Every pending attempt started more than `older_than_s` ago becomes
+    unknown, and is returned. A pending row that old belongs to a process
+    that is gone: the create may or may not have reached the marketplace."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return []
+        cutoff = _now() - _dt.timedelta(seconds=max(0.0, float(older_than_s)))
+        with Session(eng) as s:
+            rows = s.execute(
+                select(PublishAttempt)
+                .where(PublishAttempt.state == "pending",
+                       PublishAttempt.started_at < cutoff)).scalars().all()
+            now = _now()
+            for row in rows:
+                row.state = "unknown"
+                row.updated_at = now
+            s.commit()
+            return [_attempt_record(r) for r in rows]
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: sweep_stale_publish_attempts failed: {exc}")
+        return []
+
+
+def forget_publish_attempts(user_id: str) -> int:
+    """Remove every attempt recorded for `user_id` (an account being
+    deleted). Returns how many went; 0 with no database or on a failure."""
+    if not user_id:
+        return 0
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return 0
+        with Session(eng) as s:
+            gone = s.execute(delete(PublishAttempt)
+                             .where(PublishAttempt.user_id == user_id)).rowcount
+            s.commit()
+            return int(gone or 0)
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: forget_publish_attempts failed: {exc}")
+        return 0

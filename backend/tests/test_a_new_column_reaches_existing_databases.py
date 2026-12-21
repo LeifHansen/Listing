@@ -36,6 +36,13 @@ pytest.importorskip("sqlalchemy")
 # The schema as it stands. Not a description of what SHOULD exist — a record
 # of what does, so that growth is visible.
 SHIPPED = {
+    # New with the publish attempt ledger: create_all makes it.
+    "publish_attempts": ("client_key", "error", "id", "listing_id",
+                         "marketplace", "operation", "remote_id",
+                         "remote_key", "result", "started_at", "state",
+                         "updated_at", "user_id"),
+    # New with the upload owner record: create_all makes it.
+    "session_owners": ("created_at", "session_id", "user_id"),
     # New with on-device background removal: create_all makes them.
     "cutout_photos": (
         "created_at", "error", "kind", "name", "platform", "provider",

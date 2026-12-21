@@ -123,9 +123,14 @@ def test_preparing_twice_does_not_redownload(client, monkeypatch):
     """Idempotent: a listing already prepared is reported as ready rather than
     fetched again."""
     from backend import storage
+    from backend.services import image_import
 
     api, effects = client
     monkeypatch.setattr(storage, "list_optimized",
+                        lambda _lid: ["img_000.jpg", "img_001.jpg"])
+    # What an earlier run left is reused only when its import vouched for it
+    # (test_a_photo_nobody_imported_is_never_adopted.py).
+    monkeypatch.setattr(image_import, "trusted_local",
                         lambda _lid: ["img_000.jpg", "img_001.jpg"])
 
     api.post(f"/api/listings/{LISTING_ID}/prepare-for-editing")

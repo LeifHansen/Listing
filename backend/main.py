@@ -74,6 +74,8 @@ from .services.experts.base import NO_MATCH, Reference
 from .services.experts.art import comps as art_comps
 from .services.experts.art import roster as art_roster
 from .services import crosspost, inventory_mirror
+from .services import listing_writes
+from .services import publish_attempts
 from .services import cutout_api, cutouts
 from .services import etsy as etsy_service
 from .services import deletion_queue
@@ -1094,6 +1096,11 @@ async def health() -> dict:
         # measures against rather than a hardcoded month that drifts the day
         # an operator changes it. It names no secret and no variable.
         "ended_grace_days": listing_sync.ENDED_GRACE_DAYS,
+        # PATCH /api/listings/{id} takes `_base`, the value the client
+        # believes is stored for each field it changes, and reports a field
+        # that moved instead of writing over it (listing_writes.base_conflicts).
+        # A capability the editor reads before it sends the key.
+        "patch_base": True,
     }
 
 
@@ -6681,6 +6688,11 @@ async def upload_more(
                 507, "The server is out of storage space — try again shortly.") from exc
         staged.append((idx, src))
     uid = await run_in_threadpool(deps.uid, request)
+    if rec is None and uid:
+        # Photos added to an id with no listing row yet: the id is recorded as
+        # this seller's, so nobody else holding it can write to it before its
+        # first row exists (deps.assert_session_owner reads it back).
+        await run_in_threadpool(db.record_session_owner, session_id, uid)
     job_id = storage.new_session_id()
     # The background-removal charge is deliberately NOT written to the job
     # mirror: it can be refunded in PART (one photo's worth per failed
@@ -6762,12 +6774,22 @@ def _run_upload_more_job(job_id: str, session_id: str,
     deps.in_background(objstore.upload_optimized, session_id, opt_dir, new_names,
                        what="R2 push (upload-more)")
     log.info("upload-more: session=%s added=%d", session_id, len(new_names))
+    # The new photos go onto the listing HERE, under the row lock, appended
+    # once each. The client used to attach them itself with a save of its
+    # whole copy when it saw this job end -- so a phone that slept through
+    # the job left processed photos on no listing, and one that didn't put
+    # its minutes-old copy over whatever changed meanwhile. The answer
+    # carries the list as stored, and the revision, for the client to adopt.
+    attached = listing_writes.append_images(session_id, new_names,
+                                            user_id=uid, store=db)
     # optimize_results carries each photo's bg_error, exactly as /api/upload
     # returns it: a photo that kept its background has to be SAID, or the
     # seller is left wondering why two photos look nothing like the others.
     # And its turn, for the same reason the other way round: a photo the
     # orientation pass turned is a photo the seller did not see change.
     _bulk_set(job_id, done=True, phase="done", result={
+        **({"images": list(attached.get("images") or []),
+            **listing_writes.revision_of(attached)} if attached else {}),
         "added": new_names, "optimized": storage.list_optimized(session_id),
         "optimize_results": [
             {"file": f"img_{idx:03d}.jpg", "bg_error": res.get("bg_error"),
@@ -7622,6 +7644,12 @@ def identify(session_id: str, request: Request) -> dict:
     names = storage.list_optimized(session_id)
     if not names:
         raise HTTPException(404, "No optimized images found for this session.")
+    # A scan rewrites the listing from its photos. One that is live, sold,
+    # ended or in the inventory would come back a draft with no eBay id, and
+    # the next publish would list the item a second time. Before the charge.
+    stage = (db.get_listing(session_id) or {}).get("status")
+    if not listing_writes.may_redraft(stage):
+        return listing_writes.not_a_draft(stage)
     deps.ai_gate(request, "draft")
     paths = [opt_dir / n for n in names]
     spent = deps.charge_ai(request, "identify")
@@ -7676,7 +7704,6 @@ def identify(session_id: str, request: Request) -> dict:
     # Google's range, the eBay comps, then the item's own tag — each only
     # ever raising. See _price_draft.
     _price_draft(result.listing, google, uid, prefs)
-    storage.save_listing(session_id, result.listing)
     # A SCAN, not a draft. This route is Shop Mode's alone (the pipeline
     # drafts through /api/identify-async), and the seller who triggered it is
     # standing in a shop deciding whether to buy the thing in their hand --
@@ -7685,8 +7712,17 @@ def identify(session_id: str, request: Request) -> dict:
     # the session id is bound to its owner before any media URL carrying it
     # exists; "Buy" promotes it to "unlisted" (/api/inventory/add) and that is
     # the first point the seller has asked for anything. See db.SCANNED.
-    db.upsert_listing(session_id, result.listing.model_dump(),
-                      status=db.SCANNED, user_id=deps.uid(request))
+    #
+    # Written only while the listing is still a draft or a scan, judged on
+    # the row as it is now: one published while the AI looked is left alone.
+    saved = listing_writes.write_if_status(
+        session_id, result.listing.model_dump(),
+        may_write=listing_writes.may_redraft, status=db.SCANNED,
+        user_id=deps.uid(request), store=db)
+    if isinstance(saved, listing_writes.StatusMoved):
+        tokens.refund(spent)
+        return listing_writes.not_a_draft(saved.status)
+    storage.save_listing(session_id, result.listing)
     return result.model_dump()
 
 
@@ -7756,18 +7792,31 @@ def autofill_specifics(session_id: str, req: PublishRequest, request: Request) -
     # eBay. Restoring also marks the specifics just added as dirty, which is
     # what gets them onto a live listing at the next revise.
     prev = _restore_server_state(session_id, listing, stored_rec or {})
-    storage.save_listing(session_id, listing)
-    # _sticky_status, not a second hand-written copy of the rule. This was the
-    # one status write that re-implemented it, and it listed only
-    # ("published", "ended") -- so autofill silently demoted a "live", "sold"
-    # or "unlisted" record to "draft", dropping it out of the Sold and Finds
-    # tabs. Autofill also runs by itself when the editor opens
-    # (IdentifyResult.specifics_autofilled), so nobody had to click anything.
-    db.upsert_listing(session_id, listing.model_dump(),
-                      status=_sticky_status(prev), user_id=deps.uid(request))
+    # Onto the listing as it is NOW, not as it was before the AI call: only
+    # the fields this copy changed against that earlier read are written --
+    # the specifics, the stamp, whatever the editor itself changed -- and the
+    # stage is never touched. Autofill runs by itself when the editor opens
+    # a fresh draft, and a publish that finished while it waited came back a
+    # draft with no eBay id, to be listed a second time.
+    #
+    # _sticky_status is what a plain write (no database, or no row yet)
+    # still gets: the one status rule, rather than the hand-written copy
+    # that listed only ("published", "ended") and demoted "live", "sold" and
+    # "unlisted" records to "draft".
+    saved = listing_writes.save_changes(
+        session_id, stored_rec, listing.model_dump(),
+        fallback_status=_sticky_status(prev), user_id=deps.uid(request),
+        store=db)
+    if db.enabled() and not saved:
+        tokens.refund(spent)
+        raise errors.StorageUnavailable(
+            "Couldn't save the filled-in details just now. Try again in a "
+            "moment — you weren't charged for this one.")
+    storage.save_listing(session_id, listing_writes.as_listing(saved, listing))
     log.info("autofill-specifics: session=%s added=%d", session_id, added)
     return {"item_specifics": [s.model_dump() for s in listing.item_specifics],
-            "added": added, "enriched_at": listing.enriched_at}
+            "added": added, "enriched_at": listing.enriched_at,
+            **listing_writes.revision_of(saved)}
 
 
 def _specifics_filled(before: list[tuple[str, str]], before_brand: str,
@@ -7987,17 +8036,52 @@ def refine(req: RefineRequest, request: Request) -> dict:
         code, message = claude_ai.ai_error_message(exc)
         log.warning("refine failed (session=%s): %s", req.session_id, exc)
         raise HTTPException(code, message) from exc
+    uid = deps.uid(request)
+    if db.enabled():
+        # Like a save: what the server owns restored, and the stage kept, from
+        # the row as it is under the lock -- a sale or a publish recorded
+        # between a read and this write is not undone. And checked: the
+        # editor takes this answer as what the server now holds and sends
+        # nothing more, so a refine that did not land must not look saved.
+        saved = _write_copy_locked(req.session_id, updated, uid)
+        revision = listing_writes.revision_of(saved)
+        if saved is None and db.get_listing_strict(req.session_id) is None:
+            # No row yet: created exactly as it always was.
+            prev = _restore_server_state(req.session_id, updated, {})
+            if db.upsert_listing(req.session_id, updated.model_dump(),
+                                 status=_sticky_status(prev), user_id=uid):
+                saved = updated.model_dump()
+                revision = listing_writes.revision_of_record(
+                    db.get_listing_best_effort(req.session_id))
+        if not saved:
+            tokens.refund(spent)
+            raise errors.StorageUnavailable(
+                "Couldn't save the refined listing just now, and you weren't "
+                "charged for it. Try again in a moment.")
+        result = listing_writes.as_listing(saved, updated)
+        try:
+            storage.save_listing(req.session_id, result)
+        except Exception as exc:  # noqa: BLE001 - the DB row is the truth
+            log.warning("refine: disk mirror not updated for %s: %s",
+                        req.session_id, exc)
+        return {**result.model_dump(), **revision}
     # One read serves both the server-owned state and the sticky status.
     prev = _restore_server_state(req.session_id, updated)
     storage.save_listing(req.session_id, updated)
     db.upsert_listing(req.session_id, updated.model_dump(),
-                      status=_sticky_status(prev), user_id=deps.uid(request))
+                      status=_sticky_status(prev), user_id=uid)
     return updated.model_dump()
 
 
 @app.post("/api/save/{session_id}")
-def save_listing(session_id: str, listing: Listing, request: Request) -> dict:
+def save_listing(session_id: str, listing: Listing, request: Request,
+                 pre: listing_writes.Precondition = listing_writes.PRECONDITION,
+                 ) -> dict:
     deps.assert_session_owner(session_id, request)
+    if pre.invalid:
+        return listing_writes.bad_precondition()
+    if db.enabled():
+        return _save_listing_locked(session_id, listing, deps.uid(request), pre)
     prev = _restore_server_state(session_id, listing)
     storage.save_listing(session_id, listing)
     # Checked, like the PATCH route directly below: `db.upsert_listing`
@@ -8013,6 +8097,84 @@ def save_listing(session_id: str, listing: Listing, request: Request) -> dict:
             "Couldn't save your changes just now. They're still on screen — "
             "try again in a moment.")
     return {"saved": True}
+
+
+def _save_listing_locked(session_id: str, listing: Listing, uid: Optional[str],
+                         pre: "listing_writes.Precondition"):
+    """POST /api/save with a database: the client's copy, with what the server
+    owns restored from the row AS IT IS UNDER THE LOCK, and the stage kept by
+    the same rule (_sticky_status) judged on that row.
+
+    Restoring from a read taken before the write let a sale recorded in
+    between come back as a live listing, and the stage computed from that
+    read went with it. And the copy itself may be older than the row: a
+    client that says which revision it loaded (If-Match, or the weaker
+    base_updated_at) is answered 409 listing_changed, with the listing as it
+    is now, when the row has moved since -- nothing is written. A client
+    that says nothing (every installed app build) is saved as before."""
+    expect = None
+    if pre.given:
+        try:
+            expect = listing_writes.expected_rev(pre, db.get_listing(session_id))
+        except listing_writes.ListingChanged as exc:
+            return exc.response()
+
+    saved = _write_copy_locked(session_id, listing.model_copy(deep=True), uid,
+                               expect=expect)
+    if listing_writes.is_conflict(saved, db):
+        return listing_writes.changed_response(saved.record)
+    if saved is None:
+        if db.get_listing_strict(session_id) is not None:
+            raise errors.StorageUnavailable(
+                "Couldn't save your changes just now. They're still on "
+                "screen — try again in a moment.")
+        if expect:
+            # Written from a revision of a listing deleted since.
+            return listing_writes.changed_response(None)
+        # A first save: nothing stored to restore from, and the row is
+        # created exactly as it always was.
+        prev = _restore_server_state(session_id, listing, {})
+        if not db.upsert_listing(session_id, listing.model_dump(),
+                                 status=_sticky_status(prev), user_id=uid):
+            raise errors.StorageUnavailable(
+                "Couldn't save your changes just now. They're still on "
+                "screen — try again in a moment.")
+        storage.save_listing(session_id, listing)
+        return {"saved": True, **listing_writes.revision_of_record(
+            db.get_listing_strict(session_id))}
+    try:
+        storage.save_listing(session_id, listing_writes.as_listing(saved, listing))
+    except Exception as exc:  # noqa: BLE001 - the DB row is the truth
+        log.warning("save: disk mirror not updated for %s: %s", session_id, exc)
+    return {"saved": True, **listing_writes.revision_of(saved)}
+
+
+def _staged_as_saved(current: Optional[str]) -> str:
+    """The stage a whole-copy save leaves a row at, judged on its status as
+    it is under the lock (see _sticky_status)."""
+    return _sticky_status({"status": current})
+
+
+def _write_copy_locked(session_id: str, listing: Listing, uid: Optional[str],
+                       *, expect: Optional[int] = None,
+                       stage=_staged_as_saved):
+    """Write a client's whole copy `listing` over an EXISTING row, under the
+    row lock: what the server owns restored from the row as it is then
+    (_restore_server_state, into `listing` itself, so the caller holds what
+    was written), and the status from `stage` of the row's status then.
+
+    The save, refine and Shop Mode "Buy" each did this from a read taken
+    before the write, so a sale or a publish recorded in between came back
+    undone. Returns the persisted document, a falsy RevisionConflict when
+    `expect` no longer matches, or None when nothing was written -- no row
+    (the caller creates it as it always did) or a write that failed."""
+    def _apply(stored: dict) -> dict:
+        _restore_server_state(session_id, listing, {"listing": stored})
+        return listing.model_dump()
+
+    return db.mutate_listing_data(
+        session_id, _apply, status=stage, user_id=uid,
+        **({"expect_rev": expect} if expect is not None else {}))
 
 
 # What a card-level control may change without opening the editor, on a
@@ -8089,8 +8251,17 @@ def patch_listing(session_id: str, payload: dict, request: Request) -> dict:
     deps.assert_session_owner(session_id, request)
     rec = _owned_listing(session_id, request)
 
+    # `_base`: the value the client believes is stored for each field it is
+    # changing (listing-editor.md 5.4). Out before the allow-list, judged in
+    # _apply under the row lock; a patch without it is unchanged.
+    payload = dict(payload or {})
+    base = payload.pop("_base", None)
+    if base is not None and not isinstance(base, dict):
+        return listing_writes.refusal(
+            400, "bad_base", "This change couldn't be checked against the "
+                             "saved listing. Reload the listing and try again.")
     allowed = _PATCHABLE + _EDITOR_PATCHABLE
-    changes = {k: v for k, v in (payload or {}).items() if k in allowed}
+    changes = {k: v for k, v in payload.items() if k in allowed}
     if not changes:
         raise HTTPException(
             400, "Nothing to change. Send one of: " + ", ".join(allowed) + ".")
@@ -8117,11 +8288,21 @@ def patch_listing(session_id: str, payload: dict, request: Request) -> dict:
                      "of: " + ", ".join(LISTING_FORMATS) + ".")
         changes["listing_format"] = fmt
 
+    conflicts: list[dict] = []
+
     def _apply(stored: dict) -> dict:
-        """Lay `changes` over the listing as stored, and nothing else."""
+        """Lay `changes` over the listing as stored, and nothing else -- less
+        any field whose stored value is not the one the client believed
+        (`_base`). Runs more than once (the check below, then under the
+        lock), so the conflicts are worked out afresh on every run."""
+        conflicts[:] = listing_writes.base_conflicts(stored, base or {}, changes)
+        moved = {c["field"] for c in conflicts}
+        mine = {k: v for k, v in changes.items() if k not in moved}
+        if not mine:
+            return stored
         merged = dict(stored or {})
-        merged.update(changes)
-        if "price" in changes:
+        merged.update(mine)
+        if "price" in mine:
             # A markdown typed on a card counts exactly as much as one made
             # in the editor or by the bulk button: it is the advice taken,
             # and the suggestion has to stop asking for it. (Unconditional
@@ -8138,7 +8319,7 @@ def patch_listing(session_id: str, payload: dict, request: Request) -> dict:
         # Marked so the next revise actually carries it: a live listing's
         # shipping policy changed from a card has to reach eBay, and a
         # revise only sends fields the seller is known to have edited.
-        listing.mark_dirty(*changes)
+        listing.mark_dirty(*mine)
         return listing.model_dump()
 
     # Validated against the copy just read, so a bad value is a 400 with the
@@ -8169,7 +8350,11 @@ def patch_listing(session_id: str, payload: dict, request: Request) -> dict:
         storage.save_listing(session_id, Listing(**data))
     except Exception as exc:  # noqa: BLE001 - the DB row is the truth
         log.warning("patch: disk mirror not updated for %s: %s", session_id, exc)
-    return {"ok": True, "listing": data}
+    moved = {c["field"] for c in conflicts}
+    return {"ok": True, "listing": data,
+            "applied": [k for k in changes if k not in moved],
+            "conflicts": list(conflicts),
+            **listing_writes.revision_of(data)}
 
 
 # What a card's "Quick edit" panel may change, on a listing at any stage the
@@ -8441,13 +8626,25 @@ def quick_edit_listing(session_id: str, payload: dict, request: Request) -> dict
                      "Shop can't edit those yet — changing it here could remove "
                      "them. Edit it on eBay in Seller Hub. Nothing was saved.")
 
-    storage.save_listing(session_id, listing)
     data = listing.model_dump()
-    if db.enabled() and not db.upsert_listing(
-            session_id, data, status=status, user_id=rec.get("user_id") or uid):
-        raise errors.StorageUnavailable(
-            "Couldn't save that change just now — nothing has changed. Try "
-            "again in a moment.")
+    # The revision each answer below hands back with its copy, so the card
+    # that keeps the copy keeps a revision its next If-Match can use.
+    revision: dict = {}
+    if db.enabled():
+        # Only what this edit changed goes onto the row as it is now, and the
+        # stage is not this edit's to move: a sale the sync recorded, or a
+        # publish that finished, after the read above is kept (S8).
+        saved = listing_writes.save_changes(
+            session_id, rec, data, fallback_status=status,
+            user_id=rec.get("user_id") or uid, store=db)
+        if not saved:
+            raise errors.StorageUnavailable(
+                "Couldn't save that change just now — nothing has changed. Try "
+                "again in a moment.")
+        listing = listing_writes.as_listing(saved, listing)
+        data = listing.model_dump()
+        revision = listing_writes.revision_of(saved)
+    storage.save_listing(session_id, listing)
 
     if not targets:
         paid_only = not edited and "purchase_price" in changes \
@@ -8456,7 +8653,7 @@ def quick_edit_listing(session_id: str, payload: dict, request: Request) -> dict
                    else "Saved — what you paid stays here; it never goes to eBay."
                    if paid_only else "Nothing changed.")
         return {"ok": True, "saved": True, "listing": data, "status": status,
-                "pushed": [], "results": {}, "message": message}
+                **revision, "pushed": [], "results": {}, "message": message}
 
     prev = {**rec, "listing": data}
     base_url = _base_url(request)
@@ -8496,6 +8693,7 @@ def quick_edit_listing(session_id: str, payload: dict, request: Request) -> dict
         restored = _undo_quick_edit(session_id, stored, list(changes), uid)
         if restored is not None:
             return {"ok": False, "saved": False, "listing": restored,
+                    **listing_writes.revision_of(restored),
                     "status": status, "pushed": targets, "results": results,
                     "message": message}
         log.warning("quick edit: %s was refused and could not be put back", session_id)
@@ -8512,6 +8710,8 @@ def quick_edit_listing(session_id: str, payload: dict, request: Request) -> dict
     return {"ok": all(o.ok for o in outcomes.values()), "saved": True,
             "listing": (fresh or {}).get("listing") or data,
             "status": (fresh or {}).get("status") or status,
+            **(listing_writes.revision_of_record(fresh) if fresh
+               else revision),
             "pushed": targets, "results": results,
             "message": message}
 
@@ -9637,6 +9837,10 @@ def _adopt_job_mirrors() -> None:
     # must be answering its health check long before that finishes.
     threading.Thread(target=_settle_interrupted_jobs,
                      args=(interrupted,), daemon=True).start()
+    # Creates a dead process left on the wire: unknown until checked, and
+    # the listings that carry them say so. Also off the startup path.
+    deps.in_background(publish_attempts.sweep_at_boot,
+                       what="publish attempt sweep")
 
 
 # How many items of one bulk batch are drafted at the same time. Each one is a
@@ -11616,8 +11820,29 @@ def _run_identify_job(job_id: str, session_id: str, uid: Optional[str],
         # unless the seller typed the price on the review step.
         _price_draft(result.listing, google, uid, prefs,
                      seller_price=storage.load_item_price(session_id))
+        # The redraft replaces the listing, so it lands only while the
+        # listing is still a draft, judged on the row as it is at the write
+        # rather than when the job started: a publish or a sale that landed
+        # while the AI worked is newer than anything this draft knows, and
+        # writing over it erased the eBay id and turned a live listing back
+        # into a draft. Ends like the other failures: a sentence, and the
+        # charge back.
+        saved = listing_writes.write_if_status(
+            session_id, result.listing.model_dump(),
+            may_write=listing_writes.may_redraft, status="draft", user_id=uid,
+            store=db)
+        if isinstance(saved, listing_writes.StatusMoved):
+            tokens.refund(spent)
+            log.info("identify job %s: %s is %s now; redraft not saved",
+                     job_id, session_id, saved.status)
+            _bulk_set(job_id, done=True,
+                      error=listing_writes.redraft_overtaken(saved.status))
+            return
+        if db.enabled() and not saved:
+            raise errors.StorageUnavailable(
+                "Couldn't save the new draft just now. Your photos are safe "
+                "— try again in a moment.")
         storage.save_listing(session_id, result.listing)
-        db.upsert_listing(session_id, result.listing.model_dump(), status="draft", user_id=uid)
         _bulk_set(job_id, done=True, phase="done", result=result.model_dump())
     except errors.StorageUnavailable as exc:
         # Same as the synchronous route: refund, and report it as what it is
@@ -11741,6 +11966,11 @@ def identify_async(session_id: str, request: Request) -> dict:
     deps.assert_session_owner(session_id, request)
     if not storage.list_optimized(session_id):
         raise HTTPException(404, "No optimized images found for this session.")
+    # "Start over" is for drafts; the dashboard offering it only on drafts
+    # was the only thing keeping it there. See identify.
+    stage = (db.get_listing(session_id) or {}).get("status")
+    if not listing_writes.may_redraft(stage):
+        return listing_writes.not_a_draft(stage)
     deps.ai_gate(request, "draft")
     uid = deps.uid(request)
     spent = deps.charge_ai(request, "identify")  # up front: a broke caller 402s here
@@ -11804,6 +12034,13 @@ async def shelf_scan(request: Request, files: list[UploadFile] = File(...)) -> d
     return result
 
 
+def _staged_as_bought(current: Optional[str]) -> str:
+    """Shop Mode's "Buy": a scan or a draft becomes unlisted inventory; a
+    record already past that keeps its stage (see _sticky_status)."""
+    status = _sticky_status({"status": current})
+    return status if status != "draft" else "unlisted"
+
+
 @app.post("/api/inventory/add")
 def inventory_add(req: PublishRequest, request: Request) -> dict:
     """Shop Mode 'Buy': save a scanned item to the user's unlisted inventory
@@ -11818,6 +12055,25 @@ def inventory_add(req: PublishRequest, request: Request) -> dict:
     if not uid:
         raise HTTPException(401, "Log in to save items to your inventory.")
     deps.assert_session_owner(req.session_id, request)
+    if db.enabled():
+        # The restore and the stage judged on the row as it is under the
+        # lock, as a save does (_write_copy_locked): a publish that landed
+        # between a read and this write is not undone. No row yet: below.
+        saved = _write_copy_locked(req.session_id, req.listing, uid,
+                                   stage=_staged_as_bought)
+        if saved:
+            try:
+                storage.save_listing(
+                    req.session_id, listing_writes.as_listing(saved, req.listing))
+            except Exception as exc:  # noqa: BLE001 - the DB row is the truth
+                log.warning("inventory add: disk mirror not updated for %s: %s",
+                            req.session_id, exc)
+            log.info("inventory add: session=%s user=%s", req.session_id, uid)
+            return {"ok": True, "id": req.session_id}
+        if db.get_listing_strict(req.session_id) is not None:
+            raise errors.StorageUnavailable(
+                "Couldn't save that to your inventory just now. Try again in a "
+                "moment.")
     # The client's copy goes through the same restore every save does, and a
     # record already past this stage keeps its stage: a second tap on Buy for
     # an item since published used to blank its eBay id and move it back to
@@ -12548,12 +12804,49 @@ def _photos_block_revise(outcome) -> bool:
     return any(ebay_errors.photos_too_small(t) for t in texts)
 
 
+# What each one-field bulk revise (_lower_one, _move_one) changes on the
+# record, by the one mark it hands the revise. A refused revise writes its
+# attempt -- these fields, with that mark in place of the ones the listing
+# had -- and _restore_record puts exactly that back.
+_BULK_REVISE_FIELDS = {
+    "price": ("price", "price_lowered_at"),
+    "store_category_id": ("store_category_id", "store_category_name"),
+}
+
+
 def _restore_record(rec: dict, uid: str) -> None:
-    """Write `rec` back as it was read. Best-effort: a bulk run reports the
-    refusal either way, and one listing's bookkeeping must not sink it."""
+    """Put back what a refused one-field bulk revise changed -- its fields
+    (_BULK_REVISE_FIELDS) and the marks -- as they were in `rec`, the record
+    the run read. Best-effort: a bulk run reports the refusal either way, and
+    one listing's bookkeeping must not sink it.
+
+    Only those, under the row lock: writing `rec` back whole undid whatever
+    landed while eBay was answering -- a sale the sync recorded went back to
+    "published", a title typed on a phone went back to the old one."""
+    before = rec.get("listing") or {}
+
+    def _put_back(data: dict) -> dict:
+        tried = [mark for mark, fields in _BULK_REVISE_FIELDS.items()
+                 if any(data.get(f) != before.get(f) for f in fields)]
+        if not tried:
+            return data
+        for mark in tried:
+            for key in _BULK_REVISE_FIELDS[mark]:
+                if key in before:
+                    data[key] = before[key]
+                else:
+                    data.pop(key, None)
+        data["dirty_fields"] = listing_writes.merge_marks(
+            [str(m) for m in data.get("dirty_fields") or ()], tried,
+            [str(m) for m in before.get("dirty_fields") or ()])
+        return data
+
     try:
-        db.upsert_listing(rec["id"], rec.get("listing") or {},
-                          status=rec.get("status") or "published", user_id=uid)
+        listing_writes.mutate_or_fallback(
+            rec["id"], _put_back, user_id=uid, store=db,
+            fallback=lambda: db.upsert_listing(
+                rec["id"], before, status=rec.get("status") or "published",
+                user_id=uid))
     except Exception as exc:  # noqa: BLE001 - one listing, not the run
         log.warning("price drop: couldn't put %s back after a refusal: %s",
                     rec.get("id"), exc)
@@ -12562,7 +12855,8 @@ def _restore_record(rec: dict, uid: str) -> None:
 def _keep_marked(rid: str, fields: list[str], uid: str) -> None:
     """Re-mark `fields` as pending on the stored record. The revise that just
     landed cleared every mark it was handed, and it was handed the price
-    alone; these are the edits it was kept from sending."""
+    alone; these are the edits it was kept from sending. The marks alone,
+    under the row lock: whatever else was saved since the read stays."""
     try:
         cur = db.get_listing(rid)
         if not cur:
@@ -12572,8 +12866,9 @@ def _keep_marked(rid: str, fields: list[str], uid: str) -> None:
         if marks == list(data.get("dirty_fields") or ()):
             return
         data["dirty_fields"] = marks
-        db.upsert_listing(rid, data, status=cur.get("status") or "published",
-                          user_id=uid)
+        listing_writes.save_changes(
+            rid, cur, data, fallback_status=cur.get("status") or "published",
+            user_id=uid, store=db)
     except Exception as exc:  # noqa: BLE001 - one listing, not the run
         log.warning("price drop: couldn't keep %s's pending edits marked: %s",
                     rid, exc)
@@ -13357,9 +13652,11 @@ def _enrich_one(rec: dict, uid: str, creds: Optional[dict], base_url: str,
             # question and give the same answer — the loop a seller reads,
             # correctly, as the button not working. Nothing else on the
             # listing changed, so there is nothing to push to eBay.
-            storage.save_listing(rid, listing)
-            db.upsert_listing(rid, listing.model_dump(),
-                              status=_sticky_status(rec), user_id=uid)
+            if not listing_writes.save_fill(
+                    rid, rec, listing, fallback_status=_sticky_status(rec),
+                    user_id=uid, store=db):
+                tokens.refund(spent)
+                return {"message": listing_writes.FILL_NOT_SAVED}
             return {"skip": "Nothing the photos could answer — this one needs you."}
 
         if status in ("published", "live") and creds:
@@ -13387,9 +13684,11 @@ def _enrich_one(rec: dict, uid: str, creds: Optional[dict], base_url: str,
                     "filled": filled}
         # A draft (or a seller with no eBay connection): the fill is still
         # worth keeping, it just has nowhere to go yet.
-        storage.save_listing(rid, listing)
-        db.upsert_listing(rid, listing.model_dump(), status=_sticky_status(rec),
-                          user_id=uid)
+        if not listing_writes.save_fill(
+                rid, rec, listing, fallback_status=_sticky_status(rec),
+                user_id=uid, store=db):
+            tokens.refund(spent)
+            return {"message": listing_writes.FILL_NOT_SAVED}
         return {"ok": True, "added": added, "settled": settled, "pushed": False,
                 "filled": filled}
     finally:
@@ -13558,9 +13857,15 @@ def _accept_remaining_notes(rec: dict, uid: str) -> dict:
         return {"noop": True}   # already answered; saying so again writes nothing
     listing.notes_accepted_at = datetime.now(timezone.utc).isoformat(
         timespec="seconds")
-    storage.save_listing(rid, listing)
-    db.upsert_listing(rid, listing.model_dump(), status=_sticky_status(rec),
-                      user_id=uid)
+    # The stamp alone onto the row as it is now: `rec` is the run's read, and
+    # writing it back whole undid whatever the seller saved since.
+    saved = listing_writes.save_changes(
+        rid, rec, listing.model_dump(), fallback_status=_sticky_status(rec),
+        user_id=uid, store=db)
+    if db.enabled() and not saved:
+        return {"message": "Couldn't record that just now — try again in a "
+                           "moment."}
+    storage.save_listing(rid, listing_writes.as_listing(saved, listing))
     return {"ok": True, "accepted": len(notes)}
 
 
@@ -13811,21 +14116,33 @@ def resolve_conflict(listing_id: str, payload: dict, request: Request) -> dict:
         raise HTTPException(400, str(exc)) from exc
 
     data = listing.model_dump()
-    storage.save_listing(listing_id, listing)
     # Strict, unlike the ordinary save: an answer the seller gave that did not
     # commit must not be reported as settled. They would move on believing the
     # question closed and find the same one waiting after the next sync -- and
     # a "keep mine" that never persisted means their value is still not going
     # to eBay, which is the silence this whole route exists to end.
     #
-    # Only when a database is configured at all: without one, disk above IS
+    # Only when a database is configured at all: without one, disk below IS
     # the record, and the row this could not write does not exist to want.
-    if db.enabled() and not db.upsert_listing(
-            listing_id, data, status=rec.get("status"),
-            user_id=rec.get("user_id")):
-        raise errors.StorageUnavailable(
-            "Couldn't save that choice just now. Try again in a moment.")
-    return {"ok": True, "listing": data,
+    # Only what the answer changed (the field, its base, the conflict and the
+    # mark) goes onto the row as it is now: a price saved on another device
+    # since the read above stays.
+    revision: dict = {}
+    if db.enabled():
+        saved = listing_writes.save_changes(
+            listing_id, rec, data, fallback_status=rec.get("status"),
+            user_id=rec.get("user_id"), store=db)
+        if not saved:
+            raise errors.StorageUnavailable(
+                "Couldn't save that choice just now. Try again in a moment.")
+        listing = listing_writes.as_listing(saved, listing)
+        data = listing.model_dump()
+        # The editor keeps the copy this answer hands back; without the
+        # revision it moved to, the editor's next If-Match save is refused
+        # over the seller's own answer.
+        revision = listing_writes.revision_of(saved)
+    storage.save_listing(listing_id, listing)
+    return {"ok": True, "listing": data, **revision,
             "conflicts": sync_merge.describe_conflicts(listing.conflicts),
             "message": ("Saved. It'll go to eBay the next time you update "
                         "this listing."
@@ -13873,9 +14190,50 @@ def _adopt_imported_images(listing_id: str, rec: dict) -> list[str]:
         # Archived — its session dir is purged on sale; adopting here would
         # re-download photos for a listing that can't be edited anyway.
         return []
-    # A previous run may have imported the files but failed the DB write.
-    names = storage.list_optimized(listing_id) \
-        or image_import.import_listing_images(listing_id, listing["image_urls"])
+    with _adopt_lock(listing_id):
+        # Decided again on the row as it is now: a run that held the lock may
+        # have adopted the photos while this one waited, and its files are
+        # exactly what the clear below would otherwise remove.
+        try:
+            fresh = db.get_listing(listing_id) if db.enabled() else None
+        except errors.StorageUnavailable:
+            fresh = None
+        mine = (fresh or {}).get("listing") or {}
+        if mine.get("images") and _reachable(listing_id, mine["images"]):
+            rec["listing"] = dict(mine)
+            return list(mine["images"])
+        return _adopt_locked(listing_id, rec, listing)
+
+
+# One adoption at a time per listing. Adoption clears whatever in the folder
+# no import vouched for before it downloads again, and four paths adopt (the
+# editor, a bulk fill, end-and-relist, a crosspost): two at once had the
+# second clear the files the first was still writing.
+_adopt_locks: dict[str, threading.Lock] = {}
+_adopt_locks_guard = threading.Lock()
+
+
+def _adopt_lock(listing_id: str) -> threading.Lock:
+    with _adopt_locks_guard:
+        if len(_adopt_locks) > 4096:
+            for k in [k for k, v in _adopt_locks.items() if not v.locked()]:
+                _adopt_locks.pop(k, None)
+        return _adopt_locks.setdefault(listing_id, threading.Lock())
+
+
+def _adopt_locked(listing_id: str, rec: dict, listing: dict) -> list[str]:
+    """_adopt_imported_images' download and write, under its lock."""
+    # A previous run may have imported the files but failed the DB write:
+    # reuse exactly the files that import vouched for (its manifest), and
+    # nothing else that happens to be in the folder -- an `ebay-<item>`
+    # folder name is predictable, so a file nobody imported is never adopted
+    # as this seller's photo. Whatever is not vouched for is removed before
+    # the photos are fetched from eBay again.
+    names = image_import.trusted_local(listing_id)
+    image_import.clear_untrusted(listing_id, names)
+    if not names:
+        names = image_import.import_listing_images(listing_id,
+                                                   listing["image_urls"])
     if not names:
         return []
     # Mirror to R2 like uploads do — otherwise imported listings are the one
@@ -13883,11 +14241,20 @@ def _adopt_imported_images(listing_id: str, rec: dict) -> list[str]:
     deps.in_background(objstore.upload_optimized, listing_id,
                        storage.optimized_dir(listing_id), names,
                        what="adopted-import R2 push")
+    before = listing_writes.snapshot(rec)
     listing["images"] = names
     rec["listing"] = listing
     try:
-        db.upsert_listing(listing_id, listing, status=rec.get("status") or "published",
-                          user_id=rec.get("user_id"))
+        # The photo names alone onto the row as it is now: the download takes
+        # a while, and writing the early read back whole undid an edit, a
+        # sale or a publish that landed meanwhile.
+        saved = listing_writes.save_changes(
+            listing_id, before, listing,
+            fallback_status=rec.get("status") or "published",
+            user_id=rec.get("user_id"), store=db)
+        if isinstance(saved, dict) and saved:
+            listing = dict(saved)
+            rec["listing"] = listing
         storage.save_listing(listing_id, Listing(
             **{k: v for k, v in listing.items() if k in Listing.model_fields}))
     except Exception as exc:  # noqa: BLE001 - files are on disk; a retry redoes the DB
@@ -14434,7 +14801,6 @@ def merge_listings(payload: dict, request: Request) -> dict:
     listing.images = base + added
     if added:
         objstore.upload_optimized(target_id, tdir, added)
-    storage.save_listing(target_id, listing)
     # BEFORE the destructive half, and checked. db.upsert_listing swallows its
     # failures by design, so this write could fail while the deletes below
     # went ahead regardless -- leaving the seller with the sources gone, their
@@ -14445,8 +14811,14 @@ def merge_listings(payload: dict, request: Request) -> dict:
     # The order is the fix, not the check. Same strict rule as PATCH
     # /api/listings/{id}, applied where it decides whether anything may be
     # deleted at all.
-    landed = db.upsert_listing(target_id, listing.model_dump(),
-                               status="draft", user_id=uid)
+    #
+    # Only what the merge changed goes onto the master as it is now (its
+    # photos, the fields it filled or was told to take), so a price saved on
+    # another device while the photos were copied stays, and so does a
+    # publish that landed meanwhile; "draft" still settles a dry run.
+    landed = listing_writes.save_changes(
+        target_id, trec, listing.model_dump(), status="draft",
+        fallback_status="draft", user_id=uid, store=db)
     # Called unconditionally and only ENFORCED when there is a database:
     # `db.enabled() and not db.upsert_listing(...)` short-circuits, so
     # without one the write never happens at all. Here that would skip the
@@ -14455,6 +14827,8 @@ def merge_listings(payload: dict, request: Request) -> dict:
         raise errors.StorageUnavailable(
             "Couldn't save the merged listing just now, so nothing was "
             "merged or removed. Try again in a moment.")
+    listing = listing_writes.as_listing(landed, listing)
+    storage.save_listing(target_id, listing)
     # Sources are consumed: remove their records and reclaim their storage.
     #
     # `removed` is a list the client ACTS on — it drops those cards — so it
@@ -14557,7 +14931,7 @@ def _record_publish_verdict(session_id: str, uid: Optional[str],
 
 def _publish_targets(session_id: str, listing: Listing, mode: str,
                      targets: list[str], uid: Optional[str], base_url: str,
-                     prev_rec: dict) -> dict:
+                     prev_rec: dict, attempt_key: str = "") -> dict:
     """Publish one listing to several marketplaces, and record what happened.
 
     Everything the publish route does past its legacy single-eBay path: the
@@ -14575,7 +14949,8 @@ def _publish_targets(session_id: str, listing: Listing, mode: str,
         # DB record, never these working copies.
         return PublishContext(
             session_id=session_id, listing=listing.model_copy(deep=True),
-            mode=mode, base_url=base_url, uid=uid, prev_record=prev_rec)
+            mode=mode, base_url=base_url, uid=uid, prev_record=prev_rec,
+            attempt_key=attempt_key)
 
     def _publish_one(key: str) -> PublishOutcome:
         provider = marketplaces.get(key)
@@ -14604,14 +14979,25 @@ def _publish_targets(session_id: str, listing: Listing, mode: str,
     # can still be running here — a plain re-read-then-upsert loses whichever
     # side commits first. (Concurrent providers make that race likelier, not
     # rarer: each one is writing its own marketplace's state at the same time.)
-    top = marketplace_state.derive_top_status(prev_rec.get("status") or "", outcomes)
+    base_status = prev_rec.get("status") or ""
+    top = marketplace_state.derive_top_status(base_status, outcomes)
 
     def _fold(data: dict) -> dict:
         for key, outcome in outcomes.items():
             marketplace_state.merge_state(data, key, outcome)
         return data
 
-    data = db.mutate_listing_data(session_id, _fold, status=top, user_id=uid)
+    def _top(current: Optional[str]) -> Optional[str]:
+        # The stage as the row has it under the lock, not as the request
+        # read it: moved only when the fan-out moved it, only while the row
+        # is still where the request found it, and never off sold. A sale
+        # recorded while the marketplaces were answering is newer than
+        # anything this publish knew.
+        if (current or "") == "sold" or top == base_status:
+            return None
+        return top if (current or "") == base_status else None
+
+    data = db.mutate_listing_data(session_id, _fold, status=_top, user_id=uid)
     if data is None:
         # No row yet (or no DB): fall back to creating one from the request.
         data = _fold(listing.model_dump())
@@ -14646,6 +15032,8 @@ def _publish_body(outcomes: dict, mode: str) -> dict:
         message = f"Dry run only — connect {_names(dry)} to post for real."
     else:
         message = "Nothing was published."
+    states = {key: publish_attempts.answer_state(o, mode)
+              for key, o in outcomes.items()}
 
     return {
         "multi": True,
@@ -14667,6 +15055,12 @@ def _publish_body(outcomes: dict, mode: str) -> dict:
                 # present is in PublishOutcome — the seller must check that
                 # marketplace before publishing again, not fix a field.
                 **({"outcome_unknown": True} if o.outcome_unknown else {}),
+                # Where this marketplace's attempt stands: "confirmed",
+                # "failed", "unknown" or "pending" (an earlier create for it
+                # is still on the wire). Absent for a draft save or a dry
+                # run. Added beside outcome_unknown, which stays.
+                **({"state": states[key]} if states[key] else {}),
+                **({"attempt_id": o.attempt_id} if o.attempt_id else {}),
                 **({"promote_status": o.raw["promote_status"]}
                    if o.raw.get("promote_status") else {}),
                 **({"record_warning": o.raw["record_warning"]}
@@ -14677,7 +15071,9 @@ def _publish_body(outcomes: dict, mode: str) -> dict:
 
 
 @app.post("/api/publish")
-def publish(req: PublishRequest, request: Request) -> JSONResponse:
+def publish(req: PublishRequest, request: Request,
+            pre: listing_writes.Precondition = listing_writes.PRECONDITION,
+            ) -> JSONResponse:
     """Publish orchestrator.
 
     No `marketplaces` in the request (every pre-multi client) → the legacy
@@ -14694,7 +15090,37 @@ def publish(req: PublishRequest, request: Request) -> JSONResponse:
         raise HTTPException(400, "mode must be 'draft' or 'live'")
     deps.assert_session_owner(req.session_id, request)
     uid = deps.uid(request)
+    # The client's key for this press of Publish (the body's
+    # idempotency_key, or the Idempotency-Key header). Optional: a client
+    # that sends none gets a server key that names the attempt and replays
+    # nothing, which is every installed app.
+    sent_key = (req.idempotency_key
+                or request.headers.get("idempotency-key") or "").strip()
+    try:
+        attempt_key = publish_attempts.client_key_for(sent_key)
+    except publish_attempts.BadKey as exc:
+        return listing_writes.refusal(400, "bad_idempotency_key", str(exc))
+    targets = _marketplace_targets(req.marketplaces)
+    legacy = not targets or targets == ["ebay"]
+    # A key this listing was already answered under gets that answer again,
+    # and nothing is sent: the client is retrying a request whose response
+    # it lost. Before the precondition, which the first request has moved on.
+    if sent_key and req.mode == "live" and legacy:
+        answered = publish_attempts.answered_before(
+            req.session_id, "ebay", attempt_key)
+        if answered is not None:
+            return JSONResponse(answered,
+                                headers={"Idempotent-Replayed": "true"})
     prev_rec = db.get_listing(req.session_id) or {}
+    # The client's precondition (If-Match: <rev>, or base_updated_at), before
+    # anything is sent anywhere: a publish made from a copy older than the
+    # row would put that copy on the marketplace. None sent: as before.
+    if pre.invalid:
+        return listing_writes.bad_precondition()
+    try:
+        listing_writes.check(pre, prev_rec or None)
+    except listing_writes.ListingChanged as exc:
+        return exc.response()
     # A sold listing is an archive record, not a draft: it says what one
     # finished sale was, and republishing it in place would overwrite that
     # history with a second listing's life (and, for an imported item, ask
@@ -14713,23 +15139,30 @@ def publish(req: PublishRequest, request: Request) -> JSONResponse:
     _restore_server_state(req.session_id, req.listing, prev_rec)
     storage.save_listing(req.session_id, req.listing)
 
-    targets = _marketplace_targets(req.marketplaces)
-
-    if not targets or targets == ["ebay"]:
-        # Legacy path — byte-identical responses; the provider already
-        # persisted the record exactly as the old inline code did (including
-        # racing rules around the background EPS refresh), so no second
-        # upsert here.
+    if legacy:
+        # Legacy path — the provider's own body, with `state` added beside
+        # `outcome_unknown` (and nothing renamed or removed); the provider
+        # already persisted the record exactly as the old inline code did
+        # (including racing rules around the background EPS refresh), so no
+        # second upsert here.
         provider = marketplaces.get("ebay")
         ctx = PublishContext(
             session_id=req.session_id, listing=req.listing, mode=req.mode,
-            base_url=_base_url(request), uid=uid, prev_record=prev_rec)
+            base_url=_base_url(request), uid=uid, prev_record=prev_rec,
+            attempt_key=attempt_key)
         outcome = provider.publish(ctx, provider.creds_for(uid))
         _record_publish_verdict(req.session_id, uid, [outcome], req.mode)
-        return JSONResponse(outcome.raw)
+        body = outcome.raw
+        state = publish_attempts.answer_state(outcome, req.mode)
+        if state and "state" not in body:
+            body["state"] = state
+        if sent_key and state in ("confirmed", "failed"):
+            publish_attempts.remember_answer(outcome.attempt_id, body)
+        return JSONResponse(body)
 
     outcomes = _publish_targets(req.session_id, req.listing, req.mode, targets,
-                                uid, _base_url(request), prev_rec)
+                                uid, _base_url(request), prev_rec,
+                                attempt_key=attempt_key)
     return JSONResponse(_publish_body(outcomes, req.mode))
 
 
@@ -14763,6 +15196,10 @@ def _settle_ending(session_id: str, rec: dict, creds: dict,
     End and Relist so an ending is one thing however it was asked for.
     Raises HTTPException with the seller-facing reason when it cannot."""
     listing = Listing(**(rec.get("listing") or {}))
+    # The record as the caller read it, before eBay was asked: what the
+    # writes below change is worked out against this, and only that goes onto
+    # the row as it is when eBay has answered.
+    read = listing_writes.snapshot(rec)
     # Never end another eBay account's listing: the item id on this record was
     # minted by a store that isn't connected any more, and EndItem would either
     # fail confusingly or (worse) act on the wrong seller's item.
@@ -14813,8 +15250,9 @@ def _settle_ending(session_id: str, rec: dict, creds: dict,
         # the merge: nothing is destroyed for a status change that did not
         # happen, or the record goes on saying the listing is live with
         # nothing left to edit or relist it from.
-        landed = db.upsert_listing(session_id, data,
-                                   status="sold", user_id=uid)
+        landed = listing_writes.save_changes(
+            session_id, read, data, status="sold", fallback_status="sold",
+            user_id=uid, store=db)
         if db.enabled() and not landed:
             log.error("end-listing: eBay ended %s but the status write failed "
                       "— photos kept", session_id)
@@ -14860,8 +15298,9 @@ def _settle_ending(session_id: str, rec: dict, creds: dict,
         # keeps their photos and their work, and the trash button is right
         # there if they want it gone.
         data = rec.get("listing") or {}
-        landed = db.upsert_listing(session_id, data, status="draft",
-                                   user_id=uid)
+        landed = listing_writes.save_changes(
+            session_id, read, data, status="draft", fallback_status="draft",
+            user_id=uid, store=db)
         if db.enabled() and not landed:
             raise errors.StorageUnavailable(
                 "We couldn't update your copy here — refresh in a moment.")
@@ -16386,7 +16825,10 @@ def marketplace_end_listing(marketplace: str, req: SessionOnlyRequest,
     creds = provider.creds_for(uid)
     if not creds:
         raise HTTPException(400, f"Connect {provider.label} first.")
-    data = rec.get("listing") or {}
+    # A copy: `rec` stays the record as read, which the writes below are
+    # judged against, so the ending's own change (this marketplace's entry)
+    # is what reaches the row -- over whatever landed while it was asked.
+    data = listing_writes.snapshot(rec.get("listing") or {})
     ctx = PublishContext(
         session_id=req.session_id,
         listing=Listing(**{k: v for k, v in data.items()
@@ -16433,9 +16875,9 @@ def marketplace_end_listing(marketplace: str, req: SessionOnlyRequest,
     # the lost write is. The record would still say `published`, and the app
     # would go on offering to revise and repromote something that is gone.
     # Same check the eBay end route already makes.
-    landed = db.upsert_listing(req.session_id, data,
-                               status=prev_status or "draft",
-                               user_id=uid or rec.get("user_id"))
+    landed = listing_writes.save_changes(
+        req.session_id, rec, data, fallback_status=prev_status or "draft",
+        user_id=uid or rec.get("user_id"), store=db)
     if db.enabled() and not landed:
         raise errors.StorageUnavailable(
             f"{provider.label} ended the listing, but we couldn't record it "

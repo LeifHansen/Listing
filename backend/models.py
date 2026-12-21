@@ -186,6 +186,15 @@ class MarketplaceState(BaseModel):
     # that take photo BYTES (Etsy) and so cannot be told "same pictures" by
     # a URL. A revise re-sends the photos only when this has moved.
     photo_sig: str = ""
+    # A create sent to this marketplace that has not been answered for:
+    # "pending" while it is on the wire, "unknown" when it went out and the
+    # answer never came back (check the marketplace before publishing
+    # again), "" when nothing is in doubt. Written only by the publish
+    # attempt ledger (services/publish_attempts), whose table is the truth;
+    # this is the copy a card can read after a reload.
+    attempt_state: str = ""
+    attempt_id: str = ""         # the ledger row it names
+    attempt_at: str = ""         # ISO-8601 UTC: when that create was sent
 
 
 class EtsyFields(BaseModel):
@@ -914,6 +923,12 @@ class PublishRequest(BaseModel):
     # entries, the response is the {multi: true, results: {...}} shape and
     # each marketplace succeeds or fails independently.
     marketplaces: list[str] = Field(default_factory=list)
+    # The client's key for this publish: the same value on every retry of
+    # one press of Publish, a new one for the next press. A repeated key is
+    # answered from the first request instead of being sent again. Also
+    # accepted as the Idempotency-Key header; optional, so every client
+    # that never sends one publishes exactly as before.
+    idempotency_key: Optional[str] = None
 
 
 class SessionOnlyRequest(BaseModel):

@@ -61,6 +61,21 @@ class FakeDb:
             self.rows.setdefault(rid, {"id": rid})["listing"] = data
         return self.landed
 
+    def mutate_listing_data(self, rid, mutate, status=None, user_id=None,
+                            **_kw):
+        """The locked read-modify-write a save of an existing row goes
+        through: None for a row this fake does not hold, as the real one
+        answers, and otherwise lands (or not) exactly as upsert_listing."""
+        row = self.rows.get(rid)
+        if row is None:
+            return None
+        self.writes.append(rid)
+        data = mutate(dict(row.get("listing") or {}))
+        if not self.landed:
+            return None
+        row["listing"] = data
+        return data
+
     def delete_listing(self, rid, user_id=None):
         self.deletes.append(rid)
         if self.deleted:
