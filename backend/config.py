@@ -1110,6 +1110,141 @@ def _marketplace_warnings() -> list[str]:
     return warnings
 
 
+# --- AI guard: who may use AI, how much, and what it may cost --------------
+# Package ai-guard (services/ai_guard.py, services/ai_consent.py,
+# services/body_limit.py). Everything here holds whether or not
+# TOKENS_ENABLED is set: billing is the price, these are the controls.
+_OFF_WORDS = ("0", "false", "no", "off")
+
+# The operator's switch. Off answers every AI route with 503 ai_paused and
+# stops provider calls already queued; uploads and manual listing go on.
+AI_ENABLED = os.getenv("AI_ENABLED", "true").strip().lower() not in _OFF_WORDS
+# The seller's recorded agreement (GET/POST /api/ai-consent) is required
+# before anything of theirs goes to an AI provider. ON by default, as the
+# owner requires. Turning it off during a rollout lets app builds that do not
+# yet ask for it keep drafting: login, limits and the budget still hold.
+AI_CONSENT_REQUIRED = (os.getenv("AI_CONSENT_REQUIRED", "true").strip().lower()
+                       not in _OFF_WORDS)
+# A server with no database has no accounts, so nobody can sign in to it and
+# AI is refused there. Local development only: on lets AI run there for
+# whoever calls. Off by default, and ignored in production.
+AI_WITHOUT_ACCOUNTS = (os.getenv("AI_WITHOUT_ACCOUNTS", "false").strip().lower()
+                       in ("1", "true", "yes", "on"))
+# The most the app spends on AI providers (Anthropic, Gemini, SerpApi) in a
+# calendar month (UTC), across every seller. Unset or 0: no cap. Reached, AI
+# pauses for everyone (503 ai_paused) until the month turns.
+AI_MONTHLY_BUDGET_USD = _env_money("AI_MONTHLY_BUDGET_USD", None) or None
+# What the spend above is counted in: dollars per million tokens, and per
+# SerpApi search. Estimates from each provider's list price; set them to the
+# account's real rates.
+AI_COST_ANTHROPIC_INPUT_PER_MTOK = _env_money("AI_COST_ANTHROPIC_INPUT_PER_MTOK", 3.0) or 0.0
+AI_COST_ANTHROPIC_OUTPUT_PER_MTOK = _env_money("AI_COST_ANTHROPIC_OUTPUT_PER_MTOK", 15.0) or 0.0
+AI_COST_GEMINI_INPUT_PER_MTOK = _env_money("AI_COST_GEMINI_INPUT_PER_MTOK", 1.25) or 0.0
+AI_COST_GEMINI_OUTPUT_PER_MTOK = _env_money("AI_COST_GEMINI_OUTPUT_PER_MTOK", 10.0) or 0.0
+SERPAPI_COST_PER_SEARCH = _env_money("SERPAPI_COST_PER_SEARCH", 0.015) or 0.0
+# Provider calls in flight at once, app-wide. A call that finds them all
+# taken waits: a request at most AI_BUSY_WAIT_SECONDS (then 429
+# ai_rate_limited with Retry-After), a background job at most
+# AI_WORKER_WAIT_SECONDS.
+AI_MAX_CONCURRENCY_ANTHROPIC = max(1, _env_int("AI_MAX_CONCURRENCY_ANTHROPIC", 8))
+AI_MAX_CONCURRENCY_GEMINI = max(1, _env_int("AI_MAX_CONCURRENCY_GEMINI", 8))
+AI_MAX_CONCURRENCY_SERPAPI = max(1, _env_int("AI_MAX_CONCURRENCY_SERPAPI", 4))
+AI_BUSY_WAIT_SECONDS = max(0.0, env_float("AI_BUSY_WAIT_SECONDS", 10.0))
+AI_WORKER_WAIT_SECONDS = max(1.0, env_float("AI_WORKER_WAIT_SECONDS", 300.0))
+# Calls already waiting for one provider beyond which a new AI request is
+# answered 429 at once rather than joining the queue.
+AI_MAX_WAITING = max(1, _env_int("AI_MAX_WAITING", 32))
+# How many signed-in sellers the per-account counters keep at once. Those
+# counters never forgive a count to make room (they guard money), so this
+# must stay above the number of sellers active in any 15 minutes.
+AI_ACCOUNT_ROOM = max(64, _env_int("AI_ACCOUNT_ROOM", 4096))
+
+
+def _env_limits(name: str, default: tuple[int, int, int]) -> tuple[int, int, int]:
+    """Three whole numbers "a,b,c": per account per 15 minutes, per account
+    per day (UTC), per address per 15 minutes. 0 means no limit there. A
+    value that is not three numbers keeps the default, logged."""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        a, b, c = (int(x) for x in raw.split(","))
+        if min(a, b, c) < 0:
+            raise ValueError
+        return a, b, c
+    except ValueError:
+        log.warning("%s=%r is not three numbers 'a,b,c' — using %s", name,
+                    raw, ",".join(str(x) for x in default))
+        return default
+
+
+# What each kind of AI work may cost one seller, and one address. One unit:
+#   draft  — an item identified and drafted (an upload with the drafting
+#            pipeline, identify, a split, each listing of enrich/finish-all,
+#            each item of a bulk batch). Sized so a full bulk batch of
+#            250 photos always fits in one window.
+#   group  — a pile of photos sorted into items (bulk upload, re-split)
+#   scan   — a shelf scan
+#   text   — a rewrite: refine, item specifics, relist copy, Etsy category,
+#            each listing of a cross-post review
+#   search — a Google image search (first ask and every re-ask)
+#   fetch  — a reference link added or refreshed for an expert
+#   photo_pass — a photo of a plain upload shown to the orientation screen
+#            (only for a seller who has agreed; past the limit the photos
+#            simply stay as shot, the upload is never refused for it)
+AI_LIMITS = {
+    "draft": _env_limits("AI_LIMIT_DRAFT", (300, 1500, 600)),
+    "group": _env_limits("AI_LIMIT_GROUP", (12, 60, 24)),
+    "scan": _env_limits("AI_LIMIT_SCAN", (40, 200, 80)),
+    "text": _env_limits("AI_LIMIT_TEXT", (240, 1200, 480)),
+    "search": _env_limits("AI_LIMIT_SEARCH", (240, 1000, 480)),
+    "fetch": _env_limits("AI_LIMIT_FETCH", (20, 60, 40)),
+    "photo_pass": _env_limits("AI_LIMIT_PHOTO_PASS", (400, 2000, 800)),
+}
+
+# Request intake (services/body_limit.py): the largest body each kind of
+# route takes, refused from Content-Length before a byte is read and counted
+# again as the body streams. Bytes.
+_MIB = 1024 * 1024
+REQUEST_MAX_BYTES = max(64 * 1024, _env_int("REQUEST_MAX_BYTES", 4 * _MIB))
+# /api/upload, /api/upload-more, /api/bulk/upload: 400 MB of photos (the
+# batch cap) plus the multipart framing.
+REQUEST_MAX_UPLOAD_BYTES = max(_MIB, _env_int("REQUEST_MAX_UPLOAD_BYTES", 404 * _MIB))
+# One photo per part on those routes (the handlers' 60 MB per image).
+REQUEST_MAX_PHOTO_BYTES = max(_MIB, _env_int("REQUEST_MAX_PHOTO_BYTES", 60 * _MIB))
+# The single-photo studio and cutout routes: a photo plus a mask.
+REQUEST_MAX_IMAGE_BYTES = max(_MIB, _env_int("REQUEST_MAX_IMAGE_BYTES", 80 * _MIB))
+# A listing video (eBay's own cap is 150 MB).
+REQUEST_MAX_VIDEO_BYTES = max(_MIB, _env_int("REQUEST_MAX_VIDEO_BYTES", 151 * _MIB))
+# The shelf scan: up to 8 frames, each at most SHELF_SCAN_FRAME_BYTES, and
+# each re-encoded to at most SHELF_SCAN_SIDE pixels before it is sent.
+SHELF_SCAN_FRAME_BYTES = max(256 * 1024, _env_int("SHELF_SCAN_FRAME_BYTES", 8 * _MIB))
+SHELF_SCAN_SIDE = max(256, _env_int("SHELF_SCAN_SIDE", 1024))
+
+
+def _env_pair(name: str, default: tuple[int, int]) -> tuple[int, int]:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        a, b = (int(x) for x in raw.split(","))
+        if min(a, b) < 0:
+            raise ValueError
+        return a, b
+    except ValueError:
+        log.warning("%s=%r is not two numbers 'a,b' — using %s", name, raw,
+                    ",".join(str(x) for x in default))
+        return default
+
+
+# Upload throttles (/api/upload, /api/upload-more, /api/bulk/upload), per
+# signed-in seller and per address, per 15 minutes: requests, and megabytes
+# (counted in 8 MB steps, a step rounded up). "account,address"; 0 means no
+# limit there.
+UPLOAD_LIMIT_REQUESTS = _env_pair("UPLOAD_LIMIT_REQUESTS", (300, 600))
+UPLOAD_LIMIT_MB = _env_pair("UPLOAD_LIMIT_MB", (4096, 8192))
+
+
 # --- Config warnings -------------------------------------------------------
 # The credentials an operator types by hand into `fly secrets`. Each is paired
 # with the value this module actually resolved, so a name that has a working

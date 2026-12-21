@@ -78,7 +78,49 @@ def _client() -> Anthropic:
                 _CLIENT = Anthropic(api_key=config.ANTHROPIC_API_KEY,
                                     timeout=_AI_TIMEOUT_SECONDS,
                                     max_retries=_AI_MAX_RETRIES)
-    return _CLIENT
+    return _Guarded(_CLIENT)
+
+
+class _Guarded:
+    """The shared client as every caller gets it: each messages.create held
+    to the AI guard (services/ai_guard) -- refused while AI is paused or the
+    seller of the drafting job running it has withdrawn, waiting its turn
+    under the ceiling on calls in flight, and metered (tokens and estimated
+    cost) into the month's AI usage whether or not billing is on. The one
+    place every Anthropic call passes, so no caller can forget it.
+
+    with_options keeps the guard; anything else is the client's own."""
+    __slots__ = ("_inner",)
+
+    def __init__(self, inner) -> None:
+        self._inner = inner
+
+    @property
+    def messages(self) -> "_GuardedMessages":
+        return _GuardedMessages(self._inner.messages)
+
+    def with_options(self, **options) -> "_Guarded":
+        return _Guarded(self._inner.with_options(**options))
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+class _GuardedMessages:
+    __slots__ = ("_inner",)
+
+    def __init__(self, inner) -> None:
+        self._inner = inner
+
+    def create(self, *args, **kwargs):
+        from . import ai_guard
+        with ai_guard.call("anthropic"):
+            resp = self._inner.create(*args, **kwargs)
+        ai_guard.record_anthropic(resp)
+        return resp
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
 
 
 def ai_error_message(exc: Exception) -> tuple[int, str]:
@@ -87,7 +129,15 @@ def ai_error_message(exc: Exception) -> tuple[int, str]:
     Turns raw SDK errors into a clear reason the UI can show — especially the
     two limits a seller actually hits: rate limits and an exhausted credit
     balance. Uses status_code + message text so it survives SDK version drift.
+
+    An AI guard refusal (paused, busy, agreement withdrawn) keeps its own
+    status and sentence; the request's middleware puts its code back on the
+    answer (services/body_limit).
     """
+    from . import ai_guard
+    refusal = ai_guard.as_refusal(exc)
+    if refusal is not None:
+        return refusal.status_code, str(refusal.detail)
     google = google_ai.error_message(exc)
     if google is not None:
         return google
@@ -101,8 +151,9 @@ def ai_error_message(exc: Exception) -> tuple[int, str]:
         return 402, ("The Anthropic account is out of credits. Top it up at "
                      "console.anthropic.com to keep generating listings.")
     if status in (401, 403) or "authentication" in body or "x-api-key" in body:
-        return 400, ("The AI credentials on the server are missing or invalid "
-                     "(check ANTHROPIC_API_KEY).")
+        return 400, ("The AI service isn't set up correctly on the server "
+                     "right now. Try again later, or write the listing "
+                     "yourself.")
     if "connection" in body or "timed out" in body or "timeout" in body:
         return 503, ("Couldn't reach the AI service — check the connection and "
                      "try again in a moment.")

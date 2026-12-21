@@ -316,3 +316,62 @@ def support_reference() -> str:
 # share it; handlers call it by this name, which is the one a test patches
 # to keep that work from starting.
 in_background = background.run_in_background
+
+
+# --- ai-guard: the AI gate ---------------------------------------------------
+# One gate in front of every route that sends a seller's photos or words to an
+# AI provider (Anthropic, Google's Gemini, Google Search through SerpApi). It
+# holds whatever TOKENS_ENABLED says: billing is the price, this is who may
+# ask at all and how much. The refusals are BACKEND section 4's contract:
+#   401 {"code": "login_required"}
+#   503 {"code": "ai_paused"}             (operator switch or monthly budget)
+#   428 {"code": "ai_consent_required", "consent": {version, recipients, ...}}
+#   429 {"code": "ai_rate_limited"}       with Retry-After
+# each with a `detail` sentence a seller can act on, which is all an app built
+# before the codes existed reads. The token charge (charge_ai) still follows
+# the gate where a route bills.
+
+def ai_gate(request: Request, cls: str, units: int = 1) -> Optional[str]:
+    """Admit `units` of `cls` work (config.AI_LIMITS) for this caller, or
+    raise the refusal. Returns the seller's id: None only on a server with
+    no accounts where the local-development switch lets AI run anyway.
+
+    Order: signed in, not paused, a current AI agreement, within the
+    address's and the seller's limits and the providers' queues. A route
+    whose units are known only after reading its body (a pile of photos)
+    calls this once it knows them; services/body_limit has already run the
+    first three steps before the body was read."""
+    from ..services import ai_guard
+
+    user_id = uid(request)
+    ai_guard.admit_caller(user_id, limit_client(request), cls, units)
+    return user_id
+
+
+def ai_allowed(user_id: Optional[str]) -> bool:
+    """For work running outside a request (a job thread): whether this
+    seller's content may still go to a provider now -- not paused, agreement
+    still current. A revoke or a pause seen here stops the job at its next
+    item instead of after the whole batch."""
+    from ..services import ai_guard
+
+    return ai_guard.may_send(user_id)
+
+
+async def ai_screen(request: Request, photos: int) -> bool:
+    """For a plain upload, which asks nothing of AI and is never refused for
+    it: whether its photo pass may still show the photos to the orientation
+    screen (a seller who has agreed, within the photo_pass limit). On yes,
+    the rest of this request's photo pass may screen. Awaited by the async
+    handler itself, so the permission lands in the handler's own context,
+    which the threadpool then copies into the pass."""
+    from starlette.concurrency import run_in_threadpool
+
+    from ..services import ai_guard
+
+    user_id = await run_in_threadpool(uid, request)
+    allowed = await run_in_threadpool(ai_guard.may_screen, user_id,
+                                      limit_client(request), photos)
+    if allowed:
+        ai_guard.let_the_photo_pass_screen(user_id)
+    return allowed

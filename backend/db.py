@@ -21,6 +21,7 @@ from typing import Optional, Sequence
 from sqlalchemy import (DateTime, Float, Index, JSON, String, UniqueConstraint,
                         and_, create_engine, delete, func, or_, select, text,
                         update)
+from sqlalchemy import BigInteger  # ai-guard: AiUsage.micros
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
@@ -726,6 +727,48 @@ class SpentTicket(Base):
     jti: Mapped[str] = mapped_column(String(64), primary_key=True)
     expires_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True),
                                                      index=True)
+
+
+# --- ai-guard: AI consent and the AI usage meter ------------------------------
+
+class AiConsentEvent(Base):
+    """One answer a seller gave about AI processing: "grant" or "revoke",
+    with the version they were shown, the recipients that version named, the
+    platform and build that asked, and when. Append-only: the account's
+    current state is its latest row, and the rows before it are the record
+    of what was agreed to and when (services/ai_consent). No foreign key,
+    like every table here: ai_forget_account removes an account's rows."""
+    __tablename__ = "ai_consent_events"
+    __table_args__ = (
+        Index("ix_ai_consent_events_user_created", "user_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(8))
+    version: Mapped[str] = mapped_column(String(40))
+    policy_rev: Mapped[str] = mapped_column(String(16))
+    recipients: Mapped[list] = mapped_column(JSON, default=list)
+    platform: Mapped[str] = mapped_column(String(16), default="")
+    build: Mapped[str] = mapped_column(String(40), default="")
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AiUsage(Base):
+    """AI work counted per (scope, period, kind). Scope "app" is the whole
+    app's provider bill for a month ("YYYY-MM"), kind the provider, with the
+    estimated cost in millionths of a dollar -- what AI_MONTHLY_BUDGET_USD
+    is held to. Scope "u:<user id>" is one seller's work for a day
+    ("YYYY-MM-DD"), kind the cost class -- the daily quota. Counted whether
+    or not token billing is on (services/ai_guard)."""
+    __tablename__ = "ai_usage"
+
+    scope: Mapped[str] = mapped_column(String(80), primary_key=True)
+    period: Mapped[str] = mapped_column(String(10), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(24), primary_key=True)
+    units: Mapped[int] = mapped_column(default=0)
+    micros: Mapped[int] = mapped_column(BigInteger, default=0)
+    updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
 
 
 # Lightweight migrations for databases created before a column existed. Each
@@ -4805,3 +4848,205 @@ def _knowledge_dict(row) -> dict:
         "last_fetched": row.last_fetched.isoformat() if row.last_fetched else "",
         "fetch_error": row.fetch_error,
     }
+
+
+# --- ai-guard: AI consent and the AI usage meter (functions) ------------------
+
+def _consent_dict(row) -> dict:
+    return {
+        "id": row.id,
+        "user_id": row.user_id,
+        "action": row.action,
+        "version": row.version,
+        "policy_rev": row.policy_rev,
+        "recipients": list(row.recipients or []),
+        "platform": row.platform or "",
+        "build": row.build or "",
+        "created_at": row.created_at.isoformat() if row.created_at else "",
+    }
+
+
+def _latest_consent_row(s, user_id: str):
+    return s.execute(
+        select(AiConsentEvent)
+        .where(AiConsentEvent.user_id == user_id)
+        .order_by(AiConsentEvent.created_at.desc(), AiConsentEvent.id.desc())
+        .limit(1)).scalars().first()
+
+
+def ai_consent_latest(user_id: str):
+    """The account's latest AI consent event as a dict; None when it has
+    none (or no database is configured); UNAVAILABLE when a database is
+    configured but the read failed. Every gated request reads this, and the
+    gate fails CLOSED on UNAVAILABLE: a blip must not read as consent."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return None
+        with Session(eng) as s:
+            row = _latest_consent_row(s, str(user_id or ""))
+            return _consent_dict(row) if row is not None else None
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: ai_consent_latest failed: {exc}")
+        return UNAVAILABLE
+
+
+def ai_consent_add(user_id: str, action: str, version: str, policy_rev: str,
+                   recipients: Sequence[str], platform: str = "",
+                   build: str = "") -> Optional[dict]:
+    """Append one consent event for the account and return the account's
+    latest event afterwards.
+
+    Idempotent: when the latest event already says the same action for the
+    same version and recipients, nothing is written and that event is
+    returned. Serialised on the user's row, so two grants sent at once write
+    one event. None when no database is configured. Raises
+    StorageUnavailable when the event could not be written -- the seller
+    must not be told an agreement or a withdrawal was recorded when it was
+    not."""
+    if action not in ("grant", "revoke"):
+        raise ValueError(f"unknown consent action {action!r}")
+    recipients = sorted({str(r)[:40] for r in recipients or ()})
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return None
+        with Session(eng) as s:
+            s.get(User, str(user_id), with_for_update=True)
+            latest = _latest_consent_row(s, str(user_id))
+            if (latest is not None and latest.action == action
+                    and latest.version == version
+                    and sorted(latest.recipients or []) == recipients):
+                out = _consent_dict(latest)
+                s.commit()
+                return out
+            row = AiConsentEvent(
+                id=_uuid.uuid4().hex, user_id=str(user_id), action=action,
+                version=str(version)[:40], policy_rev=str(policy_rev)[:16],
+                recipients=recipients, platform=str(platform or "")[:16],
+                build=str(build or "")[:40], created_at=_now())
+            # Two events in the same instant would sort by id; keep the
+            # newest strictly later than whatever stands now.
+            if latest is not None and latest.created_at is not None:
+                prior = latest.created_at
+                if prior.tzinfo is None:
+                    prior = prior.replace(tzinfo=_dt.timezone.utc)
+                if row.created_at <= prior:
+                    row.created_at = prior + _dt.timedelta(microseconds=1)
+            s.add(row)
+            s.commit()
+            return _consent_dict(row)
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: ai_consent_add failed: {exc}")
+        raise StorageUnavailable(
+            "Couldn't save your AI choice just now. Try again in a moment."
+        ) from exc
+
+
+def ai_consent_history(user_id: str, limit: int = 20) -> list[dict]:
+    """The account's consent events, newest first. [] on any failure."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return []
+        with Session(eng) as s:
+            rows = s.execute(
+                select(AiConsentEvent)
+                .where(AiConsentEvent.user_id == str(user_id or ""))
+                .order_by(AiConsentEvent.created_at.desc(),
+                          AiConsentEvent.id.desc())
+                .limit(max(1, int(limit)))).scalars().all()
+            return [_consent_dict(r) for r in rows]
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: ai_consent_history failed: {exc}")
+        return []
+
+
+def _ai_forget_account(s, user_id: str) -> None:
+    """In the caller's open transaction: delete the account's AI consent
+    events and its own usage counters. For delete_user, which must erase
+    everything keyed to the person in one commit."""
+    s.execute(delete(AiConsentEvent).where(
+        AiConsentEvent.user_id == str(user_id)))
+    s.execute(delete(AiUsage).where(AiUsage.scope == f"u:{user_id}"))
+
+
+def ai_forget_account(user_id: str) -> bool:
+    """_ai_forget_account in a transaction of its own. False on failure."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return True
+        with Session(eng) as s:
+            _ai_forget_account(s, str(user_id))
+            s.commit()
+            return True
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: ai_forget_account failed: {exc}")
+        return False
+
+
+def ai_usage_add(scope: str, period: str, kind: str, units: int = 0,
+                 micros: int = 0, cap_units: Optional[int] = None,
+                 cap_micros: Optional[int] = None) -> Optional[dict]:
+    """Count `units` (and `micros`, millionths of a dollar) on one row,
+    atomically: {"ok", "units", "micros"} after the change.
+
+    With `cap_units` or `cap_micros` the row may not pass it: {"ok": False}
+    and nothing counted when this would. Row-locked, so two callers cannot
+    both squeeze under a cap. {"ok": True, ...zeros} when no database is
+    configured; None on a database error (the caller decides whether that
+    fails open)."""
+    key = (str(scope)[:80], str(period)[:10], str(kind)[:24])
+    units, micros = int(units or 0), int(micros or 0)
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return {"ok": True, "units": 0, "micros": 0}
+        with Session(eng) as s:
+            row = s.get(AiUsage, key, with_for_update=True)
+            if row is None:
+                row = AiUsage(scope=key[0], period=key[1], kind=key[2],
+                              units=0, micros=0, updated_at=_now())
+                s.add(row)
+                try:
+                    s.flush()
+                except IntegrityError:
+                    s.rollback()
+                    row = s.get(AiUsage, key, with_for_update=True)
+                    if row is None:
+                        raise
+            have_units, have_micros = int(row.units or 0), int(row.micros or 0)
+            if ((cap_units is not None and units > 0
+                 and have_units + units > cap_units)
+                    or (cap_micros is not None and micros > 0
+                        and have_micros + micros > cap_micros)):
+                s.commit()
+                return {"ok": False, "units": have_units, "micros": have_micros}
+            row.units = max(0, have_units + units)
+            row.micros = max(0, have_micros + micros)
+            row.updated_at = _now()
+            s.commit()
+            return {"ok": True, "units": int(row.units),
+                    "micros": int(row.micros)}
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: ai_usage_add failed: {exc}")
+        return None
+
+
+def ai_usage(period: str, scope: str = "app") -> Optional[list[dict]]:
+    """Every kind counted for (scope, period): [{kind, units, micros}].
+    [] with no database; None on a database error."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return []
+        with Session(eng) as s:
+            rows = s.execute(select(AiUsage).where(
+                AiUsage.scope == str(scope), AiUsage.period == str(period))
+                .order_by(AiUsage.kind)).scalars().all()
+            return [{"kind": r.kind, "units": int(r.units or 0),
+                     "micros": int(r.micros or 0)} for r in rows]
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: ai_usage failed: {exc}")
+        return None

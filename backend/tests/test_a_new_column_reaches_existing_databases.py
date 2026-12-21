@@ -94,6 +94,13 @@ SHIPPED = {
     ),
     # Connect tickets already used, until they expire: create_all makes it.
     "spent_tickets": ("expires_at", "jti"),
+    # AI consent answers and the AI usage meter (ai-guard): create_all
+    # makes them.
+    "ai_consent_events": (
+        "action", "build", "created_at", "id", "platform", "policy_rev",
+        "recipients", "user_id", "version",
+    ),
+    "ai_usage": ("kind", "micros", "period", "scope", "units", "updated_at"),
     "notifications": (
         "body", "created_at", "data", "dedupe_key", "id", "kind",
         "listing_id", "read_at", "title", "user_id",
