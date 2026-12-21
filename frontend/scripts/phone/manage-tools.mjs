@@ -33,6 +33,9 @@ function store(t, extra = {}) {
           status: "SCHEDULED", start_at: iso(now + 3 * DAY), end_at: iso(now + 10 * DAY),
           count: 8, source: "seller_hub", editable: false, read_only_reason: "uses a coupon",
           seller_hub_url: "https://example.invalid/hub" },
+        { id: "s3", name: "Autumn weekend", percent_off: 10, status: "ENDED",
+          start_at: iso(now - 20 * DAY), end_at: iso(now - 13 * DAY), count: 4, source: "app",
+          editable: false, item_ids: [] },
       ] },
       "/api/ebay/store-categories": { store: true, checked: true, categories: [
         { id: 1, name: "Vintage Tees", level: 1 }, { id: 2, name: "Denim", level: 1 },
@@ -704,6 +707,19 @@ export const legs = [
       await flat(t, page, "the Sales list scrolls sideways");
       t.none(await t.axe(page, { include: ["[data-sales]"] }), "axe, Sales list");
       await t.shot(page, "sales");
+
+      // An ended sale folds away under "Ended"; opened, it reads at full
+      // contrast (its Ended pill was drawn in the faint ink).
+      await page.locator("[data-sales]").getByRole("button", { name: /^Ended/ }).click();
+      await settle(page, 300);
+      const endedScope = '[data-sales] section[aria-label="Ended"]';
+      const ended = await page.evaluate((sel) => document.querySelectorAll(`${sel} article`).length, endedScope);
+      t.expect(ended === 1, `opening Ended shows ${ended} sales`);
+      t.none(await page.evaluate((sel) => window.__phone.smallText({ scope: sel }), endedScope),
+        "ended sale text too small to read");
+      t.none(await t.axe(page, { include: [endedScope] }), "axe, an ended sale");
+      await page.locator(endedScope).scrollIntoViewIfNeeded();
+      await t.shot(page, "sales-ended");
 
       // A new sale is a sheet that fits the screen and asks before it types.
       await page.locator("[data-sales]").getByRole("button", { name: "New sale", exact: true }).first().click();

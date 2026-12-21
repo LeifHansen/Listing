@@ -31,13 +31,19 @@ export function SaleCard({ event, onViewListings, onEdit, onEnd, busy }) {
   const progress = live ? saleProgress(event) : 0;
   const pct = event.percent_off;
   return (
+    // An ended sale is set back by its grey tile, its Ended pill and no
+    // shadow, not by fading the card: at 75% opacity its dates, counts and
+    // pill fell under a readable contrast.
     <article className={cn(
-      "rounded-card border border-line bg-card p-4 flex flex-col gap-3 shadow-card",
-      state === "ended" && "opacity-75",
+      "rounded-card border border-line bg-card p-4 flex flex-col gap-3",
+      state === "ended" ? "shadow-none" : "shadow-card",
     )}>
       <header className="flex items-start gap-3">
-        <div className="shrink-0 grid place-items-center rounded-tile bg-blue-soft text-blue-ink
-          font-display font-bold tabular-nums size-14 text-19 leading-none">
+        <div className={cn(
+          "shrink-0 grid place-items-center rounded-tile font-display font-bold tabular-nums",
+          "size-14 text-19 leading-none",
+          state === "ended" ? "bg-bg-sunken text-ink-secondary" : "bg-blue-soft text-blue-ink",
+        )}>
           {pct != null ? `${Math.round(pct)}%` : "—"}
           <span className="text-12 font-semibold -mt-2">{pct != null ? "off" : "varies"}</span>
         </div>
