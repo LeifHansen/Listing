@@ -166,8 +166,12 @@ describe("Home when the server cannot be reached", () => {
     expect(calls.some((c) => c.startsWith("/api/listings"))).toBe(true);
     expect(text()).not.toContain("Can’t reach Thryft Shop");
     expect(text()).toContain("List an item");
-    expect(text()).toContain("Good");
-    expect(text()).toContain("seller");
+    // The greeting names the seller again. Its first words follow the
+    // clock, so every one of them is allowed: a run after midnight is
+    // greeted differently, and that is not what this test is about.
+    expect(host.querySelector("h1")?.textContent).toMatch(
+      /^(Good (morning|afternoon|evening)|Burning the midnight oil), seller$/,
+    );
   });
 });
 
