@@ -174,6 +174,8 @@ describe("coming back to a list", () => {
 
     mount({ total: 300, listKey: "manage:inactive" });
     expect(rows()).toBe(40);
+    // The first list's count is still there for a remount to find.
+    expect(rememberedRows("manage:active")).toBe(80);
 
     mount({ total: 300, listKey: "manage:active" });
     // While mounted, coming back to a list is a new question asked from the
