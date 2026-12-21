@@ -136,39 +136,22 @@ const ORIGIN_META = {
     tip: "Created with Thryft Shop. Fully editable here and in eBay Seller Hub — no restrictions.",
   },
   imported: {
-    label: "eBay import",
+    // The word, in the app's own pill. This chip used to redraw eBay's
+    // wordmark -- its four brand colours, in italic -- and that is eBay's
+    // trademark, which the app has no licence to draw (store review,
+    // SR-11). Naming the marketplace in words is a plain description, and
+    // a screen reader hears it once, as one word.
+    label: "eBay",
     tone: "neutral",
     tip: "Published on eBay, mirrored here. Fully editable from this app — edited photos upload as fresh copies to eBay. Two limits: the format (auction vs Buy It Now) can't be changed after publishing, and listings with variations aren't supported yet.",
   },
 };
 
-// The eBay wordmark, per-letter brand colors — instantly readable as "this
-// lives on eBay" without spelling it out. One image to a screen reader,
-// called eBay, rather than four letters read one by one.
-function EbayMark({ className }) {
-  return (
-    <span role="img" aria-label="eBay"
-      /* font-sans is explicit: this sits inside a TagPill, which is font-display,
-         and the wordmark must not inherit Fredoka (no italic, no 800). */
-      className={cn("font-sans font-extrabold italic tracking-tight leading-none select-none", className)}>
-      <span style={{ color: "#E53238" }}>e</span>
-      <span style={{ color: "#0064D2" }}>b</span>
-      <span style={{ color: "#F5AF02" }}>a</span>
-      <span style={{ color: "#86B817" }}>y</span>
-    </span>
-  );
-}
-
 // One origin chip, used on cards and in the legend. A mouse gets the rules
-// on hover; with `explain`, a press opens them. Imported listings show the
-// eBay mark instead of a text label.
+// on hover; with `explain`, a press opens them.
 function OriginChip({ kind, className, explain = false }) {
   const meta = ORIGIN_META[kind] || ORIGIN_META.app;
-  const pill = (
-    <TagPill tone={meta.tone}>
-      {kind === "imported" ? <EbayMark className="text-12" /> : meta.label}
-    </TagPill>
-  );
+  const pill = <TagPill tone={meta.tone}>{meta.label}</TagPill>;
   if (explain) return <Explained text={meta.tip} className={className}>{pill}</Explained>;
   return <span title={meta.tip} className={cn("cursor-help", className)}>{pill}</span>;
 }

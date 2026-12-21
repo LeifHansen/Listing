@@ -28,7 +28,7 @@ export function InfoTip({ text, label, className }) {
 }
 
 // Explained — the same bubble, opened by pressing the thing it explains: a
-// chip ("AI: low", "Auction", "eBay import") whose meaning used to be a
+// chip ("AI: low", "Auction", "eBay") whose meaning used to be a
 // `title` that only a mouse could reach. The chip becomes the button; its
 // own words are the button's name and the explanation is its description.
 // Without `text` the chip is drawn as it was, a plain label.

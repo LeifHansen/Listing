@@ -9,6 +9,10 @@
  * does that by default, and it stopped saying "medium" for a level the AI
  * never gave. The "Bid" before an auction's price was faded to 2.2:1, and
  * the eBay wordmark was four letters to a screen reader.
+ *
+ * The imported listing's chip now says "eBay" in words, in the app's own
+ * pill: the wordmark it drew in eBay's four brand colours is eBay's
+ * trademark, which the app has no licence to draw (store review, SR-11).
  */
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -118,14 +122,37 @@ describe("the origin chip", () => {
   it("opens the rules for an eBay import on a press with explain", () => {
     mount(<OriginBadge item={{ id: "ebay-123" }} explain />);
     expectExplains(host.querySelector("button"), {
-      name: "", says: "the format (auction vs Buy It Now) can't be changed",
+      name: "eBay", says: "the format (auction vs Buy It Now) can't be changed",
     });
   });
 
-  it("names the eBay wordmark once, as eBay, not as four letters", () => {
+  it("names eBay once, as one word, not as four letters", () => {
     mount(<OriginBadge item={{ id: "ebay-123" }} />);
-    const mark = host.querySelector('[aria-label="eBay"]');
-    expect(mark.getAttribute("role")).toBe("img");
+    const pill = host.firstElementChild.firstElementChild;
+    expect(pill.childNodes).toHaveLength(1);
+    expect(pill.firstChild.nodeType).toBe(Node.TEXT_NODE);
+    expect(pill.textContent).toBe("eBay");
+  });
+
+  it("says eBay in the app's own pill, not in eBay's wordmark or its colours", () => {
+    mount(
+      <>
+        <OriginBadge item={{ id: "ebay-123" }} explain />
+        <OriginBadge item={{ id: "ebay-123" }} />
+      </>,
+    );
+    const chips = host.querySelectorAll("button, span[title]");
+    expect(chips).toHaveLength(2);
+    for (const chip of chips) {
+      expect(chip.textContent).toBe("eBay");
+      expect(chip.querySelectorAll("[style]")).toHaveLength(0);
+      expect(chip.querySelector('[role="img"]')).toBeNull();
+      expect(chip.querySelector(".italic")).toBeNull();
+      // The pill's own type and ink, like every other chip's.
+      const pill = chip.querySelector(".rounded-full");
+      expect(pill.className).toContain("font-display");
+      expect(pill.className).toContain("text-ink-secondary");
+    }
   });
 
   it("is unchanged without explain, so a card's corner styling still reaches its pill", () => {
