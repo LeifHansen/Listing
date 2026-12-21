@@ -37,12 +37,20 @@ const SIGNED_IN = {
 };
 
 // What the network does right now: "down" rejects every request the way a
-// dropped connection does; "up" answers from the table.
+// dropped connection does; "hanging" never answers, the way a dead spot
+// does, until the request layer gives up on it; "up" answers from the table.
 let network;
 let table;
 
-function respond(path) {
+function respond(path, opts) {
   if (network === "down") return Promise.reject(new TypeError("Failed to fetch"));
+  if (network === "hanging") {
+    return new Promise((resolve, reject) => {
+      opts?.signal?.addEventListener("abort", () => {
+        reject(Object.assign(new Error("The operation was aborted."), { name: "AbortError" }));
+      });
+    });
+  }
   const key = Object.keys(table).find((k) => path.startsWith(k));
   const body = key ? table[key] : null;
   return Promise.resolve({
@@ -87,7 +95,7 @@ const asked = (path) => fetch.mock.calls.filter(([u]) => String(u).startsWith(pa
 beforeEach(() => {
   network = "up";
   table = { ...SIGNED_IN };
-  vi.stubGlobal("fetch", vi.fn((url) => respond(String(url))));
+  vi.stubGlobal("fetch", vi.fn((url, opts) => respond(String(url), opts)));
   localStorage.clear();
   sessionStorage.clear();
 });
@@ -217,6 +225,25 @@ describe("a launch with no reachable server", () => {
     await flush();
     expect(asked("/api/auth/me")).toBe(2);
     expect(get().user.id).toBe(7);
+    await act(async () => { root.unmount(); });
+  });
+
+  // Added on review: in a dead spot a request is not refused, it hangs, and
+  // the 90 s any request is allowed kept a signed-in seller on the
+  // signed-out app for a minute and a half before any of the above began.
+  it("gives up on a question that hangs well before the 90 s a request is allowed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    // A launch that did reach the server remembers who it confirmed.
+    const first = await mount();
+    await act(async () => { first.root.unmount(); });
+
+    network = "hanging";
+    const { get, root } = await mount();
+    expect(get().authStatus).toBe("checking");
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+    await flush();
+    expect(get().authStatus).toBe("unreachable");
+    expect(get().user?.id).toBe(7);
     await act(async () => { root.unmount(); });
   });
 

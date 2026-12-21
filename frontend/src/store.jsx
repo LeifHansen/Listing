@@ -449,6 +449,14 @@ const AUTH_RECHECK_AWAY_MS = 60000;
 // the network coming back ask at once, whatever is left of the wait.
 const AUTH_RETRY_MS = [2000, 5000, 15000, 30000];
 
+// How long one ask of who is signed in may take before it counts as no
+// answer. Not the 90 s every other request gets: in a dead spot a request
+// is not refused, it just hangs, and until this ask ends a signed-in seller
+// sees the signed-out app. A server that answers at all answers this small
+// read in well under this; one that does not is "unreachable", which shows
+// the seller this device last confirmed and keeps asking.
+const AUTH_ASK_TIMEOUT_MS = 15000;
+
 // The running batch, kept under the seller's account (lib/localPrefs) so the
 // next seller on this device is never handed it.
 function readSavedBulk(userId) {
@@ -1055,7 +1063,7 @@ export function AppProvider({ children }) {
           await tokenReady();
           if (!storedToken()) res = { user: null };
         }
-        if (!res) res = await api("/api/auth/me");
+        if (!res) res = await api("/api/auth/me", { timeoutMs: AUTH_ASK_TIMEOUT_MS });
         if (overtaken()) {
           stale = true;
           return;
