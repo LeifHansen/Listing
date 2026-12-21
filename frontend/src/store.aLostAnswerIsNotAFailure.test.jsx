@@ -188,11 +188,28 @@ describe("a buyer message whose answer is lost", () => {
     ]);
   });
 
-  it("is marked not sent when the thread does not have it", async () => {
+  it("shows as sent when the thread has it with the spacing the server keeps", async () => {
+    routes["POST /api/messages/send"] = "drop";
+    routes["GET /api/messages/c1"] = { messages: [
+      { id: "m9", from_me: true, text: "Still available?\nYes, $20 firm.", sent_at: "2026-12-20T10:00:00Z" },
+    ] };
+    const get = await mount();
+    let sent;
+    await act(async () => {
+      sent = await get().sendMessage("c1", "Still available?  \n  Yes,  $20 firm.");
+    });
+    expect(sent).toBe(true);
+    expect(get().threads.c1.messages).toEqual([expect.objectContaining({ id: "m9" })]);
+  });
+
+  // Changed on review: this used to be "marked not sent". The thread is read
+  // back from the marketplace, which can lag a send, so a message missing
+  // from it may still reach the buyer, and "not sent" invites a second copy.
+  it("stays unconfirmed when the thread does not have it yet", async () => {
     const { get, sent } = await sending({ messages: [] });
     expect(sent).toBe(false);
     expect(get().threads.c1.messages).toEqual([
-      expect.objectContaining({ failed: true, unconfirmed: false }),
+      expect.objectContaining({ failed: true, unconfirmed: true }),
     ]);
   });
 

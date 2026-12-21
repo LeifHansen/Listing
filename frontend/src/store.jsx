@@ -1390,9 +1390,14 @@ export function AppProvider({ children }) {
     // removing it, so nobody loses what they typed.
     const pendingId = `pending-${Date.now()}`;
     // How many times this text is in the thread already, as sent by the
-    // seller: what a lost answer is checked against (below).
+    // seller: what a lost answer is checked against (below). Compared the
+    // way the server keeps it: it sends at most 2,000 characters and reads
+    // the thread back with runs of spaces collapsed and every line trimmed
+    // (services/ebay_messages.py), so the words as typed are not always the
+    // words read back.
+    const said = (s) => String(s || "").slice(0, 2000).replace(/\s+/g, " ").trim();
     const mine = (list) => (list || []).filter((m) => m.from_me && !m.pending && !m.failed
-      && (m.text || "").trim() === body).length;
+      && said(m.text) === said(body)).length;
     const sentBefore = mine(threadsNow.current[id]?.messages);
     setThreads((t) => ({
       ...t,
@@ -1431,7 +1436,11 @@ export function AppProvider({ children }) {
             loadMessages();
             return true;
           }
-          unconfirmed = false;   // asked, and it is not there: it was not sent
+          // Not there is not proof it was not sent: the marketplace's thread
+          // can lag a send, and which messages are the seller's is its say
+          // (an author it does not flag is matched by username). So it stays
+          // unconfirmed -- a plain "not sent" is what gets a buyer the same
+          // message twice.
         } catch (checkError) { /* still unknown */ }
       }
       setThreads((t) => ({
