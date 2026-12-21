@@ -13561,6 +13561,39 @@ def _adopt_imported_images(listing_id: str, rec: dict) -> list[str]:
         # Archived — its session dir is purged on sale; adopting here would
         # re-download photos for a listing that can't be edited anyway.
         return []
+    with _adopt_lock(listing_id):
+        # Decided again on the row as it is now: a run that held the lock may
+        # have adopted the photos while this one waited, and its files are
+        # exactly what the clear below would otherwise remove.
+        try:
+            fresh = db.get_listing(listing_id) if db.enabled() else None
+        except errors.StorageUnavailable:
+            fresh = None
+        mine = (fresh or {}).get("listing") or {}
+        if mine.get("images") and _reachable(listing_id, mine["images"]):
+            rec["listing"] = dict(mine)
+            return list(mine["images"])
+        return _adopt_locked(listing_id, rec, listing)
+
+
+# One adoption at a time per listing. Adoption clears whatever in the folder
+# no import vouched for before it downloads again, and four paths adopt (the
+# editor, a bulk fill, end-and-relist, a crosspost): two at once had the
+# second clear the files the first was still writing.
+_adopt_locks: dict[str, threading.Lock] = {}
+_adopt_locks_guard = threading.Lock()
+
+
+def _adopt_lock(listing_id: str) -> threading.Lock:
+    with _adopt_locks_guard:
+        if len(_adopt_locks) > 4096:
+            for k in [k for k, v in _adopt_locks.items() if not v.locked()]:
+                _adopt_locks.pop(k, None)
+        return _adopt_locks.setdefault(listing_id, threading.Lock())
+
+
+def _adopt_locked(listing_id: str, rec: dict, listing: dict) -> list[str]:
+    """_adopt_imported_images' download and write, under its lock."""
     # A previous run may have imported the files but failed the DB write:
     # reuse exactly the files that import vouched for (its manifest), and
     # nothing else that happens to be in the folder -- an `ebay-<item>`
