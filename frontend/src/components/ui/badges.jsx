@@ -3,8 +3,20 @@ import { cn, formatMoney } from "@/lib/utils";
 import {
   formatChipLabel, formatSummary, isAuctionFormat, listingFormat,
 } from "@/lib/listingFormat";
+import { Explained } from "./fields";
 
-export function TagPill({ children, tone = "neutral", className, title }) {
+/* The chips. Each says what it means in words -- a status, "Auction",
+ * "AI: low" -- never by its colour alone, and at 13-14px on a phone (the
+ * type scale's phone step: text-xs is 14, text-11 is 13).
+ *
+ * A chip that needs more than its words to be understood takes `detail`
+ * (TagPill, PriceBadge) or `explain` (the chips that know their own
+ * explanation): it then becomes a button that opens the explanation on a
+ * press, which a finger can do and a `title` never could. Not on a chip
+ * inside something that is already a button, such as a listing card --
+ * see fields.Explained. Without them a chip is the plain label it was. */
+
+export function TagPill({ children, tone = "neutral", className, title, detail }) {
   const tones = {
     neutral: "bg-bg-sunken text-ink-secondary",
     blue: "bg-blue-soft text-blue-ink",
@@ -12,40 +24,46 @@ export function TagPill({ children, tone = "neutral", className, title }) {
     yellow: "bg-yellow-soft text-warning-ink",
     red: "bg-red-soft text-error-ink",
   };
-  return (
+  const pill = (
     <span
-      title={title}
+      title={detail ? undefined : title}
       className={cn(
         "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-display text-xs font-semibold",
         tones[tone] || tones.neutral,
-        className,
+        !detail && className,
       )}
     >
       {children}
     </span>
   );
+  return detail ? <Explained text={detail} className={className}>{pill}</Explained> : pill;
 }
 
 // `prefix` names the number when it is not a plain asking price -- "Bid" on
 // an auction, whose money field is the opening bid and not what the item
 // costs. Without it an auction starting at $0.99 sits in a grid of Buy It Now
 // prices looking like a $0.99 item (see lib/listingFormat.askingPrice).
+//
+// The prefix is told from the price by its size and capitals, not by being
+// fainter: at 75% opacity it was 2.2:1 on the green wash.
 export function PriceBadge({
-  value, currency = "USD", approx = false, prefix, className, title,
+  value, currency = "USD", approx = false, prefix, className, title, detail,
 }) {
   const text = formatMoney(value, currency);
-  if (!text) return <TagPill className={className} title={title}>no price yet</TagPill>;
-  return (
+  if (!text) {
+    return <TagPill className={className} title={title} detail={detail}>no price yet</TagPill>;
+  }
+  const badge = (
     <span
-      title={title}
+      title={detail ? undefined : title}
       className={cn(
         "inline-flex items-baseline gap-0.5 rounded-full bg-green-soft px-2.5 py-0.5",
         "font-display text-13 font-bold text-success-ink tabular-nums",
-        className,
+        !detail && className,
       )}
     >
       {prefix && (
-        <span className="mr-0.5 text-11 font-semibold uppercase tracking-wide opacity-75">
+        <span className="mr-0.5 text-11 font-semibold uppercase tracking-wide">
           {prefix}
         </span>
       )}
@@ -53,6 +71,7 @@ export function PriceBadge({
       {text}
     </span>
   );
+  return detail ? <Explained text={detail} className={className}>{badge}</Explained> : badge;
 }
 
 // How this listing sells, when that is not the obvious answer.
@@ -61,23 +80,25 @@ export function PriceBadge({
 // a chip on every card in the store would be noise that teaches the eye to
 // skip the row the auctions need it to read. The two auction formats say so,
 // and the tooltip carries the numbers the chip has no room for -- opening
-// bid, Buy It Now, how long it runs.
-export function FormatBadge({ listing, className }) {
+// bid, Buy It Now, how long it runs. With `explain` a press opens them.
+export function FormatBadge({ listing, className, explain = false }) {
   const fmt = listingFormat(listing);
   if (!isAuctionFormat(fmt)) return null;
   const l = listing || {};
-  return (
+  const summary = formatSummary(l, (v) => formatMoney(v, l.currency || "USD"));
+  const chip = (
     <span
-      title={formatSummary(l, (v) => formatMoney(v, l.currency || "USD"))}
+      title={explain ? undefined : summary}
       className={cn(
         "inline-flex items-center gap-1 rounded-full bg-blue-soft border border-blue/25",
-        "px-2 py-0.5 text-11 font-bold text-blue-ink", className,
+        "px-2 py-0.5 text-11 font-bold text-blue-ink", !explain && className,
       )}
     >
       <Gavel size={11} aria-hidden />
       {formatChipLabel(fmt)}
     </span>
   );
+  return explain ? <Explained text={summary} className={className}>{chip}</Explained> : chip;
 }
 
 const STATUS_META = {
@@ -115,52 +136,42 @@ const ORIGIN_META = {
     tip: "Created with Thryft Shop. Fully editable here and in eBay Seller Hub — no restrictions.",
   },
   imported: {
-    label: "eBay import",
+    // The word, in the app's own pill. This chip used to redraw eBay's
+    // wordmark -- its four brand colours, in italic -- and that is eBay's
+    // trademark, which the app has no licence to draw (store review,
+    // SR-11). Naming the marketplace in words is a plain description, and
+    // a screen reader hears it once, as one word.
+    label: "eBay",
     tone: "neutral",
     tip: "Published on eBay, mirrored here. Fully editable from this app — edited photos upload as fresh copies to eBay. Two limits: the format (auction vs Buy It Now) can't be changed after publishing, and listings with variations aren't supported yet.",
   },
 };
 
-// The eBay wordmark, per-letter brand colors — instantly readable as "this
-// lives on eBay" without spelling it out.
-function EbayMark({ className }) {
-  return (
-    <span aria-label="eBay"
-      /* font-sans is explicit: this sits inside a TagPill, which is font-display,
-         and the wordmark must not inherit Fredoka (no italic, no 800). */
-      className={cn("font-sans font-extrabold italic tracking-tight leading-none select-none", className)}>
-      <span style={{ color: "#E53238" }}>e</span>
-      <span style={{ color: "#0064D2" }}>b</span>
-      <span style={{ color: "#F5AF02" }}>a</span>
-      <span style={{ color: "#86B817" }}>y</span>
-    </span>
-  );
-}
-
-// One origin chip, used on cards and in the legend. Hover/long-press shows
-// the rules. Imported listings show the eBay mark instead of a text label.
-function OriginChip({ kind, className }) {
+// One origin chip, used on cards and in the legend. A mouse gets the rules
+// on hover; with `explain`, a press opens them.
+function OriginChip({ kind, className, explain = false }) {
   const meta = ORIGIN_META[kind] || ORIGIN_META.app;
-  return (
-    <span title={meta.tip} className={cn("cursor-help", className)}>
-      <TagPill tone={meta.tone}>
-        {kind === "imported" ? <EbayMark className="text-12" /> : meta.label}
-      </TagPill>
-    </span>
-  );
+  const pill = <TagPill tone={meta.tone}>{meta.label}</TagPill>;
+  if (explain) return <Explained text={meta.tip} className={className}>{pill}</Explained>;
+  return <span title={meta.tip} className={cn("cursor-help", className)}>{pill}</span>;
 }
 
-export function OriginBadge({ item, className }) {
-  return <OriginChip kind={originOf(item)} className={className} />;
+export function OriginBadge({ item, className, explain }) {
+  return <OriginChip kind={originOf(item)} className={className} explain={explain} />;
 }
 
+// The editor header's verdict. It says what the level means on a press (the
+// same words as the card chip's), and it says nothing at all for a level it
+// does not know: an empty or unexpected value used to read "medium", which
+// is a claim the AI never made.
 export function ConfidenceBadge({ level, className }) {
-  const l = ["low", "medium", "high"].includes(level) ? level : "medium";
-  const tone = { low: "red", medium: "yellow", high: "green" }[l];
+  const meta = CONFIDENCE_CHIP[level];
+  if (!meta) return null;
+  const tone = { low: "red", medium: "yellow", high: "green" }[level];
   return (
-    <TagPill tone={tone} className={className}>
-      AI confidence: {l}
-    </TagPill>
+    <Explained text={meta.tip} className={className}>
+      <TagPill tone={tone}>AI confidence: {level}</TagPill>
+    </Explained>
   );
 }
 
@@ -195,18 +206,22 @@ const CONFIDENCE_CHIP = {
   },
 };
 
-export function ConfidenceChip({ level, className }) {
+//
+// On a card, which is itself a button, it keeps the tooltip; with `explain`
+// (anywhere that is not inside a button) a press opens the same words.
+export function ConfidenceChip({ level, className, explain = false }) {
   const meta = CONFIDENCE_CHIP[level];
   if (!meta) return null;
-  return (
+  const chip = (
     <span
       className={cn(
         "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-11 font-bold",
-        meta.cls, className,
+        meta.cls, !explain && className,
       )}
-      title={`AI confidence: ${level} — ${meta.tip}`}
+      title={explain ? undefined : `AI confidence: ${level} — ${meta.tip}`}
     >
       <Sparkles size={11} aria-hidden /> AI: {level}
     </span>
   );
+  return explain ? <Explained text={meta.tip} className={className}>{chip}</Explained> : chip;
 }

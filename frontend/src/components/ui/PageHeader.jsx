@@ -36,7 +36,9 @@ export function PageHeader({ icon: Icon, title, subtitle, action, className }) {
           </span>
         )}
         <div className="min-w-0">
-          <h1 className="text-xl sm:text-2xl font-bold text-ink leading-tight truncate max-desk:sr-only">
+          {/* Wraps, never cut: a screen's name with an ellipsis in it is a
+              name the seller has to guess at large text sizes. */}
+          <h1 className="text-xl sm:text-2xl font-bold text-ink leading-tight text-balance break-words max-desk:sr-only">
             {title}
           </h1>
           {subtitle && (

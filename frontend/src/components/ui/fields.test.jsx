@@ -35,6 +35,7 @@ const describedBy = (el) => (el.getAttribute("aria-describedby") || "").split(" 
 const namedBy = (el) => (el.getAttribute("aria-labelledby") || "").split(" ")
   .filter(Boolean).map((id) => document.getElementById(id)?.textContent || "").join(" ");
 const press = (el) => act(() => { el.click(); });
+const namedById = (el) => (el.getAttribute("aria-labelledby") || "").split(" ")[0];
 
 beforeEach(() => { document.body.innerHTML = ""; });
 afterEach(() => {
@@ -126,6 +127,28 @@ describe("InfoTip", () => {
     expect(left).toBeGreaterThanOrEqual(12);
     expect(left + width).toBeLessThanOrEqual(320 - 12);
     delete document.documentElement.clientWidth;
+  });
+
+  it("stays on the part of a too-wide page that is on the glass", () => {
+    // At 200% text the editor is 447px wide on a 320px phone and the glass
+    // shows 52px to 372px of it; a fixed bubble is placed in the 447px page.
+    Object.defineProperty(window, "visualViewport", {
+      value: { offsetLeft: 52, offsetTop: 0, width: 320, height: 568, scale: 1,
+               addEventListener() {}, removeEventListener() {} },
+      configurable: true,
+    });
+    try {
+      mount(<InfoTip text="The AI couldn't pin this item down from the photos." label="AI" />);
+      const tip = tipButton();
+      tip.getBoundingClientRect = () => ({ left: 60, top: 100, bottom: 120, width: 20, height: 20 });
+      press(tip);
+      const left = parseFloat(bubble().style.left);
+      const width = parseFloat(bubble().style.width);
+      expect(left).toBeGreaterThanOrEqual(52 + 12);
+      expect(left + width).toBeLessThanOrEqual(52 + 320 - 12);
+    } finally {
+      delete window.visualViewport;
+    }
   });
 
   it("does not press the field it shares a label with", () => {
@@ -233,6 +256,50 @@ describe("Field", () => {
     expect(predicted.hasAttribute("aria-invalid")).toBe(false);
   });
 
+  it("treats the editor's \"true\" like true: a refused field is invalid", () => {
+    mount(<Field label="Title"><Input needsFix="true" /></Field>);
+    expect(host.querySelector("input").getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("says a flagged field is flagged by its shape and in words, not by its border alone", () => {
+    mount(<Field label="Weight"><Input needsFix="warn" /></Field>);
+    const input = host.querySelector("input");
+    const flag = host.querySelector('[id$="-fix"]');
+    // Beside the label, with an icon a colour-blind eye still sees.
+    expect(flag.closest("span.flex")).toBe(host.querySelector(`#${CSS.escape(namedById(input))}`).parentElement);
+    expect(flag.querySelector("svg")).not.toBeNull();
+    expect(describedBy(input)).toContain("Needed to publish");
+    // The border keeps its colour too.
+    expect(input.getAttribute("data-fix")).toBe("warn");
+  });
+
+  it("tells a refused field from a predicted one by its shape as well as its colour", () => {
+    mount(<div>
+      <Field label="Title"><Input needsFix="true" /></Field>
+      <Field label="Price"><Input needsFix="warn" /></Field>
+    </div>);
+    const [refused, predicted] = host.querySelectorAll('[id$="-fix"]');
+    const shape = (flag) => flag.querySelector("svg").getAttribute("class");
+    expect(shape(refused)).not.toBe(shape(predicted));
+    const [title, price] = host.querySelectorAll("input");
+    expect(describedBy(title)).toContain("Refused, fix this to publish");
+    expect(describedBy(price)).toContain("Needed to publish");
+  });
+
+  it("leaves the flag out when an error already says what is wrong", () => {
+    mount(<Field label="Title" error="Every listing needs a title."><Input needsFix="true" /></Field>);
+    expect(host.querySelector('[id$="-fix"]')).toBeNull();
+    expect(describedBy(host.querySelector("input"))).toBe("Every listing needs a title.");
+  });
+
+  it("drops the flag once the control is no longer flagged", () => {
+    mount(<Field label="Title"><Input needsFix="warn" /></Field>);
+    expect(host.querySelector('[id$="-fix"]')).not.toBeNull();
+    act(() => { root.render(<Field label="Title"><Input /></Field>); });
+    expect(host.querySelector('[id$="-fix"]')).toBeNull();
+    expect(host.querySelector("input").hasAttribute("aria-describedby")).toBe(false);
+  });
+
   it("gives every text control a 16px floor on a phone", () => {
     // text-15 is 16px under the phone step of the type scale; below 16 iOS
     // zooms the page whenever a field takes focus.
@@ -243,7 +310,25 @@ describe("Field", () => {
   });
 });
 
+describe("Select", () => {
+  it("draws its chevron in the theme's secondary ink, not one fixed grey", () => {
+    mount(<Select aria-label="Duration"><option>7 days</option></Select>);
+    const select = host.querySelector("select");
+    expect(select.className).toContain("bg-[image:var(--select-chevron)]");
+    // No colour written into the control itself: a data URI with a hex in
+    // it is the same grey on the cream page and on the navy one.
+    expect(select.className).not.toMatch(/%23[0-9a-f]{6}|#[0-9a-f]{6}/i);
+  });
+});
+
 describe("Toggle", () => {
+  it("draws its knob in the accent's own colour, not a white that vanishes on the dark track", () => {
+    mount(<Toggle checked={false} onChange={() => {}} label="Allow offers" />);
+    const knob = [...host.querySelectorAll("span[aria-hidden]")].find((s) => s.className.includes("size-5"));
+    expect(knob.className).toContain("bg-on-accent");
+    expect(knob.className).not.toContain("bg-white");
+  });
+
   it("is a switch, described by what turning it on does", () => {
     mount(<Toggle checked={false} onChange={() => {}} label="Allow offers"
       note="Fixed-price only, not auctions." help="Buyers can propose a price." />);
