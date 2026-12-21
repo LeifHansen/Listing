@@ -97,6 +97,15 @@ describe("on a phone", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("puts the brush away with its tray on Escape: the next swipe paints nothing", async () => {
+    await studio.render({ name: "img_000.jpg" });
+    await click("Brush");
+    await pressEscape();
+    expect(button("Erase background")).toBeUndefined();
+    stroke();
+    expect(button("Undo").disabled).toBe(true);
+  });
+
   it("crops in the rail's place, with Cancel crop and Apply crop, then gives the rail back", async () => {
     await studio.render({ name: "img_000.jpg" });
     await click("Crop");

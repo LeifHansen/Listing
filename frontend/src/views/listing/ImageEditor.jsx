@@ -1014,7 +1014,14 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
     if (busyRef.current) return;
     if (!e) {
       if (toolRef.current === "crop") { cancelCrop(); return; }
-      if (phone && trayRef.current) { setTray(null); return; }
+      if (phone && trayRef.current) {
+        // As tapping the open tab again does: the brush goes with its tray,
+        // so the next swipe after Back moves the photo instead of painting
+        // a stroke the seller can no longer see the brush for.
+        setTray(null);
+        if (toolRef.current === "brush") setTool("move");
+        return;
+      }
     }
     if (await confirmDiscard()) onClose();
   };
