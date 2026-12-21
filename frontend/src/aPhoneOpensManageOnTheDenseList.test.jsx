@@ -53,7 +53,10 @@ const STORE = [live("a", "Wool jacket"), live("b", "Silk scarf")];
 const layoutShown = (m) => (m.host.querySelector("[data-listing-open]").className
   .includes("flex-row") ? "list" : "grid");
 
-const menu = () => document.querySelector('button[aria-label="Sync, export and layout"]');
+// The ⋯ at the end of the Listings / Sales row, found by where it sits, so
+// that its name is something a test can check rather than assume.
+const menu = () => document.querySelector('[role="group"][aria-label="Manage"]')
+  ?.parentElement.querySelector('button[aria-haspopup="menu"]');
 const row = (label) => [...document.querySelectorAll('[role="menu"] button')]
   .find((b) => b.textContent.trim() === label);
 
@@ -63,12 +66,12 @@ let phone;
 beforeEach(() => { localStorage.clear(); });
 afterEach(async () => { await m?.unmount(); m = null; });
 
-async function open({ narrow, sideways, stored } = {}) {
+async function open({ narrow, sideways, stored, base } = {}) {
   if (stored) localStorage.setItem("thryft-listings-layout", stored);
   phone = screen({ narrow, sideways });
   m = await mountManage(STORE, {
     "/api/ebay/sync-listings": () => ({ found: 2, imported: 0, updated: 0 }),
-  }, { whole: true });
+  }, { whole: true, base });
   return m;
 }
 
@@ -129,8 +132,9 @@ describe("the ⋯ on the Listings / Sales row", () => {
     expect(m.text()).toContain("Everything's already in sync with eBay.");
   });
 
-  it("offers the layout only on the Listings half", async () => {
+  it("offers the layout only on the Listings half, and is named for what it holds", async () => {
     await open({ narrow: true });
+    expect(menu().getAttribute("aria-label")).toBe("Sync, export and layout");
     const sales = [...document.querySelectorAll('[aria-label="Manage"] button')]
       .find((b) => b.textContent.startsWith("Sales"));
     await m.click(sales);
@@ -139,5 +143,15 @@ describe("the ⋯ on the Listings / Sales row", () => {
 
     expect(row("Show as a grid")).toBeUndefined();
     expect(row("Sync with eBay")).toBeTruthy();
+    expect(menu().getAttribute("aria-label")).toBe("Sync and export");
+  });
+
+  it("does not promise a sync when eBay is not connected", async () => {
+    await open({ narrow: true, base: { "/api/ebay/status": { connected: false } } });
+
+    await m.click(menu());
+
+    expect(row("Sync with eBay")).toBeUndefined();
+    expect(menu().getAttribute("aria-label")).toBe("Export and layout");
   });
 });

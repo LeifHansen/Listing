@@ -213,6 +213,18 @@ function ManageActions() {
   );
 }
 
+/* The ⋯'s name says what is behind it, and only that: a screen reader hears
+   it before the menu opens, and the Sales half has no layout to pick, nor a
+   seller without eBay anything to sync. ["sync", "export"] → "Sync and
+   export". */
+function menuName(parts) {
+  const words = parts.filter(Boolean);
+  const said = words.length > 1
+    ? `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`
+    : words[0] || "";
+  return said.charAt(0).toUpperCase() + said.slice(1);
+}
+
 /* The phone's ⋯ on the Listings / Sales row: the header's two whole-store
    actions, and the layout choice that sat at the end of the tabs row on a
    desktop (the dense list is a phone's default until the seller picks).
@@ -254,7 +266,8 @@ function ManageMenu({ section, layout, onLayout }) {
       </span>
       {/* Never wider than the screen at the largest text sizes (see the
           card's menu in ListingCard, which has the same edge to keep). */}
-      <Menu label="Sync, export and layout" items={items} size="icon"
+      <Menu label={menuName([canSync && "sync", canExport && "export",
+        section === "listings" && "layout"])} items={items} size="icon"
         className="[&>ul]:min-w-[min(14rem,calc(100vw-2.5rem))] [&>ul]:max-w-[calc(100vw-2.5rem)]">
         <MoreHorizontal aria-hidden />
       </Menu>
