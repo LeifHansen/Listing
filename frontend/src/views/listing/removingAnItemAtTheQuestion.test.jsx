@@ -215,6 +215,20 @@ describe("removing an item at the guidance step", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
+  it("sends the answer once when two taps land before it can show it is busy",
+    async () => {
+      // Both taps in one frame reach a button not yet redrawn as busy, so
+      // the second has to find the first already on its way.
+      const onSubmit = vi.fn();
+      await mount({ onSubmit });
+
+      const button = approve();
+      await act(async () => { button.click(); button.click(); });
+      await settle();
+
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+
   it("sends a removal still waiting on its Undo when the step goes away",
     async () => {
       // The seller meant it; leaving the screen is not taking it back.
