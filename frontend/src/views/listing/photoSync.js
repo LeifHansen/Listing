@@ -70,6 +70,26 @@ export function putBack(visible, held) {
   return out;
 }
 
+/** A delete that may have happened even though it failed: its answer was
+ *  lost on the way back, or the server failed part way through (the route
+ *  takes the photo out of the listing before it removes the file). Only a
+ *  refusal -- answered before anything changed -- says for certain that the
+ *  photo is still there. */
+const mayHaveHappened = (e) => !!e?.unknownOutcome || e?.status >= 500;
+
+/** What a failed delete tells the seller. The photo goes back on screen
+ *  either way (when its listing is still open), and deleting it again settles
+ *  it whichever way the first one went: the route answers a photo that is
+ *  already gone like any other delete. */
+function deleteFailed(e) {
+  if (e?.unknownOutcome) {
+    return "Couldn't confirm the photo was deleted: the connection dropped. "
+      + "If it's still there, delete it again once you're connected.";
+  }
+  if (mayHaveHappened(e) || !e?.status) return `Couldn't confirm the photo was deleted: ${e?.message}`;
+  return `Couldn't delete the photo, so it's still in the listing: ${e.message}`;
+}
+
 /** `back`'s order for the photos on screen, then any it does not know. A
  *  rollback changes where the photos are, never which photos there are. */
 function inOrderOf(back, visible) {
@@ -127,11 +147,23 @@ export function createPhotoSync(io, { windowMs = UNDO_WINDOW_MS } = {}) {
     }
   }
 
+  // Asked once more when the first answer may not be the whole story: a
+  // phone between networks loses answers to deletes that went through, and
+  // repeating this one is safe.
+  async function removeOnServer(sid, name) {
+    try {
+      return await io.remove(sid, name);
+    } catch (e) {
+      if (!mayHaveHappened(e)) throw e;
+      return io.remove(sid, name);
+    }
+  }
+
   async function sendDelete(op) {
     const k = key(op.sid, op.name);
     const h = held.get(k);
     try {
-      const res = await io.remove(op.sid, op.name);
+      const res = await removeOnServer(op.sid, op.name);
       gone.add(k);
       held.delete(k);
       // A photo held next to this one goes back where this one would have.
@@ -169,8 +201,7 @@ export function createPhotoSync(io, { windowMs = UNDO_WINDOW_MS } = {}) {
       } else {
         held.delete(k);
       }
-      io.say(`Couldn't delete the photo, so it's still in the listing: ${e.message}`,
-        { kind: "error" });
+      io.say(deleteFailed(e), { kind: "error" });
     }
   }
 

@@ -16,9 +16,11 @@
  * server, so an order saved meanwhile carries it where it was, and Undo puts
  * it back without the server having lost anything.
  *
- * One more follows from sending deletes as the editor closes: an answer that
+ * Two more follow from sending deletes as the editor closes. An answer that
  * comes back after it has closed is said, but never written into the session
- * -- by then that may be another listing's.
+ * -- by then that may be another listing's. And a delete that may have
+ * happened (its answer lost, or the server failing part way) is asked once
+ * more, and is never reported as "still in the listing".
  */
 import { act, useEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -46,8 +48,11 @@ function answer(status, body) {
 }
 
 /** The photo routes, as the server keeps them: an order must be a reshuffle
- *  of the stored list, and a delete takes the name out of it. */
-function fakeServer({ failDelete = null } = {}) {
+ *  of the stored list, and a delete takes the name out of it (and answers
+ *  the same way for a name already gone, as the real route does). `lose`:
+ *  how many delete answers are lost on the way back, after the server has
+ *  done the delete -- what a phone between networks sees. */
+function fakeServer({ failDelete = null, lose = 0 } = {}) {
   const server = { order: [...PHOTOS], deletes: [], orders: [], keepalive: [] };
   server.fetch = vi.fn((url, opts = {}) => {
     const u = String(url);
@@ -57,6 +62,7 @@ function fakeServer({ failDelete = null } = {}) {
       server.keepalive.push(!!opts.keepalive);
       if (failDelete) return answer(failDelete.status, { detail: failDelete.detail });
       server.order = server.order.filter((n) => n !== name);
+      if (server.deletes.length <= lose) return Promise.reject(new TypeError("Failed to fetch"));
       return answer(200, { ok: true, images: [...server.order] });
     }
     if (u.includes("/images/order")) {
@@ -320,8 +326,11 @@ describe("deleting a photo", () => {
     expect(get().app.session.listing.images).toEqual(["img_3.jpg"]);
   });
 
-  it("puts the photo back, and says so, when the server delete fails", async () => {
-    const server = fakeServer({ failDelete: { status: 503, detail: "Couldn't update this listing's photos just now." } });
+  it("puts the photo back, and says so, when the server refuses the delete", async () => {
+    // A refusal is answered before the server changes anything, so the
+    // photo is still in the listing -- and asking again would only be
+    // refused again.
+    const server = fakeServer({ failDelete: { status: 429, detail: "Too many requests at once — wait a moment and try again." } });
     vi.stubGlobal("fetch", server.fetch);
     const get = await mountEditor();
     // After the mount: mounting waits on a real timer.
@@ -334,6 +343,62 @@ describe("deleting a photo", () => {
     expect(get().form.form.images).toEqual(PHOTOS);
     expect(get().app.session.listing.images).toEqual(PHOTOS);
     expect(document.body.textContent).toContain("Couldn't delete the photo, so it's still in the listing");
+  });
+
+  it("asks once more when a delete's answer is lost, and takes the second answer", async () => {
+    // Done on the server, the answer lost: asking again is safe (the route
+    // answers a photo already gone like any other delete), and it is the
+    // only way to find out.
+    const server = fakeServer({ lose: 1 });
+    vi.stubGlobal("fetch", server.fetch);
+    const get = await mountEditor();
+    vi.useFakeTimers();
+
+    await act(async () => { get().form.deleteImage("img_2.jpg"); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS); });
+    await settle();
+    expect(server.deletes).toEqual(["img_2.jpg", "img_2.jpg"]);
+    expect(get().form.form.images).toEqual(["img_1.jpg", "img_3.jpg"]);
+    expect(get().app.session.listing.images).toEqual(["img_1.jpg", "img_3.jpg"]);
+    expect(document.body.textContent).not.toContain("Couldn't");
+  });
+
+  it("never says the photo is still in the listing when no answer came back", async () => {
+    // The server did delete it; neither answer arrived. The photo comes back
+    // on screen (deleting it again settles it either way), and the seller is
+    // told what is actually known.
+    const server = fakeServer({ lose: 2 });
+    vi.stubGlobal("fetch", server.fetch);
+    const get = await mountEditor();
+    vi.useFakeTimers();
+
+    await act(async () => { get().form.deleteImage("img_2.jpg"); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS); });
+    await settle();
+    expect(server.deletes).toEqual(["img_2.jpg", "img_2.jpg"]);
+    expect(server.order).toEqual(["img_1.jpg", "img_3.jpg"]);
+    expect(get().form.form.images).toEqual(PHOTOS);
+    expect(document.body.textContent).not.toContain("still in the listing");
+    expect(document.body.textContent).toContain("Couldn't confirm the photo was deleted");
+    expect(document.body.textContent).toContain("delete it again");
+  });
+
+  it("asks once more when the server fails part way, and says it could not confirm", async () => {
+    // The route takes the photo out of the listing before it removes the
+    // file, so a 500 may come from a delete that half happened.
+    const server = fakeServer({ failDelete: { status: 500, detail: "We couldn't delete that photo just now. Try again in a moment." } });
+    vi.stubGlobal("fetch", server.fetch);
+    const get = await mountEditor();
+    vi.useFakeTimers();
+
+    await act(async () => { get().form.deleteImage("img_2.jpg"); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS); });
+    await settle();
+    expect(server.deletes).toEqual(["img_2.jpg", "img_2.jpg"]);
+    expect(get().form.form.images).toEqual(PHOTOS);
+    expect(document.body.textContent).not.toContain("still in the listing");
+    expect(document.body.textContent).toContain(
+      "Couldn't confirm the photo was deleted: We couldn't delete that photo just now.");
   });
 
   it("never writes a delete that fails after the editor closed into the listing open now", async () => {
