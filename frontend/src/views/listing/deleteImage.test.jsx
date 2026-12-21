@@ -310,6 +310,38 @@ describe("deleting a photo", () => {
     expect(get().form.form.images).toEqual(["img_1.jpg", "img_2.jpg"]);
   });
 
+  it("deletes on the server as soon as a publish, a save or an AI pass starts", async () => {
+    // Each of them works from the listing as it is now, and a photo held for
+    // Undo is not in it: it is deleted then, not half a minute later.
+    const server = fakeServer();
+    let finishRefine = () => {};
+    vi.stubGlobal("fetch", vi.fn((url, opts) => (String(url).includes("/api/refine")
+      ? new Promise((resolve) => { finishRefine = () => resolve(answer(503, { detail: "Busy." })); })
+      : server.fetch(url, opts))));
+    const get = await mountEditor();
+
+    await act(async () => { get().form.deleteImage("img_2.jpg"); });
+    expect(server.deletes).toEqual([]);
+    await act(async () => { get().form.refine("Make the title shorter"); });
+    await settle();
+    expect(server.deletes).toEqual(["img_2.jpg"]);
+    await act(async () => { finishRefine(); });
+    await settle();
+  });
+
+  it("deletes on the server as soon as the photos change under it", async () => {
+    // Photos added meanwhile are saved with the whole listing, without the
+    // held photo: the list its Undo would have put it back into is gone.
+    const server = fakeServer();
+    vi.stubGlobal("fetch", server.fetch);
+    const get = await mountEditor();
+
+    await act(async () => { get().form.deleteImage("img_2.jpg"); });
+    await act(async () => { get().form.set("images", ["img_1.jpg", "img_3.jpg", "img_4.jpg"]); });
+    await settle();
+    expect(server.deletes).toEqual(["img_2.jpg"]);
+  });
+
   it("takes which photos are left from the server once the delete is done", async () => {
     // Another tab removed img_1 meanwhile: the server's answer says so.
     const server = fakeServer();
