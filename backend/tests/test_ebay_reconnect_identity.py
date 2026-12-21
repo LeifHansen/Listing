@@ -59,6 +59,11 @@ def connect(monkeypatch):
                                          "email": ""})
         monkeypatch.setattr(main.db, "get_ebay_account",
                             lambda uid: {"ebay_username": stored_username})
+        # The callback now refuses a state for an account that does not
+        # exist (test_a_ticket_outranks_the_browsers_session.py); "u1" is
+        # one here.
+        monkeypatch.setattr(main.db, "get_user_by_id",
+                            lambda uid: {"id": uid, "email": "u1@example.com"})
         monkeypatch.setattr(main.db, "save_ebay_account",
                             lambda uid, **kw: saved.update(kw))
         # Reconciled(changes, conclusive, absent) — the REAL shape. This used

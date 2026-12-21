@@ -90,12 +90,16 @@ def ebay_creds_for(request: Request):
 # TOKENS_ENABLED / no DB) these are no-ops, so dev and self-hosted installs
 # stay free.
 
-def charge_uid(user_id: str, feature: str, units: int = 1):
+def charge_uid(user_id: str, feature: str, units: int = 1, *,
+               can_buy: bool = False):
     """Debit a logged-in user. Returns the spend record for tokens.refund(),
-    or None when billing is off / the DB failed open. Raises 402 when broke."""
+    or None when billing is off / the DB failed open. Raises 402 when broke;
+    the 402 invites a purchase only when `can_buy` says the caller can make
+    one (charge_ai decides that from the request; a caller with no request
+    to go on -- a worker, a bulk action -- stays neutral)."""
     res = tokens.spend(user_id, feature, units)
     if res is not None and not res.get("ok"):
-        raise HTTPException(402, tokens.insufficient_message(res))
+        raise HTTPException(402, tokens.insufficient_message(res, can_buy=can_buy))
     return res
 
 
@@ -109,7 +113,8 @@ def charge_ai(request: Request, feature: str, units: int = 1):
     if user_id is None:
         raise HTTPException(
             401, "Log in to use AI features — your token balance is per account.")
-    return charge_uid(user_id, feature, units)
+    return charge_uid(user_id, feature, units,
+                      can_buy=tokens.can_buy(request.headers.get("origin", "")))
 
 
 def client_ip(request: Request) -> str:

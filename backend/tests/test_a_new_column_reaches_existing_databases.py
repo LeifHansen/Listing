@@ -109,6 +109,9 @@ SHIPPED = {
         "created_at", "display_name", "email", "id", "last_sweep_at",
         "password_hash", "prefs", "sessions_valid_from",
     ),
+    # New with the app's return from a marketplace sign-in by link
+    # (services/connect_result.py): create_all makes it.
+    "spent_connect_results": ("expires_at", "jti"),
 }
 
 
