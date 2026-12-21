@@ -380,14 +380,20 @@ export async function openExternal(url, { system = false } = {}) {
 // Whether this build may offer token packs. Tokens are digital goods used in
 // the app, which the stores normally require to be sold through their own
 // billing; the app sells them through Stripe on the web instead.
-//   iOS: allowed as a link out on the US storefront (App Store availability
-//        is set to the US for this — see MOBILE.md).
-//   Android: Google Play allows a link out only under its external-content-
-//        links program, so the Android build offers no purchase at all unless
-//        it was built for that (VITE_ANDROID_EXTERNAL_PURCHASES=1).
-// Billing itself is a server flag; this is decided in the binary so that
-// switching billing on cannot change what an approved build shows.
+//   The web: always (billing itself is the server's TOKENS_ENABLED).
+//   The apps: only a build made to sell (THRYFT_NATIVE_PURCHASES=1, which the
+//        build script turns into VITE_NATIVE_PURCHASES=1; scripts/native-
+//        prepare.mjs bundleEnv). iOS may then link out on the US storefront
+//        (App Store availability set to the US -- see MOBILE.md); Android only
+//        under Play's external-content-links program, which is also what the
+//        older VITE_ANDROID_EXTERNAL_PURCHASES=1 build switch says.
+// Billing is a server flag; this is decided in the binary so that switching
+// billing on cannot change what an approved build shows -- an iOS build
+// reviewed with nothing to buy stays that way until a build made to sell is
+// reviewed.
 export function tokenPurchasesAllowed() {
-  if (nativePlatform() !== "android") return true;
-  return import.meta.env.VITE_ANDROID_EXTERNAL_PURCHASES === "1";
+  const platform = nativePlatform();
+  if (platform === "web") return true;
+  if (import.meta.env.VITE_NATIVE_PURCHASES === "1") return true;
+  return platform === "android" && import.meta.env.VITE_ANDROID_EXTERNAL_PURCHASES === "1";
 }
