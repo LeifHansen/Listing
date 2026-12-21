@@ -1,8 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore,
+} from "react";
 import {
   api, pollJob, postJson, patchJson, downscaleAllForUpload, UPLOAD_TIMEOUT_MS,
 } from "@/lib/api";
-import { changedFields } from "@/lib/fieldDiff";
+import { AUTOSAVE_FIELDS, changedFields, fieldLabel, same, wire } from "@/lib/fieldDiff";
+import {
+  GUEST, getEdit, journalHolds, onJournalChange, putEdit, removeEdit, resumeAccount,
+} from "@/lib/editJournal";
+import { onBackground, onForeground } from "@/lib/appLifecycle";
+import { connectivity, onConnectivityChange } from "@/lib/connectivity";
 import { useApp } from "@/store";
 import { useToast } from "@/components/ui/Toaster";
 import { once } from "@/lib/utils";
@@ -23,6 +30,85 @@ import {
 /* All state + actions for the listing workflow. The form object mirrors the
    backend Listing model; item_specifics stays the single source of truth for
    both the free-form rows and the category-required aspect fields. */
+
+/* THE SAVE CONTRACT -- what the editor's frame draws the save state from.
+
+   A draft saves itself: AUTOSAVE_DELAY_MS after the last keystroke the
+   fields that differ from the server's copy go out as one PATCH, each with
+   the value this editor believed the server held (`_base`, audit section
+   5.4; today's server ignores it, a checking one refuses to overwrite a
+   field that moved). Every edit is also written down on the device at once
+   (lib/editJournal) and taken out only when the server has acknowledged it,
+   so a reload, a crash or the phone killing the app loses nothing; it is
+   laid back when the listing next opens, or replayed by lib/editReplay.
+
+   Read during render:
+
+     saveStatus     "off" | "idle" | "dirty" | "saving" | "saved" | "error"
+                    As it always was (tests pin it). "saved" only once the
+                    server has answered 2xx for what the form shows; "off"
+                    for a live or sold listing, and for a draft the server
+                    says is live (409).
+     saveProblem    null | "offline" | "server" | "refused" | "gone" | "live"
+                    Why the last save did not land. offline: no answer at
+                    all (no network, the server unreachable, or nothing
+                    within AUTOSAVE_TIMEOUT_MS). server: a 5xx or 429. Both
+                    retry by themselves, after AUTOSAVE_RETRY_MS in turn and
+                    at once when the connection or the app comes back.
+                    refused: a 400/413/422 (or 401), not retried until the
+                    seller changes one of the fields it carried. gone: a
+                    403/404, never retried; the edit stays on the device
+                    until the seller discards it. live: a 409, the listing
+                    is eBay's to update (Update Live Listing).
+     saveReason     One sentence for the seller: what happened and what
+                    happens next, including -- whenever the device could not
+                    keep a copy -- that the changes exist only on this
+                    screen. "" with nothing to say.
+     retained       True while every unsent change is written down on the
+                    device. False means a reload would lose them.
+     editConflicts  [{ field, label, mine, theirs }]: fields this editor and
+                    another device or tab both changed. Neither side is sent
+                    or overwritten until the seller picks one; Publish is
+                    refused while any stands. `mine` and `theirs` are wire
+                    values (lib/fieldDiff.wire).
+     saveView       The one state to draw, first match wins:
+                      "conflict"  editConflicts is not empty
+                                  -> "Conflict — review required" + Review
+                      "failed"    saveProblem is server, refused, gone or
+                                  live, or offline without `retained`
+                                  -> "Unable to save" + Retry + saveReason
+                      "offline"   saveProblem offline, `retained`
+                                  -> "Offline — changes retained"
+                      "saving"    unsent changes, or a save in flight
+                                  -> "Saving…"
+                      "saved"     -> "Saved"
+                      null        nothing to draw (nothing typed yet; live
+                                  and sold listings)
+
+   Called:
+
+     retrySave()              Send now, clearing the backoff (Retry).
+     resolveEditConflict(field | [fields], "mine" | "theirs")
+                              "theirs" puts the other device's value in the
+                              form; "mine" sends this one, over theirs, with
+                              `_base` = theirs.
+     refreshFromServer()      Read the listing again and lay it under the
+                              form (what the frame calls to "reopen" a draft
+                              that went live elsewhere).
+     closeEditor({ maxWaitMs = 2500 })
+                              Done and Back. Writes the journal and starts
+                              the save, and resolves AT ONCE when the device
+                              holds the edit -- the save carries on, or is
+                              replayed later. Only when the device could not
+                              keep a copy does it wait, up to maxWaitMs.
+                              Resolves { saved, retained }.
+     flushSave()              Send now and wait for the answer, for callers
+                              that need the server to have it before they
+                              go on (the menu's restart, split, duplicate).
+                              At most AUTOSAVE_TIMEOUT_MS per request.
+     discardUnsaved()         The seller threw the edits away: nothing more
+                              is sent, and the device forgets them.
+*/
 
 const EMPTY = {
   title: "", subtitle: "", brand: "", price: "", purchase_price: "",
@@ -59,9 +145,24 @@ const EMPTY = {
 };
 
 // Autosave waits this long after the last keystroke before it sends; a
-// failed send is retried after each of these, in turn, then the last again.
+// failed send is retried after each of these, in turn, then every 30
+// seconds -- and at once when the connection or the app comes back.
 export const AUTOSAVE_DELAY_MS = 1500;
-export const AUTOSAVE_RETRY_MS = [2000, 5000, 15000];
+export const AUTOSAVE_RETRY_MS = [2000, 5000, 15000, 30000];
+// One save's deadline. The app-wide default (90 seconds) is sized for an
+// image round trip; a save is a few hundred bytes, and a seller pressing
+// Done behind a stalled one waited the whole 90 (audit ED-04). Past this a
+// save counts as unanswered: offline, kept on the device, retried.
+export const AUTOSAVE_TIMEOUT_MS = 15000;
+// A phone picked up after this long off the screen asks the server what
+// changed before the seller types over it.
+export const STALE_AFTER_MS = 60000;
+// Every browser caps what keepalive requests may carry, together, at 64 KB.
+// A save bigger than this goes as an ordinary request.
+const KEEPALIVE_MAX_CHARS = 60 * 1024;
+// The stages the server refuses a background save at (main.py
+// _PATCH_LIVE_STAGES).
+const LIVE_STAGES = new Set(["published", "live", "sold"]);
 
 // Which card each form field lives on, in the same vocabulary eBay's issues
 // use for `target`. Read by `set` to take the refusal ring off a field the
@@ -161,10 +262,156 @@ function payloadOf(form, base) {
   };
 }
 
+// The autosaved fields of a payload, each in the shape the server stores it.
+function wireFields(payload) {
+  const out = {};
+  for (const f of AUTOSAVE_FIELDS) out[f] = wire(f, payload?.[f]);
+  return out;
+}
+
+// The same for a listing as the server sent it, through the door the form
+// goes through, so like is compared with like.
+function wireOf(listing) {
+  return wireFields(payloadOf(fromListing(listing), listing));
+}
+
+/* The server's copy laid under the form (audit ED-01).
+
+   Every answer from the server is the listing as it holds it, and it used
+   to become the new baseline with nothing else looked at: a field another
+   device had changed arrived in it, the form still showed the old value,
+   the diff read that old value as the seller's edit, and the next save sent
+   it back over the other device's. So each field is decided on its own,
+   with `base` what this editor believed the server held, `server` what it
+   holds, and `mine` the form (wire values throughout):
+
+     the server has not moved it         nothing to do
+     it moved, the form has not          the form takes the server's value
+     both moved, to the same value       nothing to do
+     both moved, differently             a conflict: neither is sent or
+                                         overwritten until the seller picks
+
+   `applied` are the fields of a save this answer is for that the server
+   took. One it stored in its own form (a trimmed title, a format in
+   capitals) is taken into the form too, unless typed over since. `held` are
+   the conflicts already standing: they stay, following the server's value,
+   until the two sides agree. Pure. */
+function rebase({ server, base, mine, applied = {}, held = {} }) {
+  const s = wireOf(server);
+  const b = wireOf(base);
+  const adopt = {};
+  const conflicts = {};
+  const fresh = [];
+  for (const f of AUTOSAVE_FIELDS) {
+    const m = mine[f];
+    if (held[f]) {
+      if (!same(f, m, s[f])) conflicts[f] = { theirs: s[f], base: held[f].base };
+      continue;
+    }
+    if (f in applied) {
+      if (!same(f, s[f], applied[f]) && same(f, m, applied[f])) adopt[f] = s[f];
+      continue;
+    }
+    if (same(f, s[f], b[f])) continue;
+    if (same(f, m, b[f])) { adopt[f] = s[f]; continue; }
+    if (same(f, m, s[f])) continue;
+    conflicts[f] = { theirs: s[f], base: b[f] };
+    fresh.push(f);
+  }
+  return { adopt, conflicts, fresh };
+}
+
+// The conflicts that still describe something: the two sides differ, and
+// the server still holds the value recorded as theirs. One the seller's
+// own whole-listing save has since overtaken (a refine sends the form) is
+// over.
+function standingOf(conflicts, mine, server) {
+  const out = {};
+  for (const [f, c] of Object.entries(conflicts || {})) {
+    if (!same(f, mine[f], c.theirs) && same(f, server[f], c.theirs)) out[f] = c;
+  }
+  return out;
+}
+
+// "Title", "Title and Price", "Title, Price and Description".
+function listOf(names) {
+  if (names.length < 2) return names[0] || "";
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+// The device says it has no network (as opposed to a server that did not
+// answer): lib/connectivity, or the browser's own flag.
+function deviceOffline() {
+  return connectivity() === "offline"
+    || (typeof navigator !== "undefined" && navigator.onLine === false);
+}
+
+// The listing as the server holds it, never thrown: { id, status, listing }
+// as the route answers, { gone, error } for a 403/404, { error } otherwise.
+async function readListing(id) {
+  try {
+    return await api(`/api/listings/${id}`, { timeoutMs: AUTOSAVE_TIMEOUT_MS });
+  } catch (e) {
+    return e?.status === 403 || e?.status === 404 ? { gone: true, error: e } : { error: e };
+  }
+}
+
+// Write one listing's unsent edit down on the device, each field with the
+// server value it was changed from (or, for a field in conflict, the value
+// the seller's edit was made over -- so laying it back later finds the same
+// conflict instead of overwriting the other device). True when it is kept.
+function keepUnsent(account, id, { unsent, conflicts, savedPayload, live, title }) {
+  const base = {};
+  for (const f of Object.keys(unsent)) {
+    base[f] = conflicts[f] ? conflicts[f].base : wire(f, savedPayload[f]);
+  }
+  return putEdit(account, id, { base, mine: unsent, title, live });
+}
+
+// The server took these: off the device, unless typed over since (then the
+// newer value is still unsent). For an editor that may have closed by the
+// time the answer comes, so it works from the journal alone.
+function forgetAcknowledged(account, id, applied) {
+  const entry = getEdit(account, id);
+  if (!entry) return;
+  const mine = { ...entry.mine };
+  const base = { ...entry.base };
+  let changed = false;
+  for (const [f, v] of Object.entries(applied)) {
+    if (f in mine && same(f, mine[f], v)) {
+      delete mine[f];
+      delete base[f];
+      changed = true;
+    }
+  }
+  if (changed) putEdit(account, id, { base, mine, title: entry.title, live: entry.live });
+}
+
+// The listing a publish sends: the form as the seller pressed it, except
+// that a field this editor never changed (the form still shows what the
+// editor last knew the server held) carries what the server holds NOW.
+function overServer(mine, before, server) {
+  const latest = payloadOf(fromListing(server), server);
+  const out = { ...mine };
+  for (const f of AUTOSAVE_FIELDS) {
+    if (same(f, mine[f], before[f])) out[f] = latest[f];
+  }
+  return out;
+}
+
+// "14:32" today, "Dec 19, 21:05" before that.
+function timeOf(at) {
+  const d = new Date(at);
+  const today = d.toDateString() === new Date().toDateString();
+  return today
+    ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    : d.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
 export function useListingForm() {
   const {
     session, setSession, health, loadListings, invalidateListings,
-    openListings, patchListing, activeBulk, etsyOptions,
+    openListings, patchListing, activeBulk, etsyOptions, user,
   } = useApp();
   const { toast } = useToast();
 
@@ -213,12 +460,48 @@ export function useListingForm() {
   const [saved, setSaved] = useState(session?.listing || null);
   const savedRef = useRef(saved);
   useEffect(() => { savedRef.current = saved; });
+  // The form as last rendered, for a server answer that arrives between
+  // renders (takeServerCopy) -- the same mirror as savedRef.
+  const formNow = useRef(form);
+  useEffect(() => { formNow.current = form; });
   // idle: nothing to say yet. saving: a PATCH in flight. saved: the last
-  // PATCH landed. error: the last PATCH failed and will be retried. off: the
-  // server refused the autosave for this listing (a 409) -- the explicit
+  // PATCH landed. error: the last PATCH failed (saveProblem says how). off:
+  // the server refused the autosave for this listing (a 409) -- the explicit
   // buttons still work. ("Unsaved" is not a state: it is derived from the
   // diff, see pendingChanges.)
   const [saveState, setSaveState] = useState("idle");
+  // Why the last save did not land, and the server's sentence for it (see
+  // the save contract at the top). The ref is for answers handled between
+  // renders: the toast is said on the way INTO a problem, not on every retry.
+  const [saveProblem, setSaveProblem] = useState(null);
+  const [problemText, setProblemText] = useState("");
+  const problemRef = useRef(null);
+  const noteProblem = useCallback((problem, text = "") => {
+    problemRef.current = problem;
+    setSaveProblem(problem);
+    setProblemText(text);
+  }, []);
+  // The fields and values a refused save carried. Sending them again would
+  // only be refused again; changing one of them is what re-arms the save.
+  const [refusedValues, setRefusedValues] = useState(null);
+  // Fields this editor and another device both changed: { field: { theirs,
+  // base } } -- `theirs` the server's value, `base` what this editor's edit
+  // was made over. Kept beside the state for answers handled between
+  // renders; every write goes to both.
+  const [conflicts, setConflicts] = useState({});
+  const conflictsRef = useRef(conflicts);
+  // Which listing the form was last seeded for. It trails sessionId by one
+  // render when another listing opens -- that render still holds the old
+  // listing's form -- and nothing may be written down for the new listing
+  // from it.
+  const [formFor, setFormFor] = useState(session?.sessionId);
+  // How many save answers have arrived: a publish that waited for one
+  // knows it has the server's copy as of a moment ago.
+  const answers = useRef(0);
+  // When the app last left the screen (see "the app leaving the screen").
+  const hiddenAt = useRef(0);
+  // Whose device journal unsent edits go in (lib/editJournal).
+  const account = user?.id != null ? String(user.id) : GUEST;
   // Only the seller's own edits start the timer. Opening a listing normalises
   // a few values on the way into the form (a blank row dropped, a number
   // parsed) and a diff of that against the server would save a listing
@@ -303,6 +586,14 @@ export function useListingForm() {
       retryStep.current = 0;
       if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
       setSaveState("idle");
+      // Nor are the last listing's conflicts, problem or refusal this one's.
+      conflictsRef.current = {};
+      setConflicts({});
+      problemRef.current = null;
+      setSaveProblem(null);
+      setProblemText("");
+      setRefusedValues(null);
+      setFormFor(sessionId);
     }
   }, [sessionId, session]);
 
@@ -311,6 +602,48 @@ export function useListingForm() {
   const rememberSaved = useCallback((listing) => {
     if (listing) setSaved(listing);
   }, []);
+
+  // A server answer laid under the form (see rebase above): the baseline
+  // moves to it, a field only the other device changed shows its value, and
+  // a field both changed is held as a conflict. Called with every answer
+  // that carries the listing -- a save's, a read's -- while this listing is
+  // the one open. Returns the conflicts standing afterwards.
+  const resolveRef = useRef(null);
+  const takeServerCopy = useCallback((server, { applied = {} } = {}) => {
+    const mine = wireFields(payloadOf(formNow.current, null));
+    const { adopt, conflicts: next, fresh } = rebase({
+      server, base: savedRef.current, mine, applied, held: conflictsRef.current,
+    });
+    savedRef.current = server;
+    setSaved(server);
+    conflictsRef.current = next;
+    setConflicts(next);
+    const fields = Object.keys(adopt);
+    if (fields.length) {
+      const values = fromListing(server);
+      setForm((f) => {
+        const shown = wireFields(payloadOf(f, null));
+        let out = f;
+        for (const k of fields) {
+          // Typed over since the answer was read: the keystroke stays, and
+          // goes out against the server's value like any other edit.
+          if (!same(k, shown[k], mine[k])) continue;
+          if (out === f) out = { ...f };
+          out[k] = values[k];
+        }
+        return out;
+      });
+    }
+    if (fresh.length) {
+      const names = [...new Set(fresh.map(fieldLabel))];
+      toast(`${listOf(names)} ${names.length === 1 ? "was" : "were"} also changed on another `
+        + "device. Your version is still here and hasn't been saved over it.", {
+        kind: "warning",
+        action: { label: "Use theirs", onClick: () => resolveRef.current?.(fresh, "theirs") },
+      });
+    }
+    return next;
+  }, [toast]);
 
   // A conflict answered with eBay's value: the server has written it, and
   // the form, seeded once on open, still shows the value the seller turned
@@ -758,29 +1091,54 @@ export function useListingForm() {
         const append = (images) => [
           ...images, ...added.filter((n) => !images.includes(n))];
         const now = editorNow.current;
-        let payload;
-        if (now && now.sessionId === sessionId) {
-          // Still on this listing: onto its photos and fields as they are
-          // now, which is also what the editor goes on showing.
-          const next = append(now.images);
-          setImages(next);
-          payload = { ...now.collect(), images: next };
+        const here = !!now && now.sessionId === sessionId;
+        if (res.attached === true && Array.isArray(res.images)) {
+          // The job put the photos on the listing itself, under the row lock
+          // (the server half of ED-10): nothing is left to save, and so
+          // nothing of this editor's can ride along over a change made
+          // elsewhere. The editor shows them after its own photos, and its
+          // copy of what the server holds moves to the list the server
+          // answered with.
+          if (here) {
+            setImages(append(now.images));
+            if (savedRef.current) takeServerCopy({ ...savedRef.current, images: res.images });
+          }
         } else {
-          // The seller has moved on to another listing, whose editor this
-          // must not touch. The photos still belong on THIS one, so they go
-          // onto the copy the server holds rather than onto a snapshot from
-          // before the add.
-          const rec = await api(`/api/listings/${sessionId}`);
-          const saved = rec.listing || {};
-          payload = { ...saved, images: append(saved.images || []) };
+          // The job leaves attaching them to the editor, and that used to be
+          // a save of the editor's WHOLE copy: every field as this screen
+          // had it, minutes old by the time the job finished. A description
+          // fixed on another device in those minutes went back to the old
+          // one, and this editor's own unsent edits went out by a door that
+          // checks nothing. So the listing as the server holds it is read,
+          // only its photo list changes, and the editor's edits go out by
+          // autosave, field by field, like any other.
+          //
+          // The photo list is the editor's when it is still open on this
+          // listing (a photo deleted or moved meanwhile stays deleted or
+          // moved); otherwise the server's. A save already in flight lands
+          // first, so the read below includes it.
+          if (pendingSave.current) await pendingSave.current.catch(() => {});
+          const rec = await readListing(sessionId);
+          if (rec?.error) throw rec.error;
+          const stored = rec?.listing || (here ? savedRef.current : null);
+          if (!stored) throw new Error("the listing couldn't be read to put them on.");
+          const still = editorNow.current;
+          const open = !!still && still.sessionId === sessionId;
+          const images = open ? append(still.images) : append(stored.images || []);
+          const payload = { ...stored, images };
+          // Awaited, inside the try: a rejected save left the new photos on
+          // screen and saved nowhere, so a reload lost them with no error
+          // ever shown -- the same trap reorderImages above documents having
+          // fixed. The outer catch turns it into "Couldn't add photos: ...".
+          await postJson(`/api/save/${sessionId}`, payload);
+          if (editorNow.current?.sessionId === sessionId) {
+            setImages(images);
+            // The server holds `payload` now: laid under the form like any
+            // answer, so a field changed elsewhere shows and a field typed
+            // here stays unsent.
+            takeServerCopy(payload);
+          }
         }
-        // Awaited, inside the try: a rejected save left the new photos on
-        // screen and saved nowhere, so a reload lost them with no error ever
-        // shown -- the same trap reorderImages above documents having fixed.
-        // The outer catch turns it into "Couldn't add photos: ...".
-        await postJson(`/api/save/${sessionId}`, payload);
-        // A full save: the server holds exactly `payload` now.
-        if (now && now.sessionId === sessionId) rememberSaved(payload);
         // ...and which of them the pass turned upright, so a wrong turn is
         // found now rather than on the live listing.
         const turned = turnedUprightMessage(res.optimize_results);
@@ -796,7 +1154,7 @@ export function useListingForm() {
       setAddingPhotos(false);
       setAddingStatus("");
     }
-  }, [sessionId, setImages, invalidateListings, toast, rememberSaved]);
+  }, [sessionId, setImages, invalidateListings, toast, takeServerCopy]);
 
   // ---------- the listing's video ----------
   // eBay takes ONE video per listing, MP4, and this is the whole of the
@@ -945,6 +1303,34 @@ export function useListingForm() {
   }, []);
   const endPublishing = useCallback(() => { publishingRef.current = false; }, []);
 
+  // What the server holds now, before a publish sends the whole listing over
+  // it (audit ED-01). A save that landed while the publish waited has just
+  // said so; otherwise the listing is read. Answers { server } -- null when
+  // the read said nothing either way (an answer without the listing in it),
+  // which is no reason to refuse -- or { refused: why }. Never retried: a
+  // refused publish waits for the seller to press it again.
+  const checkAgainstServer = useCallback(async (fresh) => {
+    if (fresh) return { server: savedRef.current };
+    const id = sessionId;
+    const rec = await readListing(id);
+    if (rec?.gone) {
+      return { refused: "This listing isn't on the server any more, so it can't be published from here." };
+    }
+    if (rec?.error) {
+      const e = rec.error;
+      const kept = journalHolds(account, id) ? " and kept on this device" : "";
+      return {
+        refused: e?.status == null
+          ? `${deviceOffline() ? "You're offline" : "We couldn't reach the server"}, so nothing `
+            + `was published. Your changes are still here${kept} — publish again once you're connected.`
+          : `We couldn't check this listing against the server, so nothing was published. ${e.message}`,
+      };
+    }
+    if (!rec?.listing) return { server: null };
+    if (seededFor.current === id) takeServerCopy(rec.listing);
+    return { server: rec.listing };
+  }, [sessionId, account, takeServerCopy]);
+
   // `once` is applied at CALL time, not at render: the body reaches the
   // autosave refs through beginPublishing/endPublishing, and a closure over
   // those handed to once() during render is what React's refs rule (rightly)
@@ -966,8 +1352,40 @@ export function useListingForm() {
          "Uploading photos…", "Crossing the t's…"]
       : ["Saving your draft…"]);
     try {
+      const answered = answers.current;
       await beginPublishing();
-      const listing = changes ? { ...collect(), ...changes } : collect();
+      // The form as the seller pressed Publish, with the one-tap fix laid
+      // over it, and the server copy it was being compared with.
+      const mine = changes ? { ...collect(), ...changes } : collect();
+      const before = payloadOf(fromListing(saved), saved);
+      // Checked against what the server holds now. It used to send the copy
+      // the editor was opened on: a price lowered from the card in another
+      // tab, a description fixed on the desktop, all went back to the old
+      // values -- and went live that way.
+      const check = await checkAgainstServer(answers.current !== answered);
+      if (check.refused) {
+        setPublishResult({ error: true, message: check.refused });
+        return;
+      }
+      // A field both sides changed is the seller's to settle first.
+      const latest = check.server ? wireOf(check.server) : null;
+      const unsettled = latest
+        ? Object.keys(standingOf(conflictsRef.current, wireFields(mine), latest)) : [];
+      if (unsettled.length) {
+        const names = [...new Set(unsettled.map(fieldLabel))];
+        setPublishResult({
+          error: true,
+          message: `${listOf(names)} ${names.length === 1 ? "was" : "were"} changed on another `
+            + "device while you were editing, so nothing was published. Choose which version "
+            + "to keep, then publish again.",
+        });
+        toast(`Keep your ${listOf(names).toLowerCase()} instead of the other device's?`, {
+          kind: "warning",
+          action: { label: "Keep mine", onClick: () => resolveRef.current?.(unsettled, "mine") },
+        });
+        return;
+      }
+      const listing = check.server ? overServer(mine, before, check.server) : mine;
       setSession((s) => ({ ...s, listing }));
       // Same recipe the drafts strip and bulk queue use — see publishListing.
       // The editor is not allowed its own publish path.
@@ -1056,7 +1474,7 @@ export function useListingForm() {
     }
   })(), [collect, sessionId, setSession, loadListings, openListings, patchListing,
       toast, chipTargets, activeBulk, rememberSaved, beginPublishing,
-      endPublishing, set]);
+      endPublishing, set, saved, checkAgainstServer]);
 
   // End (withdraw) the live listing everywhere it's live. Once it is live
   // nowhere the listing has ended, and the server settles the record: the
@@ -1131,8 +1549,17 @@ export function useListingForm() {
   // which are the inputs to the profit total and the only fields the
   // archive can still get wrong (eBay doesn't always report a sale amount).
   const saveSaleFigures = useMemo(() => once("save-sale-figures", async () => {
-    const listing = collect();
+    const mine = collect();
     try {
+      // Only those two numbers change. The save is still the whole record
+      // (there is no narrower door for a sold one), so it is the record as
+      // the server holds it with the two figures laid on, not this screen's
+      // copy of everything else (audit ED-01).
+      const rec = await readListing(sessionId);
+      if (rec?.error) throw rec.error;
+      const listing = rec?.listing
+        ? { ...rec.listing, sold_price: mine.sold_price, purchase_price: mine.purchase_price }
+        : mine;
       await postJson(`/api/save/${sessionId}`, listing);
       rememberSaved(listing);
       // The record keeps its sold status (the server never demotes one) —
@@ -1258,51 +1685,294 @@ export function useListingForm() {
   // Drafts only (see `saved` above); and never while something else is
   // writing the listing -- a refine or a specifics fill mid-flight (aiBusy),
   // photos or a video going up, a publish running. Each of those ends by
-  // handing its result to rememberSaved, and a PATCH racing them would be
-  // diffed against a baseline about to move.
+  // handing its result to rememberSaved (or takeServerCopy), and a PATCH
+  // racing them would be diffed against a baseline about to move.
   const autosaveOn = !!sessionId && !isLive && !isSold;
   const canSaveNow = autosaveOn && !aiBusy && !addingPhotos && !addingVideo;
-  // What the editor shows that the server does not hold -- the diff, by
-  // field, in the shape the server stores (lib/fieldDiff). Empty until the
-  // seller has typed something.
-  const pendingChanges = useMemo(
-    () => (autosaveOn && touched
-      ? changedFields(collect(), payloadOf(fromListing(saved), saved)) : {}),
-    [autosaveOn, touched, collect, saved]);
-  const dirty = Object.keys(pendingChanges).length > 0;
+  // Unsent edits are written down on the device for any listing this
+  // editor changes -- a live one too, whose edits go out only with Update
+  // Live Listing and are only ever OFFERED back (see "back in the form").
+  // A sold record has its own explicit save.
+  const journalOn = !!sessionId && !isSold;
 
-  // Send what differs, now. Returns once the server has answered (or refused).
-  // Publish and Done await it; the timer below calls it.
-  const flushSave = useCallback(async () => {
+  // The server's copy as a payload, and both sides field by field in the
+  // shape the server stores them.
+  const savedPayload = useMemo(() => payloadOf(fromListing(saved), saved), [saved]);
+  const savedWire = useMemo(() => wireFields(savedPayload), [savedPayload]);
+  const formWire = useMemo(() => wireFields(collect()), [collect]);
+  // Every field the editor shows differently from the server's copy. Empty
+  // until the seller has typed something.
+  const unsent = useMemo(
+    () => (touched ? changedFields(collect(), savedPayload) : {}),
+    [touched, collect, savedPayload]);
+  // The conflicts that still stand (see standingOf), and what autosave
+  // sends: the unsent fields less those -- they wait for the seller.
+  const standing = useMemo(
+    () => standingOf(conflicts, formWire, savedWire), [conflicts, formWire, savedWire]);
+  const pendingChanges = useMemo(() => {
+    if (!autosaveOn) return {};
+    const out = { ...unsent };
+    for (const f of Object.keys(standing)) delete out[f];
+    return out;
+  }, [autosaveOn, unsent, standing]);
+  const dirty = Object.keys(pendingChanges).length > 0;
+  const editConflicts = useMemo(() => Object.entries(standing).map(([f, c]) => ({
+    field: f, label: fieldLabel(f), mine: formWire[f], theirs: c.theirs,
+  })), [standing, formWire]);
+
+  // Whether the device holds every unsent change. Read as a store: it
+  // changes when a write to storage is refused, not when this renders.
+  const retained = useSyncExternalStore(
+    onJournalChange, () => journalHolds(account, sessionId), () => true);
+
+  // A refused value stays refused until the seller changes one of the
+  // fields that carried it; then the problem is over as far as sending goes.
+  const refusedStill = saveProblem === "refused" && !!refusedValues
+    && Object.entries(refusedValues).every(([f, v]) => same(f, formWire[f], v));
+  const problem = saveProblem === "refused" && !refusedStill ? null : saveProblem;
+
+  // ---------- the journal ----------
+  // Every change to what is unsent is written down on the device as it
+  // happens -- effects run straight after the render that made it -- with
+  // the server value each field was changed from, which is what makes
+  // laying it back later safe. Nothing is written before the seller types:
+  // opening a listing must not touch the entry it is about to restore.
+  useEffect(() => {
+    if (!journalOn || formFor !== sessionId || !touched || discarding.current) return;
+    keepUnsent(account, sessionId, {
+      unsent, conflicts: standing, savedPayload, live: isLive, title: formWire.title,
+    });
+  }, [journalOn, formFor, sessionId, touched, account, unsent, standing, savedPayload,
+      isLive, formWire.title]);
+
+  // The same write from the newest values, for the moments no render is
+  // coming: the app leaving the screen, the editor unmounting, Done. The
+  // server copy is read from its mirror, which a whole-listing save moves
+  // at once. Answers { kept, unsent }: whether the device holds it, and how
+  // many fields are not on the server.
+  const keepNow = useRef(null);
+  useEffect(() => {
+    keepNow.current = () => {
+      if (!journalOn || formFor !== sessionId || !touched) return { kept: true, unsent: 0 };
+      const base = savedRef.current;
+      const basePayload = payloadOf(fromListing(base), base);
+      const current = collect();
+      const now = changedFields(current, basePayload);
+      const count = Object.keys(now).length;
+      if (discarding.current) return { kept: journalHolds(account, sessionId), unsent: count };
+      const held = standingOf(conflictsRef.current, wireFields(current), wireFields(basePayload));
+      const kept = keepUnsent(account, sessionId, {
+        unsent: now, conflicts: held, savedPayload: basePayload, live: isLive,
+        title: wire("title", current.title),
+      });
+      return { kept, unsent: count };
+    };
+  });
+
+  // Signed in as this account: its journal may be written again, even if
+  // the store has not said so yet (lib/editJournal.resumeAccount).
+  useEffect(() => {
+    if (account !== GUEST) resumeAccount(account);
+  }, [account]);
+
+  // ---------- back in the form ----------
+  // What the journal holds for a listing when it opens (audit 5.7a), laid
+  // over the server's copy field by field: already there, dropped; the
+  // server still holding what the edit was made over, laid back, and sent
+  // by autosave as usual; anything else, a conflict for the seller. A
+  // listing that went live meanwhile gets nothing laid back by itself: the
+  // edits are offered, and go out only with Update Live Listing.
+  const restoredFor = useRef(null);
+  const layBack = useCallback((id, values) => {
+    if (seededFor.current !== id) return;
+    const shown = fromListing(values);
+    setForm((f) => {
+      const out = { ...f };
+      for (const k of Object.keys(values)) out[k] = shown[k];
+      return out;
+    });
+    setTouched(true);
+  }, []);
+  useEffect(() => {
+    if (!journalOn || formFor !== sessionId || restoredFor.current === sessionId) return;
+    restoredFor.current = sessionId;
+    const entry = getEdit(account, sessionId);
+    if (!entry) return;
+    const server = wireOf(saved);
+    const back = {};
+    const held = {};
+    for (const [f, m] of Object.entries(entry.mine)) {
+      if (same(f, server[f], m)) continue;
+      back[f] = m;
+      if (!(f in entry.base) || !same(f, server[f], entry.base[f])) {
+        held[f] = { theirs: server[f], base: entry.base[f] };
+      }
+    }
+    if (!Object.keys(back).length) {
+      removeEdit(account, sessionId);
+      return;
+    }
+    const id = sessionId;
+    const when = timeOf(entry.at);
+    // A field changed elsewhere since the edit was made goes back as a
+    // conflict, never over the other side's value -- for a live listing
+    // too, where Update Live Listing would otherwise carry the older edit
+    // over a revision made in Seller Hub or on the desktop.
+    const putBack = () => {
+      if (seededFor.current !== id) return;
+      conflictsRef.current = { ...conflictsRef.current, ...held };
+      setConflicts(conflictsRef.current);
+      layBack(id, back);
+      const names = [...new Set(Object.keys(held).map(fieldLabel))];
+      if (names.length) {
+        toast(`${listOf(names)} ${names.length === 1 ? "was" : "were"} changed on another device `
+          + "since. Your version is still here and hasn't been saved over it.", {
+          kind: "warning",
+          action: { label: "Use theirs", onClick: () => resolveRef.current?.(Object.keys(held), "theirs") },
+        });
+      }
+    };
+    if (isLive) {
+      toast(`You changed this listing at ${when}, and those changes never reached eBay.`, {
+        kind: "warning", sticky: true,
+        action: { label: "Put them back", onClick: putBack },
+      });
+      return;
+    }
+    // Restoring from the device's journal, an external store, once per
+    // listing opened (the ref guard above): it cannot be derived during
+    // render, because reading it there would also have to remove a spent
+    // entry, and a render must not write storage.
+    toast(`Restored changes from ${when} that hadn't been saved yet.`, { kind: "info" });
+    putBack();
+  }, [journalOn, formFor, sessionId, account, saved, isLive, toast, layBack]);
+
+  // ---------- a save that did not land ----------
+  // Tried again later: after AUTOSAVE_RETRY_MS in turn, then every 30
+  // seconds, and at once when the connection or the app comes back. Said
+  // ONCE, on the way into the problem: the save state carries it from
+  // there, and a toast per retry during an outage is a wall of toasts over
+  // the field the seller is typing in. Not the request layer's sentence
+  // either -- "check before trying again, so you don't do it twice" is the
+  // publish's warning; a save of the same values twice is harmless.
+  const retryLater = useCallback((kind, text, who, id) => {
+    const first = problemRef.current == null;
+    noteProblem(kind, text);
+    setSaveState("error");
+    if (first) {
+      toast("Couldn't save your changes just now — still trying. "
+        + (journalHolds(who, id) ? "They're kept on this device in the meantime."
+          : "Until then they're only on this screen."), { kind: "warning" });
+    }
+    const delay = AUTOSAVE_RETRY_MS[Math.min(retryStep.current, AUTOSAVE_RETRY_MS.length - 1)];
+    retryStep.current += 1;
+    saveTimer.current = setTimeout(() => {
+      saveTimer.current = null;
+      flushRef.current?.();
+    }, delay);
+  }, [noteProblem, toast]);
+
+  const saveFailed = useCallback(async (e, { id, who, changes }) => {
+    const status = e?.status;
+    if (status === 409) {
+      // Today's server: the listing is live, and eBay's to update. A server
+      // that checks `_base` may answer 409 when the row moved under this
+      // save as well; the copy it holds says which.
+      const rec = await readListing(id);
+      if (seededFor.current !== id || gone.current) return;
+      if (rec?.listing && rec.status && !LIVE_STAGES.has(rec.status)) {
+        const held = takeServerCopy(rec.listing);
+        if (Object.keys(held).length) {
+          retryStep.current = 0;
+          noteProblem(null);
+          setSaveState("idle");
+          return;
+        }
+        retryLater("server", e.message, who, id);
+        return;
+      }
+      noteProblem("live", e.message);
+      setSaveState("off");
+      return;
+    }
+    if (status == null || status >= 500 || status === 429) {
+      const text = status != null ? e.message
+        : deviceOffline() ? "You're offline." : "Can't reach the server.";
+      retryLater(status == null ? "offline" : "server", text, who, id);
+      return;
+    }
+    // A 403 or 404: the listing is not there for this account. Anything
+    // else -- 400, 413, 422, and a 401 the request layer has already turned
+    // into a sign-in prompt -- the server would refuse again as it is.
+    const kind = status === 403 || status === 404 ? "gone" : "refused";
+    if (problemRef.current !== kind) {
+      toast(`Couldn't save your changes. ${e.message}`, { kind: "error" });
+    }
+    if (kind === "refused") setRefusedValues(changes);
+    noteProblem(kind, e.message);
+    setSaveState("error");
+  }, [noteProblem, retryLater, takeServerCopy, toast]);
+
+  // Send what differs, now. Returns once the server has answered (or
+  // refused). Publish and the menu's exits await it; the timer below calls
+  // it; the app leaving the screen calls it with `keepalive`, so the request
+  // outlives the page.
+  const flushSave = useCallback(async ({ keepalive = false } = {}) => {
     if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
     if (!autosaveOn || !sessionId) return;
     const id = sessionId;
+    const who = account;
     const before = savedRef.current;
+    const heldBefore = standing;
     // One PATCH at a time. One already out is waited for, and then whatever
     // was typed meanwhile is diffed against the baseline IT moved -- so a
     // Done pressed mid-flight sends the keystrokes after the flight too,
     // rather than closing the editor on them. (Unless another listing has
     // opened meanwhile: the mirror describes that one now.)
     if (pendingSave.current) await pendingSave.current.catch(() => {});
-    const base = seededFor.current === id ? savedRef.current : before;
-    const changes = changedFields(collect(), payloadOf(fromListing(base), base));
+    const onThis = seededFor.current === id;
+    const base = onThis ? savedRef.current : before;
+    const basePayload = payloadOf(fromListing(base), base);
+    const current = collect();
+    const changes = changedFields(current, basePayload);
+    const held = onThis
+      ? standingOf(conflictsRef.current, wireFields(current), wireFields(basePayload))
+      : heldBefore;
+    for (const f of Object.keys(held)) delete changes[f];
     if (!Object.keys(changes).length) return;
-    if (seededFor.current === id) setSaveState("saving");
+    // Each field with the value it was changed from, for a server that
+    // checks (audit 5.4) -- today's drops the key.
+    const sentBase = {};
+    for (const f of Object.keys(changes)) sentBase[f] = wire(f, basePayload[f]);
+    const body = JSON.stringify({ ...changes, _base: sentBase });
+    const here = () => seededFor.current === id && !gone.current;
+    if (here()) setSaveState("saving");
     const run = (async () => {
       try {
-        const res = await patchJson(`/api/listings/${id}`, changes);
-        // The server answers with the merged listing (main.py patch_listing)
-        // so the baseline is what it holds, not what was sent.
-        const listing = res?.listing || { ...(savedRef.current || {}), ...changes };
+        const res = await api(`/api/listings/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body,
+          timeoutMs: AUTOSAVE_TIMEOUT_MS,
+          ...(keepalive && body.length <= KEEPALIVE_MAX_CHARS ? { keepalive: true } : {}),
+        });
+        answers.current += 1;
+        // A checking server names the fields it did not take; the rest of
+        // what was sent is on the server.
+        const notTaken = new Set((Array.isArray(res?.conflicts) ? res.conflicts : [])
+          .map((c) => c?.field).filter(Boolean));
+        const applied = {};
+        for (const [f, v] of Object.entries(changes)) if (!notTaken.has(f)) applied[f] = v;
+        // The merged listing comes back (main.py patch_listing); a server
+        // that sent none is taken at its word that what was sent is held.
+        const listing = res?.listing || { ...(base || {}), ...applied };
+        forgetAcknowledged(who, id, applied);
         // Still on this listing? A seller who opened another one mid-flight
         // must not have its editor told about this one's save.
-        if (seededFor.current === id) {
-          // The mirror is written here as well as by its effect: a flush
-          // waiting on this very PATCH reads it the moment the await
-          // returns, before React has rendered the state change.
-          savedRef.current = listing;
-          setSaved(listing);
+        if (here()) {
+          takeServerCopy(listing, { applied });
           retryStep.current = 0;
+          noteProblem(null);
           setSaveState("saved");
         }
         // The card in the grid, without a refetch: a refetch per keystroke
@@ -1310,67 +1980,164 @@ export function useListingForm() {
         patchListing(id, { listing });
       } catch (e) {
         // Gone: nothing left to say "retrying", and a retry timer would
-        // knock on the server from a closed editor until a reload.
-        if (seededFor.current !== id || gone.current) return;
-        if (e?.status === 409) {
-          // The server's own rule: this listing is eBay's to update, not a
-          // timer's. The gate above should have said so first; if it did
-          // not, stop trying rather than knock every 1.5 seconds.
-          setSaveState("off");
-          return;
-        }
-        // Retried, with a widening gap, and said ONCE: the indicator carries
-        // the state from here, and a toast per failed retry during an outage
-        // is a wall of toasts over the field the seller is typing in.
-        const delay = AUTOSAVE_RETRY_MS[Math.min(retryStep.current, AUTOSAVE_RETRY_MS.length - 1)];
-        if (retryStep.current === 0) {
-          toast(`Couldn't save your changes just now — still trying. ${e.message}`,
-            { kind: "warning" });
-        }
-        retryStep.current += 1;
-        setSaveState("error");
-        saveTimer.current = setTimeout(() => {
-          saveTimer.current = null;
-          flushRef.current?.();
-        }, delay);
+        // knock on the server from a closed editor until a reload. The edit
+        // stays on the device (lib/editJournal) for the next open, or for
+        // lib/editReplay.
+        if (!here()) return;
+        await saveFailed(e, { id, who, changes });
       } finally {
         pendingSave.current = null;
       }
     })();
     pendingSave.current = run;
     await run;
-  }, [autosaveOn, sessionId, collect, patchListing, toast]);
+  }, [autosaveOn, sessionId, account, standing, collect, patchListing, takeServerCopy,
+      noteProblem, saveFailed]);
   useEffect(() => { flushRef.current = flushSave; });
 
-  // Leaving the editor. Done, Back and the menu's exits await flushSave; the
-  // other ways out -- a tab in the nav, another screen -- unmount this hook,
-  // and the debounce's cleanup below cancels the timer that would have sent
-  // the last edit. So whatever is unsent goes now (once: see `gone`).
+  // Send now, and start the backoff again: the Retry button.
+  const retrySave = useCallback(() => {
+    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+    retryStep.current = 0;
+    noteProblem(null);
+    return Promise.resolve(flushRef.current?.());
+  }, [noteProblem]);
+
+  // Read the listing as the server holds it and lay it under the form. A
+  // listing deleted meanwhile says so; one that went live elsewhere becomes
+  // live here too, so its edits go out with Update Live Listing.
+  const refreshFromServer = useCallback(async () => {
+    if (!sessionId) return null;
+    const id = sessionId;
+    if (pendingSave.current) await pendingSave.current.catch(() => {});
+    const rec = await readListing(id);
+    if (seededFor.current !== id || gone.current) return null;
+    if (rec?.gone) {
+      noteProblem("gone", rec.error?.message || "This listing isn't on the server any more.");
+      setSaveState("error");
+      return null;
+    }
+    if (!rec?.listing) return null;
+    takeServerCopy(rec.listing);
+    if (rec.status) {
+      setSession((cur) => (cur && cur.sessionId === id && cur.status !== rec.status
+        ? { ...cur, status: rec.status } : cur));
+    }
+    return rec.listing;
+  }, [sessionId, noteProblem, takeServerCopy, setSession]);
+
+  // Keep the seller's side, or take theirs, field by field. "mine" leaves
+  // the field simply unsent against their value, so it goes out with
+  // `_base` = theirs: a checking server takes it only if theirs is still
+  // what it holds. "theirs" puts their value in the form.
+  const resolveEditConflict = useCallback((field, choice) => {
+    const fields = (Array.isArray(field) ? field : [field])
+      .filter((f) => conflictsRef.current[f]);
+    if (!fields.length) return;
+    const next = { ...conflictsRef.current };
+    const theirs = {};
+    for (const f of fields) {
+      theirs[f] = next[f].theirs;
+      delete next[f];
+    }
+    conflictsRef.current = next;
+    setConflicts(next);
+    if (choice === "theirs") {
+      const shown = fromListing(theirs);
+      setForm((f) => {
+        const out = { ...f };
+        for (const k of fields) out[k] = shown[k];
+        return out;
+      });
+    }
+    setTouched(true);
+  }, []);
+  useEffect(() => { resolveRef.current = resolveEditConflict; });
+
+  // ---------- the app leaving the screen, and coming back ----------
+  // Leaving is the last moment anything is sure to run (lib/appLifecycle):
+  // the edit is written down synchronously, and a save with `keepalive` is
+  // started, which the browser finishes even if the page is frozen or
+  // killed. Coming back retries a save the outage stopped, and after a
+  // while away asks the server what changed, before the seller types over
+  // it. A connection coming back retries at once.
+  const comeBack = useRef(null);
+  useEffect(() => {
+    comeBack.current = (awayMs = 0) => {
+      const p = problemRef.current;
+      if (p === "offline" || p === "server") {
+        if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+        flushRef.current?.();
+      } else if (awayMs > STALE_AFTER_MS && !pendingSave.current) {
+        refreshFromServer();
+      }
+    };
+  });
+  useEffect(() => onBackground(() => {
+    hiddenAt.current = Date.now();
+    keepNow.current?.();
+    if (!pendingSave.current) flushRef.current?.({ keepalive: true });
+  }), []);
+  useEffect(() => onForeground(() => {
+    const away = hiddenAt.current ? Date.now() - hiddenAt.current : 0;
+    hiddenAt.current = 0;
+    comeBack.current?.(away);
+  }), []);
+  useEffect(() => onConnectivityChange((state) => {
+    if (state === "online") comeBack.current?.(0);
+  }), []);
+
+  // Leaving the editor. Every way out -- Done, Back, a tab in the nav,
+  // another screen -- unmounts this hook or re-seeds it, and the debounce's
+  // cleanup below cancels the timer that would have sent the last edit. So
+  // whatever is unsent is written down and goes now (once: see `gone`),
+  // with `keepalive`, since an unmount may be the page itself going.
   useEffect(() => {
     gone.current = false;
     return () => {
       gone.current = true;
-      if (!discarding.current) flushRef.current?.();
+      if (discarding.current) return;
+      keepNow.current?.();
+      flushRef.current?.({ keepalive: true });
     };
   }, []);
 
-  // The seller chose to discard: no flush on the way out, and no retry left
-  // armed to send the edits a moment later.
+  // Done and Back (see the save contract at the top). They never wait on
+  // the network when the device holds the edit: the save carries on, or is
+  // laid back the next time the listing opens.
+  const closeEditor = useCallback(async ({ maxWaitMs = 2500 } = {}) => {
+    const state = keepNow.current?.() || { kept: true, unsent: 0 };
+    if (!state.unsent) return { saved: true, retained: true };
+    if (!autosaveOn) return { saved: false, retained: state.kept };
+    const sending = Promise.resolve(flushRef.current?.()).catch(() => {});
+    if (state.kept) return { saved: false, retained: true };
+    let timer = null;
+    await Promise.race([sending, new Promise((r) => { timer = setTimeout(r, maxWaitMs); })]);
+    clearTimeout(timer);
+    const after = keepNow.current?.() || state;
+    return { saved: !after.unsent, retained: after.kept };
+  }, [autosaveOn]);
+
+  // The seller chose to discard: no flush on the way out, no retry left
+  // armed to send the edits a moment later, and nothing left on the device
+  // to lay them back next time.
   const discardUnsaved = useCallback(() => {
     discarding.current = true;
     if (saveTimer.current) {
       clearTimeout(saveTimer.current);
       saveTimer.current = null;
     }
-  }, []);
+    if (sessionId) removeEdit(account, sessionId);
+  }, [sessionId, account]);
 
   // The debounce. Every edit re-runs this; the cleanup of the previous run
   // cancels its timer, so the PATCH goes AUTOSAVE_DELAY_MS after the LAST
   // keystroke rather than after each one. Nothing is armed while a PATCH is
-  // out: when it lands, `saved` moves, pendingChanges is recomputed, and
-  // this runs again for whatever was typed meanwhile.
+  // out (when it lands, `saved` moves, pendingChanges is recomputed, and
+  // this runs again for whatever was typed meanwhile), nor while a problem
+  // stands: the retry timer has that, or the seller does.
   useEffect(() => {
-    if (!canSaveNow || !dirty) return undefined;
+    if (!canSaveNow || !dirty || problem) return undefined;
     if (pendingSave.current || publishingRef.current) return undefined;
     const id = setTimeout(() => {
       if (saveTimer.current === id) saveTimer.current = null;
@@ -1381,7 +2148,7 @@ export function useListingForm() {
       clearTimeout(id);
       if (saveTimer.current === id) saveTimer.current = null;
     };
-  }, [pendingChanges, dirty, canSaveNow]);
+  }, [pendingChanges, dirty, canSaveNow, problem]);
 
   // What the header shows, in one word. "dirty" outranks "saved": a save that
   // landed a moment ago says nothing about the keystroke since.
@@ -1392,6 +2159,23 @@ export function useListingForm() {
     : dirty ? "dirty"
     : saveState === "saved" ? "saved"
     : "idle";
+
+  // The sentence under it (see the save contract at the top).
+  const notKept = "This device couldn't keep a copy, so your changes are only on this screen";
+  const saveReason = !problem ? ""
+    : problem === "offline"
+      ? `${problemText} ${retained
+        ? "Your changes are kept on this device and will be sent when the connection is back."
+        : `${notKept} until then.`}`
+      : retained ? problemText : `${problemText} ${notKept}.`;
+
+  // The one state to draw, first match wins (the save contract at the top).
+  const saveView = editConflicts.length ? "conflict"
+    : problem === "offline" ? (retained ? "offline" : "failed")
+    : problem ? "failed"
+    : dirty || saveStatus === "saving" ? "saving"
+    : saveStatus === "saved" ? "saved"
+    : null;
 
   // ---------- what is stopping this listing from reaching eBay ----------
   // The editor's copy of the app-wide blocker list, with the one thing only
@@ -1490,7 +2274,10 @@ export function useListingForm() {
     imageVersions, imageBase, bumpImageVersion,
     completion, blockers,
     // Autosave: the one-word status for the header, and a way to send what
-    // is unsaved now (Done and the publish path use it).
+    // is unsaved now (the publish path and the menu's exits use it).
     saveStatus, flushSave,
+    // The rest of the save contract (see the top of this file).
+    saveProblem: problem, saveReason, retained, editConflicts, saveView,
+    retrySave, resolveEditConflict, refreshFromServer, closeEditor,
   };
 }
