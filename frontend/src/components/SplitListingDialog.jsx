@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AlertTriangle, Check, Split } from "lucide-react";
 import { cn, mediaUrl } from "@/lib/utils";
+import { PHONE_SHEET } from "@/components/bulk/sheet";
 import { Dialog } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 import { Field, Textarea, Toggle } from "@/components/ui/fields";
@@ -33,8 +34,6 @@ function Tile({ sessionId, name, index, picked, onToggle }) {
       onClick={onToggle}
       aria-pressed={picked}
       aria-label={`Photo ${index + 1}: ${picked ? "the other item" : "this listing"}`}
-      title={picked ? "Goes to the new draft — tap to keep it here"
-        : "Stays on this listing — tap to move it to the new draft"}
       className={cn(
         "relative aspect-square rounded-tile overflow-hidden border-2 bg-bg-sunken",
         "cursor-pointer transition-colors duration-150 focus:outline-none",
@@ -49,9 +48,9 @@ function Tile({ sessionId, name, index, picked, onToggle }) {
         aria-hidden
         className={cn(
           "absolute top-1.5 left-1.5 grid place-items-center size-6 rounded-full",
-          "border shadow-card backdrop-blur text-11 font-bold",
+          "border shadow-card backdrop-blur text-12 font-bold",
           picked ? "bg-blue border-blue text-on-accent"
-            : "bg-card/85 border-line text-ink-faint",
+            : "bg-card/85 border-line text-ink-secondary",
         )}
       >
         {picked ? <Check size={13} /> : index + 1}
@@ -100,8 +99,15 @@ export function SplitListingDialog({ open, onClose, sessionId, images, onSplit }
   };
 
   return (
-    <Dialog open={open} onClose={onClose} title="Split into two listings" wide>
+    <Dialog open={open} onClose={onClose} title="Split into two listings" wide className={PHONE_SHEET}>
       <div className="flex flex-col gap-4">
+
+        {/* What a tap on a photo does, in words: it used to be only in each
+            tile's tooltip, which a finger cannot raise. */}
+        <p className="text-13 text-ink-secondary">
+          Tap the photos of the other item: they move to a new draft. Tap one
+          again to keep it here.
+        </p>
 
         <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-6 gap-2">
           {all.map((name, i) => (
@@ -138,13 +144,13 @@ export function SplitListingDialog({ open, onClose, sessionId, images, onSplit }
         )}
 
         {error && (
-          <p className="flex items-start gap-1.5 text-13 text-error-ink">
+          <p role="alert" className="flex items-start gap-1.5 text-13 text-error-ink">
             <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden /> {error}
           </p>
         )}
 
         <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-          <p className="text-13 text-ink-faint mr-auto">
+          <p className="text-13 text-ink-secondary mr-auto">
             {redraft ? "Two AI drafts: one each." : "One AI draft, for the new listing."}
           </p>
           <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
