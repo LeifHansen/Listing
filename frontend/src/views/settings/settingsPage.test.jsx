@@ -86,7 +86,8 @@ async function mount({ section } = {}) {
     root, host, tick,
     text: () => host.textContent || "",
     offers: () => label("Allow offers on new listings")?.querySelector("input[type=checkbox]"),
-    input: (aria) => host.querySelector(`input[aria-label="${aria}"]`),
+    // A typed field, by the words of the label it sits in.
+    field: (words) => label(words)?.querySelector("input") ?? null,
     button,
     buttons: () => [...host.querySelectorAll("button")].map((b) => (b.textContent || "").trim()),
     setValue: async (el, value) => {
@@ -153,8 +154,8 @@ describe("the Settings page", () => {
     const writes = [];
     vi.stubGlobal("fetch", vi.fn(server(() => json({ prefs: { allow_offers: 1 } }), writes)));
     const s = await mount();
-    const accept = s.input("Auto-accept offers at this percentage of the price");
-    const decline = s.input("Auto-decline offers below this percentage of the price");
+    const accept = s.field("Auto-accept at");
+    const decline = s.field("Auto-decline below");
     expect(accept && decline).toBeTruthy();
 
     await s.setValue(accept, "60");
@@ -178,7 +179,7 @@ describe("the Settings page", () => {
   it("hides the limits while offers are off", async () => {
     vi.stubGlobal("fetch", vi.fn(server(() => json({ prefs: { allow_offers: 0 } }), [])));
     const s = await mount();
-    expect(s.input("Auto-accept offers at this percentage of the price")).toBeNull();
+    expect(s.field("Auto-accept at")).toBeNull();
     await act(async () => { s.root.unmount(); });
   });
 

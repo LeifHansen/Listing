@@ -166,3 +166,32 @@ describe("a reference page for the AI", () => {
     ]);
   });
 });
+
+describe("every typed field and picker", () => {
+  it("is named with the words its label shows, so a seller can ask for it by what they see", async () => {
+    // The offer limits were named "Auto-accept offers at this percentage of
+    // the price" under a label reading "Auto-accept at % of price": a
+    // seller using voice control who says what is on the screen reaches
+    // nothing (WCAG 2.5.3, label in name).
+    routes["/api/prefs"] = { prefs: { allow_offers: 1, auto_promote: 1 } };
+    await mount();
+    await openRow("Profile");
+    await openRow("Teach the AI");
+
+    const fields = [...host.querySelectorAll(
+      "label input:not([type=checkbox]):not([type=radio]), label select, label textarea")];
+    expect(fields.length).toBeGreaterThan(3);
+    const words = (text) => (text || "").replace(/\s+/g, " ").trim().toLowerCase();
+    const nameOf = (el) => el.getAttribute("aria-label")
+      || (el.getAttribute("aria-labelledby") || "").split(/\s+/)
+        .map((id) => document.getElementById(id)?.textContent || "").join(" ");
+    const offers = host.querySelector('input[name="best_offer_auto_accept_pct"]');
+    expect(fields).toContain(offers);
+    const mismatched = fields.flatMap((el) => {
+      const shown = words(el.closest("label").querySelector("span > span[id]")?.textContent);
+      const name = words(nameOf(el));
+      return shown && !name.includes(shown) ? [`label "${shown}", name "${name}"`] : [];
+    });
+    expect(mismatched).toEqual([]);
+  });
+});

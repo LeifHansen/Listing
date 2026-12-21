@@ -94,13 +94,16 @@ function BestOfferCard() {
       {on && (
         <SaveForm label="Save offer limits" onSave={save} disabled={Boolean(problem)}
           className="flex flex-col gap-4 pl-14">
-          <div className="grid grid-cols-2 gap-4">
+          {/* Named by their labels, as shown: a name of other words is one a
+              seller using voice control cannot say. Bottom-aligned, because
+              on a small phone the two labels wrap to different heights and
+              the boxes stood at two levels. */}
+          <div className="grid grid-cols-2 items-end gap-4">
             <Field label="Auto-accept at" hint="% of price">
               <Input
                 type="number" min="1" max="100" step="1" inputMode="numeric"
                 name="best_offer_auto_accept_pct" enterKeyHint="done"
                 placeholder="e.g. 90" value={accept}
-                aria-label="Auto-accept offers at this percentage of the price"
                 onChange={(e) => setAccept(e.target.value)}
               />
             </Field>
@@ -109,7 +112,6 @@ function BestOfferCard() {
                 type="number" min="1" max="100" step="1" inputMode="numeric"
                 name="best_offer_auto_decline_pct" enterKeyHint="done"
                 placeholder="e.g. 60" value={decline}
-                aria-label="Auto-decline offers below this percentage of the price"
                 onChange={(e) => setDecline(e.target.value)}
               />
             </Field>

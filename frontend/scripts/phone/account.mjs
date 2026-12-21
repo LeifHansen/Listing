@@ -326,6 +326,13 @@ export const legs = [
       }
       const over = await page.evaluate(() => window.__phone.overflow());
       t.expect(!over, `with every section open the screen scrolls sideways: ${JSON.stringify(over)}`);
+      // The two offer limits sit side by side; their labels wrap to
+      // different heights on a small phone, and the boxes stood at two
+      // levels (23px apart at 320px).
+      const levels = await page.evaluate(() => ["accept", "decline"].map((k) =>
+        document.querySelector(`main input[name="best_offer_auto_${k}_pct"]`)?.getBoundingClientRect().top));
+      t.expect(levels.every((y) => y != null) && Math.abs(levels[0] - levels[1]) <= 1,
+        `the offer limit boxes stand at ${levels.map((y) => Math.round(y)).join(" and ")}`);
       t.none(await page.evaluate(sticksOut, "main"), "words cut off at the screen's edge, every section open");
       t.none(await everyScreen(page, taps, "main"), "controls too small to tap, every section open");
       t.none(await page.evaluate(small, "main"), "text too small, every section open");
