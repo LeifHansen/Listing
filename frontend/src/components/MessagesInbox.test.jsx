@@ -12,7 +12,9 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MessagesInbox, inboxEmptyCopy, ConversationRow } from "@/components/MessagesInbox";
+import {
+  MessagesInbox, inboxEmptyCopy, ConversationRow, unreadWords,
+} from "@/components/MessagesInbox";
 import { SourceTabs } from "@/views/messages/SourceTabs";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -47,6 +49,7 @@ const BASE = {
   },
   loadMessages: vi.fn(),
   openMessages: vi.fn(),
+  openSettings: vi.fn(),
   setView: vi.fn(),
 };
 
@@ -150,11 +153,73 @@ describe("ConversationRow", () => {
       expect(hasText("Nikon 50mm")).toBe(true);
     });
 
-  it("announces unread state, since the dot is decorative", async () => {
+  // This used to check for a hidden "Unread." beside a blue dot: a screen
+  // reader heard it, and anyone else had only the colour of the dot to go
+  // on. The words are on screen now, for everyone, and in the row's name.
+  it("says a conversation is waiting in words on screen, not with a dot alone",
+    async () => {
+      await mount(<ConversationRow conversation={{
+        id: "ebay:1", counterparty: "sarah_m", snippet: "hi", unread: 2,
+      }} />);
+      const words = nodeWithText("2 new");
+      expect(words).toBeTruthy();
+      expect(words.closest(".sr-only")).toBeNull();
+      expect(host.querySelector("button").textContent).toContain("2 new");
+    });
+
+  it("says nothing is waiting when nothing is", async () => {
     await mount(<ConversationRow conversation={{
-      id: "ebay:1", counterparty: "sarah_m", snippet: "hi", unread: 1,
+      id: "ebay:1", counterparty: "sarah_m", snippet: "hi", unread: 0,
     }} />);
-    expect(hasText("Unread.")).toBe(true);
+    expect(host.querySelector("button").textContent).not.toMatch(/new/i);
+  });
+
+  it("counts in words, capped like the badge", () => {
+    expect(unreadWords(1)).toBe("1 new");
+    expect(unreadWords(12)).toBe("9+ new");
+    expect(unreadWords(0)).toBe("");
+    expect(unreadWords(true)).toBe("New");
+  });
+});
+
+describe("the preview's way to a fix", () => {
+  it("takes Connect eBay to the eBay connection itself, not the top of Settings",
+    async () => {
+      const openSettings = vi.fn();
+      await setup({ openSettings, messages: { reason: "not_connected", available: false } });
+      await act(async () => { byLabel("Messages").click(); });
+      await act(async () => { nodeWithText("Connect eBay").closest("button").click(); });
+      expect(openSettings).toHaveBeenCalledWith("ebay-account");
+    });
+
+  it("closes on Back before Back leaves the screen", async () => {
+    const { handleBack } = await import("@/lib/back");
+    await setup();
+    const btn = byLabel("Messages");
+    await act(async () => { btn.click(); });
+    let taken = false;
+    await act(async () => { taken = handleBack(document); });
+    expect(taken).toBe(true);
+    expect(btn.getAttribute("aria-expanded")).toBe("false");
+  });
+});
+
+describe("a new message, said out loud", () => {
+  it("tells a screen reader who wrote, politely, when the count goes up", async () => {
+    await setup({ messages: { unread: 1, conversations: [
+      { id: "ebay:1", counterparty: "sarah_m", unread: 1, last_at: "2026-08-30T09:00:00Z" },
+    ] } });
+    const said = () => host.querySelector('[role="status"]').textContent;
+    expect(said()).toBe("");
+    app.current = {
+      ...app.current,
+      messages: { ...app.current.messages, unread: 2, conversations: [
+        { id: "ebay:1", counterparty: "sarah_m", unread: 1, last_at: "2026-08-30T09:00:00Z" },
+        { id: "ebay:2", counterparty: "dave", unread: 1, last_at: "2026-08-30T10:00:00Z" },
+      ] },
+    };
+    await act(async () => { root.render(<MessagesInbox />); });
+    expect(said()).toBe("New message from dave.");
   });
 });
 

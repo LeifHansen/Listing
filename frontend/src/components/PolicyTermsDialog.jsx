@@ -4,6 +4,7 @@ import { api } from "@/lib/api";
 import { Dialog } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 import { Field, Select, Toggle } from "@/components/ui/fields";
+import { cn } from "@/lib/utils";
 
 /**
  * What "Create my policies" is about to promise on the seller's behalf.
@@ -17,6 +18,10 @@ import { Field, Select, Toggle } from "@/components/ui/fields";
  *
  * So the terms are shown first, and the create only goes out if the seller
  * agrees to them here.
+ *
+ * On a phone the terms are the whole screen (fullOnMobile) and the two
+ * answers stay pinned to its bottom: the list of terms runs to four screens
+ * on a small phone, and Create sat at the end of all of it.
  */
 export function PolicyTermsDialog({ open, onClose, onConfirm, options = {}, busy = false }) {
   // The terms the seller may change before agreeing: the shipping service,
@@ -62,7 +67,7 @@ export function PolicyTermsDialog({ open, onClose, onConfirm, options = {}, busy
   const dayWord = (d) => (d === 0 ? "Same business day" : `${d} business day${d === 1 ? "" : "s"}`);
 
   return (
-    <Dialog open={open} onClose={onClose} wide title="What these policies will say">
+    <Dialog open={open} onClose={onClose} wide fullOnMobile title="What these policies will say">
 
       {shown && (
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -108,15 +113,15 @@ export function PolicyTermsDialog({ open, onClose, onConfirm, options = {}, busy
       )}
 
       {state.status === "loading" && (
-        <p className="flex items-center gap-2 text-sm text-ink-secondary mt-5">
-          <Loader2 size={15} className="animate-spin" aria-hidden />
+        <p role="status" className="flex items-center gap-2 text-15 text-ink-secondary mt-5">
+          <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden />
           Loading the terms…
         </p>
       )}
 
       {state.status === "error" && (
-        <p className="flex gap-2 text-sm text-ink mt-5 rounded-tile bg-warning-soft border border-warning/30 p-4">
-          <AlertTriangle size={16} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
+        <p role="alert" className="flex gap-2 text-15 text-ink mt-5 rounded-tile bg-warning-soft border border-warning/30 p-4">
+          <AlertTriangle className="size-4 text-warning-ink shrink-0 mt-1" aria-hidden />
           <span>We couldn’t load the terms, so nothing was created. {state.message}</span>
         </p>
       )}
@@ -125,17 +130,18 @@ export function PolicyTermsDialog({ open, onClose, onConfirm, options = {}, busy
         <div className="mt-5 space-y-5">
           {kinds.map(([key, kind]) => (
             <section key={key}>
-              <h3 className="font-bold text-ink text-sm">{kind.title}</h3>
-              <p className="text-xs text-ink-secondary mb-2">Named “{kind.name}” on eBay</p>
+              <h3 className="font-bold text-ink text-base">{kind.title}</h3>
+              <p className="text-14 text-ink-secondary mb-2">Named “{kind.name}” on eBay</p>
+              {/* One group per term, the term and what it means directly
+                  inside it: a screen reader reads a <dt> as the name of the
+                  <dd>s that follow it, and only when nothing comes between. */}
               <dl className="rounded-tile border border-line divide-y divide-line">
                 {kind.terms.map((t) => (
-                  <div key={t.label} className="p-3">
-                    <div className="flex flex-wrap gap-x-2 text-sm">
-                      <dt className="text-ink-secondary">{t.label}:</dt>
-                      <dd className="font-semibold text-ink">{t.value}</dd>
-                    </div>
+                  <div key={t.label} className="flex flex-wrap gap-x-2 p-3 text-15">
+                    <dt className="text-ink-secondary">{t.label}:</dt>
+                    <dd className="font-semibold text-ink">{t.value}</dd>
                     {t.detail && (
-                      <p className="text-xs text-ink-secondary mt-1">{t.detail}</p>
+                      <dd className="mt-1 basis-full text-14 text-ink-secondary">{t.detail}</dd>
                     )}
                   </div>
                 ))}
@@ -145,9 +151,17 @@ export function PolicyTermsDialog({ open, onClose, onConfirm, options = {}, busy
         </div>
       )}
 
-      <div className="flex flex-wrap justify-end gap-3 mt-6">
+      {/* The answers, pinned to the bottom of the screen on a phone. Sticky
+          inside the dialog's own scroller, which is above the shell's
+          chrome, so the dialog's edge is the edge. */}
+      <div className={cn(
+        "flex flex-wrap justify-end gap-3 mt-6",
+        "max-sm:sticky max-sm:bottom-0 max-sm:z-10 max-sm:-mx-4 max-sm:bg-card max-sm:px-4",
+        "max-sm:border-t max-sm:border-line max-sm:pt-3 max-sm:pb-[max(0.75rem,var(--safe-bottom))]",
+      )}>
         <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
         <Button
+          variant="primary"
           disabled={state.status !== "ready" || busy}
           onClick={() => onConfirm(state.data.options)}
         >
