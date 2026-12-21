@@ -1691,6 +1691,17 @@ def refine(listing: Listing, prompt: str) -> Listing:
 # The price, the specifics, the condition and the category are the facts the
 # seller already sold this item under, and a relist that moved any of them
 # would be a different listing rather than the same one with fresh words.
+# What the relist rewrite is shown (audit AI-10): the copy, and the facts
+# the copy states. Not the price, what the seller paid or sold it for, the
+# eBay account, listing id, link or SKU, the photos or the bookkeeping --
+# the rewrite needs none of it, and all of it used to go. The package size
+# and weight are shipping, which the description must not talk about.
+RELIST_FIELDS = (
+    "title", "subtitle", "brand", "condition", "condition_description",
+    "category_suggestion", "description", "item_specifics",
+)
+
+
 def fresh_copy(listing: Listing) -> dict:
     """A new title and description for a listing that is being relisted.
 
@@ -1710,12 +1721,9 @@ def fresh_copy(listing: Listing) -> dict:
     see: a fact not in the current copy or the specifics stays out.
     """
     client = _client()
-    current = listing.model_dump()
-    current.pop("images", None)
-    # The eBay bookkeeping is not copy and only distracts from what is.
-    for name in ("marketplaces", "dirty_fields", "remote_shadow", "conflicts",
-                 "videos", "image_urls", "presentation"):
-        current.pop(name, None)
+    # Only the copy and the facts it states (RELIST_FIELDS): an allow-list,
+    # so nothing added to the listing later goes along by default.
+    current = listing.model_dump(include=set(RELIST_FIELDS))
     msg = (
         "An eBay seller is ending this live listing and relisting the same "
         "item as a NEW listing. Write a fresh title and a fresh description "
