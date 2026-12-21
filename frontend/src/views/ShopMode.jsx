@@ -74,15 +74,24 @@ const STAGES = {
 
 // A video the webview cannot decode never fires onloadedmetadata, and
 // extractFrames has no deadline of its own (a hand-off asks lib/api for one),
-// so without this the shelf scan waited forever.
+// so without this the shelf scan waited forever. Nor does it take a signal,
+// so the scan's own Stop ends the wait here too: without it, Stop on a
+// video that would never decode did nothing for the whole deadline.
 const FRAMES_DEADLINE_MS = 20000;
 
-function withDeadline(promise, ms) {
+function withDeadline(promise, ms, signal) {
   let timer;
+  let stop;
   const late = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error("The video took too long to read.")), ms);
+    stop = () => reject(Object.assign(new Error("Stopped."), { name: "AbortError" }));
+    if (signal?.aborted) stop();
+    else signal?.addEventListener("abort", stop, { once: true });
   });
-  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+  return Promise.race([promise, late]).finally(() => {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
+  });
 }
 
 function previewOf(file) {
@@ -251,11 +260,16 @@ async function runShelfScan({ attempt, signal }, { file }) {
     // leave it.
     let frames;
     try {
-      frames = await withDeadline(extractFrames(file, 8), FRAMES_DEADLINE_MS);
+      frames = await withDeadline(extractFrames(file, 8), FRAMES_DEADLINE_MS, signal);
     } catch (e) {
       frames = [];
     }
     if (!isCurrentAttempt(attempt)) return;
+    if (signal.aborted) {
+      failAttempt(attempt, describeScanFailure(null,
+        { stage: "frames", what: "shelf", stopped: true }), "frames");
+      return;
+    }
     if (!frames.length) {
       failAttempt(attempt, describeScanFailure(null, { stage: "frames", what: "shelf" }), "frames");
       return;

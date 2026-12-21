@@ -53,6 +53,9 @@ vi.mock("@/lib/api", async (importOriginal) => {
     ...real,
     extractFrames: vi.fn(async (file, maxFrames = 6) => {
       frameCalls.push(maxFrames);
+      // A video the webview cannot decode: the real extractFrames waits on
+      // an onloadedmetadata that never fires, and so does this.
+      if (frameCount === "never") return new Promise(() => {});
       return Array.from({ length: frameCount ?? maxFrames },
                         () => new Blob([new Uint8Array([1])], { type: "image/jpeg" }));
     }),
@@ -793,6 +796,45 @@ describe("a shelf", () => {
     await pick("video/*", clip());
 
     expect(text()).toContain("We couldn't read that video");
+    expect(calls.some((c) => c.path === "/api/shelf-scan")).toBe(false);
+  });
+
+  it("a video the phone never finishes reading is given up on after twenty seconds",
+     async () => {
+       // What the deadline is for: a video the webview cannot decode never
+       // answers at all. The test above answers at once with no frames,
+       // which says nothing about a wait that never ends.
+       frameCount = "never";
+       const calls = [];
+       await mount(calls);
+       vi.useFakeTimers({ shouldAdvanceTime: true });
+       try {
+         await pick("video/*", clip());
+         expect(status()).toContain("Picking still frames");
+         await act(async () => { await vi.advanceTimersByTimeAsync(19000); });
+         expect(status()).toContain("Picking still frames");
+         await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+         await flush();
+       } finally {
+         vi.useRealTimers();
+       }
+       expect(text()).toContain("We couldn't read that video");
+       expect(calls.some((c) => c.path === "/api/shelf-scan")).toBe(false);
+     });
+
+  it("Stop while the frames are being picked stops at once and keeps the video", async () => {
+    // Picking frames took no signal, so Stop on a video that would never
+    // decode did nothing until the deadline ran out.
+    frameCount = "never";
+    const calls = [];
+    await mount(calls);
+    await pick("video/*", clip());
+    expect(status()).toContain("Picking still frames");
+
+    await press("Stop");
+    expect(text()).toContain("Scan stopped");
+    expect(text()).toContain("Your video is kept here.");
+    expect(button("Try again")).toBeTruthy();
     expect(calls.some((c) => c.path === "/api/shelf-scan")).toBe(false);
   });
 });
