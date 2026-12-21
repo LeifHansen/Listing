@@ -15,7 +15,9 @@ import { button, click, mountStudio, studio as dialog, stubWorld } from "./studi
 vi.mock("@/store", () => ({
   useApp: () => ({
     bgRemoval: { available: true, active: true, budget_exhausted: false },
-    tokens: { costs: { image_ai: 1 } },
+    // Token billing on: where it is off nothing is charged, and the studio
+    // says nothing of cost (aCutFailureSaysWhoFailedAndWhatItCosts).
+    tokens: { enabled: true, costs: { image_ai: 1 } },
     loadBgRemovalStatus() {}, openSettings() {},
   }),
 }));

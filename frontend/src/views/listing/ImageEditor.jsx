@@ -482,12 +482,15 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
       confirmLabel: "Remove it anyway",
     }))) return;
     const startedOn = photoKey;
+    // Which of the two cut it, decided once: a failure is reported as the
+    // failure of whoever was asked.
+    const onDevice = local.usable;
     endCompare();
     setCutFailure(null);
-    setAiBusy(local.usable ? "Removing the background on this device…"
-                           : "Removing the background…");
+    setAiBusy(onDevice ? "Removing the background on this device…"
+                       : "Removing the background…");
     try {
-      if (local.usable) {
+      if (onDevice) {
         // Unedited: cut the STORED photo, whose source is the photo as shot
         // -- never a composite on white from an earlier cut. Edited (a crop,
         // strokes): cut what the seller is looking at.
@@ -527,7 +530,12 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
       loadBgRemovalStatus();
     } catch (e) {
       if (nameRef.current !== startedOn) return;
-      if (e instanceof LocalCutoutError || e?.status === 422) {
+      // A 422 on the device path is the server finding the device's matte
+      // unusable -- the device's failure. Without a device engine the
+      // request went to Photoroom, so its 422 is Photoroom turning the
+      // photo down: calling that this device's failure and offering
+      // Photoroom for it would be untrue twice over.
+      if (onDevice && (e instanceof LocalCutoutError || e?.status === 422)) {
         // Said where the seller is looking, and kept there until they
         // choose: send it to Photoroom, or keep the photo as it is.
         setCutFailure({ message: e.message || "This device couldn't cut out this photo." });
@@ -1072,10 +1080,13 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
 
   const deviceCut = !!(lastCut && lastCut.name === name && !lastCut.cloud);
   const cutting = !!aiBusy && aiBusy.startsWith("Removing the background");
+  // A token is charged only where token billing is on: the server charges
+  // nothing otherwise, so the studio says nothing about cost then -- as the
+  // Account settings card does.
   const cost = tokens?.costs?.image_ai;
-  const costLine = cost
-    ? `It costs ${cost} token${cost === 1 ? "" : "s"}, refunded if it fails.`
-    : "It costs a token, refunded if it fails.";
+  const costLine = !tokens?.enabled ? ""
+    : cost ? `It costs ${cost} token${cost === 1 ? "" : "s"}, refunded if it fails.`
+      : "It costs a token, refunded if it fails.";
   // Compare shows the photo under the retouching -- the background
   // removal, levels and brushing -- in the current frame: a crop or a turn
   // rebuilds the photo underneath, so it stays cropped or turned.
