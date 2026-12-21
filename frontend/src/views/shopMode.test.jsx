@@ -829,6 +829,22 @@ describe("a shelf", () => {
     expect(calls.some((c) => c.path === "/api/shelf-scan")).toBe(false);
   });
 
+  it("signed out with billing on asks to sign in before sending a frame, then scans the kept video",
+     async () => {
+       // The server reads every frame before it refuses a caller nobody
+       // signed in, so the stills of the shelf used to go up for nothing.
+       const calls = [];
+       await mount(calls, { signedOut: true, tokens: true });
+       await pick("video/*", clip());
+
+       expect(calls.some((c) => c.path === "/api/shelf-scan")).toBe(false);
+       expect(text()).toContain("Sign in to scan");
+
+       await signInThroughTheDialog();
+       expect(calls.filter((c) => c.path === "/api/shelf-scan")).toHaveLength(1);
+       expect(text()).toContain("1 item worth a closer look");
+     });
+
   it("a video the phone never finishes reading is given up on after twenty seconds",
      async () => {
        // What the deadline is for: a video the webview cannot decode never

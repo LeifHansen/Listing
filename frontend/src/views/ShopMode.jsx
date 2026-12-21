@@ -543,6 +543,16 @@ export function ShopMode() {
         { stage: "frames", what: "shelf", connectivity: "offline" }), "frames");
       return;
     }
+    if (tokens.enabled && !user) {
+      // As for a photo: with billing on the server reads every frame and
+      // only then refuses a caller nobody signed in, so the stills of the
+      // shelf went up for nothing. Ask first; the kept video goes on after.
+      failAttempt(run.attempt, describeScanFailure(
+        Object.assign(new Error("Sign in"), { status: 401 }), { stage: "frames", what: "shelf" }),
+      "frames");
+      signIn();
+      return;
+    }
     runShelfScan(run, { file });
   }
 
