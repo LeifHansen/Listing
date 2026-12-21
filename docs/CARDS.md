@@ -544,8 +544,11 @@ configured token without printing it. Run it on the production machine,
 where the secret lives:
 
 ```bash
-fly ssh console -C "python3 scripts/psa_cert_smoke.py 12345678"
+fly ssh console -C "python3 /app/scripts/psa_cert_smoke.py 12345678"
 ```
+
+The path is absolute because the SSH session may not start in `/app`, where
+the image keeps the app.
 
 It prints whether a token is configured (yes or no, never the token), then,
 for each cert, the status, the seller-facing message and the record's fields.
