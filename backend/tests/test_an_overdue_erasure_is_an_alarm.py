@@ -67,6 +67,9 @@ def test_an_unreadable_queue_is_not_reported_as_on_time(store, monkeypatch):
 
 def test_the_compliance_view_carries_the_alarm(store, monkeypatch):
     pytest.importorskip("fastapi")
+    # The admin router imports the cutout engine, which needs Pillow: the
+    # lint-and-unit job installs neither, and runs this file's other tests.
+    pytest.importorskip("PIL")
     from backend.routers import admin
 
     monkeypatch.setattr(admin.deps, "require_superadmin", lambda _r: {"id": "op"})
