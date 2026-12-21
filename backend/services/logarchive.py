@@ -100,6 +100,18 @@ def _on_day(row: dict, start: _dt.datetime, end: _dt.datetime) -> bool:
     return first < end and last >= start
 
 
+# What the bucket answers for an object that is not there: a GET says
+# NoSuchKey, a HEAD a bare 404. Every other failure is a read that failed.
+_NOT_THERE = frozenset({"NoSuchKey", "404", "NotFound"})
+
+
+def _not_there(exc: Exception) -> bool:
+    response = getattr(exc, "response", None)
+    if not isinstance(response, dict):
+        return False
+    return str((response.get("Error") or {}).get("Code", "")) in _NOT_THERE
+
+
 def _with_what_is_there(key: str, rows: list[dict]) -> list[dict]:
     """`rows` plus every row an earlier write of `key` holds that they do
     not, one per fingerprint, the fresh read winning.
@@ -107,11 +119,23 @@ def _with_what_is_there(key: str, rows: list[dict]) -> list[dict]:
     The writer archives "yesterday" on EVERY boot, over the 48 hours before
     now, so a deploy late in the day used to overwrite the object with a
     window that had moved on: a failure seen early yesterday and not since
-    was in the first write and in neither file after the second. Missing or
-    unreadable is simply nothing to keep."""
+    was in the first write and in neither file after the second.
+
+    Nothing to keep is an object that is not there, or one that was read
+    and holds no bundle (damaged: the write replaces it, as it always did).
+    A read that FAILED -- the bucket unreachable, a timeout, a refusal --
+    RAISES, and archive_day writes nothing: a write that could not read the
+    day's object would replace it with the fresh rows alone, losing every
+    failure an earlier write archived that the table no longer holds."""
     try:
-        old = gzip.decompress(objstore.get_bytes(key)).decode("utf-8")
-    except Exception:  # noqa: BLE001 - nothing there yet, or nothing usable
+        raw = objstore.get_bytes(key)
+    except Exception as exc:  # noqa: BLE001 - told apart just below
+        if _not_there(exc):
+            return rows
+        raise
+    try:
+        old = gzip.decompress(raw).decode("utf-8")
+    except Exception:  # noqa: BLE001 - read, and nothing usable in it
         return rows
     fresh = {str(r.get("fingerprint") or r.get("id") or "") for r in rows}
     kept = []

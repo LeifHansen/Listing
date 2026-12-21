@@ -22,6 +22,8 @@ import json
 import pytest
 
 pytest.importorskip("sqlalchemy")
+# A missing object is what boto3 raises for one: a ClientError, NoSuchKey.
+ClientError = pytest.importorskip("botocore.exceptions").ClientError
 
 from backend import objstore  # noqa: E402
 from backend.services import logarchive  # noqa: E402
@@ -40,7 +42,7 @@ def bucket(monkeypatch):
 
     def _get(key):
         if key not in held:
-            raise KeyError(key)  # what a missing object looks like: a raise
+            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
         return held[key]
 
     monkeypatch.setattr(objstore, "get_bytes", _get)
