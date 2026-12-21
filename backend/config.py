@@ -1077,6 +1077,17 @@ ERASURE_OVERDUE_HOURS = max(1, _env_int("ERASURE_OVERDUE_HOURS", 24))
 # goes the moment it is carried out) before the drain pass removes it. The
 # retention period is the owner's legal choice; 0 keeps them for ever.
 DELETION_NOTICE_TTL_DAYS = max(0, _env_int("DELETION_NOTICE_TTL_DAYS", 30))
+# How many photos are decoded at once, across the whole process, when the
+# decode cannot be done at a reduced scale: a PNG, HEIC, WebP, AVIF, TIFF,
+# GIF or BMP, or any photo still over IMAGE_DECODE_HEAVY_PIXELS once drafted.
+# A 12MP HEIC takes about 120MB to decode, on a 2GB machine. A JPEG does not
+# wait. Keep it above 1: a photo waiting its turn still holds a server
+# thread. One that waits longer than IMAGE_DECODE_WAIT_SECONDS is refused as
+# "busy" rather than queued for ever.
+IMAGE_DECODE_CONCURRENCY = max(1, _env_int("IMAGE_DECODE_CONCURRENCY", 2))
+IMAGE_DECODE_WAIT_SECONDS = max(1, _env_int("IMAGE_DECODE_WAIT_SECONDS", 120))
+IMAGE_DECODE_HEAVY_PIXELS = max(1_000_000,
+                                _env_int("IMAGE_DECODE_HEAVY_PIXELS", 16_000_000))
 
 # --- Config warnings -------------------------------------------------------
 # The credentials an operator types by hand into `fly secrets`. Each is paired
