@@ -8,9 +8,15 @@ from __future__ import annotations
 
 import copy
 import itertools
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from backend.services import ebay_markdowns as real
+
+
+def _recently() -> str:
+    """Yesterday, in the format eBay returns a promotion's dates in."""
+    then = datetime.now(timezone.utc) - timedelta(days=1)
+    return then.strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
 class FakeMarkdowns:
@@ -37,7 +43,12 @@ class FakeMarkdowns:
             "ruleOrder": 1}]
         self.promos[pid] = {
             "promotionId": pid, "name": name, "promotionStatus": status,
-            "startDate": start or "2026-11-01T00:00:00.000Z",
+            # A sale that started yesterday, whenever the suite is run. This
+            # was a fixed calendar date, and eBay's 45-day cap is measured
+            # from the start: once that date was more than 45 days gone,
+            # "move the end five days out" stopped being a legal edit and a
+            # test that had nothing to do with dates began failing on main.
+            "startDate": start or _recently(),
             "endDate": end or "2099-12-01T00:00:00.000Z",
             "marketplaceId": "EBAY_US", "priority": "PRIORITY_1",
             "selectedInventoryDiscounts": tiers, **extra}

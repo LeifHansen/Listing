@@ -69,6 +69,12 @@ Android needs **no** runtime permissions: Capacitor only asks for the camera
 when the manifest declares it, and without that it hands photo and video
 capture to the system camera app. Photo picking uses the system picker.
 
+The uploader's **Scan cards** shortcut (trading cards, front then back; see
+[docs/CARDS.md](docs/CARDS.md)) uses the same camera input as **Take
+Photos**, so it needs no new key and no new permission. Where the WebView has
+`BarcodeDetector` (Android's), it reads a slab's QR code or barcode on the
+device. On iOS the server reads the label instead.
+
 ### Settings
 
 All optional environment variables:
@@ -318,6 +324,9 @@ Run on both platforms before promoting a build.
 - [ ] The **AI consent dialog** appears once before the first upload; Agree
       proceeds, "Not now" cancels cleanly and asks again next time
 - [ ] Photo upload → AI identify → draft appears
+- [ ] **Scan cards**: one card, front then back, opens the camera each time
+      and lands as one draft with a **Card details** section; a stack of two
+      lands as two drafts in a batch. Leaving with cards scanned asks first
 - [ ] **Connect eBay round-trips**: eBay's sign-in loads, and after approving,
       "Returning to Thryft Shop…" lands back in the app with "eBay connected!"
       (if the auto-return stalls, its **Return to Thryft Shop** button works)

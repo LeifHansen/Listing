@@ -1027,6 +1027,38 @@ Two things the rule forbids matter as much as what it asks for:
   and hedging the right one into "style of" costs the seller most of the
   price; both are avoided the same way.
 
+### Trading cards: the certificate, the printing and the grade
+
+A third expert, `backend/services/experts/cards/`, joins denim and art. It
+recognises a trading card, which can be a PSA slab, another grader's slab, a
+raw sports card, a Pokémon, Magic or other TCG card, or a non-sport card. It
+also tells a single card apart from a sealed box or a lot. There is no card
+mode to pick: the pass runs inside identify (single, bulk and Shop Mode) and
+does nothing for anything that is not a card. No card provider is ever called
+for a pair of jeans.
+
+* **PSA slabs** are looked up by certificate number on the server
+  (`PSA_API_TOKEN`, a Fly secret), and the record is checked against the
+  photos. Only a record that agrees is shown as **"PSA certification record
+  matched"**; a disagreement holds the publish until the seller settles it.
+  Other graders' labels are read and kept as *read from the label*, never as
+  verified.
+* **Raw cards** are read front and back with card numbers kept exactly as
+  printed. They are matched to their printing through TCGdex (Pokémon) or
+  Scryfall (Magic), and through Ximilar when `XIMILAR_API_KEY` is set. An
+  ungraded card's condition is proposed conservatively and confirmed by the
+  seller.
+* **eBay** gets the graded (`2750`) or ungraded (`4000`) condition with its
+  descriptors, the category's own specifics, a collector-shaped title, and a
+  price from sales of that exact card. A price the seller typed is never
+  changed.
+* The editor's **Card details** section, the uploader's **Scan cards**
+  shortcut (front, back, label, one card or a stack) and the batch screen's
+  card review are where the seller confirms and corrects.
+
+The whole design, including the provider limits and the licensing questions
+still open, is in **[docs/CARDS.md](docs/CARDS.md)**.
+
 ### How sure the AI was, on the card
 
 The identify pass grades its own draft — `low`, `medium` or `high` — and that
@@ -1219,7 +1251,7 @@ the value or leave it. Typing over a value clears the mark on its own.
 | `GET`  | `/api/health` | Liveness, the build sha, and the capability flags the UI reads (AI / eBay / taxonomy). Public, and nothing else — the operator detail is on `/api/admin/diagnostics` |
 | `GET`  | `/api/ready` | Can this machine do photo work right now: storage, disk, database, object storage. **503** when not. Public; what `health-watch.yml` alerts on |
 | `GET`  | `/api/admin/diagnostics` | Every integration's state, the missing variables by name, config warnings, backlogs. Needs `x-admin-token`; fails closed when `ADMIN_TOKEN` is unset |
-| `POST` | `/api/upload` | Upload images (multipart) → optimize → `session_id`. Add `pipeline=true` to return as soon as the files are saved and run optimize **and** identify as one background job → `job_id`. `notes=` carries the seller's comma-separated hints, saved with the session so every later re-draft still has them |
+| `POST` | `/api/upload` | Upload images (multipart) → optimize → `session_id`. Add `pipeline=true` to return as soon as the files are saved and run optimize **and** identify as one background job → `job_id`. `notes=` carries the seller's comma-separated hints, saved with the session so every later re-draft still has them. `card_scan=` (from the Card Scanner) says which photos are a card's front, back and label ([docs/CARDS.md](docs/CARDS.md#api)) |
 | `GET`  | `/api/image/file/{sid}/{name}` | One photo's bytes, streamed (never a redirect) for code that reads pixels. `?which=source` is what a background mask must be made from (the photo as shot behind a cutout). `X-Source-Sha256` names the bytes; `X-Photo-Kind` is `art`/`detail` when the screen said so |
 | `POST` | `/api/cutout/apply` | Save a background mask made on the seller's device → the listing photo, composited here. Free. 409 when the photo changed since `source_sha` |
 | `POST` | `/api/cutout/compose` | The studio's preview of a device mask, on any colour or `transparent`. Writes nothing |
@@ -1227,8 +1259,12 @@ the value or leave it. Typing over a value clears the mark on its own.
 | `GET`  | `/api/cutout/pending` · `POST /api/cutout/skip` | The device queue: photos waiting for this seller's device; give up on one with its reason |
 | `POST` | `/api/identify/{session_id}` | Vision → listing draft (synchronous; Shop Mode's alone). Which model looks at the photos is `config.identify_provider()`'s call — Gemini where `GOOGLE_API_KEY` is set, Claude otherwise. Records the result as `scanned`, not `draft` — see `db.SCANNED` |
 | `POST` | `/api/identify-async/{session_id}` | The same draft as a polled job → `job_id` |
-| `POST` | `/api/bulk/upload` | One photo pile → many drafts, as a job → `job_id`. Takes the same `notes=` hints, which tell the grouping pass how many separate items to expect |
+| `POST` | `/api/bulk/upload` | One photo pile → many drafts, as a job → `job_id`. Takes the same `notes=` hints, which tell the grouping pass how many separate items to expect. `card_scan=` pairs a scanned stack's photos card by card, so the grouping pass is not asked to |
 | `GET`  | `/api/bulk/status/{job_id}` | Poll any of the jobs above (phase, per-photo progress, result) |
+| `GET`  | `/api/cards/{session_id}` | A draft's **card record** (identity, certificate status, candidates, comps, sources) and which card sources this server has, as booleans |
+| `POST` | `/api/cards/facts` | The seller's corrections to a card: fields, the side of a PSA disagreement that is right, a typed cert number, a picked candidate, the confirmed condition. Returns the listing rewritten from them |
+| `POST` | `/api/cards/comps` | Look the card's market up again. Never changes the price |
+| `POST` | `/api/cards/review` · `/confirm` · `/combine` | A batch's cards and what each still needs; confirm several at once; raw copies of one printing → one draft with a quantity (never slabs or serial-numbered cards) |
 | `POST` | `/api/refine` | Refine the draft from a prompt |
 | `POST` | `/api/save/{session_id}` | Persist manual edits |
 | `POST` | `/api/listings/{id}/video` | Attach the listing's video (multipart, one `.mp4`). Streamed to disk, checked against eBay's size/duration/container rules, then pushed to eBay's Media API behind the request. Refuses a second video — eBay allows one |

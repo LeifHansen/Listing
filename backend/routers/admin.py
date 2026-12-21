@@ -23,6 +23,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from .. import config, db, errors, objstore, storage
 from ..services import cutout_api, deletion_queue, errorlog, owed_refunds
+from ..services.cards import service as card_service
 from . import deps
 
 router = APIRouter()
@@ -107,6 +108,12 @@ def _diagnostics() -> dict:
         # was -- the status, Photoroom's own words, and when. Since the last
         # restart, from memory, so it answers with the database down.
         "photoroom": cutout_api.health(),
+        # The card scanner's sources: configured or not, today's calls
+        # against each daily budget, whether a source is paused (an expired
+        # PSA token is a 401 that pauses lookups, which is the operator's to
+        # fix), and when the last call failed and with what HTTP status.
+        # Never the token or key, and never a response body.
+        "cards": card_service.health(),
         # Every engine's photos this month, app-wide, and what Photoroom has
         # cost against PHOTOROOM_MONTHLY_BUDGET_USD. From the database, so it
         # is best-effort: None when it cannot be read, never a month of zero.

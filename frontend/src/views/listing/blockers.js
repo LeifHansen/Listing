@@ -27,6 +27,7 @@ import {
   conditionLabel, descriptorProblems, descriptorsFor,
 } from "@/lib/conditions";
 import { specificValue } from "./specifics";
+import { cardBlockers } from "@/lib/cards";
 
 // eBay's own ceilings. Mirrors TITLE_MAX_CHARS / MAX_PHOTOS / EBAY_MIN_PRICE
 // in the backend — keep the two in step.
@@ -220,6 +221,14 @@ export function ebayBlockers(listing = {},
           `${missing.length} required for this category: ${named}`
           + (missing.length > 3 ? "…" : ""));
       }
+    }
+    // A trading card the card pass identified, and what is still the
+    // seller's to settle about it: a PSA record that disagrees with the
+    // photos, an ungraded card's condition, a match the photos did not
+    // settle. Mirrors the card check in ebay_provider.preflight_issues,
+    // which skips a draft save exactly as this does.
+    if (mode !== "draft") {
+      for (const b of cardBlockers(l.card)) add(b.key, b.target, b.label, b.why);
     }
   }
   return out;
