@@ -189,3 +189,34 @@ describe("publish and the copy it sends", () => {
     expect(saves()[0].body.price).toBe(22);
   });
 });
+
+describe("a publish whose answer was lost", () => {
+  // The request went out and no answer came back; the store, asked six
+  // times, never showed the listing live. That is not a failure the seller
+  // caused, and it may be live: the editor's result says unconfirmed (so the
+  // bar stops saying "publish") instead of a "Publish error" toast over a
+  // panel left saying nothing.
+  it("is shown as unconfirmed, not as an error, and not sent again", async () => {
+    stubServer({ server: { ...LISTING } });
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((url, opts = {}) => {
+      if (String(url).startsWith("/api/publish")) {
+        calls.push({ path: String(url), method: opts.method || "GET", body: null });
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
+      return base(url, opts);
+    }));
+    const get = await mountEditor();
+    await act(async () => {
+      const done = get().form.publish("live");
+      await vi.advanceTimersByTimeAsync(40_000);
+      await done;
+    });
+    await settle();
+
+    expect(publishes()).toHaveLength(1);
+    expect(get().form.publishResult?.outcome_unknown).toBe(true);
+    expect(get().form.publishResult.message).toMatch(/may already be live/);
+    expect(document.body.textContent).not.toMatch(/Publish error/);
+  });
+});

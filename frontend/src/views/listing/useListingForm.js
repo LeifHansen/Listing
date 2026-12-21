@@ -19,7 +19,7 @@ import {
   descriptorsFor, fitDescriptors, nearestCondition, sameDescriptors,
 } from "@/lib/conditions";
 import {
-  publishListing, usePublishTargets, fixTargetFor,
+  publishListing, usePublishTargets, fixTargetFor, outcomeUnknown, UNCONFIRMED_PUBLISH,
 } from "./publishShared";
 import { blockersFor, weightOz } from "./blockers";
 import {
@@ -1433,7 +1433,9 @@ export function useListingForm() {
           toast(result.message || "Draft saved — find it anytime under Drafts.",
             { kind: "success" });
         }
+        // An unconfirmed marketplace has nothing in the form to fix.
         const issues = Object.values(result.results || {})
+          .filter((res) => !res.outcome_unknown)
           .flatMap((res) => res.issues || []);
         savedClean = mode === "draft" && !result.published && !issues.length
           && !Object.values(result.results || {}).some((res) => !res.ok);
@@ -1450,7 +1452,7 @@ export function useListingForm() {
             : "Draft saved — find it anytime under Drafts.", { kind: "success" });
           savedClean = true;
         }
-        if (result.error && result.issues && result.issues.length) {
+        if (result.error && !outcomeUnknown(result) && result.issues && result.issues.length) {
           const first = fixTargetFor(result.issues);
           if (first) setFixTarget(first);
         }
@@ -1493,7 +1495,16 @@ export function useListingForm() {
         else openListings("drafts");
       }
     } catch (e) {
-      toast(`Publish error: ${e.message}`, { kind: "error" });
+      // A live publish whose answer was lost and that the store could not
+      // confirm (publishListing asked) is not an error the seller made: it
+      // may be live. It goes in the result panel as unconfirmed, where the
+      // bar stops saying "publish", rather than a toast saying it failed.
+      if (e?.unknownOutcome && mode === "live") {
+        setPublishResult({ error: true, outcome_unknown: true, message: UNCONFIRMED_PUBLISH });
+        loadListings({ quiet: true });
+      } else {
+        toast(`Publish error: ${e.message}`, { kind: "error" });
+      }
     } finally {
       endPublishing();
       setAiBusy(null);

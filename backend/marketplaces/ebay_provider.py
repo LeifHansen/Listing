@@ -848,10 +848,12 @@ def _attempt_marks(outcome: PublishOutcome, attempt: Optional[dict],
 
 
 UNCONFIRMED_TITLE = "We could not confirm what eBay did"
+# No "Check again" here: no client has that button yet (there is no
+# reconcile route), and a sentence pointing at a control that is not on the
+# screen leaves the seller hunting for it instead of checking eBay.
 UNCONFIRMED_MESSAGE = (
     "We still can't confirm whether eBay listed this, so we haven't sent it "
-    "again. Check this item in your eBay listings: if it's there, Check again "
-    "will link it here.")
+    "again. Check for this item in your eBay listings before you try again.")
 STILL_SENDING_TITLE = "Still sending this to eBay"
 STILL_SENDING_MESSAGE = (
     "This listing is still being sent to eBay. Check again in a minute — "

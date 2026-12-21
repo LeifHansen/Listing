@@ -9,7 +9,9 @@ import { cn } from "@/lib/utils";
 import { useApp } from "@/store";
 import { useToast } from "@/components/ui/Toaster";
 import { blockerHeadline, marketNames } from "./blockers";
-import { MarketTargetChips, outcomeUnknown, usePublishTargets } from "./publishShared";
+import {
+  MarketTargetChips, outcomeUnknown, UNCONFIRMED_PUBLISH, usePublishTargets,
+} from "./publishShared";
 import { Button } from "@/components/ui/Button";
 import { endedGraceDays, keptWhenEnded } from "@/lib/listingsView";
 
@@ -168,6 +170,11 @@ function MultiResultPanel({ r, onFix }) {
                 <span className="text-xs font-medium text-ink-faint">dry run</span>
               )}
             </p>
+            {res.outcome_unknown && (
+              <p className="text-ink font-semibold mt-0.5">
+                Not confirmed — check {labelFor(key)} before trying again.
+              </p>
+            )}
             {res.message && (
               <p className="text-ink-secondary mt-0.5">{res.message}</p>
             )}
@@ -179,7 +186,7 @@ function MultiResultPanel({ r, onFix }) {
                 View on {labelFor(key)} <ExternalLink size={12} aria-hidden />
               </a>
             )}
-            {(res.issues || []).length > 0 && (
+            {!res.outcome_unknown && (res.issues || []).length > 0 && (
               <IssueList issues={res.issues} onFix={onFix} />
             )}
           </li>
@@ -259,10 +266,16 @@ function ResultPanel({ w, onFix, onAction }) {
   const multiOk = r.multi && Object.values(r.results || {}).every((res) => res.ok);
   const publishedOk = !r.error && !r.multi
     && (r.published || r.draft || r.ebay_draft || r.dry_run || r.preflight);
-  // Neither done nor refused: above all a write whose answer never came back
-  // (outcome_unknown), where "we can't tell — check eBay first" is the whole
-  // message and the only thing standing between the seller and a duplicate.
-  const undecided = !r.multi && !r.error && !publishedOk;
+  // A write whose answer never came back. The server sends it with
+  // `error: true` and an issue beside `outcome_unknown` (ebay_provider
+  // _refused/_not_sent), so it is asked about BEFORE `error`: read as a
+  // refusal it said "eBay didn't take this listing" and, on the bar,
+  // "publish again" -- the one answer that can make a second live listing.
+  const unknown = !r.multi && outcomeUnknown(r);
+  // Neither done nor refused: above all the unknown above, where "we can't
+  // tell — check eBay first" is the whole message and the only thing
+  // standing between the seller and a duplicate.
+  const undecided = !r.multi && (unknown || (!r.error && !publishedOk));
   const tone = (r.error && !multiOk) || undecided ? "warn" : "ok";
   return (
     <motion.div
@@ -319,13 +332,14 @@ function ResultPanel({ w, onFix, onAction }) {
       {undecided && (
         <p className="font-bold text-sm text-ink flex items-start gap-2">
           <AlertTriangle size={17} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
-          {r.message || (outcomeUnknown(r)
-            ? "We couldn't tell whether this went through — check eBay before trying again."
-            : "This didn't go live.")}
+          {unknown ? UNCONFIRMED_PUBLISH : (r.message || "This didn't go live.")}
         </p>
       )}
+      {unknown && r.message && r.message !== UNCONFIRMED_PUBLISH && (
+        <p className="mt-1.5 text-sm text-ink-secondary">{r.message}</p>
+      )}
 
-      {r.error && !r.multi && (() => {
+      {r.error && !r.multi && !unknown && (() => {
         // With issues to list, the headline is just the outcome. eBay's own
         // sentence for a refusal is its error 240 boilerplate — "the title
         // and/or description may contain improper words, or the listing or
@@ -474,8 +488,12 @@ export function PublishBar({ w }) {
   // The last press came back refused. "Ready to publish" under a panel
   // saying eBay refused it was the bar and the panel contradicting each
   // other on one screen — the bar checks the fields, eBay checked the rest.
-  const lastRefused = !!(w.publishResult?.error && !w.publishResult?.preflight
+  // Not after an unconfirmed publish, though: that is no refusal, and "fix
+  // what's above, then publish again" is the wrong thing to say about it.
+  const lastUnknown = !!w.publishResult && outcomeUnknown(w.publishResult);
+  const lastRefused = !lastUnknown && !!(w.publishResult?.error && !w.publishResult?.preflight
     && !w.publishResult?.multi && (w.publishResult?.issues || []).length);
+  const doubt = lastRefused || lastUnknown;
 
   // A draft is saved on the way out, not discarded: autosave has been
   // sending edits all along (useListingForm) and this sends the rest, so
@@ -545,12 +563,14 @@ export function PublishBar({ w }) {
         sub: "Edits update the live listing.",
       }
     : {
-        head: ready ? (lastRefused ? `Not on ${names} yet` : "Ready to publish")
+        head: ready ? (lastUnknown ? "Not confirmed yet"
+          : lastRefused ? `Not on ${names} yet` : "Ready to publish")
           : `${many} ${n === 1 ? "is" : "are"} keeping this off ${names}`,
         // Nothing to add to "Ready to publish" when the button beside it
         // does what it says; a dry run is the one case where it doesn't, and
         // a refusal above is the other.
-        sub: ready && lastRefused ? "Fix what's above, then publish again."
+        sub: ready && lastUnknown ? `Check your ${names} listings before publishing again.`
+          : ready && lastRefused ? "Fix what's above, then publish again."
           : canPublishLive ? "" : "Dry run — connect eBay to publish for real.",
       };
 
@@ -581,7 +601,7 @@ export function PublishBar({ w }) {
       <div className={cn(
         "rounded-card border-2 backdrop-blur shadow-float p-3.5 sm:p-4 bg-card/95",
         "flex flex-col gap-3",
-        ready && !lastRefused ? "border-success/45" : "border-warning/50",
+        ready && !doubt ? "border-success/45" : "border-warning/50",
       )}>
         <MarketplaceChips w={w} />
         <AskAI w={w} open={askOpen} onClose={() => setAskOpen(false)} />
@@ -589,9 +609,9 @@ export function PublishBar({ w }) {
         <span className="flex items-center gap-3 min-w-0 flex-1">
           <span className={cn(
             "grid place-items-center size-10 rounded-full shrink-0",
-            ready && !lastRefused ? "bg-success-soft text-success-ink" : "bg-warning-soft text-warning-ink",
+            ready && !doubt ? "bg-success-soft text-success-ink" : "bg-warning-soft text-warning-ink",
           )}>
-            {ready && !lastRefused
+            {ready && !doubt
               ? <CheckCircle2 size={20} aria-hidden />
               : <AlertTriangle size={20} aria-hidden />}
           </span>
