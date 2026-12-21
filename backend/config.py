@@ -626,6 +626,56 @@ def google_ai_mode_ready() -> bool:
     return bool(SERPAPI_KEY) and GOOGLE_AI_MODE != "off"
 
 
+# --- Trading cards -----------------------------------------------------------
+# A card is identified by the same AI and Google passes as everything else,
+# plus what only a card has: a grading company's certificate, a printed card
+# number, a catalogue entry. Each source below is OPTIONAL and each one's
+# absence costs only itself -- without any of them a card is still read off
+# its photos and labelled as exactly that. See services/cards and docs/CARDS.md.
+#
+# PSA's public certificate API (services/cards/psa). The token is PSA's
+# bearer token for api.psacard.com: read here, sent only in the Authorization
+# header of a server-side request to that one host, and never logged,
+# returned by a route, or written into a listing. Without it a PSA slab is
+# read off its label and the editor says the record could not be checked.
+PSA_API_TOKEN = _env("PSA_API_TOKEN")
+# PSA's free plan allows about 100 calls a day; paid plans more. The cap is
+# PER PROCESS: on several machines, give each its share. 0 means no cap.
+PSA_DAILY_LIMIT = _env_int("PSA_DAILY_LIMIT", 100)
+PSA_TIMEOUT_SECONDS = env_float("PSA_TIMEOUT_SECONDS", 8.0) or 8.0
+PSA_CACHE_HOURS = env_float("PSA_CACHE_HOURS", 24.0)
+PSA_MAX_CONCURRENCY = max(1, _env_int("PSA_MAX_CONCURRENCY", 2))
+
+
+def psa_ready() -> bool:
+    return bool(PSA_API_TOKEN)
+
+
+# Ximilar's collectibles recognition (services/cards/ximilar): an optional
+# second opinion on WHICH printing a raw card is, for sports cards and TCGs.
+# Paid per call, so it has its own daily cap (0 = none) and never runs on
+# anything the card pass did not already decide is a card.
+XIMILAR_API_KEY = _env("XIMILAR_API_KEY")
+XIMILAR_DAILY_LIMIT = _env_int("XIMILAR_DAILY_LIMIT", 200)
+XIMILAR_TIMEOUT_SECONDS = env_float("XIMILAR_TIMEOUT_SECONDS", 25.0) or 25.0
+XIMILAR_MAX_CONCURRENCY = max(1, _env_int("XIMILAR_MAX_CONCURRENCY", 2))
+
+
+def ximilar_ready() -> bool:
+    return bool(XIMILAR_API_KEY)
+
+
+# Public card catalogues (services/cards/catalogs): TCGdex for Pokemon and
+# Scryfall for Magic. Keyless; on by default, `off` to never call them.
+CARD_CATALOGS = os.getenv("CARD_CATALOGS", "on").strip().lower() not in (
+    "0", "false", "no", "off")
+CARD_CATALOG_TIMEOUT_SECONDS = env_float("CARD_CATALOG_TIMEOUT_SECONDS", 6.0) or 6.0
+
+
+def card_catalogs_ready() -> bool:
+    return CARD_CATALOGS
+
+
 # --- Background removal: Photoroom ----------------------------------------
 # Photo backgrounds come off through Photoroom's Remove Background API
 # (services/cutout_api). The app owns ONE Photoroom account and key: Photoroom
@@ -1436,6 +1486,10 @@ def _watched_names() -> list[tuple[str, str]]:
         ("R2_SECRET_ACCESS_KEY", R2_SECRET_ACCESS_KEY),
         ("ETSY_REDIRECT_URI", ETSY_REDIRECT_URI),
         ("ETSY_SHARED_SECRET", ETSY_SHARED_SECRET),
+        # Optional card sources: a near-miss name (PSA_TOKEN) is the same
+        # "I set it and it still says off" the rest of this list is for.
+        ("PSA_API_TOKEN", PSA_API_TOKEN),
+        ("XIMILAR_API_KEY", XIMILAR_API_KEY),
     ]
 
 

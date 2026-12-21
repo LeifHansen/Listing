@@ -130,6 +130,13 @@ SAFE_TO_REPEAT = {
         "not sent though it may have gone, and a seller who asks again gets "
         "a second link -- each works once, the per-account cap bounds them, "
         "and nothing of the seller's changes.",
+    "backend.services.cards.ximilar._send":
+        "a POST that READS: one card photo to Ximilar's collectibles "
+        "identification on OUR account, the card's identity back. Nothing of "
+        "the seller's is created or changed, and Ximilar keeps nothing a "
+        "repeat could duplicate. A repeat costs a credit, not correctness; "
+        "ximilar.identify caches each photo's answer by its hash and spends "
+        "against a daily budget, so a lost answer is at most one more credit.",
 }
 
 _VERBS = {"post", "put", "patch", "delete", "request"}

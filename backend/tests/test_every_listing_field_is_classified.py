@@ -76,8 +76,13 @@ SELLER_FIELDS = {
     #     they do not own is anything inside an entry they kept — the id eBay
     #     minted, where moderation got to — so the merge is per video and
     #     keyed on the file rather than all-or-nothing on the field.
+    #   card -> main._restore_server_state, which puts the STORED card record
+    #     back wholesale, a blank one included. Not server-owned, whose rule
+    #     keeps the payload's copy whenever the stored one is empty: a save
+    #     carrying its own card would then mint a "PSA certification record
+    #     matched" nobody looked up. Only identify and /api/cards write it.
     "marketplaces", "ebay_listing_id", "dirty_fields", "price_lowered_at",
-    "videos",
+    "videos", "card",
 }
 
 

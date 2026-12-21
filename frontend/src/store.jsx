@@ -2675,13 +2675,18 @@ export function AppProvider({ children }) {
   // this phone or browser, free -- asked for as remove_bg=false plus
   // cutout=device, so none of the cloud's gates apply) or "cloud"/"" for
   // Photoroom as before.
+  // `cardScan` is the Card Scanner's account of the pile (lib/cards.scanUpload:
+  // which photo is which face of which card), sent as the `card_scan` field so
+  // the server pairs the photos by what the seller did instead of sorting
+  // them by eye. Empty for every pile that was not scanned.
   //
   // Each pile carries a client reference, and a retry of the SAME pile (the
   // same photos, which is what the retry the failure offers is) carries the
   // same one: an upload whose answer was lost may have started a batch, and
   // the reference is how the server can tell the retry from a second batch.
   const lastPile = useRef(null);   // { files: [File], ref }
-  const runBulkUpload = useCallback(async (files, removeBg, notes = "", cutMode = "") => {
+  const runBulkUpload = useCallback(async (files, removeBg, notes = "", cutMode = "",
+    cardScan = "") => {
     const pile = files.map((f) => f.file);
     const prev = lastPile.current;
     const clientRef = prev && prev.files.length === pile.length
@@ -2702,6 +2707,7 @@ export function AppProvider({ children }) {
       // many items. Sent even when empty so the field is always present.
       fd.append("notes", notes || "");
       fd.append("client_ref", clientRef);
+      if (cardScan) fd.append("card_scan", cardScan);
       const { job_id } = await api("/api/bulk/upload",
         // A whole batch of photos over a phone connection: minutes, legitimately.
         { method: "POST", body: fd, timeoutMs: UPLOAD_TIMEOUT_MS });
@@ -2713,7 +2719,7 @@ export function AppProvider({ children }) {
       if (gen !== signOuts.current) return;
       // Back to the uploader with the pile intact, so retrying is one click —
       // the notes with it, or the seller retypes every hint they just wrote.
-      setBulkRetry({ files, removeBg, notes, cutMode });
+      setBulkRetry({ files, removeBg, notes, cutMode, cardScan });
       clearBulk();
       // A lost answer is not a failed upload: the batch may be running. Not
       // "check Drafts", though: a new batch stops to ask the seller about

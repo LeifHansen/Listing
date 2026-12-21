@@ -89,6 +89,15 @@ _SCRUBBED = (
     # the roster, so the gate's own tests would pass for reasons unrelated to
     # the code.
     "MARKETPLACES_ENABLED",
+    # Trading-card sources. A real PSA token or Ximilar key inherited from a
+    # developer's shell would send the card tests to the live services --
+    # spending the plan's daily calls -- and decide every "not configured"
+    # test for reasons unrelated to the code. The near-miss names too.
+    "PSA_API_TOKEN", "PSA_TOKEN", "PSA_DAILY_LIMIT", "PSA_TIMEOUT_SECONDS",
+    "PSA_CACHE_HOURS", "PSA_MAX_CONCURRENCY",
+    "XIMILAR_API_KEY", "XIMILAR_KEY", "XIMILAR_DAILY_LIMIT",
+    "XIMILAR_TIMEOUT_SECONDS", "XIMILAR_MAX_CONCURRENCY",
+    "CARD_CATALOGS", "CARD_CATALOG_TIMEOUT_SECONDS", "EXPERT_CARDS",
     # Background removal. A real key inherited from a developer's shell would
     # make every "no key" test pass a key to Photoroom, and the monthly cap
     # would move the line the usage tests draw.

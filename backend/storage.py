@@ -355,6 +355,96 @@ def load_lookup(session_id: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+# --- trading cards -------------------------------------------------------------
+#
+# Three small inputs to the card pass (services/cards), kept beside the notes
+# and for the same reason: they are INPUTS, and every re-run of the identify
+# chain -- Start over, a resume after a deploy, a retry -- needs them as much
+# as the first pass did.
+#
+#   card_facts.json  what the SELLER said about the card: corrections to its
+#                    fields, a certification number typed off the label,
+#                    which side of a PSA conflict is right, the raw condition
+#                    they confirmed. Wins over every source on every re-run.
+#   card_roles.json  which photo is the front, the back, the slab label --
+#                    when the card scanner knew, keyed by photo file name.
+#   card_codes.json  barcode/QR payloads the seller's device decoded, keyed
+#                    by photo file name. Data: a URL in one is parsed for a
+#                    certification number and never fetched.
+CARD_FACTS_FILE = "card_facts.json"
+CARD_ROLES_FILE = "card_roles.json"
+CARD_CODES_FILE = "card_codes.json"
+CARD_SCAN_FILE = "card_scan.json"
+
+
+def _save_small_json(session_id: str, name: str, data) -> bool:
+    try:
+        path = ensure_session(session_id) / name
+        if data:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data))
+            tmp.replace(path)
+        else:
+            path.unlink(missing_ok=True)
+        return True
+    except (OSError, InvalidSessionId, TypeError, ValueError) as exc:
+        log.warning(f"storage: could not save {name} for {session_id}: {exc}")
+        return False
+
+
+def _load_small_json(session_id: str, name: str):
+    try:
+        return json.loads((session_dir(session_id) / name).read_text())
+    except (OSError, ValueError, InvalidSessionId):
+        return None
+
+
+def save_card_facts(session_id: str, facts: dict | None) -> bool:
+    """The seller's own word about this card. Returns whether it landed: the
+    route that writes it tells the seller their correction is saved."""
+    return _save_small_json(session_id, CARD_FACTS_FILE, facts or None)
+
+
+def load_card_facts(session_id: str) -> dict:
+    data = _load_small_json(session_id, CARD_FACTS_FILE)
+    return data if isinstance(data, dict) else {}
+
+
+def save_card_roles(session_id: str, roles: dict | None) -> None:
+    _save_small_json(session_id, CARD_ROLES_FILE, {
+        str(k)[:40]: str(v)[:10] for k, v in (roles or {}).items()} or None)
+
+
+def load_card_roles(session_id: str) -> dict:
+    data = _load_small_json(session_id, CARD_ROLES_FILE)
+    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+
+def save_card_codes(session_id: str, codes: dict | None) -> None:
+    _save_small_json(session_id, CARD_CODES_FILE, {
+        str(k)[:40]: [str(c)[:300] for c in (v or [])][:4]
+        for k, v in (codes or {}).items() if v} or None)
+
+
+def load_card_codes(session_id: str) -> dict:
+    data = _load_small_json(session_id, CARD_CODES_FILE)
+    if not isinstance(data, dict):
+        return {}
+    return {str(k): [str(c) for c in v][:4] for k, v in data.items() if isinstance(v, list)}
+
+
+def save_card_scan(session_id: str, scan: dict | None) -> None:
+    """The card scanner's own grouping of a pile: which photos are one card,
+    in capture order. A bulk batch with one is split by it instead of by the
+    AI's grouping pass -- the seller already said which photos go together."""
+    _save_small_json(session_id, CARD_SCAN_FILE, scan or None)
+
+
+def load_card_scan(session_id: str) -> dict:
+    data = _load_small_json(session_id, CARD_SCAN_FILE)
+    return data if isinstance(data, dict) else {}
+
+
 def load_listing(session_id: str) -> dict | None:
     """The saved draft as a plain dict, or None when this session has none.
 

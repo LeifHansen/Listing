@@ -28,6 +28,7 @@ import { ConflictBanner } from "./listing/ConflictBanner";
 import { SearchPreview } from "./listing/SearchPreview";
 import { PublishBar } from "./listing/PublishBar";
 import { DetailsCard } from "./listing/Details";
+import { CardPanel } from "./listing/CardPanel";
 import { PUBLISH_SHORTCUT, useEditorShortcuts } from "./listing/useEditorShortcuts";
 import {
   PhotosCard, TitleCard, ConditionCard, CategoryCard, PricingCard,
@@ -491,6 +492,10 @@ export function Workflow() {
               what eBay asks for runs at the end of drafting (backend
               _fill_what_is_left), and the publish and its result live in
               the bar. */}
+          {/* A trading card's own section, first: which card it is decides
+              the title, the condition and the price below it. Nothing at
+              all for a listing that is not a single card. */}
+          <CardPanel w={w} />
           <TitleCard w={w} />
           <ConditionCard w={w} />
           <PricingCard w={w} />

@@ -53,7 +53,9 @@ from .models import (LISTING_FORMATS, MAX_VIDEOS, TITLE_MAX_CHARS,
                      MarketplaceState, PendingItemRequest, PendingLookupRequest,
                      PendingMergeRequest, PendingPhotoRequest,
                      PendingSplitRequest, PublishRequest,
-                     RefineRequest, SessionOnlyRequest, SplitListingRequest)
+                     RefineRequest, SessionOnlyRequest, SplitListingRequest,
+                     CardBatchRequest, CardBulkConfirmRequest, CardCombineRequest,
+                     CardFactsRequest, CardListingRequest, CardRecord)
 from .services import (barcodes, beanie, bg_removal, bulk_actions, claude_ai,
                        dirty_fields, duplicates, ebay,
                        ebay_account, ebay_deletion, ebay_notify, ebay_offers,
@@ -81,6 +83,7 @@ from .services import deletion_queue
 from .services import policy_terms as ebay_policy_terms
 from .services import errorlog
 from .services.background import run_in_background
+from .services.cards import service as card_service
 from .routers import (admin as admin_routes, auth as auth_routes, deps,
                       inbox as inbox_routes, sale_events as sale_event_routes)
 from .routers import connect as connect_routes
@@ -1089,6 +1092,13 @@ async def health() -> dict:
         # offers only what works. Capability; the reasons stay in the admin
         # diagnostics (mail_missing).
         "account_recovery": config.mail_status()["configured"],
+        # The card scanner's capabilities, read by the card panel so it can
+        # say why a certificate was not looked up. Whether a lookup is
+        # POSSIBLE here, never the token, its status or anything PSA said;
+        # how the calls are going is the operator's (admin diagnostics).
+        "card_cert_lookup_configured": config.psa_ready(),
+        "card_recognition_configured": config.ximilar_ready(),
+        "card_catalogs_enabled": config.card_catalogs_ready(),
         # How long a listing of the seller's own is kept after it ends
         # without selling, before the sweep removes it. In the same category
         # as the booleans above -- something the app DOES, which the UI reads
@@ -3762,6 +3772,11 @@ async def publish_preflight(req: PublishRequest, request: Request) -> dict:
     """
     targets = _marketplace_targets(req.marketplaces)
     mode = req.mode or "live"
+    # The card checks read the STORED card record, never the payload's: the
+    # payload's could say "verified" about anything. Another account's record
+    # is not read at all (an empty card checks nothing, as on any listing).
+    req.listing.card = await run_in_threadpool(_card_for_checks, req.session_id,
+                                               request)
     # No selection at all = the legacy single-eBay client.
     ebay_targeted = not targets or "ebay" in targets
     others = [k for k in targets if k != "ebay"]
@@ -4827,6 +4842,11 @@ def _is_artwork(listing: Listing, observations: str = "") -> bool:
     poster. WEAK -- the lone "poster"/"drawing" hit -- is deliberately enough,
     which is exactly what the bool this replaces did.
     """
+    if card_service.handles(listing):
+        # A trading card the card pass has identified is named by its own
+        # record (player, set, number), not by an artist lookup -- an
+        # "Artist Proof" parallel or a signed card is still a card.
+        return False
     return art_match.matches(listing, observations) > NO_MATCH
 
 
@@ -5017,7 +5037,8 @@ _SELLER_PRICE_MAX = 1_000_000.0
 
 def _price_draft(listing: Listing, found: Optional[dict], uid: Optional[str],
                  prefs: Optional[dict] = None,
-                 seller_price: Optional[float] = None) -> None:
+                 seller_price: Optional[float] = None,
+                 session_id: str = "") -> None:
     """Price a fresh draft, in place. Every step here only RAISES the price
     the draft was written with — none of them lowers it:
 
@@ -5034,7 +5055,22 @@ def _price_draft(listing: Listing, found: Optional[dict], uid: Optional[str],
     Unless the seller typed a price for the item on the review step
     (`seller_price`): that is theirs, exactly, and none of these passes runs
     over it — a price the seller types is the one thing in this app nothing
-    rewrites."""
+    rewrites.
+
+    A single trading card the card pass identified is priced by its own
+    comps instead (services/cards/pricing): the general passes below search
+    by title and only raise, which on a card is exactly how a PSA 10's sales
+    set the floor under a PSA 8. The seller's typed price wins there too."""
+    if card_service.handles(listing):
+        if seller_price:
+            _brand_from_google(listing, found)
+        google_price = (google_lookup.top_price(found, new=False)
+                        if google_lookup.usable(found) else None)
+        if card_service.price(listing, session_id=session_id,
+                              strategy=_pricing_strategy(uid, prefs),
+                              seller_price=seller_price,
+                              google_price=google_price):
+            return
     if seller_price:
         _brand_from_google(listing, found)
         listing.price = round(float(seller_price), 2)
@@ -6448,6 +6484,7 @@ async def upload(
     notes: str = Form(""),
     cutout: str = Form(""),
     ai: str = Form(""),
+    card_scan: str = Form(""),
 ) -> dict:
     """Accept images, optimize them, and return a session id.
 
@@ -6471,6 +6508,12 @@ async def upload(
     Saved with the session rather than consumed here, so every later re-run of
     the identify chain — Start over most of all — gets the same hints the
     first pass did.
+
+    card_scan: the card scanner's JSON account of the photos -- which is the
+    card's front, back and slab label, and any code the device decoded off
+    the label. Optional, checked (services/cards/service.parse_scan) and
+    saved with the session; it tells the card pass this is a card and which
+    photo to read for what. A decoded code is text, never fetched.
     """
     if not files:
         raise HTTPException(400, "No files uploaded")
@@ -6504,6 +6547,8 @@ async def upload(
     orig = storage.original_dir(session_id)
     await run_in_threadpool(storage.save_notes, session_id,
                             listing_prompt.clean_seller_notes(notes))
+    await run_in_threadpool(card_service.save_scan, session_id,
+                            card_service.parse_scan(card_scan, len(files)))
     total = 0
     try:
         for i, f in enumerate(files):
@@ -7706,21 +7751,31 @@ def identify(session_id: str, request: Request) -> dict:
     # item specific and the sharpest possible comp query, and both of the
     # passes below are better for having it.
     barcodes.apply_to_listing(result.listing, result.identifiers)
+    # A trading card: which one, its certificate, its own title and leaf.
+    # Nothing at all for anything else (see _card_pass).
+    _card_pass(result.listing, paths, names, session_id,
+               observations=result.raw_observations,
+               identifiers=result.identifiers)
     _resolve_category(result.listing)
     _assign_store_category(result.listing, deps.uid(request))
     # Research runs whether or not Google answered: it only fires on a draft
     # that hedged or sits where attribution decides the price, and it only
     # raises. Before comps, because it can rewrite a hedged title into the
-    # real one and the comp search is only as good as the title.
-    _research_draft(result.listing, paths, result.raw_observations,
-                    result.confidence)
+    # real one and the comp search is only as good as the title. Not on a
+    # card the card pass identified: that pass IS this lookup, made from the
+    # card's own number and certificate, and research's raise is the
+    # title-search floor a card has to be kept away from.
+    if not card_service.handles(result.listing):
+        _research_draft(result.listing, paths, result.raw_observations,
+                        result.confidence)
     # Research may have replaced a hedged title with the real one; if the
     # first attempt left this draft without a category NUMBER, the better
     # title gets it one now.
     _resolve_category_after_research(result.listing)
+    card_service.finish(result.listing)
     # Google's range, the eBay comps, then the item's own tag — each only
     # ever raising. See _price_draft.
-    _price_draft(result.listing, google, uid, prefs)
+    _price_draft(result.listing, google, uid, prefs, session_id=session_id)
     # A SCAN, not a draft. This route is Shop Mode's alone (the pipeline
     # drafts through /api/identify-async), and the seller who triggered it is
     # standing in a shop deciding whether to buy the thing in their hand --
@@ -7985,6 +8040,15 @@ def _restore_server_state(session_id: str, listing: Listing,
     if changed:
         log.info("save: kept server-owned %s for session=%s",
                  ", ".join(changed), session_id)
+    # The trading-card record is the server's account of what was identified
+    # and what was verified -- the PSA status above all, which the editor
+    # shows as "PSA certification record matched". No save writes it: the
+    # identify pass and the /api/cards routes do, from photos and from facts
+    # the seller typed. So the stored copy replaces the payload's WHOLESALE,
+    # a blank one included. restore_server_fields would not do: it keeps the
+    # payload's copy whenever the stored one is empty, and a payload carrying
+    # its own `card` would then be a way to mint a verified grade.
+    listing.card = _stored_card(session_id, rec)
     # The same protection, one level down, for the video. `videos` is not in
     # SERVER_OWNED_FIELDS because a seller REMOVING a video is a save that
     # omits it — but the eBay id and the moderation status inside an entry the
@@ -8007,6 +8071,57 @@ def _restore_server_state(session_id: str, listing: Listing,
     # dropped; recommender.price_drop_stamp is where that is decided.
     listing.price_lowered_at = recommender.price_drop_stamp(stored, listing.price)
     return rec
+
+
+def _stored_card(session_id: str, rec: Optional[dict]) -> Optional[CardRecord]:
+    """The card record as the server last wrote it, or None.
+
+    From the database record when there is one; otherwise from the session's
+    listing.json, the copy a machine without a database keeps (see
+    storage.load_listing) -- without that fallback every save there would
+    drop the card. A stored record that no longer validates answers None
+    rather than failing the save: the next identify writes a fresh one.
+    """
+    stored = (rec or {}).get("listing") if rec else None
+    if not rec:
+        stored = storage.load_listing(session_id)
+    raw = (stored or {}).get("card")
+    if not raw:
+        return None
+    try:
+        return CardRecord.model_validate(raw)
+    except ValueError:
+        log.warning("card: stored record for session=%s no longer validates",
+                    session_id)
+        return None
+
+
+def _card_for_checks(session_id: str, request: Request) -> Optional[CardRecord]:
+    """The stored card record for a read-only check on the caller's own
+    listing, or None -- for a listing that is another account's too, which
+    answers exactly as one with no card would. Never raises."""
+    try:
+        rec = db.get_listing_best_effort(session_id)
+        if rec and rec.get("user_id") and rec["user_id"] != deps.uid(request):
+            return None
+        return _stored_card(session_id, rec)
+    except Exception as exc:  # noqa: BLE001 - a checklist must still answer
+        log.info("card: no stored record for the checklist (%s)", type(exc).__name__)
+        return None
+
+
+def _card_pass(listing: Listing, paths: list, names: list, session_id: str, *,
+               observations: str = "", identifiers=(), progress=None) -> None:
+    """The trading-card pass over a fresh draft, in place: is it a card, and
+    which one (services/cards/service.identify). Before the category is
+    resolved, so the resolver reads the card's own title and the single-card
+    leaf it picks. The record already stored for this session, if any, goes
+    in as `previous`: a re-run ("Start over") keeps the seller's corrections.
+    Never raises, and does nothing at all for an item that is not a card."""
+    previous = _stored_card(session_id, db.get_listing_best_effort(session_id))
+    card_service.identify(listing, list(paths), list(names), session_id=session_id,
+                          observations=observations, identifiers=identifiers or (),
+                          previous=previous, progress=progress)
 
 
 def _owned_listing(listing_id: str, request: Request) -> dict:
@@ -8192,6 +8307,283 @@ def _write_copy_locked(session_id: str, listing: Listing, uid: Optional[str],
     return db.mutate_listing_data(
         session_id, _apply, status=stage, user_id=uid,
         **({"expect_rev": expect} if expect is not None else {}))
+
+
+# --- trading cards: the card panel ---------------------------------------------
+# What the card pass found is the server's (see _restore_server_state); what
+# the seller says about it comes in here, as FACTS, and the record is merged
+# again from them. Every route is the caller's own listings only: the same
+# ownership check as a save, which 404s another account's listing exactly as
+# one that does not exist.
+
+def _card_rate(request: Request) -> None:
+    uid = deps.uid(request)
+    if not ratelimit.check(f"cards:{uid or deps.client_ip(request)}",
+                           max_attempts=ratelimit.CARD_MAX_CALLS):
+        raise HTTPException(429, "Too many card lookups at once — wait a "
+                                 "moment and try again.")
+
+
+def _stored_listing_data(session_id: str, rec: Optional[dict]) -> dict:
+    """The stored listing as a dict: the database's copy, else the disk's."""
+    if rec:
+        return rec.get("listing") or {}
+    return storage.load_listing(session_id) or {}
+
+
+def _save_card_change(session_id: str, change, uid: Optional[str]) -> Optional[CardRecord]:
+    """Change the stored card record and nothing else, under the row's lock
+    (db.mutate_listing_data), then the disk copy to match. `change(record)`
+    edits the record in place. None when there is no card to change or the
+    store refused the write -- the caller reports it, never "done"."""
+    kept: dict = {}
+
+    def mutate(data: dict) -> dict:
+        raw = data.get("card")
+        if not raw:
+            return data
+        record = CardRecord.model_validate(raw)
+        change(record)
+        data["card"] = record.model_dump()
+        kept["card"] = record
+        return data
+
+    persisted = db.mutate_listing_data(session_id, mutate)
+    if persisted is None:
+        if db.enabled() and db.get_listing_best_effort(session_id):
+            return None  # a row exists and the write did not land
+        data = storage.load_listing(session_id)
+        if not data:
+            return None
+        persisted = mutate(data)
+    try:
+        storage.save_listing(session_id, Listing.model_validate(persisted))
+    except Exception as exc:  # noqa: BLE001 - the database copy is the record
+        log.info("card: disk copy not updated for %s: %s", session_id,
+                 type(exc).__name__)
+    return kept.get("card")
+
+
+@app.get("/api/cards/{session_id}")
+def card_record(session_id: str, request: Request) -> dict:
+    """The card record for one of the caller's listings, and which card
+    sources this server has (so the panel can say why a lookup did not run
+    rather than show an empty space). No credential, ever."""
+    deps.assert_session_owner(session_id, request)
+    card = _stored_card(session_id, db.get_listing_best_effort(session_id))
+    return {"card": card.model_dump() if card else None,
+            "sources": card_service.sources()}
+
+
+@app.post("/api/cards/facts")
+def card_facts(req: CardFactsRequest, request: Request) -> dict:
+    """The seller's corrections to a card, applied: a field they fixed, the
+    side of a record/photo disagreement that is right, a certificate number
+    typed by hand (looked up with PSA when it is one), a candidate picked, a
+    raw card's condition confirmed. The card is merged again from them --
+    without re-reading the photos -- and the title (unless the seller edited
+    it), specifics and condition follow. Saved, and kept apart in
+    card_facts.json so a re-run ("Start over") keeps every one of them.
+
+    The answer is the listing as it now stands, which the editor adopts."""
+    deps.assert_session_owner(req.session_id, request)
+    _card_rate(request)
+    if not card_service.enabled():
+        raise HTTPException(400, "Card identification is switched off on this server.")
+    listing = req.listing
+    prev = _restore_server_state(req.session_id, listing)
+    new = req.facts.model_dump(exclude_none=True, exclude={"candidate"})
+    if req.facts.candidate is not None:
+        picked = card_service.candidate_fields(listing.card, req.facts.candidate)
+        if picked is None:
+            raise HTTPException(400, "That match is no longer on this card — "
+                                     "reload the listing.")
+        # Picking a candidate is saying which card this is.
+        new["fields"] = {**picked, **(new.get("fields") or {})}
+        new["confirmed"] = True
+    old = (storage.load_card_facts(req.session_id)
+           or card_service.facts_from_record(listing.card))
+    merged = card_service.merge_facts(old, new)
+    storage.save_card_facts(req.session_id, merged)
+    record = card_service.apply_facts(listing, req.session_id, merged,
+                                      condition=card_service.touches_condition(new))
+    # What the facts changed (the title, the specifics, the condition) is the
+    # seller's edit as much as a typed one, and a revise has to send it.
+    dirty_fields.accumulate(listing, _stored_listing_data(req.session_id, prev))
+    storage.save_listing(req.session_id, listing)
+    landed = db.upsert_listing(req.session_id, listing.model_dump(),
+                               status=_sticky_status(prev), user_id=deps.uid(request))
+    if db.enabled() and not landed:
+        raise errors.StorageUnavailable(
+            "Couldn't save that just now. Your change is still on screen — "
+            "try again in a moment.")
+    log.info("card facts: session=%s cert=%s verified=%s", req.session_id,
+             record.cert.status, record.verified)
+    return {"listing": listing.model_dump(), "card": record.model_dump()}
+
+
+@app.post("/api/cards/comps")
+def card_comps(req: CardListingRequest, request: Request) -> dict:
+    """Look the card's market up again: sold prices for this exact card and
+    grade first, live asking prices second, kept apart and never blended.
+    The asking price is NOT changed here -- the panel offers the figure and
+    the seller decides; a price they typed is theirs."""
+    deps.assert_session_owner(req.session_id, request)
+    _card_rate(request)
+    card = _stored_card(req.session_id, db.get_listing_best_effort(req.session_id))
+    if card is None or not card_service.handles(Listing(card=card)):
+        raise HTTPException(400, "This listing isn't a single trading card.")
+    comps = card_service.comps_for(card, req.listing.category_id or "",
+                                   session_id=req.session_id,
+                                   ai_estimate=req.listing.price)
+    saved = _save_card_change(req.session_id,
+                              lambda record: setattr(record, "comps", comps),
+                              deps.uid(request))
+    if saved is None:
+        raise errors.StorageUnavailable(
+            "Couldn't save the comps just now — try again in a moment.")
+    return {"card": saved.model_dump()}
+
+
+@app.post("/api/cards/confirm")
+def card_bulk_confirm(req: CardBulkConfirmRequest, request: Request) -> dict:
+    """Confirm the identification on several card drafts at once (the bulk
+    review). A draft whose certificate record disagrees with its photos is
+    skipped and named: that is a decision for its own panel. Raw conditions
+    are not confirmed here -- see CardBulkConfirmRequest."""
+    _card_rate(request)
+    uid = deps.uid(request)
+    confirmed: list[str] = []
+    skipped: list[dict] = []
+    for sid in dict.fromkeys(req.session_ids):
+        try:
+            deps.assert_session_owner(sid, request)
+        except HTTPException:
+            skipped.append({"session_id": sid, "reason": "not found"})
+            continue
+        card = _stored_card(sid, db.get_listing_best_effort(sid))
+        if card is None or not card_service.handles(Listing(card=card)):
+            skipped.append({"session_id": sid, "reason": "not a single card"})
+            continue
+        if card.open_conflicts():
+            skipped.append({"session_id": sid,
+                            "reason": "the certificate record and the photos disagree"})
+            continue
+        facts = card_service.merge_facts(
+            storage.load_card_facts(sid) or card_service.facts_from_record(card),
+            {"confirmed": True})
+        storage.save_card_facts(sid, facts)
+
+        def _confirm(record: CardRecord, at=facts.get("confirmed_at", "")) -> None:
+            record.confirmed = True
+            record.confirmed_at = at
+        if _save_card_change(sid, _confirm, uid) is None:
+            skipped.append({"session_id": sid, "reason": "couldn't save just now"})
+            continue
+        confirmed.append(sid)
+    log.info("card confirm: %d confirmed, %d skipped user=%s", len(confirmed),
+             len(skipped), uid)
+    return {"confirmed": confirmed, "skipped": skipped}
+
+
+@app.post("/api/cards/review")
+def card_review(req: CardBatchRequest, request: Request) -> dict:
+    """The bulk review of a batch's card drafts, in one answer: each card's
+    identity and what still needs the seller, which drafts are copies of one
+    printing that could be ONE listing with a quantity, and which are the
+    same slab (one cert number) drafted twice. Read-only: nothing is
+    confirmed, combined or deleted here."""
+    _card_rate(request)
+    cards: list[dict] = []
+    records: list[tuple[str, CardRecord]] = []
+    skipped: list[dict] = []
+    for sid in dict.fromkeys(req.session_ids):
+        try:
+            deps.assert_session_owner(sid, request)
+        except HTTPException:
+            skipped.append({"session_id": sid, "reason": "not found"})
+            continue
+        rec = db.get_listing_best_effort(sid)
+        card = _stored_card(sid, rec)
+        if card is None:
+            skipped.append({"session_id": sid, "reason": "not a card"})
+            continue
+        data = _stored_listing_data(sid, rec)
+        records.append((sid, card))
+        cards.append({
+            "session_id": sid,
+            "title": str(data.get("title") or "")[:120],
+            "price": data.get("price"),
+            "route": card.route, "kind": card.kind,
+            "subject": card.subject, "card_number": card.card_number,
+            "grader": card.grader, "grade": card.grade,
+            "cert_number": card.cert_number,
+            "cert_status": card.cert.status if card.cert else "",
+            "verified": card.verified, "confidence": card.confidence,
+            "confirmed": card.confirmed,
+            "problems": [t for t, _fix in card_service.blocking_problems(Listing(card=card))],
+        })
+    return {"cards": cards,
+            "copies": card_service.quantity_candidates(records),
+            "shot_twice": card_service.shot_twice(records),
+            "skipped": skipped}
+
+
+@app.post("/api/cards/combine")
+def card_combine(req: CardCombineRequest, request: Request) -> dict:
+    """List copies of one raw card as ONE listing with a quantity: the first
+    draft stays, with the quantity raised by the others', and the others are
+    deleted. Refused unless every draft is an unpublished single raw card of
+    the same printing in the same confirmed-or-proposed condition: two slabs,
+    two serial-numbered cards or two conditions are never one listing,
+    however alike the artwork (recognition.can_share_a_listing)."""
+    ids = list(dict.fromkeys(req.session_ids))
+    if len(ids) < 2:
+        raise HTTPException(400, "Pick at least two copies to combine.")
+    _card_rate(request)
+    uid = deps.uid(request)
+    for sid in ids:
+        deps.assert_session_owner(sid, request)
+    records = []
+    for sid in ids:
+        rec = db.get_listing_best_effort(sid)
+        data = _stored_listing_data(sid, rec)
+        if not data:
+            raise HTTPException(404, "Listing not found")
+        if (rec or {}).get("status") in STICKY_STATUSES or data.get("ebay_listing_id"):
+            raise HTTPException(400, "Only drafts can be combined — one of these is "
+                                     "already on eBay.")
+        records.append((sid, rec, Listing.model_validate(data)))
+    keeper = records[0][2]
+    if not card_service.handles(keeper) or keeper.card.kind != "raw":
+        raise HTTPException(400, "Only ungraded single cards can share a listing.")
+    for _sid, _rec, other in records[1:]:
+        if not card_service.can_share(keeper, other):
+            raise HTTPException(400, "These aren't copies of one card in one "
+                                     "condition — a slab, a numbered card or a "
+                                     "different condition is its own listing.")
+    total = sum(max(1, int(lst.quantity or 1)) for _s, _r, lst in records)
+    keep_id, keep_rec = records[0][0], records[0][1]
+    keeper.quantity = total
+    storage.save_listing(keep_id, keeper)
+    landed = db.upsert_listing(keep_id, keeper.model_dump(),
+                               status=_sticky_status(keep_rec), user_id=uid)
+    if db.enabled() and not landed:
+        raise errors.StorageUnavailable("Couldn't save that just now — nothing "
+                                        "was combined. Try again in a moment.")
+    removed = []
+    for sid, _rec, _lst in records[1:]:
+        try:
+            if db.delete_listing(sid, uid) or not db.enabled():
+                removed.append(sid)
+                deps.in_background(_purge_session_images_best_effort, sid,
+                                   what="card combine cleanup")
+        except errors.StorageUnavailable as exc:
+            log.warning("card combine: couldn't remove %s: %s", sid, exc)
+    log.info("card combine: kept=%s quantity=%d removed=%d user=%s", keep_id,
+             total, len(removed), uid)
+    return {"kept": keep_id, "quantity": total, "removed": removed,
+            "listing": keeper.model_dump()}
 
 
 # What a card-level control may change without opening the editor, on a
@@ -10052,6 +10444,7 @@ def _bulk_item_session(gi: int, ctx: _BulkContext) -> tuple[str, list[str], bool
         # session may have died before it copied them. Idempotent.
         if ctx.staging_id:
             db.cutout_copy(ctx.staging_id, sid, mapping, ctx.uid)
+            card_service.carry_scan(ctx.staging_id, sid, mapping)
         return sid, storage.list_optimized(sid), True
     sid = storage.new_session_id()
     item_dir = storage.optimized_dir(sid)
@@ -10064,6 +10457,9 @@ def _bulk_item_session(gi: int, ctx: _BulkContext) -> tuple[str, list[str], bool
     # under the item's names; the staging pile's are dropped with the pile.
     if ctx.staging_id:
         db.cutout_copy(ctx.staging_id, sid, mapping, ctx.uid)
+        # The card scanner's word on which photo is the front, the back and
+        # the label, under the item's own photo names.
+        card_service.carry_scan(ctx.staging_id, sid, mapping)
     objstore.upload_optimized(sid, item_dir, item_names)
     # Each item inherits the WHOLE pile's hints, not just the line it was
     # grouped under: the split is the model's guess, and the identify prompt
@@ -10153,6 +10549,12 @@ def _draft_one_bulk_item(job_id: str, gi: int, ctx: _BulkContext,
         result.listing.ai_confidence = result.confidence
         listing = _apply_listing_defaults(result.listing, ctx.uid, ctx.prefs)
         barcodes.apply_to_listing(listing, result.identifiers)
+        # The card pass: one draft per physical card, each with its own
+        # certificate lookup. Best-effort by contract -- a card it cannot
+        # identify keeps the general draft, and never fails the batch.
+        _card_pass(listing, paths, item_names, sid,
+                   observations=result.raw_observations,
+                   identifiers=result.identifiers)
         _show_auto_promote(listing, ctx.auto_promote, ctx.auto_promote_rate)
         _resolve_category(listing)
         _assign_store_category(listing, ctx.uid)
@@ -10170,13 +10572,17 @@ def _draft_one_bulk_item(job_id: str, gi: int, ctx: _BulkContext,
         _lookup_artwork(listing, paths, sid, result.raw_observations,
                         tags=result.tags, uid=ctx.uid or "", google=google)
         # Whether or not Google answered: gated to the drafts that need it,
-        # and it only raises.
-        _research_draft(listing, paths, result.raw_observations,
-                        result.confidence)
+        # and it only raises. Not on an identified card (see identify()).
+        if not card_service.handles(listing):
+            _research_draft(listing, paths, result.raw_observations,
+                            result.confidence)
         # Research may have replaced a hedged title with the real one; if the
         # first attempt left this draft without a category NUMBER, the better
         # title gets it one now.
         _resolve_category_after_research(listing)
+        # A card's condition (Graded/Ungraded and its descriptors) and its
+        # specifics under this category's own aspect names.
+        card_service.finish(listing)
         # Same last pass the single-item chain runs, and for the same reason:
         # the category that only arrived with the researched title still owes
         # this draft its item specifics, and forty drafts the seller has to
@@ -10185,7 +10591,7 @@ def _draft_one_bulk_item(job_id: str, gi: int, ctx: _BulkContext,
         # Google's range, the eBay comps, then the tag — each only raising —
         # unless the seller typed this item's price on the review step.
         _price_draft(listing, google, ctx.uid, ctx.prefs,
-                     seller_price=storage.load_item_price(sid))
+                     seller_price=storage.load_item_price(sid), session_id=sid)
         storage.save_listing(sid, listing)
         db.upsert_listing(sid, listing.model_dump(), status="draft",
                           user_id=ctx.uid)
@@ -10326,6 +10732,12 @@ def _group_pile(job_id: str, opt_dir: Path, names: list[str],
         except Exception as exc:  # noqa: BLE001 - skip one bad photo
             log.warning("bulk %s: skipping unreadable photo %s: %s",
                         job_id, n, exc)
+    # A pile the card scanner shot already says which photos are one card,
+    # front then back: its pairing stands, and the grouping model is not
+    # asked to guess it (and never merges two slabs that look alike).
+    scanned = card_service.scanned_groups(opt_dir.parent.name, readable)
+    if scanned:
+        return readable, scanned
     groups: list[dict] = []
     for base in range(0, len(thumbs), BULK_GROUP_CHUNK):
         _stop_if_cancelled(job_id)
@@ -10632,6 +11044,7 @@ async def bulk_upload(
     remove_bg: str = Form("false"),
     notes: str = Form(""),
     cutout: str = Form(""),
+    card_scan: str = Form(""),
 ) -> dict:
     """Bulk mode: accept a photo dump spanning multiple items, then process in
     the background (poll /api/bulk/status/{job_id}). Every item queues as a
@@ -10639,7 +11052,12 @@ async def bulk_upload(
 
     notes: the seller's comma-separated inventory of the pile. Saved with the
     staging session, which is also what makes it survive a restart — a resumed
-    batch re-reads it from disk exactly like the first run did."""
+    batch re-reads it from disk exactly like the first run did.
+
+    card_scan: the card scanner's pairing of the pile -- which photos are the
+    front, back and label of one card -- plus any code decoded off a label.
+    With it, grouping takes the scanner's word (one draft per physical card)
+    instead of guessing; see services/cards/service.parse_scan."""
     if not config.vision_ready():
         raise HTTPException(400, NO_VISION_BACKEND)
     # The AI gate (deps.ai_gate), whatever billing says: the pile is sorted
@@ -10669,6 +11087,9 @@ async def bulk_upload(
     orig = storage.original_dir(staging_id)
     await run_in_threadpool(storage.save_notes, staging_id,
                             listing_prompt.clean_seller_notes(notes))
+    await run_in_threadpool(functools.partial(
+        card_service.save_scan, staging_id,
+        card_service.parse_scan(card_scan, len(files)), pile=True))
     batch_bytes = 0
     try:
         for i, f in enumerate(files):
@@ -11777,6 +12198,11 @@ def _run_identify_job(job_id: str, session_id: str, uid: Optional[str],
         _apply_listing_defaults(result.listing, uid, prefs)
         _show_auto_promote(result.listing, *_auto_promote_settings(uid))
         barcodes.apply_to_listing(result.listing, result.identifiers)
+        # The card pass (a trading card: which one, and its certificate).
+        # Before the category, so the resolver reads the card's own title.
+        _card_pass(result.listing, [opt_dir / n for n in names], names,
+                   session_id, observations=result.raw_observations,
+                   identifiers=result.identifiers, progress=_beat)
         _beat("category")
         _resolve_category(result.listing)
         _assign_store_category(result.listing, uid)
@@ -11805,14 +12231,20 @@ def _run_identify_job(job_id: str, session_id: str, uid: Optional[str],
                         session_id, result.raw_observations, tags=result.tags,
                         uid=uid or "", google=google)
         # Whether or not Google answered: gated to the drafts that need it,
-        # and it only raises.
-        _beat("research")
-        _research_draft(result.listing, [opt_dir / n for n in names],
-                        result.raw_observations, result.confidence)
+        # and it only raises. Not on a card the card pass identified: that
+        # pass is this lookup, made from the card's number and certificate.
+        if not card_service.handles(result.listing):
+            _beat("research")
+            _research_draft(result.listing, [opt_dir / n for n in names],
+                            result.raw_observations, result.confidence)
         # Research may have replaced a hedged title with the real one; if the
         # first attempt left this draft without a category NUMBER, the better
         # title gets it one now.
         _resolve_category_after_research(result.listing)
+        # A card's eBay condition (Graded or Ungraded, with the descriptors
+        # this category requires) and its specifics under the category's own
+        # aspect names -- both need the category number, which is why here.
+        card_service.finish(result.listing)
         # ...and with a number at last, the specifics pass that had nothing to
         # ask eBay about gets its turn, along with Etsy's own boxes. The draft
         # that lands in the editor is FINISHED — there is no second pass for
@@ -11836,7 +12268,8 @@ def _run_identify_job(job_id: str, session_id: str, uid: Optional[str],
         # Google's range, the eBay comps, then the tag — each only raising —
         # unless the seller typed the price on the review step.
         _price_draft(result.listing, google, uid, prefs,
-                     seller_price=storage.load_item_price(session_id))
+                     seller_price=storage.load_item_price(session_id),
+                     session_id=session_id)
         # The redraft replaces the listing, so it lands only while the
         # listing is still a draft, judged on the row as it is at the write
         # rather than when the job started: a publish or a sale that landed

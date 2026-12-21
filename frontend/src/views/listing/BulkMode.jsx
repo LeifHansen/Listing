@@ -18,6 +18,7 @@ import { blockersFor, marketNames } from "./blockers";
 import { duplicateSuspects } from "./duplicateSuspects";
 import { DraftsStrip } from "./DraftsStrip";
 import { AiNotesStep } from "./AiNotesStep";
+import { CardBatchReview } from "./CardBatchReview";
 
 /* Bulk mode: one photo dump spanning many items. The server groups the photos,
    identifies each item, and saves each one as a draft as it finishes; this
@@ -715,6 +716,15 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
             />
           ))}
         </div>
+      )}
+
+      {/* The batch's trading cards, when it has any: confirm the ones that
+          are right in one go, list true copies as one listing with a
+          quantity, and catch the slab that was scanned twice. Nothing at all
+          for a batch without cards. */}
+      {job?.done && (
+        <CardBatchReview drafts={drafts} onOpen={(id) => openListing(id)}
+          onChanged={() => loadListings({ quiet: true })} />
       )}
 
       {/* The review itself: the drafts grid, scoped to this batch.

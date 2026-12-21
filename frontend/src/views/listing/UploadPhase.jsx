@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Sparkles, FolderOpen, Trash2, Camera, MessageSquareText, Check, CheckCheck, X,
-  ChevronDown, ChevronUp, ImagePlus, PenLine,
+  ChevronDown, ChevronUp, ImagePlus, PenLine, ScanLine,
 } from "lucide-react";
 import { cn, once } from "@/lib/utils";
 import { turnedUprightMessage } from "@/lib/turnedUpright";
@@ -21,6 +21,8 @@ import { PhotoUploadIllustration } from "@/components/ui/illustrations";
 import { useToast } from "@/components/ui/Toaster";
 import { MAX_PHOTOS } from "./blockers";
 import { AiNotesStep } from "./AiNotesStep";
+import { CardScanner } from "./CardScanner";
+import { scanUpload } from "@/lib/cards";
 import { useLocalCutout } from "@/lib/bgRemoval/useLocalCutout";
 
 // When background removal can't run (Photoroom unavailable, out of this
@@ -117,6 +119,16 @@ export function UploadPhase({ defaultOpen = false }) {
   // wrote it seconds ago.
   const [notes, setNotes] = useState(() => bulkRetry?.notes || "");
   const [bulk, setBulk] = useState(() => !!bulkRetry);
+  // The Card Scanner, and what it said about the pile it produced: which
+  // photo is which face of which card (lib/cards.scanUpload). Kept with the
+  // exact previews it describes, so it rides along only while the pile is
+  // still those photos in that order -- a photo removed or added and the
+  // pairing no longer describes it, and the pile is sorted the usual way.
+  const [scanning, setScanning] = useState(false);
+  const [scan, setScan] = useState(() => (bulkRetry?.cardScan
+    ? { json: bulkRetry.cardScan, urls: (bulkRetry.files || []).map((f) => f.url) } : null));
+  const scanFor = (pile) => (scan && scan.urls.length === pile.length
+    && pile.every((f, i) => f.url === scan.urls[i]) ? scan.json : "");
   const [drag, setDrag] = useState(false);
   // Is the drop zone unfolded? Seeded from `defaultOpen` on every mount, and
   // deliberately never remembered.
@@ -385,7 +397,7 @@ export function UploadPhase({ defaultOpen = false }) {
   const startBulk = () => once("bulk", async () => {
     if (!files.length) return;
     handedOff.current = true;   // the previews go with the pile
-    await runBulkUpload(files, cutting, notes, cutMode);
+    await runBulkUpload(files, cutting, notes, cutMode, scanFor(files));
   })();
 
   // The draft has landed — the same ending for the pass that ran straight
@@ -540,14 +552,40 @@ export function UploadPhase({ defaultOpen = false }) {
   const process = () => once("process", async () => {
     if (!files.length) return;
     if (bulkOn) return startBulk();
+    await identify(files, { cut: cutMode, cardScan: scanFor(files), fromPile: true });
+  })();
+
+  // The scanner has handed over its cards. One card is one listing, drafted
+  // here exactly like a pile; a stack is a batch, run by the store like any
+  // bulk upload. Either way the scanner's pairing goes with the photos, and
+  // nothing is cut out: a background removal can take a card's edge or
+  // corner with it, and those are what a buyer judges it on.
+  const runScan = ({ cards }) => once("process", async () => {
+    const { files: scanned, json } = scanUpload(cards);
+    if (!scanned.length) return;
+    const pile = scanned.map((file) => ({ file, url: URL.createObjectURL(file) }));
+    if (cards.length > 1) {
+      await runBulkUpload(pile, false, notes, "", json);
+      return;
+    }
+    await identify(pile, { cut: "", cardScan: json, fromPile: false });
+  })();
+
+  // One listing's upload and the pipeline job behind it, from the pile or
+  // from the scanner. `fromPile` says whose previews these are: the pile's
+  // are cleared once the draft is on its way; the scanner's, if the upload
+  // fails, BECOME the pile -- with their pairing -- so retrying is one press
+  // and nothing the seller just photographed is lost.
+  const identify = async (pile, { cut = "", cardScan = "", fromPile = true } = {}) => {
     setBusy(true);
     setStage(null);
     try {
-      const prepped = await downscaleAllForUpload(files.map((f) => f.file));
+      const prepped = await downscaleAllForUpload(pile.map((f) => f.file));
       const fd = new FormData();
       prepped.forEach((f) => fd.append("files", f));
-      fd.append("remove_bg", cutMode === "cloud" ? "true" : "false");
-      if (cutMode === "device") fd.append("cutout", "device");
+      fd.append("remove_bg", cut === "cloud" ? "true" : "false");
+      if (cut === "device") fd.append("cutout", "device");
+      if (cardScan) fd.append("card_scan", cardScan);
       // Saved with the session server-side, so a later "Start over" re-drafts
       // with the same hints instead of forgetting them.
       fd.append("notes", notes);
@@ -570,14 +608,14 @@ export function UploadPhase({ defaultOpen = false }) {
         stopWhen: (j) => j.phase === "awaiting_notes",
       });
       const optResults = last?.upload?.optimize_results || [];
-      if (cutting) {
+      if (cut) {
         const warning = bgFailureMessage(optResults, prepped.length);
         if (warning) toast(warning, { kind: "warning", ttl: 10000 });
       }
       // The photos this device is to cut: start on them now, while the
       // seller reads the draft. (They are on the server's list too, so a
       // closed app picks them up next time.)
-      if (cutMode === "device") {
+      if (cut === "device") {
         cutoutQueue?.add?.(optResults
           .filter((r) => r?.bg_pending)
           .map((r) => ({ session_id: up.session_id, name: r.file, kind: r.bg_pending })));
@@ -588,11 +626,11 @@ export function UploadPhase({ defaultOpen = false }) {
       if (turned) toast(turned, { kind: "info", ttl: 10000 });
       // The photos are on the server now and everything from here shows
       // THOSE, so the local previews have done their job.
-      files.forEach((f) => URL.revokeObjectURL(f.url));
+      pile.forEach((f) => URL.revokeObjectURL(f.url));
       // ...and the pile goes with them: if the question is cleared (a 409
       // below), a pile left here is broken tiles over a button that would
       // upload the same photos into a second draft.
-      setFiles([]);
+      if (fromPile) { setFiles([]); setScan(null); }
       if (out?.phase === "awaiting_notes") {
         // Written down BEFORE the question goes up, so a seller who leaves
         // the screen a second later can still be brought back to it.
@@ -613,11 +651,16 @@ export function UploadPhase({ defaultOpen = false }) {
       } else {
         toast(`Error: ${e.message}`, { kind: "error" });
       }
+      if (!fromPile) {
+        setOpen(true);
+        setFiles((cur) => [...cur, ...pile]);
+        if (!files.length) setScan({ json: cardScan, urls: pile.map((f) => f.url) });
+      }
     } finally {
       setBusy(false);
       setStage(null);
     }
-  })();
+  };
 
   // A listing without the AI. The photos go up as a plain upload marked
   // ai=off -- the server's manual path, never refused for AI and never shown
@@ -663,6 +706,7 @@ export function UploadPhase({ defaultOpen = false }) {
       }
       files.forEach((f) => URL.revokeObjectURL(f.url));
       setFiles([]);
+      setScan(null);
       let listing = { images };
       try {
         const rec = await api(`/api/listings/${up.session_id}`);
@@ -781,6 +825,12 @@ export function UploadPhase({ defaultOpen = false }) {
         ref={cameraRef} type="file" accept={PHOTO_ACCEPT} capture="environment" hidden
         onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }}
       />
+      <CardScanner
+        open={scanning}
+        maxPhotos={MAX_BATCH_FILES}
+        onClose={() => setScanning(false)}
+        onDone={(result) => { setScanning(false); runScan(result); }}
+      />
 
       {collapsed ? (
         /* Folded: one line at the top of Sell instead of half the screen —
@@ -853,6 +903,16 @@ export function UploadPhase({ defaultOpen = false }) {
                   onClick={(e) => { e.stopPropagation(); cameraRef.current?.click(); }}
                 >
                   <Camera aria-hidden /> Take Photos
+                </Button>
+                {/* Trading cards: front, back and label, one card at a time
+                    or a whole stack, paired as they are shot. A shortcut --
+                    a card dropped in with the photos above is still
+                    recognised; nobody has to pick a card mode. */}
+                <Button
+                  variant="secondary" size="lg"
+                  onClick={(e) => { e.stopPropagation(); setScanning(true); }}
+                >
+                  <ScanLine aria-hidden /> Scan cards
                 </Button>
               </div>
             </div>
