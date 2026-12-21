@@ -29,7 +29,7 @@ import { DraftsStrip } from "./DraftsStrip";
 import { resetDraftWork } from "./draftPatches";
 import { useListingForm } from "./useListingForm";
 import {
-  attemptInDoubt, checkPublish, publishKeyFor, publishListing,
+  attemptInDoubt, checkPublish, heldPublishKey, publishKeyFor, publishListing,
 } from "./publishShared";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -154,10 +154,31 @@ describe("the publish key", () => {
     const key = keys()[0];
 
     await checkPublish("d1", { account: "7" });
-    expect(publishKeyFor("7", "d1")).toBe(key);
+    expect(heldPublishKey("7", "d1")).toBe(key);
 
     await checkPublish("d1", { account: "7" });
-    expect(publishKeyFor("7", "d1")).not.toBe(key);
+    expect(heldPublishKey("7", "d1")).toBe("");
+  });
+
+  // The server answers a key it has seen before looking at anything else.
+  // A create that landed while this phone was offline, then an edit and
+  // Update: under the old key that Update would be answered "published"
+  // from the create, and the edit would never reach eBay.
+  it("is new when the press sends something else, so an edit is never answered from before", async () => {
+    server([{ error: true, outcome_unknown: true },
+            { published: true, listing_id: "1", state: "confirmed" },
+            { error: true, outcome_unknown: true },
+            { published: true, listing_id: "1", state: "confirmed" }]);
+
+    await publishListing("d1", LISTING, null, "live", { account: "7" });
+    await publishListing("d1", { ...LISTING, price: 30 }, null, "live", { account: "7" });
+    expect(keys()[1]).not.toBe(keys()[0]);
+
+    // The same request again is still the same key.
+    await publishListing("d2", LISTING, null, "live", { account: "7" });
+    await publishListing("d2", { ...LISTING }, null, "live", { account: "7" });
+    expect(keys()[3]).toBe(keys()[2]);
+    expect(localStorage.getItem("thryft-u:7:publish-key:d2")).toBeNull();
   });
 
   it("reads the record's doubt, and only an open one", () => {

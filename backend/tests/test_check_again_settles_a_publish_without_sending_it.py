@@ -30,7 +30,7 @@ from backend.marketplaces import ebay_provider  # noqa: E402
 from backend.services import publish_attempts  # noqa: E402
 
 from .test_a_publish_that_may_have_landed_is_checked_before_it_is_sent_again import (  # noqa: E402,E501
-    ITEM, SID, UID, _backdate, _ebay_state, _publish, ebay)
+    ITEM, SID, UID, _backdate, _ebay_state, _listing, _publish, ebay)
 
 __all__ = ["ebay"]  # the fixture, re-exported for pytest
 
@@ -314,3 +314,36 @@ def test_a_ledger_that_cannot_be_read_answers_503_and_asks_nothing(
 
     assert res.status_code == 503
     assert ebay.lookups() == lookups
+
+
+# ------------------------------------------ the key the client keeps
+
+def test_an_edit_under_a_new_key_is_sent_to_ebay_not_replayed(ebay):
+    """The app keeps a publish key only for the same request
+    (publishShared.publishKeyFor): an edit after a create that landed while
+    the phone was offline goes out under a new key. What that relies on
+    here: the old key replays the old answer, and a new key is sent -- as a
+    revise of the live listing, not answered from the create."""
+    ebay.add = "ok"
+    first = _publish(ebay, idempotency_key="pk-create")
+    assert first.json().get("published") is True
+    creates = ebay.creates()
+
+    replayed = _publish(ebay, idempotency_key="pk-create")
+    assert replayed.headers.get("Idempotent-Replayed") == "true"
+    assert not _revises(ebay)
+
+    edited = ebay.client.post("/api/publish", json={
+        "session_id": SID, "listing": _listing(price=52.0), "mode": "live",
+        "idempotency_key": "pk-edit"})
+
+    assert edited.status_code == 200, edited.text
+    assert edited.headers.get("Idempotent-Replayed") is None
+    assert ebay.creates() == creates
+    assert len(_revises(ebay)) == 1
+    assert "<StartPrice>52.00</StartPrice>" in _revises(ebay)[0]
+
+
+def _revises(ebay) -> list:
+    return [body for call, body in ebay.calls
+            if call in ("ReviseFixedPriceItem", "ReviseItem")]

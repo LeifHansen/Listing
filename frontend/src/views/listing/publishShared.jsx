@@ -83,12 +83,14 @@ export function usePublishTargets() {
 // res.listing_id, and res.multi + res.results on fan-outs).
 //
 // `account` (the signed-in seller's id) turns on the publish key: a live
-// publish goes out under this listing's key (publishKeyFor), so a press
-// repeated after a lost answer -- the same session, a reload, the app
-// killed and reopened -- is the same request to the server, which answers
+// publish goes out under this listing's key (publishKeyFor), so the same
+// request pressed again after a lost answer -- the same session, a reload,
+// the app killed and reopened -- is recognised by the server, which answers
 // it with the first answer instead of starting a second publish. The key is
 // dropped once an answer settles it, so the next press after a refusal is
-// a new request and is sent.
+// a new request and is sent; and a press that sends anything else (an edit
+// made since) gets a new key too, so it is never answered with the old
+// request's answer.
 export async function publishListing(id, listing, effectiveTargets, mode = "live",
                                      { account = null } = {}) {
   await postJson(`/api/save/${id}`, listing);
@@ -97,7 +99,7 @@ export async function publishListing(id, listing, effectiveTargets, mode = "live
       && !(effectiveTargets.length === 1 && effectiveTargets[0] === "ebay")) {
     body.marketplaces = effectiveTargets;
   }
-  const keyed = mode === "live" ? publishKeyFor(account, id) : "";
+  const keyed = mode === "live" ? publishKeyFor(account, id, body) : "";
   if (keyed) body.idempotency_key = keyed;
   // The save above keeps the default deadline: it is a local write, and a
   // slow one is a real problem. Only the publish itself waits on eBay.
@@ -141,9 +143,45 @@ export async function publishListing(id, listing, effectiveTargets, mode = "live
    press -- a request that timed out, an app that was closed mid-publish --
    and dropped the moment one does. So a retry is recognised, and a new
    press after a refusal is not mistaken for one: the server answers a key
-   it has seen with the answer it gave, refusal included. */
+   it has seen with the answer it gave, refusal included.
+
+   That answer comes back before the server looks at anything else, so a
+   key is only ever reused for the same request. It is kept with a
+   fingerprint of what it was sent with, and a press that sends anything
+   else -- the seller edited the listing after a create that landed while
+   this phone was offline -- gets a new key. Otherwise that Update would be
+   answered "published" from the old create and never reach eBay. A new key
+   is always safe: the server's attempt ledger, not the key, is what stops
+   a second create while one is in doubt. */
 const PUBLISH_KEY = (id) => `publish-key:${id}`;
 const KEY_SHAPE = /^[A-Za-z0-9._:-]{1,64}$/;
+
+// A 64-bit hash (two 32-bit lanes, cyrb53's mixing) of the request a key
+// was made for. Not a secret and not a security check: it only has to
+// tell two different requests apart.
+function fingerprint(request) {
+  let text;
+  try { text = JSON.stringify(request ?? null) ?? ""; } catch (e) { text = String(Math.random()); }
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const hex = (n) => (n >>> 0).toString(16).padStart(8, "0");
+  return hex(h2) + hex(h1);
+}
+
+// What is stored: "<key> <fingerprint>".
+function heldEntry(account, id) {
+  const [key = "", print = ""] = String(readAccountLocal(account, PUBLISH_KEY(id)) || "").split(" ");
+  return KEY_SHAPE.test(key) ? { key, print } : null;
+}
+
+const noAccount = (account) => account === null || account === undefined || account === "";
 
 function freshKey() {
   try {
@@ -155,19 +193,28 @@ function freshKey() {
   return `pk-${hex()}${hex()}${hex()}${hex()}`;
 }
 
-/** This listing's publish key for `account`, made and kept if there is none
- *  yet; "" with no signed-in seller, or when storage refuses the write (a
- *  key that cannot be kept cannot be repeated, so none is sent). */
-export function publishKeyFor(account, id) {
-  if (account === null || account === undefined || account === "" || !id) return "";
-  const held = readAccountLocal(account, PUBLISH_KEY(id));
-  if (held && KEY_SHAPE.test(held)) return held;
+/** This listing's publish key for `account` and this `request` (the body
+ *  about to be sent): the kept one when it was made for the same request,
+ *  else a new one, kept in its place. "" with no signed-in seller, or when
+ *  storage refuses the write (a key that cannot be kept cannot be repeated,
+ *  so none is sent). */
+export function publishKeyFor(account, id, request = null) {
+  if (noAccount(account) || !id) return "";
+  const print = fingerprint(request);
+  const held = heldEntry(account, id);
+  if (held && held.print === print) return held.key;
   const key = freshKey();
-  return writeAccountLocal(account, PUBLISH_KEY(id), key) ? key : "";
+  return writeAccountLocal(account, PUBLISH_KEY(id), `${key} ${print}`) ? key : "";
+}
+
+/** The key kept for this listing, if any, without making one. */
+export function heldPublishKey(account, id) {
+  if (noAccount(account) || !id) return "";
+  return heldEntry(account, id)?.key || "";
 }
 
 export function forgetPublishKey(account, id) {
-  if (account === null || account === undefined || account === "" || !id) return;
+  if (noAccount(account) || !id) return;
   clearAccountLocal(account, PUBLISH_KEY(id));
 }
 
