@@ -69,6 +69,14 @@ function watch(page, errs) {
  * started; the short sleep after it covers the React render they feed. Kept
  * generous rather than tight -- it costs nothing when things are fast.
  */
+// A dialog takes no pointer tap until it has settled: half a second after it
+// opens (components/ui/pressGuard.js SETTLE_MS), so the second half of a
+// double tap cannot answer a question the seller never saw. A script taps at
+// machine speed, so after anything that opens a dialog it waits that out the
+// way a thumb does -- or its first tap inside is dropped, on purpose.
+const DIALOG_SETTLE_MS = 650;
+const dialogOpened = (page) => page.waitForTimeout(DIALOG_SETTLE_MS);
+
 async function settle(page, ms = 400) {
   await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
   await page.waitForTimeout(ms);
@@ -132,6 +140,7 @@ let signedIn = false;
 try {
   await page.goto(BASE, { waitUntil: 'networkidle', timeout: 30000 });
   await page.getByRole('button', { name: 'Log in', exact: true }).first().click();
+  await dialogOpened(page);
   await page.getByRole('tab', { name: 'Sign up' }).click();
   await page.locator('input[type=email]').fill(email);
   await page.locator('input[type=password]').fill(PASSWORD);
@@ -595,6 +604,7 @@ if (signedIn) {
       foreign.push('nothing offered a way out of the old account');
     } else {
       await unlink.first().click();
+      await dialogOpened(page);
       // Its own confirm first: unlinking drops the eBay link on real records.
       await page.getByRole('button', { name: 'Unlink them' }).first().click();
       await settle(page);
@@ -688,6 +698,7 @@ if (signedIn) {
       unknown.push('a live listing did not offer to update itself');
     } else {
       await update.first().click();
+      await dialogOpened(page);
       // It asks before spending a revise; the confirm is part of the flow.
       const go = page.getByRole('button', { name: /Update|Publish|Yes/ });
       if (await go.count() > 1) await go.last().click();
@@ -755,6 +766,7 @@ if (signedIn) {
     await visit(page, 'Account', del);
     await page.getByRole('button', { name: /Delete my account/ }).first().click();
     await settle(page);
+    await dialogOpened(page);
 
     // Scoped to the dialog, not the page. The card BEHIND it carries the same
     // sentence permanently, so a body-wide match would pass on a dialog that
