@@ -744,6 +744,31 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
     }
   };
 
+  // "It's more than one item" takes the job out of its pause just as the
+  // answer does, and the sort reads the photos the server holds -- so the
+  // removals still waiting on their Undo go first, the same way. Sent after
+  // it, a removal is refused (the job has moved on) and the photo is sorted
+  // into an item after all. Refused before it, the photo is back on screen
+  // with the caller's reason, and the sort waits for the seller to look.
+  // Once, and never beside the answer: both share `sending`.
+  const [splitting, setSplitting] = useState(false);
+  const split = async () => {
+    if (sending.current) return;
+    sending.current = true;
+    setSplitting(true);
+    try {
+      const removed = await removals.flush();
+      await queue.current;
+      if (!removed) return;
+      const sorted = onSplit(notes[idOf(rows[0])] || "");
+      // The caller says what went wrong, if anything did.
+      if (typeof sorted?.then === "function") await sorted.catch(() => {});
+    } finally {
+      sending.current = false;
+      setSplitting(false);
+    }
+  };
+
   // Throwing the whole upload away. Bigger than any removal on the screen and
   // not one the server can take back, so it asks first, and says what goes.
   // What was waiting on an Undo is let go rather than sent: there is no job
@@ -1040,7 +1065,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
         )}
         <div className="flex flex-wrap items-center gap-3">
           <Button variant="primary" size="lg" onClick={submit}
-            disabled={!canContinue} loading={submitting}>
+            disabled={!canContinue || splitting} loading={submitting}>
             <Check aria-hidden />
             Approve and Continue
           </Button>
@@ -1048,8 +1073,8 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
               Beside the button that writes ONE listing, because that is the
               moment they notice the pile is two. */}
           {canSplit && (
-            <Button variant="secondary" size="lg"
-              onClick={() => onSplit(notes[idOf(rows[0])] || "")}>
+            <Button variant="secondary" size="lg" onClick={split}
+              disabled={submitting} loading={splitting}>
               <Split aria-hidden />
               It&apos;s more than one item
             </Button>
@@ -1079,7 +1104,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
       {onDiscard && (
         <div className="flex">
           <Button variant="ghost" onClick={discard} loading={discarding}
-            disabled={submitting}>
+            disabled={submitting || splitting}>
             <Trash2 aria-hidden />
             {single ? "Discard this upload" : "Discard this batch"}
           </Button>
