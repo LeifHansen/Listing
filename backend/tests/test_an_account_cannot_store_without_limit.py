@@ -93,6 +93,28 @@ def test_a_video_past_the_limit_is_refused(seller):
     assert _workload().storage_refusal(uid, listings=1) is None
 
 
+def test_a_listing_check_does_not_read_the_videos(seller, monkeypatch):
+    """Every upload is to ask this. The video count reads the videos of
+    every listing the account has (on Postgres, every listing's document is
+    parsed to find them); a check for one more listing needs the listing
+    count alone. The refusal still reports the whole usage."""
+    _client, dbmod, uid = seller
+    _listing(dbmod, uid, "a", videos=1)
+    counted: list[str] = []
+    real = dbmod.count_listing_videos
+    monkeypatch.setattr(dbmod, "count_listing_videos",
+                        lambda user_id: counted.append(user_id) or real(user_id))
+
+    assert _workload().storage_refusal(uid, listings=1) is None
+    assert counted == [], "a listing upload's check counted the videos"
+
+    for lid in ("b", "c"):
+        _listing(dbmod, uid, lid)
+    refusal = _workload().storage_refusal(uid, listings=1)
+    assert refusal["usage"] == {"listings": 3, "listings_limit": 3,
+                                "videos": 1, "videos_limit": 2}
+
+
 def test_only_the_accounts_own_rows_count(seller):
     _client, dbmod, uid = seller
     other = dbmod.create_user("other-id", "someone-else@example.com", "x" * 60)

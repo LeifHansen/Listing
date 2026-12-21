@@ -163,21 +163,37 @@ def storage_refusal(user_id: str, *, listings: int = 0,
     Goes ahead without an account (anonymous intake has its own limits) and
     when the counts cannot be read: a database that cannot count fails the
     upload's own writes anyway, and refusing every upload during a read blip
-    would be worse."""
-    if listings <= 0 and videos <= 0:
+    would be worse.
+
+    Counts only what it checks. Every upload asks this, and the video count
+    reads the videos of every listing the account has (on Postgres the whole
+    of each listing's document is parsed to find them), so a check for one
+    more listing asks for the listing count alone. The whole usage is read
+    for a refusal's body only."""
+    if (listings <= 0 and videos <= 0) or not user_id:
         return None
-    usage = account_usage(user_id)
-    if usage is None:
-        return None
-    limit = usage["listings_limit"]
-    if listings > 0 and limit is not None and usage["listings"] + listings > limit:
-        return {"code": STORAGE_LIMIT, "usage": usage, "detail": (
-            f"Your account has reached its limit of {limit:,} listings. "
-            "Delete listings you no longer need, then try again.")}
-    limit = usage["videos_limit"]
-    if videos > 0 and limit is not None and usage["videos"] + videos > limit:
-        return {"code": STORAGE_LIMIT, "usage": usage, "detail": (
-            f"Your listings already hold {limit:,} videos, the most one "
-            "account can keep. Remove a video you no longer need, then try "
-            "again.")}
+    from .. import db  # here, not above: the photo pass imports this module
+    from ..errors import StorageUnavailable
+
+    try:
+        limit = _limit("ACCOUNT_MAX_LISTINGS")
+        if (listings > 0 and limit is not None
+                and db.count_listings(user_id) + listings > limit):
+            return _refusal(user_id, (
+                f"Your account has reached its limit of {limit:,} listings. "
+                "Delete listings you no longer need, then try again."))
+        limit = _limit("ACCOUNT_MAX_VIDEOS")
+        if (videos > 0 and limit is not None
+                and db.count_listing_videos(user_id) + videos > limit):
+            return _refusal(user_id, (
+                f"Your listings already hold {limit:,} videos, the most one "
+                "account can keep. Remove a video you no longer need, then "
+                "try again."))
+    except StorageUnavailable as exc:
+        log.info("storage limit: not checked for an account (%s)", exc)
     return None
+
+
+def _refusal(user_id: str, detail: str) -> dict:
+    return {"code": STORAGE_LIMIT, "usage": account_usage(user_id),
+            "detail": detail}
