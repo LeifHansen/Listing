@@ -4806,15 +4806,21 @@ def owed_refund_state(user_id: str, entry_id: str) -> str:
 
 
 def count_listing_videos(user_id: str) -> int:
-    """How many videos this account's listings hold, Shop Mode scans left out
-    as count_listings leaves them out: the number an account's video limit
+    """How many videos this account keeps, Shop Mode scans left out as
+    count_listings leaves them out: the number an account's video limit
     (services/workload.storage_refusal) is checked against.
 
     A video lives in its listing's `videos` list, so only that member of each
-    row is read, never the whole document. 0 with no database configured,
-    the same rule as count_listings. RAISES StorageUnavailable when the rows
-    could not be read: a count invented as zero would let an account past its
-    limit."""
+    row comes back, not the whole document. Only entries with a `file` are
+    counted: those are the videos this app stores, on the volume and in the
+    bucket. A video imported from eBay has no file here (we never held its
+    bytes) and costs nothing to keep; counting it showed an importing
+    seller videos the app does not hold and, once uploads ask the limit,
+    would refuse their first real upload for videos that live on eBay.
+
+    0 with no database configured, the same rule as count_listings. RAISES
+    StorageUnavailable when the rows could not be read: a count invented as
+    zero would let an account past its limit."""
     try:
         eng = _get_engine()
         if eng is None:
@@ -4824,7 +4830,9 @@ def count_listing_videos(user_id: str) -> int:
                 select(ListingRecord.data["videos"])
                 .where(ListingRecord.user_id == user_id,
                        ListingRecord.status != SCANNED)).scalars()
-            return sum(len(v) for v in rows if isinstance(v, list))
+            return sum(1 for videos in rows if isinstance(videos, list)
+                       for v in videos
+                       if isinstance(v, dict) and str(v.get("file") or "").strip())
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: count_listing_videos failed: {exc}")
         raise StorageUnavailable("could not count this account's videos") from exc

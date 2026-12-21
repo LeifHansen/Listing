@@ -43,10 +43,16 @@ def seller(dbmod, monkeypatch):
     return client, dbmod, uid
 
 
-def _listing(dbmod, uid, lid, videos=0, status="draft"):
+def _listing(dbmod, uid, lid, videos=0, status="draft", imported=0):
+    """A listing row with `videos` videos as the video route stores them (a
+    file of ours) and `imported` as an eBay import brings them in (eBay's id,
+    no file)."""
     data = {"title": lid,
-            "videos": [{"name": f"video_{i}.mp4", "ebay_video_id": ""}
-                       for i in range(videos)]}
+            "videos": [{"file": f"video_{i}.mp4", "size": 1_000_000,
+                        "status": "", "message": "", "ebay_video_id": ""}
+                       for i in range(videos)]
+            + [{"ebay_video_id": f"ebay-video-{lid}-{i}", "status": "LIVE"}
+               for i in range(imported)]}
     assert dbmod.upsert_listing(lid, data, status=status, user_id=uid)
 
 
@@ -96,6 +102,20 @@ def test_only_the_accounts_own_rows_count(seller):
     assert _workload().storage_refusal(uid, listings=1, videos=1) is None
     assert dbmod.count_listing_videos(uid) == 0
     assert dbmod.count_listing_videos(other["id"]) == 4
+
+
+def test_a_video_imported_from_ebay_is_not_counted(seller):
+    """An import brings in the videos a listing already has on eBay, by id
+    alone: this app never held their bytes. They are not the account's to
+    keep, so they neither fill its limit nor show in what it keeps."""
+    client, dbmod, uid = seller
+    _listing(dbmod, uid, "imported-1", imported=1)
+    _listing(dbmod, uid, "imported-2", imported=1)
+    _listing(dbmod, uid, "mine", videos=1)
+
+    assert dbmod.count_listing_videos(uid) == 1
+    assert _workload().storage_refusal(uid, videos=1) is None
+    assert client.get("/api/account/summary").json()["storage"]["videos"] == 1
 
 
 def test_shop_mode_scans_do_not_count(seller):
