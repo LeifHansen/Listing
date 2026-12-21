@@ -191,6 +191,35 @@ describe("where eBay asks two", () => {
       value_labels: [] });
   });
 
+  it("lets a certification number with a space in it be typed a key at a time", async () => {
+    // The editor stores what the picker sends and hands it straight back,
+    // and what is stored is trimmed, as eBay trims it. A box that showed
+    // the stored answer ate the space the moment it was typed, so "AB 12"
+    // came out as "AB12".
+    let saved = [{ id: "27501", values: ["275010"] }, { id: "27502", values: ["275020"] }];
+    const props = () => ({ conditions: CARDS, condition: "LIKE_NEW", descriptors: saved,
+      onChange: (next) => { saved = next.condition_descriptors; } });
+    const { render } = await mount(props());
+    const cert = () => host.querySelector("input");
+    const certText = () => saved.find((d) => d.id === "27503")?.text;
+    const key = async (ch) => {
+      await act(async () => { typeInto(cert(), cert().value + ch); });
+      await render(props());
+    };
+
+    await act(async () => { cert().focus(); });
+    for (const ch of "AB ") await key(ch);
+    expect(cert().value).toBe("AB ");
+    for (const ch of "12 ") await key(ch);
+    expect(cert().value).toBe("AB 12 ");
+    expect(certText()).toBe("AB 12");
+
+    // Leaving the box shows the answer as it will be sent.
+    await act(async () => { cert().blur(); });
+    expect(cert().value).toBe("AB 12");
+    expect(certText()).toBe("AB 12");
+  });
+
   it("shows the answers a saved listing already has", async () => {
     await mount({ conditions: CARDS, condition: "LIKE_NEW",
       descriptors: [{ id: "27501", values: ["275010"] }, { id: "27502", values: ["275021"] },
