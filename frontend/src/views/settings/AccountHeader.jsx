@@ -69,7 +69,7 @@ export function AccountHeader({ ebayCheck = "ok" }) {
       <div className="flex items-center gap-3.5">
         <span
           aria-hidden
-          className="grid place-items-center size-12 rounded-full bg-blue-soft text-blue-ink font-bold text-20 shrink-0"
+          className="grid place-items-center size-12 rounded-full bg-blue-soft text-blue-ink font-bold text-xl shrink-0"
         >
           {initial}
         </span>
