@@ -392,7 +392,12 @@ export const legs = [
     allowErrors: true,
     async run(t) {
       const app = await t.open({ api: signedOut(t, {
-        "/api/auth/login": () => ({ status: 401, body: { detail: "Invalid email or password" } }),
+        // A moment on the way, as over a network: the button is disabled
+        // for that moment.
+        "/api/auth/login": async () => {
+          await new Promise((r) => setTimeout(r, 150));
+          return { status: 401, body: { detail: "Invalid email or password" } };
+        },
         "/api/auth/signup": () => ({ status: 409, body: { detail: "An account with that email already exists" } }),
       }) });
       const { page, requests } = app;
@@ -431,6 +436,20 @@ export const legs = [
       t.none(await page.evaluate(sticksOut, "[role=dialog]"), "words cut off at the log-in dialog's edge");
       t.none(await t.axe(page, { include: ["[role=dialog]"] }), "axe, log-in error");
       await t.shot(page, "login-error");
+
+      // Pressed from the keyboard rather than sent with Return: Chromium
+      // takes focus off the button while it is disabled for the wait, and
+      // the refusal has to give it back rather than leave the seller on
+      // nothing behind the dialog.
+      await dialog.locator("button[type=submit]").focus();
+      await page.keyboard.press("Space");
+      await page.waitForTimeout(600);
+      const after = await page.evaluate(() => {
+        const at = document.activeElement;
+        return { inDialog: !!at?.closest("[role=dialog]"), what: at ? `<${at.tagName.toLowerCase()}> ${(at.textContent || "").trim().slice(0, 20)}` : "nothing" };
+      });
+      t.expect(after.inDialog && after.what.startsWith("<button> Log in"),
+        `after a refusal of a pressed Log in, focus is on ${after.what}`);
 
       // Create account: the rule is shown, and a used address is answered
       // without saying whose it is.
@@ -487,6 +506,76 @@ export const legs = [
       t.expect(covered.top >= 0 && covered.bottom <= covered.limit + 0.5,
         `under a 300px keyboard the log-in button ends at ${Math.round(covered.bottom)}, below ${covered.limit}`);
       await t.shot(page, "login-keyboard-overlay");
+    },
+  },
+  {
+    name: "at the largest text size the log-in dialog fits, says what went wrong, and keeps its button in reach with the keyboard up",
+    devices: ["se", "iphone"],
+    allowErrors: true,
+    async run(t) {
+      const app = await t.open({ textScale: 2, api: signedOut(t, {
+        "/api/auth/login": () => ({ status: 401, body: { detail: "Invalid email or password" } }),
+      }) });
+      const { page } = app;
+      const dialog = await openLogIn(t, page);
+      await dialog.locator('input[name="email"]').fill("seller@example.com");
+      await dialog.locator('input[name="password"]').fill("not-my-password");
+      await dialog.locator('input[name="password"]').press("Enter");
+      await page.waitForTimeout(500);
+      const said = await dialog.locator('[role="alert"]').allInnerTexts();
+      t.expect(said.some((x) => /don.t match/.test(x)), `the refusal was not said at 200%: ${said.join(" | ")}`);
+
+      // The title wraps beside the Close button rather than running under
+      // it: "Thryft Shop" did, on a 320px phone at 200%.
+      const under = await page.evaluate(() => {
+        const d = document.querySelector("[role=dialog]");
+        const close = d.querySelector('button[aria-label="Close"]').getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(d.querySelector("h2"));
+        return [...range.getClientRects()]
+          .filter((r) => r.width > 0 && r.right > close.left + 0.5 && r.left < close.right
+            && r.bottom > close.top + 0.5 && r.top < close.bottom - 0.5)
+          .map((r) => `title box ${Math.round(r.left)}-${Math.round(r.right)} under Close at ${Math.round(close.left)}-${Math.round(close.right)}`);
+      });
+      t.none(under, "the dialog's title runs under its Close button at 200%");
+      const over = await page.evaluate(() => window.__phone.overflow());
+      t.expect(!over, `at 200% the log-in dialog scrolls sideways: ${JSON.stringify(over)}`);
+      t.none(await page.evaluate(sticksOut, "[role=dialog]"), "words cut off at the log-in dialog's edge at 200%");
+      t.none(await everyDialogScreen(page, taps, "[role=dialog]"), "log-in dialog controls too small to tap at 200%");
+      t.none(await page.evaluate(small, "[role=dialog]"), "log-in dialog text or fields too small at 200%");
+      await t.shot(page, "login-200-error");
+
+      // Android: the window shrinks under the keyboard.
+      await dialog.locator('input[name="password"]').focus();
+      await page.setViewportSize({ width: t.screen.width, height: t.screen.height - 260 });
+      await page.waitForTimeout(400);
+      t.expect(await page.evaluate(() => document.documentElement.getAttribute("data-keyboard")) === "open",
+        "the app did not notice the keyboard");
+      const scrim = dialog.locator("xpath=..");
+      await scrim.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      await page.waitForTimeout(150);
+      const resized = await page.evaluate(() => window.__phone.reachable("[role=dialog] button[type=submit]"));
+      t.expect(resized.ok, `at 200% with the window shrunk the log-in button cannot be reached: ${resized.why}`);
+      await t.shot(page, "login-200-keyboard-resized");
+
+      // iOS: the keyboard covers the bottom of a window that keeps its size.
+      await page.setViewportSize({ width: t.screen.width, height: t.screen.height });
+      await page.waitForTimeout(300);
+      await page.evaluate(() => {
+        document.documentElement.setAttribute("data-keyboard", "open");
+        document.documentElement.style.setProperty("--keyboard-inset", "300px");
+      });
+      await page.waitForTimeout(150);
+      await scrim.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      await page.waitForTimeout(150);
+      const covered = await page.evaluate(() => {
+        const b = document.querySelector("[role=dialog] button[type=submit]").getBoundingClientRect();
+        return { top: b.top, bottom: b.bottom, limit: innerHeight - 300 };
+      });
+      t.expect(covered.top >= 0 && covered.bottom <= covered.limit + 0.5,
+        `at 200% under a 300px keyboard the log-in button spans ${Math.round(covered.top)} to ${Math.round(covered.bottom)}, not above ${covered.limit}`);
+      await t.shot(page, "login-200-keyboard-overlay");
+      t.none(realErrors(app), "page errors");
     },
   },
   {

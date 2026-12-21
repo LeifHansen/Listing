@@ -287,6 +287,43 @@ describe("errors sit with what they are about", () => {
     expect(emailBox().value).toBe("a@example.com");
   });
 
+  it("a refusal that names no field gives the button back the focus the wait took from it", async () => {
+    // The button is disabled while the request is on its way, and Chromium
+    // takes focus off a button the moment it is disabled: a keyboard or
+    // screen-reader seller who pressed Log in was left on nothing, with the
+    // next Tab starting from the top of the page. jsdom keeps focus on a
+    // disabled button, so the test drops it the way the browser does.
+    let release;
+    answer = () => new Promise((done) => {
+      release = () => done(reply({ detail: "Invalid email or password" }, 401));
+    });
+    await openDialog("login");
+    await fill("a@example.com", "wrong one");
+    submitButton().focus();
+    await act(async () => { form().requestSubmit(submitButton()); });
+    expect(submitButton().disabled).toBe(true);
+    act(() => { document.activeElement.blur(); });
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => { release(); });
+    await wait();
+    await wait();
+    expect(dialog().querySelector('[role="alert"]').textContent).toMatch(/don.t match/);
+    expect(document.activeElement).toBe(submitButton());
+  });
+
+  it("a refusal that names no field leaves the caret where the seller was typing", async () => {
+    // Return in the password field: focus never left it, and moving it to
+    // the button would drop a phone's keyboard mid-correction.
+    answer = () => reply({ detail: "Invalid email or password" }, 401);
+    await openDialog("login");
+    await fill("a@example.com", "wrong one");
+    passwordBox().focus();
+    await send();
+    expect(dialog().querySelector('[role="alert"]').textContent).toMatch(/don.t match/);
+    expect(document.activeElement).toBe(passwordBox());
+  });
+
   it("typing in a field takes back what was said about it", async () => {
     await openDialog("login");
     await send();

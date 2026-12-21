@@ -120,6 +120,7 @@ export function AuthDialog() {
   const inFlight = useRef(false);
   const emailRef = useRef(null);
   const passwordRef = useRef(null);
+  const submitRef = useRef(null);
   const tabRefs = useRef({});
   // The field to put the caret in once the errors that name it are on
   // screen, so a screen reader reads the field with its error attached.
@@ -136,6 +137,16 @@ export function AuthDialog() {
     focusNext.current = null;
     if (field === "email") emailRef.current?.focus();
     else if (field === "password") passwordRef.current?.focus();
+    else if (field === "button") {
+      // A refusal about the whole form leaves the seller where they were,
+      // with one exception: the button is disabled for the wait, and the
+      // browser takes focus off a button the moment it is disabled. A
+      // keyboard or screen-reader seller who pressed it was left on
+      // nothing, the next Tab starting from the page behind the dialog.
+      // It has its button back (enabled again by now) instead.
+      const at = document.activeElement;
+      if (!at || at === document.body) submitRef.current?.focus();
+    }
   }, [errors]);
 
   const close = () => { setAuthOpen(false); setErrors({}); setShowPassword(false); };
@@ -204,7 +215,7 @@ export function AuthDialog() {
       if (resume) resume();
     } catch (err) {
       const { field, message } = authFailure(err, mode);
-      focusNext.current = field;
+      focusNext.current = field || "button";
       setErrors(field ? { [field]: message } : { form: message });
     } finally {
       inFlight.current = false;
@@ -237,9 +248,12 @@ export function AuthDialog() {
       open={authOpen}
       onClose={close}
       title={
-        <span className="inline-flex items-center gap-2">
-          <BrandMark className="size-8 rounded-[11px]" />
-          Thryft <span className="text-blue-ink -ml-1">Shop</span>
+        // The two words are one run of text, not two flex items: flex items
+        // never wrap, and at 200% on a small phone "Shop" ran on under the
+        // Close button. Now it wraps under "Thryft".
+        <span className="inline-flex items-center gap-2 min-w-0">
+          <BrandMark className="size-8 rounded-[11px] shrink-0" />
+          <span className="min-w-0">Thryft <span className="text-blue-ink">Shop</span></span>
         </span>
       }
     >
@@ -347,7 +361,7 @@ export function AuthDialog() {
               <span className="min-w-0">{errors.form}</span>
             </p>
           )}
-          <Button type="submit" variant="primary" size="lg" className="w-full" loading={busy}>
+          <Button ref={submitRef} type="submit" variant="primary" size="lg" className="w-full" loading={busy}>
             {submitLabel}
           </Button>
           {/* Shown in both modes: these links are the only way to reach the
