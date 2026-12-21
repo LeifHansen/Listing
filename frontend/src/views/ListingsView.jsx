@@ -181,16 +181,21 @@ const SEND_OFFERS = {
 // screen too narrow for two columns, the grid is one card per screen. A pick
 // is remembered (the store writes it), and from then on it is what shows,
 // list or grid, at any width. The store's own default is "grid", which is
-// right for a desktop; this decides for the narrow screen that has never
-// been asked.
+// right for a desktop; this decides for the phone that has never been asked.
+// A phone on its side counts too (SIDEWAYS: the phone shell, wider than it
+// is tall): there the grid has two columns, but one tile is taller than the
+// whole screen (484px at 844x390). Asked about the width alone, turning the
+// phone swapped the list for that grid and lost the seller's place.
 const NARROW = "(max-width: 639px)";
-const narrowNow = () => (typeof window !== "undefined" && window.matchMedia
-  ? window.matchMedia(NARROW).matches : false);
-function onNarrowChange(notify) {
-  const query = typeof window !== "undefined" && window.matchMedia
-    ? window.matchMedia(NARROW) : null;
-  query?.addEventListener?.("change", notify);
-  return () => query?.removeEventListener?.("change", notify);
+const SIDEWAYS = "(max-width: 63.99rem) and (orientation: landscape)";
+const PHONE_QUERIES = [NARROW, SIDEWAYS];
+const phoneNow = () => (typeof window !== "undefined" && window.matchMedia
+  ? PHONE_QUERIES.some((q) => window.matchMedia(q).matches) : false);
+function onPhoneChange(notify) {
+  const queries = typeof window !== "undefined" && window.matchMedia
+    ? PHONE_QUERIES.map((q) => window.matchMedia(q)) : [];
+  queries.forEach((query) => query?.addEventListener?.("change", notify));
+  return () => queries.forEach((query) => query?.removeEventListener?.("change", notify));
 }
 
 // A pick of the layout the store already holds ("grid", its default, picked
@@ -207,7 +212,7 @@ const pickCount = () => layoutPicks;
 /* [layout, choose]: the layout Manage shows, and how the seller picks one. */
 export function useListingsLayout() {
   const { listingsLayout, setListingsLayout } = useApp();
-  const narrow = useSyncExternalStore(onNarrowChange, narrowNow, () => false);
+  const phone = useSyncExternalStore(onPhoneChange, phoneNow, () => false);
   useSyncExternalStore(onPick, pickCount, pickCount);
   const chosen = readLocal("listings-layout") != null;
   const choose = useCallback((mode) => {
@@ -215,7 +220,7 @@ export function useListingsLayout() {
     layoutPicks += 1;
     pickListeners.forEach((notify) => notify());
   }, [setListingsLayout]);
-  return [!chosen && narrow ? "list" : listingsLayout, choose];
+  return [!chosen && phone ? "list" : listingsLayout, choose];
 }
 
 // The tabs row scrolls sideways on a phone, and nothing said so: the saved

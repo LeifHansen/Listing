@@ -7,22 +7,44 @@
  * once they pick, their pick is what shows at any width, grid included. The
  * store's own default stays "grid", which is what a desktop gets.
  *
+ * A phone on its side is still a phone: at 844x390 the grid's tile is 484px
+ * tall, more than the whole screen, and turning the phone used to swap the
+ * list for that grid and lose the seller's place in it.
+ *
  * The page header's whole-store actions (Sync with eBay, Export CSV) and the
  * layout choice moved on a phone into one ⋯ at the end of the Listings /
  * Sales row. Those are pinned here as menu entries that do what the buttons
  * did; that the header and the toggle are hidden on a phone is CSS, and is
  * the phone walk's to see (scripts/phone/manage.mjs). */
+import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { live, mountManage } from "@/test/manageHarness";
 
-// The browser's answer to the narrow-screen query.
-function screen({ narrow }) {
+const NARROW = "(max-width: 639px)";
+const SIDEWAYS = "(max-width: 63.99rem) and (orientation: landscape)";
+
+// The browser's answers to the two phone questions: too narrow for two
+// columns, and a phone-shell screen on its side. `turn` changes them the way
+// rotating the phone does, and tells whoever is listening.
+function screen({ narrow = false, sideways = false } = {}) {
+  let now = { narrow, sideways };
+  const listening = new Set();
   vi.stubGlobal("matchMedia", vi.fn((query) => ({
-    matches: narrow && query === "(max-width: 639px)",
+    get matches() {
+      return (now.narrow && query === NARROW) || (now.sideways && query === SIDEWAYS);
+    },
     media: query,
-    addEventListener() {}, removeEventListener() {},
-    addListener() {}, removeListener() {},
+    addEventListener(type, notify) { listening.add(notify); },
+    removeEventListener(type, notify) { listening.delete(notify); },
+    addListener(notify) { listening.add(notify); },
+    removeListener(notify) { listening.delete(notify); },
   })));
+  return {
+    async turn(next) {
+      now = { narrow: false, sideways: false, ...next };
+      await act(async () => { listening.forEach((notify) => notify()); });
+    },
+  };
 }
 
 const STORE = [live("a", "Wool jacket"), live("b", "Silk scarf")];
@@ -36,13 +58,14 @@ const row = (label) => [...document.querySelectorAll('[role="menu"] button')]
   .find((b) => b.textContent.trim() === label);
 
 let m;
+let phone;
 
 beforeEach(() => { localStorage.clear(); });
 afterEach(async () => { await m?.unmount(); m = null; });
 
-async function open({ narrow, stored } = {}) {
+async function open({ narrow, sideways, stored } = {}) {
   if (stored) localStorage.setItem("thryft-listings-layout", stored);
-  screen({ narrow });
+  phone = screen({ narrow, sideways });
   m = await mountManage(STORE, {
     "/api/ebay/sync-listings": () => ({ found: 2, imported: 0, updated: 0 }),
   }, { whole: true });
@@ -66,6 +89,20 @@ describe("the layout a phone opens on", () => {
     await open({ narrow: true, stored: "grid" });
 
     expect(layoutShown(m)).toBe("grid");
+  });
+
+  it("is the dense list on a phone held on its side, where one tile is taller than the screen", async () => {
+    await open({ sideways: true });
+
+    expect(layoutShown(m)).toBe("list");
+  });
+
+  it("stays the dense list when the phone is turned on its side", async () => {
+    await open({ narrow: true });
+
+    await phone.turn({ sideways: true });
+
+    expect(layoutShown(m)).toBe("list");
   });
 });
 

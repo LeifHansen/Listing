@@ -151,6 +151,28 @@ export const legs = [
     },
   },
   {
+    // On its side a phone has room for two grid columns, but one tile is
+    // taller than the whole screen; and turning the phone must not swap the
+    // layout under the seller's thumb (it lost their place in the list).
+    name: "a phone on its side shows the dense list too, and turning it keeps the list",
+    devices: ["iphone", "landscape"],
+    async run(t) {
+      const { page } = await openManage(t, { api: store(t, { live: 60, drafts: 2 }) });
+      const was = await page.evaluate(cardsNow);
+      t.expect(was.layout === "list",
+        `at ${t.screen.width}x${t.screen.height} Manage opened on the ${was.layout}, not the list`);
+      await page.setViewportSize({ width: t.screen.height, height: t.screen.width });
+      await page.waitForTimeout(600);
+      const now = await page.evaluate(cardsNow);
+      t.expect(now.layout === "list",
+        `turned to ${t.screen.height}x${t.screen.width}, Manage shows the ${now.layout}`);
+      t.expect(now.count >= was.count, `turning the phone dropped the cards drawn from ${was.count} to ${now.count}`);
+      t.none(now.cards.filter((c) => c.cut).map((c) => c.name), "cards wider than themselves once turned");
+      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "Manage scrolls sideways once turned");
+      await t.shot(page, "turned");
+    },
+  },
+  {
     name: "a small store and an empty one fit the screen, and the empty tab says how to start",
     devices: PHONES,
     async run(t) {
