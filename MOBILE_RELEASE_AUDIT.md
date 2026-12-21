@@ -173,7 +173,7 @@ needs a real phone.
 | Backend tests, CI lint-job dependencies | 3,235 passed, 353 skipped (those suites run in the smoke job, which fails on any skip) |
 | `ruff check backend` | clean |
 | Phone legs (`npm run phone`, every file) | 479 of 481 passed. account 35/35, drafts 55/55, editor-cards 23/23, home 38/38, manage 31/31, manage-tools 46/46, messages 37/37, photos 16/16, review 33/33, shop 41/41, studio 18/18, ui 36/36, shell 70/72. Both shell failures are one leg, listed under limitations. A third shell check was stale (it read the phone-hidden Account jump bar as "inside the status bar"); it was corrected and re-run. The full run was on the build before the last client fix (`8442a73`, which changes only the publish key); drafts and editor-cards, the only files that publish, were run again on the final build: 55/55 and 23/23. |
-| CI on the PR, at `8442a73`, the last code commit | All 7 checks passed: Lint + unit tests, Cutout safety, Frontend build, App smoke test (full backend suite failing on any skip, `npm run reach`, `npm run smoke`), iOS compile, Android bundle, Build + link check |
+| CI on the PR, at `9af01aa`, the last code commit | All 7 checks passed: Lint + unit tests, Cutout safety, Frontend build, App smoke test (full backend suite failing on any skip, `npm run reach`, `npm run smoke`), iOS compile, Android bundle, Build + link check |
 
 Tests added in this work pin the specific failures they fix. A few examples:
 
