@@ -776,6 +776,9 @@ export function ShopMode() {
           onPrimary={() => open(primaryRef)}
           onLibrary={cameraOff ? null : () => open(libraryRef)}
           onShelf={shelfReady ? () => open(videoRef) : null}
+          // With the camera refused the video picker opens the library: a
+          // screen reader must not be told to film what cannot be filmed.
+          shelfHint={cameraOff ? "choose a video of a shelf" : "film a slow pan"}
         />,
         document.getElementById("root") || document.body,
       )}
@@ -820,7 +823,7 @@ function DeskScanCard({ icon: Icon, tone, label, detail, onClick, disabled }) {
  * it stayed live behind the sign-in and AI consent dialogs, where a screen
  * reader's swipe walked out of the dialog onto "Scan an item". Hidden while
  * the keyboard is up, which is when the seller is typing what they paid. */
-const ScanBar = ({ ref, busy, label, icon: Icon, onPrimary, onLibrary, onShelf }) => (
+const ScanBar = ({ ref, busy, label, icon: Icon, onPrimary, onLibrary, onShelf, shelfHint }) => (
   <div
     ref={ref}
     data-scan-bar=""
@@ -849,7 +852,7 @@ const ScanBar = ({ ref, busy, label, icon: Icon, onPrimary, onLibrary, onShelf }
       {onShelf && (
         <Button
           variant="secondary" onClick={onShelf} disabled={busy}
-          aria-label="Shelf: film a slow pan"
+          aria-label={`Shelf: ${shelfHint}`}
           className="h-14 touch:h-14 min-w-16 px-2 flex-col gap-0.5 text-13 bigtext:flex-1 bigtext:flex-row"
         >
           <Video aria-hidden /> Shelf

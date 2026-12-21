@@ -888,6 +888,11 @@ describe("the camera", () => {
     // Every picker now goes to the library: none asks for the camera.
     expect(input("image/*", { capture: true })).toBeUndefined();
     expect(button("Choose a photo")).toBeTruthy();
+    // Shelf opens the library as well, and must not tell a screen reader to
+    // film a pan the refused camera cannot take.
+    const shelf = [...document.body.querySelectorAll("[data-scan-bar] button")]
+      .find((b) => (b.getAttribute("aria-label") || "").startsWith("Shelf"));
+    expect(shelf?.getAttribute("aria-label")).toBe("Shelf: choose a video of a shelf");
 
     await pick("image/*", photo());
     expect(text()).toContain("Pyrex Spring Blossom bowl");
