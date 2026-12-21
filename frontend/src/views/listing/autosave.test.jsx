@@ -477,7 +477,10 @@ describe("autosave, when a save does not land", () => {
     await act(async () => { window.dispatchEvent(new Event("offline")); });
     await act(async () => { get().form.set("title", "Typed on the train"); });
     await tick(AUTOSAVE_DELAY_MS + 50);
-    expect(patches(calls)).toHaveLength(1);
+    // The request layer refuses a write while the device says it is offline,
+    // before it leaves (lib/api: kind "offline", sent false), so nothing went
+    // out -- and the save is still called offline and kept, not failed.
+    expect(patches(calls)).toHaveLength(0);
     expect(get().form.saveProblem).toBe("offline");
     expect(get().form.retained).toBe(true);
     expect(get().form.saveView).toBe("offline");
@@ -492,7 +495,8 @@ describe("autosave, when a save does not land", () => {
     down = false;
     await act(async () => { window.dispatchEvent(new Event("online")); });
     await tick(0);
-    expect(patches(calls)).toHaveLength(2);
+    expect(patches(calls)).toHaveLength(1);
+    expect(patches(calls)[0].body.title).toBe("Typed on the train");
     expect(get().form.saveProblem).toBe(null);
     expect(get().form.saveView).toBe("saved");
   });

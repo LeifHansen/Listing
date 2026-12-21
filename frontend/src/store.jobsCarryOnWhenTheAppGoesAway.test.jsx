@@ -236,8 +236,12 @@ describe("watching an import", () => {
     const { get } = await watching();
     await act(async () => { reportDevice(false); });
     unreachable = ["/api/ebay/import-status"];
+    const before = asked("/api/ebay/import-status");
+    // Twelve rounds with no network: the request layer refuses each read
+    // before it leaves the phone (lib/api, kind "offline"), and none of them
+    // counts towards the eight failed reads that end the watch.
     await wait(2000 * 12);
-    expect(asked("/api/ebay/import-status")).toBeGreaterThan(8);
+    expect(asked("/api/ebay/import-status")).toBe(before);
     expect(get().storeSync).toEqual(expect.objectContaining({ syncing: true, error: null }));
 
     await act(async () => { reportDevice(true); });

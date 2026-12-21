@@ -221,8 +221,13 @@ describe("a session that runs out mid-work", () => {
     await atWork(get);
     await sessionRunsOut();
     await sessionRunsOut();
-    const said = document.body.textContent.match(/pick up where you left off/g) || [];
-    expect(said).toHaveLength(1);
+    // One toast on screen, and one announcement of it: the toaster repeats a
+    // toast's words in its own screen-reader live region (components/ui/
+    // Toaster), which is the same saying, not a second one.
+    const says = (nodes) => [...nodes]
+      .filter((n) => /pick up where you left off/.test(n.textContent)).length;
+    expect(says(document.querySelectorAll('[role="status"]'))).toBe(1);
+    expect(says(document.querySelectorAll(".sr-only[aria-live] > *"))).toBe(1);
     await act(async () => { root.unmount(); });
   });
 });

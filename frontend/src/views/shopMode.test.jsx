@@ -38,6 +38,7 @@ import { ToastProvider } from "@/components/ui/Toaster";
 import { ShopMode } from "@/views/ShopMode";
 import { AuthDialog } from "@/components/AuthDialog";
 import { reportDevice } from "@/lib/connectivity";
+import { MODEL_TIMEOUT_MS } from "@/lib/api";
 import { TRIP_PREFIX, resetScanSessionForTests } from "@/lib/scanSession";
 
 // The shelf scan reads frames out of a recorded video, and jsdom decodes no
@@ -109,8 +110,12 @@ function json(body, status = 200) {
 }
 
 const dropped = () => Promise.reject(new TypeError("Failed to fetch"));
-const timedOut = () => Promise.reject(Object.assign(new Error("The operation was aborted."),
-                                                     { name: "AbortError" }));
+// An answer that never comes: the fetch ends only when the request's own
+// signal is aborted, as a real one does.
+const hangsUntilAborted = (calls, init = {}) => new Promise((_, reject) => {
+  init.signal?.addEventListener?.("abort", () => reject(
+    Object.assign(new Error("The operation was aborted."), { name: "AbortError" })));
+});
 
 /* A server for a trip.
  *
@@ -471,9 +476,20 @@ describe("when a scan does not finish", () => {
 
   it("a timed-out identify is not a nothing-found, and is looked for before it runs again",
      async () => {
+       // Timed out the way it happens: identify never answers, and the
+       // request layer's own deadline (MODEL_TIMEOUT_MS) ends the wait. An
+       // AbortError that the deadline did not cause is a dropped connection
+       // to lib/api, not a timeout.
        const calls = [];
-       await mount(calls, { identify: timedOut, row: true });
-       await pick("image/*", photo());
+       await mount(calls, { identify: hangsUntilAborted, row: true });
+       vi.useFakeTimers({ shouldAdvanceTime: true });
+       try {
+         await pick("image/*", photo());
+         await act(async () => { await vi.advanceTimersByTimeAsync(MODEL_TIMEOUT_MS + 1000); });
+         await flush();
+       } finally {
+         vi.useRealTimers();
+       }
 
        expect(text()).toContain("That took too long");
        expect(text()).toContain("isn't a “nothing found”");
