@@ -1,6 +1,8 @@
 /* A screen's chunk missing after a deploy reloads the page once, and only
- * once; and never while the phone is offline, where a reload would put the
- * browser's offline page in place of the app. */
+ * once; never while the phone is offline, where a reload would put the
+ * browser's offline page in place of the app; and never for a file fetched
+ * ahead of time that nobody is waiting for, where it would reload the app
+ * under the seller for a screen they had not asked for. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installStaleBuildReload } from "./staleBuild";
 
@@ -61,5 +63,22 @@ describe("a lazily loaded screen whose file is gone", () => {
     installStaleBuildReload(win);
     expect(chunkMissing(win)).toBe(false);
     expect(win.location.reload).not.toHaveBeenCalled();
+  });
+});
+
+describe("a screen's file fetched ahead of time that nobody is waiting for", () => {
+  it("does not reload the app, and keeps the minute's reload for a file the seller waits for", () => {
+    // lib/lazyRoute answers onlyPreloading(): every screen file on its way is
+    // a background fetch. Its failure is said if and when the screen is
+    // opened; the fetch made then, failing too, is the one that reloads.
+    const win = fakeWindow();
+    let preloading = true;
+    installStaleBuildReload(win, { onlyPreloading: () => preloading });
+    expect(chunkMissing(win)).toBe(false);
+    expect(win.location.reload).not.toHaveBeenCalled();
+
+    preloading = false;
+    expect(chunkMissing(win)).toBe(true);
+    expect(win.location.reload).toHaveBeenCalledTimes(1);
   });
 });

@@ -12,13 +12,19 @@
  * Never with the phone offline: the file is missing because there is no
  * network, and a reload would trade the app for the browser's offline page.
  * Let through, the screen says it didn't load, with Try again.
+ * Never for a screen's file fetched ahead of time that nobody is waiting for
+ * (`onlyPreloading`, from lib/lazyRoute): the app would reload under the
+ * seller's thumb a few seconds after it opened, or at their first tap, over
+ * a file they have not asked for. Its screen says so if they open it, and
+ * that fetch, failing again, is the one that reloads.
  * (The native shell bundles every file, so this only ever fires on the web.)
  */
 const KEY = "thryft-stale-build-reload";
 const WINDOW_MS = 60_000;
 
-export function installStaleBuildReload(win = window) {
+export function installStaleBuildReload(win = window, { onlyPreloading = () => false } = {}) {
   const onError = (event) => {
+    if (onlyPreloading()) return;
     if (win.navigator?.onLine === false) return;
     try {
       const last = Number(win.sessionStorage.getItem(KEY) || 0);

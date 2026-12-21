@@ -83,10 +83,12 @@ export function screenFor(view, isSuperadmin, props = {}) {
 }
 
 /** What "Try again" fetches for a screen that failed: its file, when it
- *  has one of its own; nothing to fetch for the screens in the first file. */
+ *  has one of its own, as a fetch the seller is waiting for (so a deploy
+ *  that replaced it reloads the app, see lib/staleBuild); nothing to fetch
+ *  for the screens in the first file. */
 function retryFor(view) {
   const Component = VIEWS[view];
-  return Component?.preload || (() => Promise.resolve());
+  return Component?.load || (() => Promise.resolve());
 }
 
 // The amber strip above the screen when the server is missing a key.

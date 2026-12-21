@@ -568,15 +568,21 @@ export const legs = [
       let loads = 0;
       page.on("load", () => { loads += 1; });
       await page.reload({ waitUntil: "networkidle" });
-      // The background fetch fails; lib/staleBuild takes that for a deploy
-      // and reloads onto "the new build" once, then lets the next failure
-      // through, as it does for any lazily loaded file.
-      for (let i = 0; i < 40 && loads < 2; i++) await settle(page, 200);
-      t.expect(loads === 2, `the page loaded ${loads} times after the file went missing; lib/staleBuild reloads once`);
-      await page.waitForLoadState("networkidle");
+      // The tabs' files are fetched in the background once Home is quiet,
+      // and Manage's fails. Nobody has asked for that screen, so the app is
+      // not reloaded under the seller (lib/staleBuild asks lib/lazyRoute):
+      // the failure waits until the screen is opened.
+      await page.waitForFunction(() => ["NewListing", "SettingsView", "ShopMode"]
+        .every((f) => performance.getEntriesByType("resource").some((e) => e.name.includes(`/${f}-`))), null, { timeout: 8000 });
       await settle(page, 1500);
+      t.expect(loads === 1, `the page loaded ${loads} times after a file fetched in the background failed; nothing should reload it`);
       await t.tab(page, "Manage");
+      // Opened, the screen fetches its file again unless the failure is a
+      // moment old. A fetch the seller waits for that fails may be a deploy:
+      // lib/staleBuild reloads once onto "the new build", and lets the next
+      // failure through to the screen.
       await page.waitForSelector("main [role=alert]", { timeout: 8000 });
+      t.expect(loads <= 2, `the page loaded ${loads} times once Manage was opened; lib/staleBuild reloads once at most`);
       const shown = await page.evaluate(() => {
         const bar = document.querySelector('nav[data-shell="tabbar"]');
         return {

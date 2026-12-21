@@ -20,7 +20,9 @@
  *     that fails too, Reload is offered. A file missing because a deploy
  *     replaced it is lib/staleBuild's: it reloads the page onto the new
  *     build, and the import comes back empty while it does — which waits
- *     here rather than rendering nothing.
+ *     here rather than rendering nothing. That reload is only for a file a
+ *     seller is waiting for (onlyPreloading): one fetched ahead of time
+ *     that fails costs nothing until its screen is opened.
  */
 import { Component, Fragment, lazy, useState } from "react";
 import { reportClientError } from "@/lib/clientErrors";
@@ -34,6 +36,29 @@ import { Button } from "@/components/ui/Button";
 // Try again in it. So for a moment after a failure, the failure is what a
 // mount gets; Try again always fetches again, and so does a later visit.
 export const FAILURE_STANDS_MS = 3000;
+
+// The screens' files on their way right now, each with whether a seller is
+// waiting for it: a screen that was drawn before its file arrived, or Try
+// again. One that nobody waits for is a preload (preloadWhenIdle).
+const fetching = new Map(); // request -> waited for
+
+/** Is every screen file on its way right now one fetched ahead of time,
+ *  with nobody waiting for it? lib/staleBuild asks when a file fails to
+ *  arrive, before this module hears of it. A preload that fails is not worth
+ *  reloading the app over -- the seller may be typing on Home, and on a
+ *  flaky connection the reload is what fails next -- it is said, with Try
+ *  again, if and when its screen is opened. A file the seller waits for
+ *  that fails may well be a deploy, and a reload is the cure for that. */
+export function onlyPreloading() {
+  if (fetching.size === 0) return false;
+  for (const waited of fetching.values()) if (waited) return false;
+  return true;
+}
+
+function waitedFor(request) {
+  if (fetching.has(request)) fetching.set(request, true);
+  return request;
+}
 
 /** A screen loaded by `load()` (a dynamic import) and picked out of its
  *  module by `pick`. Render it like the component; `Route.preload()` fetches
@@ -50,7 +75,10 @@ export function lazyRoute(load, pick, clock = Date.now) {
       (m) => {
         // Vite hands back nothing when lib/staleBuild cancelled the error to
         // reload onto a new build: keep waiting, the page is going.
-        if (!m) return new Promise(() => {});
+        if (!m) {
+          fetching.delete(request);
+          return new Promise(() => {});
+        }
         Loaded = pick(m);
         return { default: Loaded };
       },
@@ -60,6 +88,9 @@ export function lazyRoute(load, pick, clock = Date.now) {
       },
     );
     pending = request;
+    fetching.set(request, false);
+    const settled = () => { fetching.delete(request); };
+    request.then(settled, settled);
     return request;
   };
   const preload = () => (pending && !failedAt ? pending : start());
@@ -67,6 +98,7 @@ export function lazyRoute(load, pick, clock = Date.now) {
   // moment ago (to be shown as failed, not fetched again in a loop).
   const waitFor = () => {
     if (!pending || (failedAt && clock() - failedAt >= FAILURE_STANDS_MS)) start();
+    waitedFor(pending);
     if (!Lazy) {
       const request = pending;
       Lazy = lazy(() => request);
@@ -80,6 +112,8 @@ export function lazyRoute(load, pick, clock = Date.now) {
     return <Impl {...props} />;
   }
   Route.preload = preload;
+  // The same fetch, for a seller who is waiting for it (Try again).
+  Route.load = () => waitedFor(preload());
   Route.isLoaded = () => Loaded !== null;
   return Route;
 }

@@ -11,6 +11,7 @@ import { installScreenHistory } from "@/lib/back";
 import { installScrollMemory } from "@/lib/scrollMemory";
 import { installNativeShell, installSystemBars } from "@/lib/nativeShell";
 import { installStaleBuildReload } from "@/lib/staleBuild";
+import { onlyPreloading } from "@/lib/lazyRoute";
 import { installTextScale } from "@/lib/textScale";
 import { installViewport } from "@/lib/viewport";
 
@@ -31,8 +32,9 @@ installNativeShell();
 // The status bar's icons, and the browser's bar colour, on the app's theme
 // rather than the phone's (lib/nativeShell).
 installSystemBars();
-// A screen loaded on first use whose file a deploy replaced (lib/staleBuild).
-installStaleBuildReload();
+// A screen loaded on first use whose file a deploy replaced (lib/staleBuild);
+// not one fetched ahead of time that nobody is waiting for (lib/lazyRoute).
+installStaleBuildReload(window, { onlyPreloading });
 // The phone's text-size setting, before anything is drawn at the wrong size
 // (a no-op on the web; see lib/textScale).
 installTextScale();
