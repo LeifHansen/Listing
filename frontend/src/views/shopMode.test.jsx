@@ -235,6 +235,9 @@ function tree(screen = <ShopMode />) {
 async function mount(calls = [], opts) {
   vi.stubGlobal("fetch", vi.fn(server(calls, opts)));
   host = document.createElement("div");
+  // index.html's <div id="root">: the element an open dialog makes inert,
+  // and so the one the scan bar has to live in for that to cover it.
+  host.id = "root";
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => { root.render(tree()); });
@@ -250,8 +253,8 @@ async function leaveAndComeBack() {
   await flush();
 }
 
-// document.body, not the mount host: the toast and the scan bar render
-// through portals, and what they say is half of what this screen owes.
+// document.body, not the mount host: the toasts render through a portal on
+// <body>, and what they say is half of what this screen owes.
 const text = () => document.body.textContent || "";
 const probe = () => host.querySelector("[data-probe]")?.textContent || "";
 const status = () => host.querySelector('[role="status"][aria-live="polite"]')?.textContent || "";
@@ -560,6 +563,26 @@ describe("when a scan does not finish", () => {
        expect(calls.filter((c) => c.path === "/api/auth/login")).toHaveLength(1);
        expect(calls.filter((c) => c.path === "/api/upload")).toHaveLength(1);
        expect(text()).toContain("Pyrex Spring Blossom bowl");
+     });
+
+  it("while the sign-in dialog is open the scan bar is as out of reach as the rest of the app",
+     async () => {
+       // The bar is pinned outside the screen, and it used to sit in <body>
+       // beside the toasts, where the dialog's inert did not reach: a screen
+       // reader's swipe walked out of the sign-in dialog onto "Scan an item"
+       // behind it. jsdom keeps only the attribute, so this pins where it is.
+       await mount([], { signedOut: true, tokens: true });
+       await pick("image/*", photo());
+       await act(async () => { await new Promise((r) => requestAnimationFrame(r)); });
+       expect(document.body.querySelector('input[type="password"]')).toBeTruthy();
+       const bar = () => document.body.querySelector("[data-scan-bar]");
+       expect(bar()).toBeTruthy();
+       expect(bar().closest("[inert]")).toBeTruthy();
+
+       await signInThroughTheDialog();
+       expect(text()).toContain("Pyrex Spring Blossom bowl");
+       expect(bar()).toBeTruthy();
+       expect(bar().closest("[inert]")).toBeNull();
      });
 
   it("Stop stops the scan and keeps the photo", async () => {

@@ -763,7 +763,7 @@ export function ShopMode() {
           onLibrary={cameraOff ? null : () => open(libraryRef)}
           onShelf={shelfReady ? () => open(videoRef) : null}
         />,
-        document.body,
+        document.getElementById("root") || document.body,
       )}
     </div>
   );
@@ -798,10 +798,14 @@ function DeskScanCard({ icon: Icon, tone, label, detail, onClick, disabled }) {
  * already is, with the library and the shelf beside it. Pinned with the
  * edge variables and reported through useActionBar, so the page pads itself
  * clear of it and nothing on the screen can end up underneath. Phones only:
- * the desktop keeps its two cards. Rendered into <body> because the screen
- * fades in under a transform, and a transformed ancestor would pin a fixed
- * bar to the screen's box instead of the viewport. Hidden while the keyboard
- * is up, which is when the seller is typing what they paid. */
+ * the desktop keeps its two cards. Rendered beside the screen, not inside
+ * it, because the screen fades in under a transform, and a transformed
+ * ancestor would pin a fixed bar to the screen's box instead of the
+ * viewport. Beside it in the app's root, not in <body> with the toasts: an
+ * open dialog makes the root inert (components/ui/Dialog), and a bar outside
+ * it stayed live behind the sign-in and AI consent dialogs, where a screen
+ * reader's swipe walked out of the dialog onto "Scan an item". Hidden while
+ * the keyboard is up, which is when the seller is typing what they paid. */
 const ScanBar = ({ ref, busy, label, icon: Icon, onPrimary, onLibrary, onShelf }) => (
   <div
     ref={ref}

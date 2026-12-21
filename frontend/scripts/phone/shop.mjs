@@ -411,6 +411,44 @@ export const legs = [
     },
   },
   {
+    // The bar is pinned outside the screen. In <body>, beside the toasts, it
+    // was outside what an open dialog makes inert: its buttons stayed in
+    // the accessibility tree and took focus behind the sign-in dialog. Only
+    // a browser refuses focus to an inert element, so it is held here.
+    name: "while the sign-in dialog is open the scan bar behind it cannot be reached",
+    devices: ["iphone"],
+    async run(t) {
+      const api = t.makeApi({
+        user: false, tokens: true,
+        extra: { "/api/upload": { session_id: "sess42" },
+                 "/api/identify/": { listing: FOUND, confidence: "high" } },
+      });
+      const { page } = await openShop(t, { api });
+      await scan(page, await photo(page), 1200);
+      const behind = () => page.evaluate(() => {
+        const bar = document.querySelector("[data-scan-bar]");
+        const button = bar?.querySelector("button:not([disabled])");
+        const before = document.activeElement;
+        button?.focus();
+        const took = !!button && document.activeElement === button;
+        if (took) before?.focus?.();
+        return { dialog: !!document.querySelector('[role="dialog"]'), bar: !!button,
+                 inert: !!bar?.closest("[inert]"), took };
+      });
+      const open = await behind();
+      t.expect(open.dialog, "a signed-out scan with billing on did not ask the seller to sign in");
+      t.expect(open.bar, "the scan bar is not on the screen behind the dialog");
+      t.expect(open.inert, "the scan bar stays live behind the sign-in dialog");
+      t.expect(!open.took, "a scan bar button takes focus behind the sign-in dialog");
+      await t.shot(page, "sign-in");
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(500);
+      const closed = await behind();
+      t.expect(!closed.dialog && !closed.inert && closed.took,
+        "the scan bar is still out of reach after the dialog closed");
+    },
+  },
+  {
     name: "a refused camera says how to turn it on and still offers a photo from the library",
     devices: ["se", "iphone"],
     themes: ["light", "dark"],
