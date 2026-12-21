@@ -40,7 +40,9 @@ How a pass reads the queue (package media-pipeline):
     it stops being retried on every pass; boot and the operator's "run now"
     bring every row forward (make_everything_due);
   - three purges in a row refused by the bucket itself end the photo half:
-    an outage is not every row's failure, and the rest wait uncharged;
+    an outage is not every row's failure, and the rest wait uncharged. A
+    bulk delete that answered and refused the keys under one prefix is that
+    row's failure, not an outage (_bucket_down);
   - one pass at a time. A second caller while one runs stands down at once,
     and the running pass goes round once more for it;
   - last, notices carried out more than config.DELETION_NOTICE_TTL_DAYS ago
@@ -69,6 +71,32 @@ _running = False
 _again = False
 
 
+def _bucket_down(exc: BaseException) -> bool:
+    """Whether a purge's failure says the bucket itself is down, rather than
+    that it refused this one prefix.
+
+    objstore.delete_prefix_strict raises ObjectStoreUnavailable for both: a
+    bucket it could not reach, or reached and could not finish with, and a
+    bulk delete that answered and refused the keys under one prefix (raised
+    from objstore._KeysRefused). Only the first is an outage. Counting the
+    second towards config.ERASURE_BUCKET_DOWN_AFTER let three prefixes the
+    bucket would never delete end every photo pass, so a stuck account at the
+    front of the queue held every erasure behind it for weeks: the starvation
+    this queue's order exists to prevent, through the exception it was not
+    tested with."""
+    if not isinstance(exc, objstore.ObjectStoreUnavailable):
+        return False
+    refused = getattr(objstore, "_KeysRefused", None)
+    cause = exc.__cause__
+    for _ in range(4):  # a wrapper or two deep; never a loop
+        if cause is None:
+            return True
+        if refused is not None and isinstance(cause, refused):
+            return False
+        cause = cause.__cause__
+    return True
+
+
 def _run_media(purge_media: PurgeMedia, limit: int, deadline: float) -> int:
     done = 0
     seen: set[str] = set()
@@ -85,16 +113,25 @@ def _run_media(purge_media: PurgeMedia, limit: int, deadline: float) -> int:
             try:
                 purge_media(lid)
             except objstore.ObjectStoreUnavailable as exc:
-                db.note_media_purge_failure(lid, str(exc))
-                down += 1
-                if down >= config.ERASURE_BUCKET_DOWN_AFTER:
-                    # Every purge needs the bucket. The rows not reached keep
-                    # their place and are not charged for the outage.
-                    log.warning("deletion: the bucket refused %d purges in a "
-                                "row; leaving the rest for the next pass: %s",
-                                down, exc)
-                    return done
-                continue
+                if not _bucket_down(exc):
+                    # The bucket answered and refused this prefix's keys:
+                    # this row's failure, charged like any other below.
+                    down = 0
+                    db.note_media_purge_failure(lid, str(exc))
+                    log.warning("deletion: the bucket refused to erase %s (%d "
+                                "attempt(s)): %s", lid,
+                                (row["attempts"] or 0) + 1, exc)
+                else:
+                    db.note_media_purge_failure(lid, str(exc))
+                    down += 1
+                    if down >= config.ERASURE_BUCKET_DOWN_AFTER:
+                        # Every purge needs the bucket. The rows not reached
+                        # keep their place and are not charged for the outage.
+                        log.warning("deletion: the bucket refused %d purges in "
+                                    "a row; leaving the rest for the next "
+                                    "pass: %s", down, exc)
+                        return done
+                    continue
             except Exception as exc:  # noqa: BLE001 - one stuck object, not the pass
                 # Keep going. One prefix R2 will not delete must not strand
                 # every other seller's erasure behind it.
