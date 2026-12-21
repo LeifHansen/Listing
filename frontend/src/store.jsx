@@ -6,11 +6,16 @@ import {
   EMPTY_FILTERS, addSavedView, normalizeFilters, normalizeSavedView,
   normalizeSavedViews, removeSavedView,
 } from "@/lib/listingFilters";
-import { readLocal, writeLocal, clearLocal } from "@/lib/localPrefs";
+import {
+  readLocal, writeLocal, clearLocal, readAccountLocal, writeAccountLocal,
+  clearAccountLocal, forgetAccount, forgetOtherAccounts, forgetUnscopedAccountData,
+} from "@/lib/localPrefs";
 import { DEFAULT_SORT, normalizeSort } from "@/lib/listingSort";
 import { DEFAULT_LIMITS, saleIndex } from "@/lib/saleEvents";
 import { isDraft } from "@/lib/listingsView";
-import { storeToken } from "@/lib/platform";
+import { API_BASE, storeToken, storedToken, tokenReady } from "@/lib/platform";
+import { connectivity, onConnectivityChange } from "@/lib/connectivity";
+import { isBackground, onBackground, onForeground } from "@/lib/appLifecycle";
 import { screenOnArrival, useScreenHistory } from "@/lib/back";
 import { useToast } from "@/components/ui/Toaster";
 import { configureLocal } from "@/lib/bgRemoval/service";
@@ -152,6 +157,75 @@ function sameIds(a, b) {
   return x.length === y.length && x.every((id, i) => id === y[i]);
 }
 
+// Whether a listing is still on the server: true, false (the server said
+// there is no such listing), or null when it could not be asked. For a write
+// whose answer was lost on the way back (api.js marks it `unknownOutcome`):
+// the request may well have done its work, and a seller told "Couldn't
+// delete" deletes again, or is told about a failure that never happened.
+async function listingExists(id) {
+  try {
+    await api(`/api/listings/${id}`);
+    return true;
+  } catch (e) {
+    return e.status === 404 ? false : null;
+  }
+}
+
+// A reference the client makes up for one upload, sent with it and sent
+// again with a retry of the same pile, so the server can tell a retry from
+// a second upload (it does not act on it yet; see the report's hand-off).
+function newClientRef() {
+  try {
+    if (typeof crypto !== "undefined" && crypto.randomUUID) return crypto.randomUUID();
+  } catch (e) { /* the fallback below */ }
+  return `ref-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+// A listing's content as text, remembered per object: a refresh compares
+// each listing it read against the copy on screen, and the copy on screen is
+// usually the one compared last time.
+const contentOf = new WeakMap();
+function listingContent(item) {
+  let text = contentOf.get(item);
+  if (text === undefined) {
+    try { text = JSON.stringify(item); } catch (e) { text = null; }
+    contentOf.set(item, text);
+  }
+  return text;
+}
+
+// The listings a refresh read, with every one whose content did not change
+// replaced by the object already on screen -- and the very same array when
+// nothing changed at all. Every write and every return to the app re-reads
+// the page, and a fresh object for each of 300 unchanged listings re-rendered
+// all 300 cards to show the one that changed. Compared by content, not by
+// `updated_at`: a server write that does not bump it (a status sweep, a sale
+// landing) must still reach its card.
+function keepUnchanged(prev, next) {
+  if (!prev || !prev.length) return next;
+  const onScreen = new Map(prev.map((item) => [item.id, item]));
+  const out = next.map((item) => {
+    const old = onScreen.get(item.id);
+    if (!old) return item;
+    const was = listingContent(old);
+    return was !== null && was === listingContent(item) ? old : item;
+  });
+  return out.length === prev.length && out.every((item, i) => item === prev[i]) ? prev : out;
+}
+
+// The layout a seller who never chose one starts on: the dense list on a
+// phone-width screen, where the grid is one card per screen under the page's
+// chrome (a 300-listing store was 137,000 px of scrolling), and the grid
+// everywhere else. Only the default: a seller who picked either keeps it.
+const PHONE_WIDTH = "(max-width: 639px)";
+function defaultListingsLayout() {
+  try {
+    return window.matchMedia?.(PHONE_WIDTH)?.matches ? "list" : "grid";
+  } catch (e) {
+    return "grid";
+  }
+}
+
 // Per user, so connecting a different eBay account (or a different person on
 // a shared device) still gets the first-run import rather than inheriting
 // someone else's "recently synced".
@@ -178,6 +252,276 @@ export function autoSyncDue(userId, now = Date.now()) {
 
 export function markAutoSynced(userId, now = Date.now()) {
   writeLocal(autoSyncKey(userId), String(now));
+}
+
+// ---------- who was signed in on this device ----------
+// `thryft-account` is the identity of the seller whose session this device
+// believes is alive: id, email, name and role, nothing of their store. It is
+// what lets a launch that cannot reach the server say "you, but we cannot
+// reach Thryft Shop right now" instead of a signed-out app full of zeros,
+// which is what it used to show: `user === null` meant both "nobody is signed
+// in" and "we could not find out", and nothing asked again afterwards.
+//
+// Written whenever the server confirms who is signed in, removed by an
+// explicit sign-out. When a session ENDS on its own (it ran out, or "Sign out
+// everywhere" was pressed on another device) only the id stays, marked ended:
+// never shown as signed in again, but enough to tell the same seller signing
+// back in -- who gets their batch and their screen back -- from somebody else,
+// who gets nothing of theirs (owner decision 4).
+const ACCOUNT_RECORD = "account";
+
+function readAccountRecord() {
+  try {
+    const rec = JSON.parse(readLocal(ACCOUNT_RECORD) || "null");
+    return rec && rec.id !== undefined && rec.id !== null ? rec : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function rememberAccount(u) {
+  if (!u || u.id === undefined || u.id === null) return;
+  writeLocal(ACCOUNT_RECORD, JSON.stringify({
+    id: u.id, email: u.email || "", display_name: u.display_name || "",
+    role: u.role || "user", created_at: u.created_at || null,
+  }));
+}
+
+function markAccountEnded(id) {
+  if (id === undefined || id === null) return;
+  writeLocal(ACCOUNT_RECORD, JSON.stringify({ id, ended: true }));
+}
+
+// The record as somebody to show while the server cannot be asked, or null.
+function assumedAccount() {
+  const rec = readAccountRecord();
+  if (!rec || rec.ended) return null;
+  const { id, email, display_name, role, created_at } = rec;
+  return { id, email, display_name, role, created_at };
+}
+
+// The same record, with nothing about it changed? Compared field by field,
+// for flat records of plain values (the server's user, the listings state).
+function sameFields(a, b) {
+  const ka = Object.keys(a || {});
+  const kb = Object.keys(b || {});
+  return ka.length === kb.length && ka.every((k) => Object.is(a[k], b[k]));
+}
+
+// What a seller is told when their session ends without them asking it to.
+// "Pick up where you left off" is a promise, and it is kept: signing back in
+// as the same account returns them to the screen and the listing they had
+// open, with their batch still watched (see clearSignedInState and the
+// account adoption below), and the edit journal keeps what they typed.
+const EXPIRED_MESSAGE = "You’ve been signed out — sign in again to pick up where you "
+  + "left off.";
+
+// A batch started before the running batch moved under the account was kept
+// under a device key. Moved into the account the server has just confirmed,
+// which on the first launch since then is the session that started it.
+function adoptLegacyBulk(userId) {
+  const legacy = readLocal("bulk");
+  if (!legacy) return;
+  if (!readAccountLocal(userId, "bulk")) writeAccountLocal(userId, "bulk", legacy);
+  clearLocal("bulk");
+}
+
+/**
+ * Where the store meets the edit journal (lib/editJournal.js): the edits a
+ * seller typed that have not reached the server yet, kept on this device per
+ * account -- through a session expiry for the same seller, purged when a
+ * different one signs in, gone after 30 days (owner decision 4).
+ *
+ * The journal is being written in parallel and is not on this branch, so the
+ * places in this file that decide what happens to those edits call through
+ * this object, and each is wired to the journal once both have landed:
+ *
+ *   unsentCount(uid)            logout, before anything is cleared: how many
+ *                               listings have unsent edits (a number or a
+ *                               promise of one). Any at all asks first.
+ *   signedOut(uid)              logout and account deletion: delete this
+ *                               account's entries.
+ *   accountConfirmed(uid, ctx)  the server confirmed who is signed in (boot,
+ *                               sign-in, the same seller back after an
+ *                               expiry, the server reachable again): purge
+ *                               every other account's entries, then replay
+ *                               this one's. ctx.isOpen(listingId) says
+ *                               whether the editor has that listing open.
+ *   listingDeleted(uid, id)     a listing was deleted: its entry goes too.
+ *
+ * The expiry handler calls none of them, on purpose: an expired session's
+ * entries are kept for the same seller's return.
+ */
+export const editJournalSeam = {
+  unsentCount: () => 0,
+  signedOut: () => {},
+  accountConfirmed: () => {},
+  listingDeleted: () => {},
+};
+
+// Everything outside the store that holds one seller's things in memory --
+// the uploader's staged pile (lib/stagedPile.js, being written in parallel),
+// a cache of their photos -- hears about every session end here, and lets go
+// of them, without the store having to import each one. Called with
+// { reason, accountId }: reason "signed-out" (the seller asked, or deleted
+// the account), "expired" (the session ran out under them; the same seller
+// may well sign straight back in) or "switched" (another account replaced
+// it with no sign-out between). Returns an unsubscribe function.
+const sessionEndListeners = new Set();
+export function onSessionEnd(fn) {
+  sessionEndListeners.add(fn);
+  return () => { sessionEndListeners.delete(fn); };
+}
+
+// A seam call never stands between a seller and signing out, or deleting:
+// a throw, or a promise that rejects, reads as "nothing to report".
+function throughSeam(fn) {
+  try {
+    const out = fn();
+    return out && typeof out.then === "function" ? out.then(undefined, () => undefined) : out;
+  } catch (e) {
+    return undefined;
+  }
+}
+
+// Off the screen, by any of the signals that say so: the page hidden, or the
+// native shell in the background (lib/appLifecycle, which also catches the
+// app switcher and a frozen page that never fired visibilitychange).
+function appAway() {
+  return document.hidden || isBackground();
+}
+
+// Resolves when the app is on screen again: at once if it already is. For
+// loops that watch a job, which have nobody to show progress to while the
+// app is away, and on a phone wake the radio with every read.
+function whenOnScreen() {
+  if (!appAway()) return Promise.resolve();
+  return new Promise((resolve) => {
+    let offForeground = () => {};
+    const check = () => {
+      if (appAway()) return;
+      document.removeEventListener("visibilitychange", check);
+      offForeground();
+      resolve();
+    };
+    document.addEventListener("visibilitychange", check);
+    offForeground = onForeground(check);
+  });
+}
+
+// A refresh that several signals start at once asks one request at a time.
+// Coming back to the app is announced by the page, the window and the native
+// shell (lib/appLifecycle turns the page's own signal into one of them), all
+// in the same moment, while the freshness stamps below are written only when
+// an answer lands. So each signal of one return used to ask again: the bell,
+// the inbox and the balance twice, the listings page (up to a few MB) three
+// times. `refresh` returns the request's promise when it starts one and
+// nothing when it had no reason to ask.
+function oneAtATime(refresh) {
+  let asking = false;
+  return () => {
+    if (asking) return;
+    const out = refresh();
+    if (!out || typeof out.then !== "function") return;
+    asking = true;
+    const done = () => { asking = false; };
+    out.then(done, done);
+  };
+}
+
+// A poll that has read this recently is not re-read by the app coming back
+// to the screen: coming back is announced several times over (the page, the
+// window, the native shell), and a glance at another app is not news.
+const POLL_FRESH_MS = 30000;
+
+// A token balance read this recently is still the balance: coming back to
+// the app re-reads it only past this.
+const TOKENS_FRESH_MS = 30000;
+
+// How long the app has to have been away before coming back re-checks who is
+// signed in. A glance at another app is not worth a request; an hour in a
+// pocket is the case this exists for.
+const AUTH_RECHECK_AWAY_MS = 60000;
+
+// How long to wait before asking again who is signed in, after an ask that
+// got no answer: quick at first (a blip, a server restarting), then every
+// half minute for as long as the app is on screen. Coming back to the app and
+// the network coming back ask at once, whatever is left of the wait.
+const AUTH_RETRY_MS = [2000, 5000, 15000, 30000];
+
+// How long one ask of who is signed in may take before it counts as no
+// answer. Not the 90 s every other request gets: in a dead spot a request
+// is not refused, it just hangs, and until this ask ends a signed-in seller
+// sees the signed-out app. A server that answers at all answers this small
+// read in well under this; one that does not is "unreachable", which shows
+// the seller this device last confirmed and keeps asking.
+const AUTH_ASK_TIMEOUT_MS = 15000;
+
+// The running batch, kept under the seller's account (lib/localPrefs) so the
+// next seller on this device is never handed it.
+function readSavedBulk(userId) {
+  try {
+    const b = JSON.parse(readAccountLocal(userId, "bulk") || "null");
+    return b && b.jobId ? { jobId: b.jobId } : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Where a seller was when their session ran out: the screen, and the listing
+// open on it. Read by the same seller's next sign-in and then removed; a
+// different seller never reads it (it is under the first one's account, and
+// goes with the rest of it when somebody else signs in).
+const RESUME_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+function readResume(userId) {
+  try {
+    const r = JSON.parse(readAccountLocal(userId, "resume") || "null");
+    if (!r || !Number.isFinite(r.at) || Date.now() - r.at > RESUME_MAX_AGE_MS) return null;
+    return {
+      view: typeof r.view === "string" && r.view ? r.view : null,
+      listingId: r.listingId || null,
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+// Jobs a seller started that run on the server for minutes -- a store
+// import, the AI writing both halves of a split -- kept under their account,
+// so that a reload, or the phone killing the app, no longer loses the only
+// thing watching them: the next launch confirmed as the same seller watches
+// them again. Past a couple of hours a record has nothing left to show: the
+// job ended long ago, and what it made is in the listings the launch read.
+const JOB_RESUME_MAX_MS = 2 * 60 * 60 * 1000;
+
+function readImportJob(userId) {
+  try {
+    const r = JSON.parse(readAccountLocal(userId, "import") || "null");
+    if (!r || !r.jobId || !Number.isFinite(r.at) || Date.now() - r.at > JOB_RESUME_MAX_MS) {
+      return null;
+    }
+    return r.jobId;
+  } catch (e) {
+    return null;
+  }
+}
+
+// [{ jobs: [jobId, ...], at }], one entry per split still being written.
+function readSplitJobs(userId) {
+  try {
+    const list = JSON.parse(readAccountLocal(userId, "splits") || "[]");
+    if (!Array.isArray(list)) return [];
+    return list.filter((s) => s && Array.isArray(s.jobs) && s.jobs.length
+      && Number.isFinite(s.at) && Date.now() - s.at <= JOB_RESUME_MAX_MS);
+  } catch (e) {
+    return [];
+  }
+}
+
+function writeSplitJobs(userId, list) {
+  if (list.length) writeAccountLocal(userId, "splits", JSON.stringify(list));
+  else clearAccountLocal(userId, "splits");
 }
 
 // What the eBay callback's ?why= means, in words a seller can act on. The
@@ -218,7 +562,7 @@ export const viewForTab = (tab) => (tab === "drafts" ? "new" : "manage");
 export const EDITOR_VIEWS = ["new", "list", "manage"];
 
 export function AppProvider({ children }) {
-  const { toast } = useToast();
+  const { toast, confirm } = useToast();
 
   // ---------- theme ----------
   const [dark, setDark] = useState(() =>
@@ -240,6 +584,10 @@ export function AppProvider({ children }) {
   // Every screen is an entry in the browser's history, so Back goes to the
   // previous screen rather than out of the app (see lib/back).
   useScreenHistory(view, setView);
+  // The screen as of the last commit, for the session-expiry handler, which
+  // writes down where the seller was so signing back in can return them there.
+  const viewNow = useRef(view);
+  useEffect(() => { viewNow.current = view; }, [view]);
   // A deep link into Settings: which section to land on. Set by
   // openSettings("shipping") from wherever a screen says "fix this in
   // Settings", read once by the Settings screen (which scrolls there and
@@ -262,9 +610,10 @@ export function AppProvider({ children }) {
   // localStorage next to the theme rather than the server.
   const [listingsLayout, setLayout] = useState(() => {
     try {
-      return readLocal("listings-layout") === "list"
-        ? "list" : "grid";
-    } catch (e) { return "grid"; }
+      const chosen = readLocal("listings-layout");
+      if (chosen === "list" || chosen === "grid") return chosen;
+    } catch (e) { /* nothing chosen that can be read: the default */ }
+    return defaultListingsLayout();
   });
   const setListingsLayout = useCallback((next) => {
     const mode = next === "list" ? "list" : "grid";
@@ -577,7 +926,32 @@ export function AppProvider({ children }) {
   const canPublishLive = ebay.connected;
 
   // ---------- auth ----------
-  const [user, setUser] = useState(null);
+  const [user, setUserState] = useState(null);
+  // Whether the server has been ASKED who is signed in, and answered:
+  //   "checking"     not yet -- the first moments of a launch
+  //   "ready"        it answered, and `user` is who it said (null: nobody)
+  //   "unreachable"  it could not be asked: no network, no answer, a 5xx.
+  //                  `user` stays whoever it was, and on a launch it is the
+  //                  last account this device confirmed (see assumedAccount)
+  //                  -- never a signed-out app with zeros for a seller who is
+  //                  merely on a train. The store keeps asking meanwhile.
+  const [authStatus, setAuthStatus] = useState("checking");
+  // Everything outside the store that sets the user -- the sign-in form, the
+  // profile card after a save -- does it with the server's answer in hand.
+  // Counted, so that loadAuth can tell an answer about the session before
+  // one of these from an answer about the session in use (see loadAuth).
+  const userSets = useRef(0);
+  const setUser = useCallback((next) => {
+    userSets.current += 1;
+    setUserState(next);
+    setAuthStatus("ready");
+  }, []);
+  // The user and the answer as of the last commit, for handlers and async
+  // work that cannot wait for a render to find out.
+  const userNow = useRef(null);
+  useEffect(() => { userNow.current = user; }, [user]);
+  const authStatusNow = useRef(authStatus);
+  useEffect(() => { authStatusNow.current = authStatus; }, [authStatus]);
   const [authOpen, setAuthOpen] = useState(false);
   // Which tab the auth dialog opens on. Lifted out of AuthDialog so arriving
   // from the marketing site's "Log in" or "Sign up" can choose it before the
@@ -595,56 +969,184 @@ export function AppProvider({ children }) {
   // import, a bulk upload) reads it before it acts on its answer, so the last
   // seller's job cannot land in the next seller's session.
   const signOuts = useRef(0);
+  // The account reads the first render starts before anybody knows who is
+  // signed in: listings, the marketplace roster, the token balance. On the
+  // web they go out with the session cookie, so when the first answer from
+  // /api/auth/me names a seller they ARE that seller's reads -- and asking
+  // again when `user` arrived was the listings page (up to a few MB) twice on
+  // every launch. loadAuth marks whose they turned out to be; the account
+  // effect at the bottom of the file waits on them instead of repeating them.
+  const bootReads = useRef(null);
+  // clearSignedInState, for loadAuth, which is declared long before it.
+  const endSession = useRef(null);
 
-  const loadAuth = useCallback(async () => {
-    let signedIn = false;
-    try {
-      const res = await api("/api/auth/me");
-      setUser(res.user);
-      signedIn = !!res.user;
-    } catch (e) {
-      // A server that cannot ANSWER is not a server saying "not signed in".
-      // /api/auth/me is 503 when the session lookup itself fails (a database
-      // blip used to make that lookup answer "anonymous" instead), and a
-      // dropped request is the same kind of silence. Clearing `user` on
-      // either dropped a seller mid-session into the logged-out app and took
-      // everything gated on it — the listings, the bell, the eBay state, the
-      // token balance — with it, for one bad poll.
-      //
-      // Only a definitive answer clears the session: a 4xx, or the ordinary
-      // expiry, which is a 200 with a null user and never reaches here. On a
-      // cold load there is nothing to keep, so a first-time visitor still
-      // lands on the signed-out app.
-      if (e.status && e.status < 500) setUser(null);
-    } finally {
-      // Someone who clicked "Log in" or "Sign up" on the marketing site should
-      // land in that form, not on a signed-out dashboard with nothing open.
-      // "Log in" used to do exactly that: the visitor asked to sign in and was
-      // handed a dashboard with a sign-in button somewhere on it to find.
-      //
-      // This lives here, after the answer, rather than in an effect watching
-      // `user`: `user` is null both before /api/auth/me replies and when it
-      // says nobody is signed in, so an effect cannot tell those apart without
-      // a second state to track it — and a seller who is ALREADY signed in and
-      // follows the same link (a bookmark, a pasted URL) must never get a
-      // sign-in box thrown over their own dashboard while the request is still
-      // in flight. The param is then dropped, so a refresh does not reopen it
-      // forever.
-      const intent = authIntent.current;
-      if (intent) {
-        authIntent.current = null;
-        if (!signedIn) {
-          setAuthMode(intent);
-          setAuthOpen(true);
+  // One question at a time: the retry timer, a return to the app and the
+  // network coming back can all ask at once, and three answers in flight
+  // would land in any order.
+  const authAsk = useRef(null);
+  const loadAuth = useCallback(() => {
+    if (authAsk.current) return authAsk.current;
+    const ask = (async () => {
+      const was = authStatusNow.current;
+      let signedIn = false;
+      let definitive = false;
+      // A sign-in or a sign-out while the question is out makes its answer
+      // old news: it describes the session as it was when asked. Acted on,
+      // a "nobody" asked just before the seller signed in ended the session
+      // they had just started (as an expiry, sign-in form and all), and a
+      // seller asked about just before signing out was signed back in.
+      const asked = [userSets.current, signOuts.current];
+      const overtaken = () => userSets.current !== asked[0] || signOuts.current !== asked[1];
+      let stale = false;
+      // What a definitive answer means. `next` is who the server says is
+      // signed in, null for nobody.
+      const answered = (next) => {
+        definitive = true;
+        const before = userNow.current;
+        if (!next) {
+          if (before) {
+            // Signed in a moment ago, and now nobody: the session ended while
+            // the app was away or out of reach. That is an expiry, handled
+            // where every other one is -- once, keeping the seller's work on
+            // this device, with the sign-in form open.
+            window.dispatchEvent(new CustomEvent("auth:expired",
+              { detail: "Your session has ended." }));
+          } else {
+            const rec = readAccountRecord();
+            if (rec && !rec.ended) {
+              // The app was last closed signed in and the server no longer
+              // knows the session: it ran out, or was signed out from another
+              // device, while the app was closed. Say so and ask, rather than
+              // open on a signed-out app as if nobody had ever been here.
+              markAccountEnded(rec.id);
+              setAuthMode("login");
+              setAuthOpen(true);
+              toast(EXPIRED_MESSAGE, { kind: "warning" });
+            }
+            // Seller data with no record of whose it is stays put until
+            // somebody signs in, and goes then (see the adoption below): the
+            // first launch after an update is the same seller far more often
+            // than anyone else, and their paused question is in there.
+          }
+          setUserState(null);
+          return;
         }
-        const url = new URL(window.location.href);
-        url.searchParams.delete("login");
-        url.searchParams.delete("signup");
-        // The entry's state stays: it is where the screen history lives (lib/back).
-        window.history.replaceState(window.history.state, "", url.toString());
+        signedIn = true;
+        if (!readAccountRecord()) {
+          // The first launch since seller data moved under the account. The
+          // session just confirmed is the one this device was already using,
+          // so what it left under the old device keys is this seller's:
+          // claim it before the account is adopted (see the bulk restore).
+          rememberAccount(next);
+          adoptLegacyBulk(next.id);
+        }
+        if (before && before.id !== next.id) {
+          // A different account with no sign-out in between (the session
+          // cookie changed under another tab): the last one's state goes
+          // first, the way a sign-out would take it.
+          endSession.current?.({ switched: true, account: before });
+        }
+        if (bootReads.current && was === "checking") bootReads.current.forAccount = next.id;
+        // The same account confirmed again keeps the same object. Every
+        // account read hangs off `user`, and a fresh object for the same
+        // seller on each return to the app would reload all of them. An
+        // account that was only ASSUMED gets the server's copy, which is
+        // exactly what reloads everything that failed meanwhile.
+        setUserState((cur) => (cur && was === "ready" && sameFields(cur, next) ? cur : next));
+      };
+      try {
+        let res = null;
+        // In the native shell the session IS the stored token: with none
+        // there is nobody to ask about, and asking a server that may be out
+        // of reach could only turn a plain "signed out" into "unknown".
+        if (API_BASE) {
+          await tokenReady();
+          if (!storedToken()) res = { user: null };
+        }
+        if (!res) res = await api("/api/auth/me", { timeoutMs: AUTH_ASK_TIMEOUT_MS });
+        if (overtaken()) {
+          stale = true;
+          return;
+        }
+        // A renewed session: the server hands a fresh token back when the
+        // one in use is getting on, so a seller who keeps using the app is
+        // never signed out mid-listing by a date. (The cookie is its own.)
+        if (res.user && res.token) storeToken(res.token);
+        answered(res.user || null);
+        setAuthStatus("ready");
+      } catch (e) {
+        if (overtaken()) {
+          stale = true;
+          return;
+        }
+        // A server that cannot ANSWER is not a server saying "not signed in".
+        // /api/auth/me is 503 when the session lookup itself fails (a
+        // database blip used to make that lookup answer "anonymous" instead),
+        // and a dropped request is the same kind of silence. Clearing `user`
+        // on either dropped a seller mid-session into the logged-out app and
+        // took everything gated on it -- the listings, the bell, the eBay
+        // state, the token balance -- with it, for one bad poll.
+        //
+        // Only a definitive answer ends the session: a 4xx, or the ordinary
+        // expiry, which is a 200 with a null user and never reaches here.
+        if (e.status && e.status < 500) {
+          answered(null);
+          setAuthStatus("ready");
+        } else {
+          setAuthStatus("unreachable");
+          if (userNow.current) {
+            signedIn = true;
+          } else {
+            // A launch: show the seller this device last had confirmed, not
+            // a signed-out app. Nothing of theirs is read from the device on
+            // the strength of it (see confirmedId) until the server agrees.
+            const assumed = assumedAccount();
+            if (assumed) {
+              setUserState(assumed);
+              signedIn = true;
+            }
+          }
+        }
+      } finally {
+        // Someone who clicked "Log in" or "Sign up" on the marketing site
+        // should land in that form, not on a signed-out dashboard with
+        // nothing open. "Log in" used to do exactly that: the visitor asked
+        // to sign in and was handed a dashboard with a sign-in button
+        // somewhere on it to find.
+        //
+        // This lives here, after the answer, rather than in an effect
+        // watching `user`: a seller who is ALREADY signed in and follows the
+        // same link (a bookmark, a pasted URL) must never get a sign-in box
+        // thrown over their own dashboard while the request is still in
+        // flight. The param is then dropped, so a refresh does not reopen it
+        // forever.
+        const intent = authIntent.current;
+        if (intent) {
+          authIntent.current = null;
+          if (!signedIn && !stale) {
+            setAuthMode(intent);
+            setAuthOpen(true);
+          }
+          const url = new URL(window.location.href);
+          url.searchParams.delete("login");
+          url.searchParams.delete("signup");
+          // The entry's state stays: it is where the screen history lives (lib/back).
+          window.history.replaceState(window.history.state, "", url.toString());
+        }
       }
-    }
-  }, []);
+      // Back from "unreachable": the reads that are not the account's -- the
+      // server's health, the eBay connection, background removal -- failed
+      // along with this one, and nothing else asks them again.
+      if (was === "unreachable" && definitive) {
+        loadHealth();
+        loadEbayStatus();
+        loadBgRemovalStatus();
+      }
+    })();
+    authAsk.current = ask;
+    ask.then(() => { authAsk.current = null; });
+    return ask;
+  }, [toast, loadHealth, loadEbayStatus, loadBgRemovalStatus]);
 
   const openAuth = useCallback((resume) => {
     afterLogin.current = resume || null;
@@ -664,8 +1166,26 @@ export function AppProvider({ children }) {
   // or automatically when any AI call comes back 402 "out of tokens".
   const [tokens, setTokens] = useState({ enabled: false, total: 0, packs: [], costs: {} });
   const [tokensOpen, setTokensOpen] = useState(false);
+  // When the balance was last read, so a return to the app re-reads it only
+  // once it could have changed (see the refresh at the bottom of the file).
+  const tokensReadAt = useRef(0);
+  // Closing the buy dialog may mean a purchase went to the system browser
+  // (TokensDialog sends a native one there), so the balance read while it
+  // was open is not trusted past it: the next return re-reads it however
+  // recently the dialog did. A wallet payment brings the seller back well
+  // inside the half minute that keeps a flick between apps from asking,
+  // and the toast has told them the tokens appear here on their own.
+  useEffect(() => { if (!tokensOpen) tokensReadAt.current = 0; }, [tokensOpen]);
+  // Resolves true when the balance landed (the boot read is waited on, not
+  // repeated -- see bootReads).
   const loadTokens = useCallback(async () => {
-    try { setTokens(await api("/api/tokens")); } catch (e) { /* keep previous */ }
+    try {
+      setTokens(await api("/api/tokens"));
+      tokensReadAt.current = Date.now();
+      return true;
+    } catch (e) {
+      return false;   // keep previous
+    }
   }, []);
 
   // ---------- marketplace roster (eBay + Etsy + Depop + ...) ----------
@@ -678,7 +1198,10 @@ export function AppProvider({ children }) {
     try {
       const res = await api("/api/marketplaces");
       setMarketplaces(res.marketplaces || []);
-    } catch (e) { /* keep previous */ }
+      return true;
+    } catch (e) {
+      return false;   // keep previous
+    }
   }, []);
   const connectedMarketplaces = useMemo(
     () => marketplaces.filter((m) => m.connected),
@@ -711,10 +1234,14 @@ export function AppProvider({ children }) {
   // refresh. The bell in the TopBar renders items + the unread badge; a sold
   // notification's primary action opens that listing.
   const [notifications, setNotifications] = useState(NO_NOTIFICATIONS);
+  // When the bell was last read, so the app coming back re-reads it only
+  // once it could have changed (POLL_FRESH_MS).
+  const notificationsReadAt = useRef(0);
   const loadNotifications = useCallback(async () => {
     if (!user) { setNotifications(NO_NOTIFICATIONS); return; }
     try {
       const res = await api("/api/notifications");
+      notificationsReadAt.current = Date.now();
       // `checked` distinguishes "nothing has sold" from "we couldn't read
       // the notifications" — the bell states the first as fact.
       setNotifications({
@@ -739,14 +1266,25 @@ export function AppProvider({ children }) {
     // tab, and the native shell sitting in the app switcher, woke once a
     // minute for a badge nobody was looking at. Coming back is now the thing
     // that refreshes it, so the bell is no less current than before.
+    //
+    // "Away" is the native shell's word as well as the page's (appAway): in
+    // the app switcher, or behind a call, the page is not hidden and the
+    // shell's timers were still ticking. And a return re-reads only a bell
+    // that has gone stale, since every return is announced more than once.
     loadNotifications();
     if (!user) return undefined;
-    const tick = () => { if (!document.hidden) loadNotifications(); };
+    const tick = oneAtATime(() => {
+      if (appAway()) return undefined;
+      if (Date.now() - notificationsReadAt.current < POLL_FRESH_MS) return undefined;
+      return loadNotifications();
+    });
     const t = setInterval(tick, 60000);
     document.addEventListener("visibilitychange", tick);
+    const offForeground = onForeground(tick);
     return () => {
       clearInterval(t);
       document.removeEventListener("visibilitychange", tick);
+      offForeground();
     };
   }, [user, loadNotifications]);
   const markNotificationsRead = useCallback(async (ids) => {
@@ -782,14 +1320,20 @@ export function AppProvider({ children }) {
   // waiting messages look like they went away.
   const [messageSource, setMessageSource] = useState("");
   const [threads, setThreads] = useState({});
+  // The threads as of the last commit, for a send whose answer was lost: it
+  // compares what the server holds with what was here before it was sent.
+  const threadsNow = useRef(threads);
+  useEffect(() => { threadsNow.current = threads; }, [threads]);
 
   const messagingOn = !!(user && ebay.messaging_enabled);
+  const messagesReadAt = useRef(0);
   const loadMessages = useCallback(async () => {
     // A deployment with messaging off makes no network requests at all — the
     // flag is default-off precisely so it costs nothing until switched on.
     if (!messagingOn) { setMessages(NO_MESSAGES); return; }
     try {
       const res = await api("/api/messages");
+      messagesReadAt.current = Date.now();
       setMessages({
         conversations: res.conversations || [], unread: res.unread || 0,
         sources: res.sources || [], available: !!res.available,
@@ -803,14 +1347,21 @@ export function AppProvider({ children }) {
     // it skips while the tab is hidden and catches up on return. Without that
     // every open tab would poll a marketplace API forever in the background,
     // and that quota is shared with publishing.
+    // Away and stale mean what they mean for the bell above.
     loadMessages();
     if (!messagingOn) return undefined;
-    const tick = () => { if (!document.hidden) loadMessages(); };
+    const tick = oneAtATime(() => {
+      if (appAway()) return undefined;
+      if (Date.now() - messagesReadAt.current < POLL_FRESH_MS) return undefined;
+      return loadMessages();
+    });
     const t = setInterval(tick, 60000);
     document.addEventListener("visibilitychange", tick);
+    const offForeground = onForeground(tick);
     return () => {
       clearInterval(t);
       document.removeEventListener("visibilitychange", tick);
+      offForeground();
     };
   }, [messagingOn, loadMessages]);
 
@@ -866,6 +1417,16 @@ export function AppProvider({ children }) {
     // server's version replaces it. A failure MARKS the bubble rather than
     // removing it, so nobody loses what they typed.
     const pendingId = `pending-${Date.now()}`;
+    // How many times this text is in the thread already, as sent by the
+    // seller: what a lost answer is checked against (below). Compared the
+    // way the server keeps it: it sends at most 2,000 characters and reads
+    // the thread back with runs of spaces collapsed and every line trimmed
+    // (services/ebay_messages.py), so the words as typed are not always the
+    // words read back.
+    const said = (s) => String(s || "").slice(0, 2000).replace(/\s+/g, " ").trim();
+    const mine = (list) => (list || []).filter((m) => m.from_me && !m.pending && !m.failed
+      && said(m.text) === said(body)).length;
+    const sentBefore = mine(threadsNow.current[id]?.messages);
     setThreads((t) => ({
       ...t,
       [id]: {
@@ -885,12 +1446,37 @@ export function AppProvider({ children }) {
       loadMessages();
       return true;
     } catch (e) {
+      // The answer was lost, not necessarily the message. Marked "failed",
+      // the seller sends it again and the buyer gets it twice -- so the
+      // thread is asked first, and a message that landed is shown as sent.
+      // One that cannot be checked is marked failed AND unconfirmed, for the
+      // inbox to say "may have been sent" rather than offer a plain retry.
+      let unconfirmed = !!e.unknownOutcome;
+      if (e.unknownOutcome) {
+        try {
+          const res = await api(`/api/messages/${encodeURIComponent(id)}`);
+          if (mine(res.messages) > sentBefore) {
+            setThreads((t) => ({
+              ...t,
+              [id]: { ...(t[id] || {}), loading: false, error: "",
+                messages: res.messages || [] },
+            }));
+            loadMessages();
+            return true;
+          }
+          // Not there is not proof it was not sent: the marketplace's thread
+          // can lag a send, and which messages are the seller's is its say
+          // (an author it does not flag is matched by username). So it stays
+          // unconfirmed -- a plain "not sent" is what gets a buyer the same
+          // message twice.
+        } catch (checkError) { /* still unknown */ }
+      }
       setThreads((t) => ({
         ...t,
         [id]: {
           ...(t[id] || {}),
           messages: ((t[id] || {}).messages || []).map((m) => (
-            m.id === pendingId ? { ...m, pending: false, failed: true } : m)),
+            m.id === pendingId ? { ...m, pending: false, failed: true, unconfirmed } : m)),
         },
       }));
       return false;
@@ -1013,10 +1599,16 @@ export function AppProvider({ children }) {
     // skeletons never rendered and every visit flashed "No listings yet"
     // before the store appeared. A load that has nothing to show yet always
     // counts as loading.
-    setListingsState((s) => ({ ...s, loading: !quiet || !s.loaded }));
+    // The same state when the spinner is not changing: a quiet refresh of a
+    // loaded store would otherwise re-render every reader of the store as it
+    // starts, for nothing.
+    setListingsState((s) => {
+      const loading = !quiet || !s.loaded;
+      return s.loading === loading ? s : { ...s, loading };
+    });
     try {
       const res = await api("/api/listings");
-      if (seq !== listingsRequest.current) return;   // superseded: a newer answer is coming
+      if (seq !== listingsRequest.current) return null;   // superseded: a newer answer is coming
       const page = res.listings || [];
       setListingsState((s) => {
         // This answer is the FIRST page. Pages behind it that the seller
@@ -1029,14 +1621,16 @@ export function AppProvider({ children }) {
         const older = res.truncated
           ? s.items.filter((i) => olderIds.has(i.id) && !onPage.has(i.id)) : [];
         const keep = older.length > 0;
-        return {
+        const olderNow = older.map((i) => i.id);
+        const next = {
           loaded: true,
           loading: false,
           error: "",
           authed: !!res.authed,
           dbConfigured: !!(res.db && res.db.configured),
-          items: keep ? [...page, ...older] : page,
-          olderIds: older.map((i) => i.id),
+          // Unchanged listings keep the objects on screen (keepUnchanged).
+          items: keepUnchanged(s.items, keep ? [...page, ...older] : page),
+          olderIds: sameIds(s.olderIds, olderNow) && s.olderIds ? s.olderIds : olderNow,
           // The server says when the page is not the whole store. Every count,
           // tab, dashboard group and bulk checkbox below is built on `items`,
           // so this is what stops them reading as complete. See
@@ -1055,8 +1649,15 @@ export function AppProvider({ children }) {
           // the button go here would ask for that same page again.
           loadingMore: !!s.loadingMore,
         };
+        // A refresh that changed nothing is the state already held, so
+        // nothing re-renders at all.
+        return sameFields(s, next) ? s : next;
       });
       listingsFreshUntil.current = Date.now() + LISTINGS_FRESH_MS;
+      // Whose page it was: the boot read is waited on rather than repeated
+      // once the session is known, and only re-asked when it was read signed
+      // out (see bootReads).
+      return { authed: !!res.authed };
     } catch (e) {
       // Recorded, not just toasted: the toast is gone in seconds, the view
       // stays, and without this it goes on saying the store is empty.
@@ -1065,10 +1666,11 @@ export function AppProvider({ children }) {
       // this component, which quietly retires every set-state-in-effect
       // suppression in the file.
       const failure = e.message || "we couldn’t reach the server";
-      if (seq !== listingsRequest.current) return;
+      if (seq !== listingsRequest.current) return null;
       setListingsState((s) => ({ ...s, loading: false, loaded: true,
                                  error: failure }));
       if (!quiet) toast(`Couldn't load listings: ${e.message}`, { kind: "error" });
+      return false;
     }
   }, [toast]);
 
@@ -1142,10 +1744,18 @@ export function AppProvider({ children }) {
   }, [user, localCutout.usable, cutoutQueue]);
   // In the background the OS freezes the page anyway; pausing says so, and
   // means the photo in hand is not abandoned half way.
+  // The native shell says so before the page does (the app switcher never
+  // hides the page at all), so both are listened to.
   useEffect(() => {
-    const onVisibility = () => cutoutQueue.setPaused(document.hidden);
+    const onVisibility = () => cutoutQueue.setPaused(appAway());
     document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
+    const offBackground = onBackground(onVisibility);
+    const offForeground = onForeground(onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      offBackground();
+      offForeground();
+    };
   }, [cutoutQueue]);
   useEffect(() => () => {
     if (invalidateTimer.current) clearTimeout(invalidateTimer.current);
@@ -1157,18 +1767,22 @@ export function AppProvider({ children }) {
   // once it has gone stale — the refresh-on-focus every list-backed app does.
   // Gated on freshness so flicking between tabs isn't a fetch each time, and
   // on `user` because signed out there is nothing of theirs to load.
+  // The native shell's own "back on screen" counts too: a resume from the
+  // app switcher shows no page becoming visible.
   useEffect(() => {
     if (!user) return undefined;
-    const refreshIfStale = () => {
-      if (document.hidden) return;
-      if (Date.now() < listingsFreshUntil.current) return;
-      loadListings({ quiet: true });
-    };
+    const refreshIfStale = oneAtATime(() => {
+      if (appAway()) return undefined;
+      if (Date.now() < listingsFreshUntil.current) return undefined;
+      return loadListings({ quiet: true });
+    });
     document.addEventListener("visibilitychange", refreshIfStale);
     window.addEventListener("focus", refreshIfStale);
+    const offForeground = onForeground(refreshIfStale);
     return () => {
       document.removeEventListener("visibilitychange", refreshIfStale);
       window.removeEventListener("focus", refreshIfStale);
+      offForeground();
     };
   }, [user, loadListings]);
 
@@ -1206,9 +1820,20 @@ export function AppProvider({ children }) {
     // disabled for as long as the tab stayed open. Forty minutes is past
     // the biggest store's real sync time, so it is a floor under the
     // pathological case, not a cap on the ordinary one.
-    const deadline = Date.now() + 40 * 60 * 1000;
+    //
+    // It is forty minutes of the app RUNNING, though. Off screen the loop
+    // waits for the seller to come back rather than read progress nobody
+    // sees, and a locked phone freezes timers outright, so one 2 s wait can
+    // end an hour later; either way that time is given back to the deadline.
+    // Measured on the clock, not counted from events: a frozen page fires
+    // none. A job that stalls while the seller watches still times out.
+    let deadline = Date.now() + 40 * 60 * 1000;
     for (;;) {
+      const waitFrom = Date.now();
       await new Promise((r) => setTimeout(r, 2000));
+      await whenOnScreen();
+      const lost = Date.now() - waitFrom - 2000;
+      if (lost > 5000) deadline += lost;
       // Signed out meanwhile: the job is not this session's to watch (and
       // its status route would only 404 into a "sync stopped" error).
       if (gen !== signOuts.current) return null;
@@ -1230,7 +1855,10 @@ export function AppProvider({ children }) {
         // that predates the mirror, say). Anything else is a blip worth
         // retrying — the import itself is still running server-side.
         missing = gone ? missing + 1 : 0;
-        fails += 1;
+        // A phone with no network at all has not lost the sync, which runs
+        // on the server either way: only reads that had a network to fail on
+        // count towards giving up. The wait goes on until one gets through.
+        if (connectivity() !== "offline") fails += 1;
         if (missing >= 2) {
           throw new Error("The sync stopped — the server lost track of it. "
                           + "Try Sync with eBay again.", { cause: e });
@@ -1301,10 +1929,16 @@ export function AppProvider({ children }) {
         .catch(() => {});
       // job_id: the import runs in the background and we watch it. A body with
       // the counts already in it is a server that still imports inline.
+      // Written down under the seller first, so a reload or a killed app
+      // finds it running and watches it again (see resumeImport).
+      if (started?.job_id) {
+        writeAccountLocal(user.id, "import", JSON.stringify({ jobId: started.job_id, at: Date.now() }));
+      }
       const res = started?.job_id ? await watchImport(started.job_id, gen) : started;
       // Signed out while it ran: nothing below is the next session's business
       // -- not its listings, its spinner, or the last seller's "synced" latch.
       if (signedOut()) return null;
+      clearAccountLocal(user.id, "import");
       await loadListings({ quiet: true });
       // "Sync with eBay" means the whole picture the seller is looking at,
       // and the badge on a card is as much a part of that as the card. Read
@@ -1328,6 +1962,7 @@ export function AppProvider({ children }) {
       return res;
     } catch (e) {
       if (signedOut()) return null;
+      clearAccountLocal(user.id, "import");
       setStoreSync({
         syncing: false, error: e.message, progress: null,
       });
@@ -1337,6 +1972,34 @@ export function AppProvider({ children }) {
       return { error: e.message };
     }
   }, [user, ebay.connected, loadListings, loadMetrics, loadSaleEvents, watchImport]);
+  // An import this seller started that was still running when the app last
+  // went (a reload, the phone killing it): the spinner and its progress come
+  // back, and the screen catches up when it ends, as if it had never gone.
+  // Before, the job ran on unwatched and the app said nothing until the
+  // seller pressed Sync again -- which the server answers with the same job.
+  const resumeImport = useCallback(async (uid, jobId) => {
+    // A sync of this session is already watching (the server hands a press
+    // made meanwhile the same job), or has finished: nothing to pick up.
+    if (syncedOnce.current) return;
+    syncedOnce.current = true;
+    const gen = signOuts.current;
+    setStoreSync((s) => ({ ...s, syncing: true, error: null, progress: null }));
+    try {
+      const res = await watchImport(jobId, gen);
+      if (gen !== signOuts.current) return;
+      clearAccountLocal(uid, "import");
+      await loadListings({ quiet: true });
+      loadMetrics();
+      loadSaleEvents({ quiet: true });
+      if (!res?.rateLimited) markAutoSynced(uid);
+      setStoreSync((s) => ({ ...s, syncing: false, error: null, progress: null }));
+    } catch (e) {
+      if (gen !== signOuts.current) return;
+      clearAccountLocal(uid, "import");
+      setStoreSync({ syncing: false, error: e.message, progress: null });
+      syncedOnce.current = false;
+    }
+  }, [watchImport, loadListings, loadMetrics, loadSaleEvents]);
   // Offer the mirror an automatic rebuild as soon as we have a user and a
   // connected eBay account — syncStore decides whether one is actually DUE,
   // and bails out immediately in every other case (including no user, no
@@ -1361,7 +2024,7 @@ export function AppProvider({ children }) {
   // skips the expensive per-item sweeps for these unforced calls, so what
   // runs here is the cheap finished-list pass that actually moves records.
   const reconcileStatuses = useCallback(async () => {
-    if (!user || !ebay.connected || document.hidden) return;
+    if (!user || !ebay.connected || appAway()) return;
     if (Date.now() - lastReconcile.current < 20 * 60000) return;
     lastReconcile.current = Date.now();
     try {
@@ -1371,11 +2034,13 @@ export function AppProvider({ children }) {
     } catch (e) { /* best-effort — the next pass tries again */ }
   }, [user, ebay.connected, loadListings]);
   useEffect(() => {
-    const onVisible = () => { if (!document.hidden) reconcileStatuses(); };
+    const onVisible = () => { if (!appAway()) reconcileStatuses(); };
     document.addEventListener("visibilitychange", onVisible);
+    const offForeground = onForeground(onVisible);
     const t = setInterval(reconcileStatuses, 30 * 60000);
     return () => {
       document.removeEventListener("visibilitychange", onVisible);
+      offForeground();
       clearInterval(t);
     };
   }, [reconcileStatuses]);
@@ -1501,7 +2166,11 @@ export function AppProvider({ children }) {
     setView("new");
   }, []);
 
-  const openListing = useCallback(async (id) => {
+  // `quiet`: a reopen the seller did not tap for (after signing back in, or
+  // the shell restoring the screen after a reload) says nothing when it
+  // cannot open -- the listing may be gone, and a red toast about something
+  // they never asked for is noise.
+  const openListing = useCallback(async (id, { quiet = false } = {}) => {
     const seq = ++openRequest.current;
     try {
       let rec = await api(`/api/listings/${id}`);
@@ -1542,21 +2211,40 @@ export function AppProvider({ children }) {
       // like it did nothing at all.
       setView((v) => (EDITOR_VIEWS.includes(v) ? v : "new"));
     } catch (e) {
-      if (seq === openRequest.current) {
+      if (seq === openRequest.current && !quiet) {
         toast(`Couldn't open listing: ${e.message}`, { kind: "error" });
       }
     }
   }, [toast]);
 
+  // A delete whose answer was lost asks the server whether the listing is
+  // still there before it says anything: "Couldn't delete" over a delete
+  // that went through was a failure that never happened, and the seller's
+  // second press then failed for real.
   const deleteListing = useCallback(async (id) => {
-    try {
-      await api(`/api/listings/${id}`, { method: "DELETE" });
+    const gone = () => {
       // Drop it from the cache immediately (snappy), and close it if open.
       setListingsState((s) => ({ ...s, items: s.items.filter((i) => i.id !== id) }));
       setSession((cur) => (cur && cur.sessionId === id ? null : cur));
+      // Its unsent edits have nowhere to go now (the edit journal seam).
+      throughSeam(() => editJournalSeam.listingDeleted(userNow.current?.id, id));
       toast("Listing deleted.", { kind: "success" });
+    };
+    try {
+      await api(`/api/listings/${id}`, { method: "DELETE" });
+      gone();
     } catch (e) {
-      toast(`Couldn't delete: ${e.message}`, { kind: "error" });
+      if (!e.unknownOutcome) {
+        toast(`Couldn't delete: ${e.message}`, { kind: "error" });
+        return;
+      }
+      const there = await listingExists(id);
+      if (there === false) gone();
+      else if (there) toast("Couldn't delete — it's still in your listings. Try again.", { kind: "error" });
+      else {
+        toast("We couldn't confirm the delete. Check your listings before trying again.",
+          { kind: "warning" });
+      }
     }
   }, [toast]);
 
@@ -1580,6 +2268,13 @@ export function AppProvider({ children }) {
         { kind: res.photos ? "success" : "warning" });
       return res.id;
     } catch (e) {
+      if (e.unknownOutcome) {
+        // The copy may well have been made: a second press would make two.
+        loadListings({ quiet: true });
+        toast("We couldn't confirm the copy was made. Check Drafts before "
+          + "duplicating again.", { kind: "warning" });
+        return null;
+      }
       toast(`Couldn't duplicate: ${e.message}`, { kind: "error" });
       return null;
     }
@@ -1597,14 +2292,24 @@ export function AppProvider({ children }) {
   // the AI lands, which is minutes away and must not be waited on here. The
   // caller closes an editor it has open on this listing: a chain is
   // rewriting it, and an autosave over the rewrite would undo it.
-  const splitListing = useCallback(async (id, body) => {
-    const res = await postJson(`/api/listings/${id}/split`, body);
-    loadListings({ quiet: true });
-    const jobs = Object.values(res.jobs || {}).filter(Boolean);
-    toast(`${res.photos} photo${res.photos === 1 ? "" : "s"} moved to a new draft — `
-      + (jobs.length > 1 ? "the AI is writing both listings now."
-        : "the AI is writing it now."), { kind: "success" });
+  //
+  // The AI's jobs are written down under the seller while they run, so a
+  // reload or a killed app does not lose the only thing that would tell the
+  // seller how they went: the next launch confirmed as the same seller
+  // watches them again (followSplit, from the account adoption).
+  const followingSplits = useRef(new Set());
+  const followSplit = useCallback((uid, jobs) => {
+    const key = jobs.join(" ");
+    if (followingSplits.current.has(key)) return;   // already being watched
+    followingSplits.current.add(key);
+    const gen = signOuts.current;
     Promise.allSettled(jobs.map((j) => pollJob(j))).then((outcomes) => {
+      followingSplits.current.delete(key);
+      // Signed out meanwhile: the next seller hears nothing of the last
+      // one's drafts. An expired session keeps the record, and the same
+      // seller signing back in hears it then.
+      if (gen !== signOuts.current) return;
+      writeSplitJobs(uid, readSplitJobs(uid).filter((s) => s.jobs.join(" ") !== key));
       loadListings({ quiet: true });
       const failed = outcomes.filter((o) => o.status === "rejected");
       if (failed.length) {
@@ -1617,8 +2322,27 @@ export function AppProvider({ children }) {
           : "The new listing is written — find it in Drafts.", { kind: "success" });
       }
     });
-    return res;
   }, [toast, loadListings]);
+  const splitListing = useCallback(async (id, body) => {
+    let res;
+    try {
+      res = await postJson(`/api/listings/${id}/split`, body);
+    } catch (e) {
+      // A lost answer may be a split that happened: the grid is read again
+      // so it shows which, and the dialog says to check (api's sentence).
+      if (e.unknownOutcome) loadListings({ quiet: true });
+      throw e;
+    }
+    loadListings({ quiet: true });
+    const jobs = Object.values(res.jobs || {}).filter(Boolean);
+    toast(`${res.photos} photo${res.photos === 1 ? "" : "s"} moved to a new draft — `
+      + (jobs.length > 1 ? "the AI is writing both listings now."
+        : "the AI is writing it now."), { kind: "success" });
+    const uid = userNow.current?.id;
+    if (jobs.length) writeSplitJobs(uid, [...readSplitJobs(uid), { jobs, at: Date.now() }]);
+    followSplit(uid, jobs);
+    return res;
+  }, [toast, loadListings, followSplit]);
 
   // Mass delete (drafts): one request for the whole selection.
   const bulkDeleteListings = useCallback(async (ids) => {
@@ -1627,15 +2351,26 @@ export function AppProvider({ children }) {
       const gone = new Set(res.deleted || []);
       setListingsState((s) => ({ ...s, items: s.items.filter((i) => !gone.has(i.id)) }));
       setSession((cur) => (cur && gone.has(cur.sessionId) ? null : cur));
+      const uid = userNow.current?.id;
+      gone.forEach((id) => throughSeam(() => editJournalSeam.listingDeleted(uid, id)));
       toast(`Deleted ${gone.size} listing${gone.size === 1 ? "" : "s"}.`
         + (res.skipped?.length ? ` ${res.skipped.length} couldn't be removed.` : ""),
         { kind: res.skipped?.length ? "warning" : "success" });
       return true;
     } catch (e) {
+      if (e.unknownOutcome) {
+        // The answer was lost: some or all of them may be gone. The list is
+        // read again so it shows what is, rather than "Couldn't delete" over
+        // a delete that went through.
+        loadListings({ quiet: true });
+        toast("We couldn't confirm the delete — your listings are being re-read, "
+          + "so check what's still there before trying again.", { kind: "warning" });
+        return false;
+      }
       toast(`Couldn't delete: ${e.message}`, { kind: "error" });
       return false;
     }
-  }, [toast]);
+  }, [toast, loadListings]);
 
   // Turn one of a saved listing's photos 90° clockwise, from its card (the
   // studio's Rotate makes the same server call), for the seller who can see from the grid that a photo is sideways and
@@ -1654,7 +2389,15 @@ export function AppProvider({ children }) {
       invalidateListings();
       return Number.isFinite(res?.version) ? res.version : undefined;
     } catch (e) {
-      toast(`Couldn't rotate: ${e.message}`, { kind: "error" });
+      if (e.unknownOutcome) {
+        // It may have turned: the thumbnails are re-read so the card shows
+        // the photo as it is, and a second turn is not made blind.
+        invalidateListings();
+        toast("We couldn't confirm the photo turned. It's being reloaded — "
+          + "check it before turning it again.", { kind: "warning" });
+      } else {
+        toast(`Couldn't rotate: ${e.message}`, { kind: "error" });
+      }
       throw e;
     }
   }, [invalidateListings, toast]);
@@ -1662,16 +2405,17 @@ export function AppProvider({ children }) {
   // ---------- active bulk job (survives navigation + reload) ----------
   // { jobId } — persisted so leaving the progress screen (or a reload)
   // never strands a running batch. Completed items also auto-save to Drafts.
-  const [activeBulk, setActiveBulk] = useState(() => {
-    try {
-      const raw = readLocal("bulk");
-      return raw ? JSON.parse(raw) : null;
-    } catch (e) { return null; }
-  });
+  //
+  // Persisted under the SELLER (thryft-u:<id>:bulk), and read back only once
+  // the server has confirmed who that is -- see the account adoption below.
+  // It used to be read at the first render from a device key, before anyone
+  // knew who was signed in, so a batch outlived its seller's session into
+  // whoever signed in next.
+  const [activeBulk, setActiveBulk] = useState(null);
   const startBulk = useCallback((jobId) => {
     const b = { jobId };
     setActiveBulk(b);
-    writeLocal("bulk", JSON.stringify(b));
+    writeAccountLocal(userNow.current?.id, "bulk", JSON.stringify(b));
     setView("new");
   }, []);
   // A batch begins when the seller hits the button, not when the server hands
@@ -1717,12 +2461,101 @@ export function AppProvider({ children }) {
       if (b.done && (!ids || sameIds(b.itemIds, ids))) return b;
       return { ...b, done: true, itemIds: ids || b.itemIds || null };
     });
+    clearAccountLocal(userNow.current?.id, "bulk");
     clearLocal("bulk");
   }, []);
   const clearBulk = useCallback(() => {
     setActiveBulk(null);
+    clearAccountLocal(userNow.current?.id, "bulk");
     clearLocal("bulk");
   }, []);
+
+  // ---------- the account this device's data is read for ----------
+  // Only an account the SERVER confirmed: one merely assumed while the
+  // server cannot be asked is shown, but nothing of theirs is read back from
+  // the device for it -- if the session turns out to have ended, that would
+  // be the same leak as never clearing it.
+  const confirmedId = authStatus === "ready" && user && user.id !== undefined
+    && user.id !== null ? user.id : null;
+  // What this device kept for the seller comes back the moment they are
+  // confirmed: the batch they had running, and -- when their session ran out
+  // under them -- the screen they were on. Adjusted during render, like the
+  // metrics reset above, so the batch screen and the banner are right in the
+  // first frame that has the seller in it rather than one commit later.
+  const [adoptedId, setAdoptedId] = useState(null);
+  if (confirmedId !== adoptedId) {
+    setAdoptedId(confirmedId);
+    if (confirmedId !== null) {
+      const saved = readSavedBulk(confirmedId);
+      // A batch already on screen (one being uploaded right now) wins.
+      if (saved) setActiveBulk((b) => b || saved);
+      const resume = readResume(confirmedId);
+      if (resume?.view) setView(resume.view);
+    }
+  }
+  // ...and what goes with a confirmed seller that writes to the device, so
+  // waits for the commit. Declared ahead of the record's own write below,
+  // because it reads the record as it was: who this device had BEFORE.
+  useEffect(() => {
+    if (confirmedId === null) return;
+    const before = readAccountRecord();
+    // A different seller from the one this device last had (or one nobody
+    // can vouch for): what the last one left under device keys goes, and so
+    // does everything under any other account.
+    if (!before || before.id !== confirmedId) forgetUnscopedAccountData();
+    forgetOtherAccounts(confirmedId);
+    throughSeam(() => editJournalSeam.accountConfirmed(confirmedId, {
+      isOpen: (listingId) => sessionNow.current?.sessionId === listingId,
+    }));
+    // Back where their session ran out: the screen came back with the
+    // account (above), and the listing that was open on it opens again --
+    // quietly, since it may have been deleted from another device meanwhile,
+    // and a failure to reopen it is not something they asked for.
+    const resume = readResume(confirmedId);
+    clearAccountLocal(confirmedId, "resume");
+    if (resume?.listingId) openListing(resume.listingId, { quiet: true });
+  }, [confirmedId, openListing]);
+  useEffect(() => {
+    if (confirmedId !== null) rememberAccount(user);
+  }, [confirmedId, user]);
+  // For the shell putting the screen back after a reload (shell-nav SH-13):
+  // reopen the listing that was open, once the server has confirmed the
+  // seller it was open for. Quietly, because it may have been deleted from
+  // another device meanwhile; and not at all when a different seller is
+  // confirmed, or the seller has opened something else while the launch was
+  // still asking. `account` is the seller id the shell saved with the
+  // listing (leave it out to accept whoever is confirmed). A later call
+  // replaces an earlier one that has not run yet.
+  const pendingRestore = useRef(null);
+  const [restoreAsks, setRestoreAsks] = useState(0);
+  const restoreListing = useCallback((id, { account } = {}) => {
+    if (!id) return;
+    pendingRestore.current = {
+      id, account: account ?? null, opened: openRequest.current,
+    };
+    setRestoreAsks((n) => n + 1);
+  }, []);
+  useEffect(() => {
+    const want = pendingRestore.current;
+    if (!want || confirmedId === null) return;
+    pendingRestore.current = null;
+    if (want.account !== null && String(want.account) !== String(confirmedId)) return;
+    if (openRequest.current !== want.opened) return;   // they opened something else
+    openListing(want.id, { quiet: true });
+  }, [confirmedId, restoreAsks, openListing]);
+  // The jobs the seller had running when the app last went (readImportJob,
+  // readSplitJobs), watched again now that the server says it is them.
+  // Running this again -- the server reachable again, a callback renewed --
+  // finds them already watched, or finished and crossed off.
+  useEffect(() => {
+    if (confirmedId === null) return;
+    const importJob = readImportJob(confirmedId);
+    if (importJob) resumeImport(confirmedId, importJob);
+    else clearAccountLocal(confirmedId, "import");
+    const splits = readSplitJobs(confirmedId);
+    writeSplitJobs(confirmedId, splits);   // without the ones too old to matter
+    splits.forEach((s) => followSplit(confirmedId, s.jobs));
+  }, [confirmedId, resumeImport, followSplit]);
   // A running batch is watched from the SHELL, not only from the queue screen.
   // The queue polls the full status while it's open, but a seller who walks
   // away from it (Home, Listings, a reload that lands elsewhere) left nothing
@@ -1737,7 +2570,13 @@ export function AppProvider({ children }) {
     let stopped = false;
     let misses = 0;
     let fails = 0;
+    // Off screen the heartbeat stops: nobody is looking at the banner, and on
+    // a phone every beat wakes the radio. It beats again the moment the app
+    // is back (onReturn below) rather than up to a beat later.
+    let resting = false;
     const tick = async () => {
+      if (stopped) return;
+      if (appAway()) { resting = true; return; }
       try {
         const j = await api(`/api/bulk/status/${jobId}/brief`);
         misses = 0;
@@ -1792,8 +2631,21 @@ export function AppProvider({ children }) {
       // doesn't mean a request every 5 seconds for as long as the tab is open.
       if (!stopped) timer = setTimeout(tick, fails ? 15000 : 5000);
     };
+    const onReturn = () => {
+      if (!resting || appAway()) return;
+      resting = false;
+      clearTimeout(timer);
+      tick();
+    };
     timer = setTimeout(tick, 5000);
-    return () => { stopped = true; clearTimeout(timer); };
+    document.addEventListener("visibilitychange", onReturn);
+    const offForeground = onForeground(onReturn);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onReturn);
+      offForeground();
+    };
   }, [activeBulk, bulkSettled, loadListings, cutoutQueue]);
 
   // The finished banner retires itself once there is nothing left to review:
@@ -1818,7 +2670,18 @@ export function AppProvider({ children }) {
   // this phone or browser, free -- asked for as remove_bg=false plus
   // cutout=device, so none of the cloud's gates apply) or "cloud"/"" for
   // Photoroom as before.
+  //
+  // Each pile carries a client reference, and a retry of the SAME pile (the
+  // same photos, which is what the retry the failure offers is) carries the
+  // same one: an upload whose answer was lost may have started a batch, and
+  // the reference is how the server can tell the retry from a second batch.
+  const lastPile = useRef(null);   // { files: [File], ref }
   const runBulkUpload = useCallback(async (files, removeBg, notes = "", cutMode = "") => {
+    const pile = files.map((f) => f.file);
+    const prev = lastPile.current;
+    const clientRef = prev && prev.files.length === pile.length
+      && prev.files.every((f, i) => f === pile[i]) ? prev.ref : newClientRef();
+    lastPile.current = { files: pile, ref: clientRef };
     beginBulk();
     // A sign-out during the upload (minutes, on a phone) has already cleared
     // the batch; the last seller's job must not come back as the next one's.
@@ -1833,10 +2696,12 @@ export function AppProvider({ children }) {
       // The seller's hints about what is in the pile — what to expect and how
       // many items. Sent even when empty so the field is always present.
       fd.append("notes", notes || "");
+      fd.append("client_ref", clientRef);
       const { job_id } = await api("/api/bulk/upload",
         // A whole batch of photos over a phone connection: minutes, legitimately.
         { method: "POST", body: fd, timeoutMs: UPLOAD_TIMEOUT_MS });
       files.forEach((f) => URL.revokeObjectURL(f.url));
+      lastPile.current = null;
       if (gen !== signOuts.current) return;
       startBulk(job_id);
     } catch (e) {
@@ -1845,7 +2710,17 @@ export function AppProvider({ children }) {
       // the notes with it, or the seller retypes every hint they just wrote.
       setBulkRetry({ files, removeBg, notes, cutMode });
       clearBulk();
-      toast(`Bulk upload failed: ${e.message}`, { kind: "error" });
+      // A lost answer is not a failed upload: the batch may be running. Not
+      // "check Drafts", though: a new batch stops to ask the seller about
+      // the pile before it drafts anything, and without the job id that
+      // question cannot be shown here, so Drafts would stay empty and read
+      // as "it failed" -- the very cue to upload a second, paid-for batch.
+      toast(e.unknownOutcome
+        ? "We couldn't confirm the upload went through. It may have started "
+          + "anyway, so uploading this pile again could start a second batch "
+          + "of the same photos."
+        : `Bulk upload failed: ${e.message}`,
+      { kind: e.unknownOutcome ? "warning" : "error" });
     }
   }, [beginBulk, startBulk, clearBulk, toast]);
 
@@ -1874,12 +2749,51 @@ export function AppProvider({ children }) {
   // so its position in the file costs nothing.
   // The local half of signing out: every cache that belongs to one account.
   //
-  // Split out because there are two ways a session ends and only one of them
-  // has a server to tell. `logout` below asks first; the session-expiry
+  // Split out because there are several ways a session ends and only one of
+  // them has a server to tell. `logout` below asks first; the session-expiry
   // handler cannot, because the session it would be ending is the one that
-  // just refused a request.
-  const clearSignedInState = useCallback(() => {
-    storeToken(null); // native shell's bearer token — no-op on the web
+  // just refused a request. They differ in what happens to what this DEVICE
+  // keeps for the seller (lib/localPrefs, the edit journal):
+  //
+  //   a sign-out (and the account deleted, which calls this bare)
+  //       everything of theirs goes: their keys, the record of who was
+  //       signed in, and the seller data still kept under device keys
+  //   { expired: true }
+  //       theirs is KEPT, with a note of the screen and listing they were
+  //       on, for the same seller signing back in (owner decision 4); it goes
+  //       the moment somebody else is confirmed instead
+  //   { switched: true }
+  //       the server named a different account with no sign-out between;
+  //       the old one's device data goes when the new one is adopted
+  //
+  // Memory is cleared the same way in all three: nothing of one seller's is
+  // ever on screen with nobody, or somebody else, signed in.
+  const clearSignedInState = useCallback((opts) => {
+    const expired = opts?.expired === true;
+    const switched = opts?.switched === true;
+    const account = opts?.account || userNow.current;
+    const id = account && account.id !== undefined ? account.id : null;
+    if (expired) {
+      if (id !== null) {
+        writeAccountLocal(id, "resume", JSON.stringify({
+          view: viewNow.current,
+          listingId: sessionNow.current?.sessionId || null,
+          at: Date.now(),
+        }));
+        markAccountEnded(id);
+      }
+      // The edit journal keeps this account's entries: nothing to call.
+    } else if (!switched) {
+      throughSeam(() => editJournalSeam.signedOut(id));
+      if (id !== null) forgetAccount(id);
+      forgetUnscopedAccountData();
+      clearLocal(ACCOUNT_RECORD);
+    }
+    const reason = expired ? "expired" : switched ? "switched" : "signed-out";
+    sessionEndListeners.forEach((fn) => throughSeam(() => fn({ reason, accountId: id })));
+    // The native shell's bearer token (a no-op on the web). Not on a switch:
+    // the session in use is the NEW account's.
+    if (!switched) storeToken(null);
     setUser(null);
     afterLogin.current = null; // nothing to resume into a session that ended
     // Answers still on their way belong to the session that just ended. Each
@@ -1921,11 +2835,13 @@ export function AppProvider({ children }) {
     syncedOnce.current = false;
     lastReconcile.current = 0;
 
-    // Dialogs and screens belonging to the session that just ended.
+    // Dialogs and screens belonging to the session that just ended. The batch
+    // leaves the screen with its seller; where it is kept on the device is
+    // decided above.
     setTokensOpen(false);
     setBulkRetry(null);
+    lastPile.current = null;   // the last pile's photos, held for its retry
     setActiveBulk(null);
-    clearLocal("bulk");
     setListingsTab("active");
     // The grid the next person sees is the whole store, not the last one's
     // cut of it — and their saved views are theirs, not the strip left over
@@ -1942,23 +2858,43 @@ export function AppProvider({ children }) {
     // over the shell — so "back to the login screen" means the dashboard in its
     // signed-out state with that prompt already open. Logging out from the Sell
     // screen used to leave the seller sitting in an editor they no longer had
-    // an account for.
+    // an account for. (An expired session comes back to its screen when the
+    // same seller signs in again: the note above, read by the adoption.)
     setView("dashboard");
-    setAuthOpen(true);
+    if (!switched) setAuthOpen(true);
 
     loadEbayStatus();
     loadBgRemovalStatus();
-  }, [loadEbayStatus, loadBgRemovalStatus, cutoutQueue]);
+  }, [loadEbayStatus, loadBgRemovalStatus, cutoutQueue, setUser]);
+  useEffect(() => { endSession.current = clearSignedInState; }, [clearSignedInState]);
 
   const logout = useCallback(async () => {
+    const who = userNow.current;
+    // Edits that have not reached the server yet live only on this device
+    // (the edit journal), and a sign-out deletes them. That is the one thing
+    // here that cannot be undone, so it is asked about rather than done.
+    const unsent = who
+      ? Number(await throughSeam(() => editJournalSeam.unsentCount(who.id))) || 0
+      : 0;
+    if (unsent > 0) {
+      const leave = await confirm({
+        title: "Sign out and delete unsent changes?",
+        message: `Changes to ${unsent} listing${unsent === 1 ? "" : "s"} haven’t `
+          + "reached the server yet. Signing out deletes them from this device.",
+        confirmLabel: "Sign out and delete",
+        cancelLabel: "Stay signed in",
+        danger: true,
+      });
+      if (!leave) return;
+    }
     // Best effort, and first: the cookie is the server's to clear, and once
     // the state below is gone there is nothing left to send it with. Bounded
     // tightly, though — under the default 90 s deadline a dead connection
     // left "Log out" doing nothing visible while the old account stayed on
     // screen; a sign-out has to feel immediate whatever the network is doing.
     try { await api("/api/auth/logout", { method: "POST", timeoutMs: 5000 }); } catch (e) {}
-    clearSignedInState();
-  }, [clearSignedInState]);
+    clearSignedInState({ account: who });
+  }, [clearSignedInState, confirm]);
 
   // A request refused because the session is gone — expired, or cancelled
   // from another device by "Sign out everywhere" (see lib/api.js, which
@@ -1968,19 +2904,25 @@ export function AppProvider({ children }) {
   // account stayed on screen above a store that would not load, with no
   // prompt to sign in and nothing saying why. On a shared machine that is
   // also someone else's data still rendered.
+  //
+  // What the seller had is kept on the device for them (see
+  // clearSignedInState): signing back in as the same account brings back the
+  // screen, the open listing and a running batch, and the edit journal keeps
+  // what they typed. Somebody else signing in gets none of it.
   useEffect(() => {
     const onExpired = () => {
       // A dashboard fires half a dozen requests at once and every one of them
-      // 401s. Guarded on `user` so the clear runs once and the seller gets
-      // one sentence rather than six.
-      if (!user) return;
-      clearSignedInState();
-      toast("You’ve been signed out — sign in again to pick up where you "
-            + "left off.", { kind: "warning" });
+      // 401s. Claimed on the spot rather than on the next render, so the
+      // clear runs once and the seller gets one sentence rather than six.
+      const who = userNow.current;
+      if (!who) return;
+      userNow.current = null;
+      clearSignedInState({ expired: true, account: who });
+      toast(EXPIRED_MESSAGE, { kind: "warning" });
     };
     window.addEventListener("auth:expired", onExpired);
     return () => window.removeEventListener("auth:expired", onExpired);
-  }, [user, clearSignedInState, toast]);
+  }, [clearSignedInState, toast]);
 
   // ---------- OAuth redirect landing (eBay + generic marketplaces) ----------
   useEffect(() => {
@@ -2062,45 +3004,130 @@ export function AppProvider({ children }) {
     return () => window.removeEventListener("tokens:needed", onNeeded);
   }, []);
 
-  // Balance changes with login state; it also refreshes when the dialog opens.
-  // loadTokens writes state only after its fetch resolves, so there is no
-  // synchronous cascade here — just a fetch tied to who is signed in.
-  useEffect(() => { loadTokens(); }, [user, loadTokens]);
-
-  // Refresh the balance when the app regains focus. In the native shell a
+  // Refresh the balance when the app comes back. In the native shell a
   // token purchase happens in the system browser (App Store rules), so the
   // moment of return IS the moment the balance changed; on the web it just
-  // keeps a long-lived tab honest.
+  // keeps a long-lived tab honest. Not on every flick between apps, though:
+  // a balance read in the last half minute is still the balance.
   useEffect(() => {
-    const onVisible = () => { if (!document.hidden) loadTokens(); };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
+    const refresh = oneAtATime(() => {
+      if (appAway()) return undefined;
+      if (Date.now() - tokensReadAt.current < TOKENS_FRESH_MS) return undefined;
+      return loadTokens();
+    });
+    document.addEventListener("visibilitychange", refresh);
+    const offForeground = onForeground(refresh);
+    return () => {
+      document.removeEventListener("visibilitychange", refresh);
+      offForeground();
+    };
   }, [loadTokens]);
 
-  // Boot: everything the shell needs before the first screen can be honest.
-  // All four write state only after their fetch resolves, so nothing here
-  // renders twice in a row; the deps are stable callbacks, so it runs once.
-  // (Three of them keep the previous value on failure; loadAuth is the
-  // exception — a failed /api/auth/me sets the user to null, i.e. treats an
-  // unreadable session as signed out, which is the safe direction.)
+  // Boot: what the shell needs before the first screen can be honest. Each
+  // writes state only after its fetch resolves, so nothing here renders twice
+  // in a row; the deps are stable callbacks, so it runs once. All of them keep
+  // what they had when they fail -- loadAuth included, which says
+  // "unreachable" rather than "signed out" when /api/auth/me goes unanswered
+  // (and is asked again, below). The marketplace roster is the account
+  // effect's: asking it here as well was the same request twice per launch.
   useEffect(() => {
     loadHealth();
     loadAuth();
     loadEbayStatus();
     loadBgRemovalStatus();
-    loadMarketplaces();
-  }, [loadHealth, loadAuth, loadEbayStatus, loadBgRemovalStatus, loadMarketplaces]);
+  }, [loadHealth, loadAuth, loadEbayStatus, loadBgRemovalStatus]);
 
-  // Refresh the listings cache (and per-user marketplace connections) when
-  // auth changes (login/logout).
+  // Not able to ask who is signed in: keep asking. On a backoff while the app
+  // is on screen (2 s, 5 s, 15 s, then every 30 s), and at once when anything
+  // says the answer may have changed -- the network coming back, a request
+  // getting through, the app coming back to the screen. A launch with no
+  // reachable server used to ask once and never again, so a seller who opened
+  // the app in a dead spot stayed "signed out" after the signal returned.
+  useEffect(() => {
+    if (authStatus !== "unreachable") return undefined;
+    let timer = null;
+    let tries = 0;
+    let stopped = false;
+    const ask = () => {
+      if (stopped) return;
+      clearTimeout(timer);
+      loadAuth();
+      later();
+    };
+    const later = () => {
+      const wait = AUTH_RETRY_MS[Math.min(tries, AUTH_RETRY_MS.length - 1)];
+      tries += 1;
+      // Off screen, the wait just runs out: the return to the app asks.
+      timer = setTimeout(() => { if (!appAway()) ask(); }, wait);
+    };
+    later();
+    const offNetwork = onConnectivityChange((state) => { if (state !== "offline") ask(); });
+    const offForeground = onForeground(ask);
+    const onVisible = () => { if (!document.hidden) ask(); };
+    window.addEventListener("online", ask);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      offNetwork();
+      offForeground();
+      window.removeEventListener("online", ask);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [authStatus, loadAuth]);
+
+  // Back in the app after a real absence: ask again who is signed in. A
+  // session that ended meanwhile (signed out everywhere from a laptop, or
+  // simply run out) is found now, with the sign-in form, instead of at the
+  // seller's next save, as a failure. The same account answering keeps the
+  // same `user` (see loadAuth), so this costs one small request, not a reload.
+  useEffect(() => {
+    if (authStatus !== "ready" || !user) return undefined;
+    let leftAt = appAway() ? Date.now() : 0;
+    const offBackground = onBackground(() => { leftAt = Date.now(); });
+    const offForeground = onForeground(() => {
+      if (leftAt && Date.now() - leftAt >= AUTH_RECHECK_AWAY_MS) loadAuth();
+      leftAt = 0;
+    });
+    return () => { offBackground(); offForeground(); };
+  }, [authStatus, user, loadAuth]);
+
+  // The account's reads, whenever the account changes (sign-in, sign-out,
+  // the server confirming who was only assumed): the listings, the
+  // marketplace roster and the token balance. The balance also refreshes
+  // when its dialog opens.
   // loadListings does flip `loading` synchronously — that is the point of the
   // spinner, and it settles in the same fetch that clears it. It depends on
   // `user`, which it never writes, so there is no cascade: one render to show
   // the skeletons, one when the data lands.
+  //
+  // At launch these go out before /api/auth/me has answered -- on the web
+  // with the session cookie, so they are already the seller's reads. When
+  // the first answer then names a seller, they are waited on, not repeated:
+  // the listings page is asked again only if it came back signed out (the
+  // two answers raced a sign-in), the other two only if they failed.
   useEffect(() => {
+    const wave = bootReads.current;
+    if (!user) {
+      bootReads.current = {
+        forAccount: null,
+        listings: loadListings({ quiet: true }),
+        marketplaces: loadMarketplaces(),
+        tokens: loadTokens(),
+      };
+      return;
+    }
+    bootReads.current = null;
+    if (wave && wave.forAccount === user.id) {
+      wave.listings.then((r) => { if (r === false || (r && !r.authed)) loadListings({ quiet: true }); });
+      wave.marketplaces.then((ok) => { if (!ok) loadMarketplaces(); });
+      wave.tokens.then((ok) => { if (!ok) loadTokens(); });
+      return;
+    }
     loadListings({ quiet: true });
     loadMarketplaces();
-  }, [user, loadListings, loadMarketplaces]);
+    loadTokens();
+  }, [user, loadListings, loadMarketplaces, loadTokens]);
 
   // The saved views belong to the account, so they are fetched with it and
   // never for a visitor who isn't signed in — /api/listing-views 401s, and a
@@ -2113,7 +3140,14 @@ export function AppProvider({ children }) {
   // eBay is connected and the analytics scope granted). Refreshes as the live
   // set changes. Signed out / disconnected is handled during render above
   // (the state is cleared there), so this effect only ever fetches.
-  useEffect(() => { loadMetrics(); }, [loadMetrics, liveListingKey]);
+  //
+  // Not before the listings have landed: until then the live set is empty
+  // and only LOOKS like a change when the page arrives, so a launch read the
+  // seller's metrics twice -- a full sweep of their eBay account each time.
+  const listingsLoaded = listingsState.loaded;
+  useEffect(() => {
+    if (listingsLoaded) loadMetrics();
+  }, [loadMetrics, liveListingKey, listingsLoaded]);
 
   // The passive half, and the one the pending-offer badge rests on. The app
   // READS offers; eBay answers them — the badge's own tooltip sends the seller
@@ -2160,8 +3194,8 @@ export function AppProvider({ children }) {
     savedViews, saveListingView, deleteListingView,
     applyListingView,
     health,
-    user, setUser, authOpen, setAuthOpen, authMode, setAuthMode, openAuth, afterLogin, loadAuth, logout,
-    clearSignedInState,
+    user, setUser, authStatus, authOpen, setAuthOpen, authMode, setAuthMode, openAuth, afterLogin,
+    loadAuth, logout, clearSignedInState,
     isSuperadmin,
     ebay, loadEbayStatus, canPublishLive,
     bgRemoval, loadBgRemovalStatus, cutoutQueue,
@@ -2180,13 +3214,14 @@ export function AppProvider({ children }) {
     metricsById, metricsStatus, loadMetrics,
     storeSync, syncStore,
     session, setSession, currentSession, startNew, openListing, deleteListing, bulkDeleteListings,
-    duplicateListing, splitListing,
+    duplicateListing, splitListing, restoreListing,
     rotateListingPhoto,
     skippedDraftIds, toggleSkipDraft,
     activeBulk, startBulk, bulkSettled, clearBulk, runBulkUpload,
     bulkRetry, clearBulkRetry,
   }), [
-    dark, toggleDark, view, listingsTab, openListings, health, user, authOpen, authMode, openAuth,
+    dark, toggleDark, view, listingsTab, openListings, health, user, setUser, authStatus,
+    authOpen, authMode, openAuth,
     settingsSection, openSettings, clearSettingsSection,
     isSuperadmin,
     listingsLayout, setListingsLayout,
@@ -2211,7 +3246,8 @@ export function AppProvider({ children }) {
     metricsById, metricsStatus, loadMetrics,
     storeSync, syncStore,
     session, currentSession, startNew, openListing,
-    deleteListing, bulkDeleteListings, duplicateListing, splitListing, rotateListingPhoto,
+    deleteListing, bulkDeleteListings, duplicateListing, splitListing, restoreListing,
+    rotateListingPhoto,
     skippedDraftIds, toggleSkipDraft,
     activeBulk, startBulk, bulkSettled, clearBulk, runBulkUpload,
     bulkRetry, clearBulkRetry,
