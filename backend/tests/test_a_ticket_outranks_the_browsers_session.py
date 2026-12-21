@@ -62,7 +62,7 @@ def shop(dbmod, monkeypatch):
     for name in ("alice", "bob"):
         signup = TestClient(main.app)
         res = signup.post("/api/auth/signup", json={
-            "email": f"{name}@example.com", "password": "password123"})
+            "email": f"{name}@example.com", "password": "a-long-passphrase"})
         assert res.status_code == 200, res.text
         uids[name] = res.json()["user"]["id"]
     return dbmod, uids, exchanged
@@ -73,7 +73,7 @@ def browser(signed_in_as: str = "") -> TestClient:
     if signed_in_as:
         assert b.post("/api/auth/login", json={
             "email": f"{signed_in_as}@example.com",
-            "password": "password123"}).status_code == 200
+            "password": "a-long-passphrase"}).status_code == 200
     return b
 
 
@@ -159,15 +159,18 @@ def test_a_ticket_that_does_not_verify_is_not_replaced_by_the_session(shop, stal
 @pytest.mark.parametrize("gone", ["deleted", "disabled"])
 def test_a_ticket_for_an_account_that_is_gone_attaches_nothing(shop, gone):
     db, uids, _ex = shop
+    # Minted while the account was there, as the app would have.
+    ticket = auth.make_ticket(uids["alice"], "connect")
     if gone == "deleted":
         db.delete_user(uids["alice"])
     else:
         db.set_user_disabled(uids["alice"], True)
 
-    res = browser().get("/api/ebay/connect",
-                        params={"ticket": auth.make_ticket(uids["alice"], "connect")})
+    res = browser().get("/api/ebay/connect", params={"ticket": ticket})
 
-    assert res.status_code == 403
+    # auth.verify_ticket refuses a ticket whose account is gone or disabled,
+    # as it refuses an expired one: the route never learns whom it named.
+    assert res.status_code == 401
     assert "Continue to eBay" not in res.text
     assert main.CONNECT_CONFIRM_COOKIE not in res.headers.get("set-cookie", "")
 
@@ -194,12 +197,15 @@ def test_a_callback_for_an_account_that_is_gone_saves_nothing(shop, gone):
 def test_an_outage_while_checking_the_account_is_a_page_not_a_crash(shop, monkeypatch):
     db, uids, _ex = shop
 
+    # Minted first: making a ticket reads the account too (its session
+    # generation goes in it), and the outage is the connect's, not the app's.
+    ticket = auth.make_ticket(uids["alice"], "connect")
+
     def _down(_uid):
         raise db.StorageUnavailable("down")
     monkeypatch.setattr(db, "get_user_by_id", _down)
 
-    res = browser().get("/api/ebay/connect",
-                        params={"ticket": auth.make_ticket(uids["alice"], "connect")})
+    res = browser().get("/api/ebay/connect", params={"ticket": ticket})
 
     assert res.status_code == 503
     assert res.headers["content-type"].startswith("text/html")
