@@ -1,7 +1,9 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { api, postJson, PUBLISH_TIMEOUT_MS } from "@/lib/api";
-import { readLocal, writeLocal } from "@/lib/localPrefs";
+import {
+  clearAccountLocal, readAccountLocal, readLocal, writeAccountLocal, writeLocal,
+} from "@/lib/localPrefs";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/store";
 
@@ -79,26 +81,45 @@ export function usePublishTargets() {
 // from its card and fail from the editor — two paths, two behaviours, one
 // very confused seller. Returns the /api/publish response (res.published,
 // res.listing_id, and res.multi + res.results on fan-outs).
-export async function publishListing(id, listing, effectiveTargets, mode = "live") {
+//
+// `account` (the signed-in seller's id) turns on the publish key: a live
+// publish goes out under this listing's key (publishKeyFor), so a press
+// repeated after a lost answer -- the same session, a reload, the app
+// killed and reopened -- is the same request to the server, which answers
+// it with the first answer instead of starting a second publish. The key is
+// dropped once an answer settles it, so the next press after a refusal is
+// a new request and is sent.
+export async function publishListing(id, listing, effectiveTargets, mode = "live",
+                                     { account = null } = {}) {
   await postJson(`/api/save/${id}`, listing);
   const body = { session_id: id, listing, mode };
   if (effectiveTargets
       && !(effectiveTargets.length === 1 && effectiveTargets[0] === "ebay")) {
     body.marketplaces = effectiveTargets;
   }
+  const keyed = mode === "live" ? publishKeyFor(account, id) : "";
+  if (keyed) body.idempotency_key = keyed;
   // The save above keeps the default deadline: it is a local write, and a
   // slow one is a real problem. Only the publish itself waits on eBay.
   try {
-    return await postJson("/api/publish", body,
-                          { timeoutMs: PUBLISH_TIMEOUT_MS });
+    const res = await postJson("/api/publish", body,
+                               { timeoutMs: PUBLISH_TIMEOUT_MS });
+    // An answer the server itself could not settle keeps the key: the
+    // press after it is the same publish, still in doubt.
+    if (keyed && !outcomeUnknown(res)) forgetPublishKey(account, id);
+    return res;
   } catch (e) {
     // Refused → the seller has something to fix, and this is their error.
     // Answer lost → the server is very probably still publishing, and
     // reporting a failure here is what sends someone back to publish a
     // listing that is already live. Ask instead.
-    if (!e?.unknownOutcome || mode !== "live") throw e;
+    if (!e?.unknownOutcome || mode !== "live") {
+      if (keyed && !e?.unknownOutcome) forgetPublishKey(account, id);
+      throw e;
+    }
     const settled = await resolveLostPublish(id);
     if (!settled.published) throw e;   // api.js already says the right thing
+    if (keyed) forgetPublishKey(account, id);
     return {
       published: true,
       listing_id: settled.listing_id,
@@ -107,6 +128,80 @@ export async function publishListing(id, listing, effectiveTargets, mode = "live
         + "publish itself.",
     };
   }
+}
+
+/* ── The publish key ─────────────────────────────────────────────────────
+
+   One key per listing while a publish of it is in doubt. Kept under the
+   seller's account (lib/localPrefs: swept at sign-out, never read into
+   another seller's session) and only for a signed-in seller: a guest's
+   publish goes out with no key, as every publish did before.
+
+   Made on the first press, kept for as long as no answer has settled that
+   press -- a request that timed out, an app that was closed mid-publish --
+   and dropped the moment one does. So a retry is recognised, and a new
+   press after a refusal is not mistaken for one: the server answers a key
+   it has seen with the answer it gave, refusal included. */
+const PUBLISH_KEY = (id) => `publish-key:${id}`;
+const KEY_SHAPE = /^[A-Za-z0-9._:-]{1,64}$/;
+
+function freshKey() {
+  try {
+    if (globalThis.crypto?.randomUUID) {
+      return `pk-${globalThis.crypto.randomUUID().replace(/-/g, "")}`;
+    }
+  } catch (e) { /* no crypto in this webview: the fallback below */ }
+  const hex = () => Math.floor(Math.random() * 0x100000000).toString(16).padStart(8, "0");
+  return `pk-${hex()}${hex()}${hex()}${hex()}`;
+}
+
+/** This listing's publish key for `account`, made and kept if there is none
+ *  yet; "" with no signed-in seller, or when storage refuses the write (a
+ *  key that cannot be kept cannot be repeated, so none is sent). */
+export function publishKeyFor(account, id) {
+  if (account === null || account === undefined || account === "" || !id) return "";
+  const held = readAccountLocal(account, PUBLISH_KEY(id));
+  if (held && KEY_SHAPE.test(held)) return held;
+  const key = freshKey();
+  return writeAccountLocal(account, PUBLISH_KEY(id), key) ? key : "";
+}
+
+export function forgetPublishKey(account, id) {
+  if (account === null || account === undefined || account === "" || !id) return;
+  clearAccountLocal(account, PUBLISH_KEY(id));
+}
+
+/* ── Check again ─────────────────────────────────────────────────────────
+
+   The question a doubtful publish leaves, asked on its own: POST
+   /api/listings/{id}/reconcile puts the open attempt to eBay and sends
+   nothing (no create, revise or end). Its `state`:
+
+     confirmed  eBay has it; the record now names the item (`listing_id`)
+     failed     eBay says it is not there; a publish may go
+     unknown    still can't tell; `retry_after` seconds before asking again
+     pending    a create is still on its way out
+     none       nothing was in doubt
+
+   The record as it is afterwards comes back too (`listing`, `status`).
+   Every state but unknown and pending settles the press the key was kept
+   for, so the key goes with it. */
+export const SETTLED_CHECKS = new Set(["confirmed", "failed", "none"]);
+
+export async function checkPublish(id, { account = null } = {}) {
+  const res = await postJson(`/api/listings/${id}/reconcile`, {});
+  if (SETTLED_CHECKS.has(res?.state)) forgetPublishKey(account, id);
+  return res;
+}
+
+/** "unknown" | "pending" while the record says an eBay create of this
+ *  listing is in doubt (the server's copy of its attempt ledger, on the
+ *  listing's eBay entry); "" otherwise. What a card or the editor reads
+ *  after a reload, on another device, or in a reinstalled app -- none of
+ *  which pressed the Publish that left it. */
+export function attemptInDoubt(listing) {
+  const state = listing?.marketplaces?.ebay?.attempt_state || "";
+  return state === "unknown" || state === "pending" ? state : "";
 }
 
 // A record whose listing is on eBay right now. Both spellings are in the

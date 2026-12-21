@@ -52,7 +52,7 @@ const PRICES = {
 };
 
 /** The pretend server with one draft in it, built from `over`. */
-function api(t, over = {}) {
+function api(t, over = {}, routes = {}) {
   const draft = t.listing(1, {
     ai_confidence: "medium",
     item_specifics: [
@@ -79,6 +79,7 @@ function api(t, over = {}) {
         { category_id: "11483", category_name: "Jeans", path: "Clothing > Men > Jeans" },
         { category_id: "57989", category_name: "Pants", path: "Clothing > Men > Pants" }] },
       "/api/prefs": { prefs: { allow_offers: 1, best_offer_auto_accept_pct: 90, best_offer_auto_decline_pct: 70 } },
+      ...routes,
     },
   });
 }
@@ -297,6 +298,61 @@ function unreadable(scope) {
 }
 
 export const legs = [
+  {
+    // The record's word that the last publish was never confirmed (the
+    // server's attempt ledger, copied onto the listing). The bar's one big
+    // button asks eBay about it instead of publishing, and what eBay said
+    // lands in the panel over the bar -- all of it a finger wide at 320px.
+    name: "a draft whose publish was never confirmed: the bar asks eBay instead of publishing",
+    devices: ["se", "iphone"],
+    themes: ["light", "dark"],
+    async run(t) {
+      const doubt = { ebay: { attempt_state: "unknown", attempt_id: "att-1" } };
+      const sent = { checks: 0, publishes: 0 };
+      const { page } = await openEditor(t, {
+        api: api(t, { marketplaces: doubt }, {
+          "/api/listings/d1/reconcile": () => {
+            sent.checks += 1;
+            return { body: {
+              marketplace: "ebay", state: "unknown", lookup: "early", retry_after: 90,
+              published: false, status: "draft",
+              message: "eBay doesn't show this listing yet, but a new listing can take a "
+                + "couple of minutes to appear. Check again shortly — don't publish it again yet.",
+              listing: t.listing(1, { marketplaces: doubt }) } };
+          },
+          "/api/publish": () => { sent.publishes += 1; return { body: { published: true } }; },
+        }),
+      });
+      const BAR = "[data-publish-bar]";
+      const said = await page.locator(BAR).textContent();
+      t.expect(/Not confirmed yet/.test(said), `the bar says "${said.slice(0, 80)}"`);
+      const labels = await page.locator(`${BAR} button`).allTextContents();
+      t.expect(!labels.some((l) => /^Publish( Live)?$/.test(l.trim())),
+        "the bar offers Publish over a publish that was never confirmed");
+      t.expect(labels.some((l) => l.trim() === "Check again"), "the bar has no Check again");
+      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the bar pushes the page sideways");
+      t.none(await page.evaluate((sel) => window.__phone.tapTargets({ scope: sel }), BAR),
+        "bar controls too small to tap");
+      t.none(await t.axe(page, { include: BAR }), "accessibility problems on the bar");
+      await t.shot(page, "never-confirmed-bar");
+
+      await page.locator(BAR).getByRole("button", { name: "Check again", exact: true }).tap();
+      await page.waitForFunction(() => /Still not confirmed/.test(
+        document.querySelector("[data-publish-result]")?.textContent || ""), null, { timeout: 8000 });
+      await page.waitForTimeout(400);   // the panel's entrance
+      t.expect(sent.checks === 1, `Check again asked ${sent.checks} times`);
+      t.expect(sent.publishes === 0, "Check again sent a publish");
+      const panel = await page.locator("[data-publish-result]").textContent();
+      t.expect(/doesn't show this listing yet/.test(panel), "the panel does not say what eBay answered");
+      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the answer pushes the page sideways");
+      t.none(await page.evaluate((sel) => window.__phone.tapTargets({ scope: sel }), BAR),
+        "controls under the answer too small to tap");
+      t.none(await page.evaluate((sel) => window.__phone.smallText({ scope: sel }), BAR),
+        "the answer's text too small to read");
+      await t.shot(page, "never-confirmed-answer");
+    },
+  },
+
   {
     name: "each card is a region named by a heading a phone can read",
     devices: ["se", "iphone"],

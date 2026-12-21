@@ -31,7 +31,7 @@ const MARKET = {
    in the order it arrived. `holdPublishes()` makes each publish wait until
    `release()`, to catch a card mid-flight; `refusePatches` makes a PATCH fail
    the way a busy server does. */
-function store(t, { drafts = 3, over = () => ({}), publish = null } = {}) {
+function store(t, { drafts = 3, over = () => ({}), publish = null, check = null } = {}) {
   const records = Array.from({ length: drafts }, (_, k) => ({
     id: `d${k + 1}`, status: "draft", title: `Draft ${k + 1}`, conflicts: [],
     // Newest first is the grid's order: d1 at the top.
@@ -50,6 +50,13 @@ function store(t, { drafts = 3, over = () => ({}), publish = null } = {}) {
       }
       const rec = records.find((r) => r.id === id);
       if (!rec) return { status: 404, body: { detail: "Not found." } };
+      // "Check again" (POST /api/listings/{id}/reconcile): `check(rec)`
+      // answers, and may settle the record the way the server would.
+      if (method === "POST" && path.endsWith("/reconcile")) {
+        s.log.push({ kind: "check", id });
+        const said = check ? check(rec) : { state: "unknown" };
+        return { body: { ...said, listing: rec.listing, status: rec.status } };
+      }
       if (method === "PATCH") {
         s.log.push({ kind: "patch", id, body });
         if (s.refusePatches) {
@@ -511,6 +518,45 @@ export const legs = [
       t.expect(/didn't answer in time/.test(text), "nothing says eBay didn't answer");
       t.expect(!!(await page.$(`${CARD("d1")} [data-draft-controls][inert]`)), "the card is not held while it is checked");
       await t.shot(page, "checking");
+    },
+  },
+
+  {
+    // The record's own word that a publish was never confirmed (the server's
+    // attempt ledger, copied onto the listing): what a card shows after a
+    // reload, with no publish pressed in this visit.
+    name: "a card whose publish was never confirmed offers Check again, a finger wide, and sends nothing",
+    devices: PHONES,
+    themes: ["light", "dark"],
+    async run(t) {
+      const s = store(t, {
+        drafts: 2,
+        over: (i) => (i === 1 ? { marketplaces: { ebay: { attempt_state: "unknown",
+                                                         attempt_id: "att-1" } } } : {}),
+        check: (rec) => {
+          rec.status = "published";
+          rec.listing = { ...rec.listing, ebay_listing_id: "110000000777", marketplaces: {} };
+          return { state: "confirmed", published: true, listing_id: "110000000777",
+                   message: "Found it: this listing is live on eBay." };
+        },
+      });
+      const { page } = await openList(t, s.api);
+      await bringIntoView(page, CONTROLS("d1"));
+      const said = await page.locator(CARD("d1")).textContent();
+      t.expect(/never confirmed the last publish/.test(said), "the card does not say its publish was never confirmed");
+      t.expect(await cardButton(page, "d1", "Publish").isDisabled(),
+        "Publish is armed on a card whose last publish is in doubt");
+      t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the doubtful card pushes the page sideways");
+      await controlsAreUsable(t, page, "the doubtful card");
+      t.none(await t.axe(page, { include: CARD("d1") }), "accessibility problems on the doubtful card");
+      await t.shot(page, "never-confirmed");
+
+      await cardButton(page, "d1", "Check again").tap();
+      await page.waitForFunction((sel) => !document.querySelector(sel), CARD("d1"), { timeout: 8000 });
+      t.expect(s.sent("check").length === 1, `Check again asked ${s.sent("check").length} times`);
+      t.expect(s.sent("publish").length === 0, "Check again sent a publish");
+      const text = await page.evaluate(() => document.body.textContent);
+      t.expect(/is live on eBay/.test(text), "nothing says the listing was found live");
     },
   },
 

@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import {
   FilePen, Rocket, PenLine, Trash2, X, Truck, AlertTriangle, Combine,
-  ChevronRight, Loader2,
+  ChevronRight, Loader2, RefreshCw,
 } from "lucide-react";
 import { api, pollJob, postJson } from "@/lib/api";
 import { cn, formatMoney } from "@/lib/utils";
@@ -22,7 +22,8 @@ import { DraftPriceEdit } from "./PriceQuickEdit";
 import { ShippingPolicySelect, useFulfillmentPolicies } from "./ShippingPolicySelect";
 import {
   MarketTargetChips, publishListing, usePublishTargets, publishTally,
-  UNCONFIRMED_PUBLISH, blocksEveryListing, refusalFix, resolveLostPublish,
+  UNCONFIRMED_PUBLISH, attemptInDoubt, blocksEveryListing, checkPublish,
+  refusalFix, resolveLostPublish,
 } from "./publishShared";
 import { blockerLabels, blockersFor, marketLabel, marketNames } from "./blockers";
 import {
@@ -226,8 +227,10 @@ export function DraftsStrip({ search = "", only = null, publishAll = false, empt
     metricsById, skippedDraftIds, toggleSkipDraft,
     listingsLayout, setListingsLayout,
     draftSelection, setDraftSelection,
-    etsyOptions,
+    etsyOptions, user,
   } = useApp();
+  // Whose publish key a card's publish goes out under (publishKeyFor).
+  const keyAccount = user?.id != null ? String(user.id) : null;
   const { confirm, toast } = useToast();
   const { selected, toggle, otherConnected, effectiveTargets } = usePublishTargets();
   // Which cards are held still, and the run's count: module state, so a run
@@ -440,6 +443,34 @@ export function DraftsStrip({ search = "", only = null, publishAll = false, empt
       .finally(() => releaseDrafts([item.id]));
   };
 
+  /* "Check again" on a card whose last publish was never confirmed -- by
+     this visit (draftUnanswered) or by the record, after a reload or on
+     another device (attemptInDoubt). The server asks eBay and sends nothing;
+     the card is held while it does, like any other wait on eBay. */
+  const checkOne = async (item) => {
+    if (draftHold(item.id)) return;
+    holdDrafts([item.id], "checking");
+    try {
+      const res = await checkPublish(item.id, { account: keyAccount });
+      if (res?.state === "confirmed") {
+        markUnanswered(item.id, false);
+        patchListing(item.id, { status: "published" });
+        toast(`“${short(titleOf(item))}” is live on eBay.`, { kind: "success" });
+      } else if (res?.state === "unknown" || res?.state === "pending") {
+        markUnanswered(item.id, true);
+        toast(res.message || UNCONFIRMED_PUBLISH, { kind: "warning" });
+      } else {
+        markUnanswered(item.id, false);
+        toast(res?.message || "Nothing is waiting on eBay.", { kind: "info" });
+      }
+      await loadListings({ quiet: true });
+    } catch (e) {
+      toast(`Couldn't check with eBay: ${e.message}`, { kind: "error" });
+    } finally {
+      releaseDrafts([item.id]);
+    }
+  };
+
   // Publish one saved draft, already read fresh (freshDraft). Returns whether
   // it went live; the caller owns the toast and the listings refresh, so a
   // bulk run does one of each at the end rather than one per item.
@@ -450,7 +481,8 @@ export function DraftsStrip({ search = "", only = null, publishAll = false, empt
     setFixes((f) => (f[item.id] ? { ...f, [item.id]: undefined } : f));
     markUnanswered(item.id, false);
     try {
-      const res = await publishListing(item.id, item.listing || {}, effectiveTargets);
+      const res = await publishListing(item.id, item.listing || {}, effectiveTargets,
+                                       "live", { account: keyAccount });
       // Move the card out of Drafts on the spot — the refresh below confirms
       // it, but a live listing must never linger under Drafts waiting for one.
       // The send-off is purely visual and runs alongside: it holds the card's
@@ -1110,7 +1142,14 @@ export function DraftsStrip({ search = "", only = null, publishAll = false, empt
           // the toast said it once and the card went on looking publishable.
           // This page's own verdict from a publish it just ran, else the one
           // the server recorded -- see lastRefusal for why both are read.
-          const refusal = lastRefusal(item, {
+          // A publish nobody could confirm: the record's word (it outlives
+          // this visit -- a reload, another device) or this visit's own.
+          // Above a refusal: the server keeps an old refusal's sentence
+          // through an unconfirmed publish, and "refused" over a listing
+          // that may be live is the line that gets it published twice.
+          const recordDoubt = attemptInDoubt(item.listing);
+          const doubt = recordDoubt || (draftUnanswered(item.id) ? "unknown" : "");
+          const refusal = doubt ? null : lastRefusal(item, {
             local: refused[item.id],
             inFlight: hold === "publishing" || hold === "checking" });
           const needsInfo = blockers.length > 0 || !!refusal;
@@ -1194,9 +1233,10 @@ export function DraftsStrip({ search = "", only = null, publishAll = false, empt
                     <Button variant="secondary" size="sm" className={cn(!list && "flex-1")}
                       onClick={() => publishOne(item)}
                       loading={hold === "publishing"}
-                      disabled={blockers.length > 0}
+                      disabled={blockers.length > 0 || !!recordDoubt}
                       title={blockers.length
                         ? `${marketNames(effectiveTargets)} won't take this yet — ${blockerLabels(blockers)}. Open Review & List to finish.`
+                        : recordDoubt ? "Its last publish was never confirmed — check again first."
                         : undefined}>
                       <Rocket aria-hidden className="max-[22rem]:hidden" /> Publish
                     </Button>
@@ -1257,16 +1297,28 @@ export function DraftsStrip({ search = "", only = null, publishAll = false, empt
                       <span className="min-w-0">Last publish refused: {refusal}</span>
                     </p>
                   )}
-                  {!blockers.length && !refusal && draftUnanswered(item.id) && !hold && (
-                    <p className={cn(
-                      "flex items-start gap-1.5 text-12 font-semibold text-ink-secondary",
-                      list ? "w-full order-last" : "mt-1.5")}>
-                      <AlertTriangle size={13} className="shrink-0 mt-px" aria-hidden />
-                      <span className="min-w-0">
-                        eBay never confirmed the last publish. Check your eBay store
-                        before publishing this again.
-                      </span>
-                    </p>
+                  {/* Straight under the Publish it holds back, in both
+                      layouts: not order-last like the lines around it, or a
+                      phone's list row puts the reason Publish is grey below
+                      the price and shipping, a screen away from it. */}
+                  {doubt && !hold && (
+                    <div className={cn("flex flex-col gap-1.5",
+                      list ? "w-full" : "mt-1.5")}>
+                      <p className="flex items-start gap-1.5 text-12 font-semibold text-ink-secondary">
+                        <AlertTriangle size={13} className="shrink-0 mt-px" aria-hidden />
+                        <span className="min-w-0">
+                          {doubt === "pending"
+                            ? "This is still being sent to eBay. Check again in a minute."
+                            : "eBay never confirmed the last publish. Check again before "
+                              + "publishing this again."}
+                        </span>
+                      </p>
+                      <Button variant="secondary" size="sm"
+                        className={cn("touch:min-h-12", !list && "w-full")}
+                        onClick={() => checkOne(item)}>
+                        <RefreshCw aria-hidden /> Check again
+                      </Button>
+                    </div>
                   )}
                   {!blockers.length && refusal && fixes[item.id] && (
                     <Button variant="primary" size="sm"

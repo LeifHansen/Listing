@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
-  Rocket, CheckCircle2, AlertTriangle, ArrowRight, Eye, ListChecks,
+  Rocket, CheckCircle2, AlertTriangle, ArrowRight, Eye, Info, ListChecks,
   RefreshCw, ExternalLink, Ban, Sparkles, X,
 } from "lucide-react";
 import { postJson } from "@/lib/api";
@@ -264,7 +264,11 @@ function ResultPanel({ w, onFix, onAction }) {
   }, [r, dismiss]);
   if (!r) return null;
   const multiOk = r.multi && Object.values(r.results || {}).every((res) => res.ok);
-  const publishedOk = !r.error && !r.multi
+  // A "Check again" that settled the doubt without finding the listing:
+  // eBay doesn't have it (Publish is the next step) or nothing was waiting.
+  // Information, not a warning and not a success -- nothing went live.
+  const cleared = !r.multi && r.checked && !r.error && !r.published;
+  const publishedOk = !cleared && !r.error && !r.multi
     && (r.published || r.draft || r.ebay_draft || r.dry_run || r.preflight);
   // A write whose answer never came back. The server sends it with
   // `error: true` and an issue beside `outcome_unknown` (ebay_provider
@@ -275,8 +279,9 @@ function ResultPanel({ w, onFix, onAction }) {
   // Neither done nor refused: above all the unknown above, where "we can't
   // tell — check eBay first" is the whole message and the only thing
   // standing between the seller and a duplicate.
-  const undecided = !r.multi && (unknown || (!r.error && !publishedOk));
-  const tone = (r.error && !multiOk) || undecided ? "warn" : "ok";
+  const undecided = !r.multi && !cleared && (unknown || (!r.error && !publishedOk));
+  const tone = cleared ? "info"
+    : (r.error && !multiOk) || undecided ? "warn" : "ok";
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -287,7 +292,8 @@ function ResultPanel({ w, onFix, onAction }) {
       className={cn(
         "relative rounded-card border-2 backdrop-blur shadow-float p-4 pr-11 bg-card/95",
         "max-h-[45dvh] overflow-y-auto",
-        tone === "warn" ? "border-warning/50" : "border-success/45",
+        tone === "warn" ? "border-warning/50"
+          : tone === "info" ? "border-line-strong" : "border-success/45",
       )}
     >
       {/* A real button, not a faint glyph: it was a 16px grey X in the
@@ -298,7 +304,7 @@ function ResultPanel({ w, onFix, onAction }) {
         onClick={dismiss}
         aria-label="Close the publish result"
         title="Close (Esc)"
-        className="absolute top-2.5 right-2.5 grid place-items-center size-9 rounded-full cursor-pointer border border-line bg-card text-ink-secondary shadow-card hover:text-ink hover:border-line-strong"
+        className="hit-48 absolute top-2.5 right-2.5 grid place-items-center size-9 rounded-full cursor-pointer border border-line bg-card text-ink-secondary shadow-card hover:text-ink hover:border-line-strong"
       >
         <X size={18} aria-hidden />
       </button>
@@ -329,14 +335,32 @@ function ResultPanel({ w, onFix, onAction }) {
         </div>
       )}
 
-      {undecided && (
-        <p className="font-bold text-sm text-ink flex items-start gap-2">
-          <AlertTriangle size={17} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
-          {unknown ? UNCONFIRMED_PUBLISH : (r.message || "This didn't go live.")}
-        </p>
+      {/* role=status around both lines: a Check again replaces them in
+          place, and the new answer is read out rather than left silent. */}
+      {(undecided || unknown) && (
+        <div role="status">
+          {undecided && (
+            <p className="font-bold text-sm text-ink flex items-start gap-2">
+              <AlertTriangle size={17} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
+              {/* After a Check again eBay did answer -- "not yet", or "can't
+                  say" -- so "didn't answer in time" would no longer be true. */}
+              {unknown ? (r.checked ? "Still not confirmed" : UNCONFIRMED_PUBLISH)
+                : (r.message || "This didn't go live.")}
+            </p>
+          )}
+          {unknown && r.message && r.message !== UNCONFIRMED_PUBLISH && (
+            <p className="mt-1.5 text-sm text-ink-secondary">{r.message}</p>
+          )}
+        </div>
       )}
-      {unknown && r.message && r.message !== UNCONFIRMED_PUBLISH && (
-        <p className="mt-1.5 text-sm text-ink-secondary">{r.message}</p>
+      {/* What a "Check again" (the bar's primary button while eBay is in
+          doubt) found when it was not the listing: role=status, so the answer
+          is read out when it replaces the warning. */}
+      {cleared && (
+        <p role="status" className="text-sm text-ink flex items-start gap-2">
+          <Info size={17} className="text-blue-ink shrink-0 mt-0.5" aria-hidden />
+          <span className="min-w-0">{r.message || "Nothing is waiting on eBay."}</span>
+        </p>
       )}
 
       {r.error && !r.multi && !unknown && (() => {
@@ -491,9 +515,20 @@ export function PublishBar({ w }) {
   // Not after an unconfirmed publish, though: that is no refusal, and "fix
   // what's above, then publish again" is the wrong thing to say about it.
   const lastUnknown = !!w.publishResult && outcomeUnknown(w.publishResult);
+  // The record says an eBay create of this listing is in doubt, though no
+  // result in memory says so: the editor was opened after a reload, on
+  // another device, or after the panel was closed. Unless a check in this
+  // visit has just settled it.
+  const settledHere = !!w.publishResult?.checked && !lastUnknown;
+  const recordDoubt = !settledHere && !w.publishResult?.published && !!w.publishDoubt;
+  // While eBay is in doubt the next step is to ask, not to publish: the
+  // server would send nothing anyway, and a Publish button beside "check
+  // first" says the opposite of the sentence next to it.
+  const ebayTargeted = !w.chipTargets || w.chipTargets.includes("ebay");
+  const askFirst = (lastUnknown || recordDoubt) && ebayTargeted && !!w.checkAgain;
   const lastRefused = !lastUnknown && !!(w.publishResult?.error && !w.publishResult?.preflight
     && !w.publishResult?.multi && (w.publishResult?.issues || []).length);
-  const doubt = lastRefused || lastUnknown;
+  const doubt = lastRefused || lastUnknown || recordDoubt;
 
   // A draft is saved on the way out, not discarded: autosave has been
   // sending edits all along (useListingForm) and this sends the rest, so
@@ -562,8 +597,19 @@ export function PublishBar({ w }) {
         // Only drawn when ready; a blocked bar shows the blocker chips.
         sub: "Edits update the live listing.",
       }
+    : askFirst
+      // Ahead of the blockers: a listing that may already be live is not
+      // "kept off eBay" by a field, and the next step is the same either way.
+      ? {
+          head: "Not confirmed yet",
+          sub: (lastUnknown ? w.publishResult?.state : w.publishDoubt) === "pending"
+            ? "This is still being sent to eBay. Check again in a minute."
+            : recordDoubt
+              ? "Its last publish was never confirmed. Check again to ask eBay before publishing."
+              : `Check your ${names} listings, or check again here, before publishing again.`,
+        }
     : {
-        head: ready ? (lastUnknown ? "Not confirmed yet"
+        head: ready ? (lastUnknown || recordDoubt ? "Not confirmed yet"
           : lastRefused ? `Not on ${names} yet` : "Ready to publish")
           : `${many} ${n === 1 ? "is" : "are"} keeping this off ${names}`,
         // Nothing to add to "Ready to publish" when the button beside it
@@ -619,7 +665,7 @@ export function PublishBar({ w }) {
             <span className="block text-15 sm:text-base font-bold text-ink leading-tight truncate">
               {status.head}
             </span>
-            {ready ? (
+            {ready || askFirst ? (
               status.sub && (
                 <span className="block text-13 text-ink-secondary leading-snug mt-0.5">
                   {status.sub}
@@ -674,9 +720,16 @@ export function PublishBar({ w }) {
               <Button variant="secondary" size="lg" onClick={askCancel} aria-label="Done editing">
                 Done
               </Button>
-              <Button variant="primary" size="lg" className="flex-1 sm:flex-none" onClick={() => w.publish("live")}>
-                <Rocket aria-hidden /> {liveLabel}
-              </Button>
+              {askFirst ? (
+                <Button variant="primary" size="lg" className="flex-1 sm:flex-none"
+                  onClick={w.checkAgain} loading={w.checking} disabled={w.checking}>
+                  <RefreshCw aria-hidden /> Check again
+                </Button>
+              ) : (
+                <Button variant="primary" size="lg" className="flex-1 sm:flex-none" onClick={() => w.publish("live")}>
+                  <Rocket aria-hidden /> {liveLabel}
+                </Button>
+              )}
             </>
           )}
         </span>

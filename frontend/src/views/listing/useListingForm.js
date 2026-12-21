@@ -19,7 +19,8 @@ import {
   descriptorsFor, fitDescriptors, nearestCondition, sameDescriptors,
 } from "@/lib/conditions";
 import {
-  publishListing, usePublishTargets, fixTargetFor, outcomeUnknown, UNCONFIRMED_PUBLISH,
+  attemptInDoubt, checkPublish, publishListing, usePublishTargets, fixTargetFor,
+  outcomeUnknown, UNCONFIRMED_PUBLISH,
 } from "./publishShared";
 import { blockersFor, weightOz } from "./blockers";
 import {
@@ -502,6 +503,9 @@ export function useListingForm() {
   const hiddenAt = useRef(0);
   // Whose device journal unsent edits go in (lib/editJournal).
   const account = user?.id != null ? String(user.id) : GUEST;
+  // Whose publish key a publish goes out under (publishShared.publishKeyFor):
+  // a signed-in seller's, or none.
+  const keyAccount = user?.id != null ? String(user.id) : null;
   // Only the seller's own edits start the timer. Opening a listing normalises
   // a few values on the way into the form (a blank row dropped, a number
   // parsed) and a diff of that against the server would save a listing
@@ -1415,7 +1419,8 @@ export function useListingForm() {
       setSession((s) => ({ ...s, listing }));
       // Same recipe the drafts strip and bulk queue use — see publishListing.
       // The editor is not allowed its own publish path.
-      const result = await publishListing(sessionId, listing, chipTargets, mode);
+      const result = await publishListing(sessionId, listing, chipTargets, mode,
+                                          { account: keyAccount });
       // publishListing saves before it publishes, so whatever else happened
       // the server holds `listing` now. The mirror too, at once: a clean draft
       // save closes the editor below, and its last flush on the way out must
@@ -1511,7 +1516,53 @@ export function useListingForm() {
     }
   })(), [collect, sessionId, setSession, loadListings, openListings, patchListing,
       toast, chipTargets, activeBulk, rememberSaved, beginPublishing,
-      endPublishing, set, saved, checkAgainstServer]);
+      endPublishing, set, saved, checkAgainstServer, keyAccount]);
+
+  // "Check again": what became of a publish nobody could confirm, asked of
+  // eBay through the server, with nothing sent (publishShared.checkPublish).
+  // The answer lands where the doubt was shown -- the result panel -- and
+  // the record it comes back with becomes the editor's server copy, so the
+  // next save diffs against the listing as it now stands (on eBay, if it
+  // was found) instead of reading its own check as someone else's edit.
+  const [checking, setChecking] = useState(false);
+  const checkAgain = useCallback(() => once("check-publish", async () => {
+    const id = sessionId;
+    setChecking(true);
+    try {
+      const res = await checkPublish(id, { account: keyAccount });
+      if (res?.listing && seededFor.current === id) takeServerCopy(res.listing);
+      if (res?.state === "confirmed") {
+        setPublishResult({ published: true, checked: true,
+                           listing_id: res.listing_id, url: res.url,
+                           message: res.message });
+        patchListing(id, { status: "published" });
+        setSession((s) => (s && s.sessionId === id
+          ? { ...s, status: "published",
+              listing: res.listing ? { ...(s.listing || {}), ...res.listing } : s.listing }
+          : s));
+        if (res.record_warning) toast(res.record_warning, { kind: "warning" });
+      } else if (res?.state === "unknown" || res?.state === "pending") {
+        setPublishResult({ error: true, outcome_unknown: true, checked: true,
+                           state: res.state, message: res.message,
+                           retry_after: res.retry_after });
+      } else {
+        // Not on eBay (failed), or nothing was in doubt (none): the bar goes
+        // back to Publish, and the panel says which.
+        setPublishResult({ checked: true, state: res?.state || "none",
+                           message: res?.message || "" });
+      }
+      loadListings({ quiet: true });
+    } catch (e) {
+      toast(`Couldn't check with eBay: ${e.message}`, { kind: "error" });
+    } finally {
+      setChecking(false);
+    }
+  })(), [sessionId, keyAccount, takeServerCopy, patchListing, setSession, toast,
+      loadListings]);
+  // The record's own word that an eBay create of this listing is in doubt:
+  // what the bar shows after a reload, on another device, or in a reinstalled
+  // app, where no publish result is in memory to say it.
+  const publishDoubt = attemptInDoubt(saved);
 
   // End (withdraw) the live listing everywhere it's live. Once it is live
   // nowhere the listing has ended, and the server settles the record: the
@@ -2303,6 +2354,7 @@ export function useListingForm() {
     aiBusy,
     marketTargets, toggleMarketTarget, chipTargets,
     publish, publishResult, runPreflight, dismissPublishResult,
+    checkAgain, checking, publishDoubt,
     fixTarget, setFixTarget, fixLevel,
     refine,
     suggestCategories, catSuggestions, chooseCategory,
