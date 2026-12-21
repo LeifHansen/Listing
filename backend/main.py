@@ -6841,7 +6841,9 @@ def _run_upload_more_job(job_id: str, session_id: str,
     # whole copy when it saw this job end -- so a phone that slept through
     # the job left processed photos on no listing, and one that didn't put
     # its minutes-old copy over whatever changed meanwhile. The answer
-    # carries the list as stored, and the revision, for the client to adopt.
+    # carries the list as stored, and the revision, for the client to adopt,
+    # and says `attached: True` -- the client looks for that word, and without
+    # it falls back to reading the listing and saving it whole.
     attached = listing_writes.append_images(session_id, new_names,
                                             user_id=uid, store=db)
     # optimize_results carries each photo's bg_error, exactly as /api/upload
@@ -6850,7 +6852,7 @@ def _run_upload_more_job(job_id: str, session_id: str,
     # And its turn, for the same reason the other way round: a photo the
     # orientation pass turned is a photo the seller did not see change.
     _bulk_set(job_id, done=True, phase="done", result={
-        **({"images": list(attached.get("images") or []),
+        **({"attached": True, "images": list(attached.get("images") or []),
             **listing_writes.revision_of(attached)} if attached else {}),
         "added": new_names, "optimized": storage.list_optimized(session_id),
         "optimize_results": [

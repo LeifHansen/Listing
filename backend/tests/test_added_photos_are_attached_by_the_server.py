@@ -94,6 +94,10 @@ def test_the_new_photos_are_on_the_listing_when_the_job_ends(shop):
     assert result["added"] == ["img_001.jpg", "img_002.jpg"]
     assert result["images"] == want
     assert result["rev"] == row["rev"]
+    # The word the client acts on (useListingForm.js). Without it the client
+    # reads the listing back and saves its whole copy, the save this job's
+    # attach exists to replace.
+    assert result["attached"] is True
 
 
 def test_what_changed_on_the_listing_meanwhile_is_kept(shop):
@@ -132,6 +136,7 @@ def test_photos_for_a_listing_with_no_row_yet_are_left_to_the_draft(shop):
     assert job.get("done") and not job.get("error"), job
     assert job["result"]["added"] == ["img_001.jpg", "img_002.jpg"]
     assert "images" not in job["result"]
+    assert "attached" not in job["result"]
     assert db.get_listing(sid) is None
 
 
