@@ -39,12 +39,15 @@ DEFINED = [(path.relative_to(MAIN.parent), n)
 FUNCS = {n.name: n for _where, n in DEFINED}
 WHERE = {n.name: where for where, n in DEFINED}
 
-# Two of the three shapes an ownership check takes in this file: the shared
-# helper, and the inline comparison for a handler that already holds the
-# record. The third — threading the caller's identity into the lookup so the
-# QUERY is scoped — cannot be a substring match, because the same expression
-# appears in log lines that check nothing; _scopes_a_call below finds it.
-OWNERSHIP = re.compile(r"deps\.assert_session_owner"
+# Three of the four shapes an ownership check takes in this file: the shared
+# helper, the media routes' own guard (services/media_access.authorize, which
+# also lets a signed link or a published listing's photo through -- pinned at
+# its far end below), and the inline comparison for a handler that already
+# holds the record. The fourth -- threading the caller's identity into the
+# lookup so the QUERY is scoped -- cannot be a substring match, because the
+# same expression appears in log lines that check nothing; _scopes_a_call
+# below finds it.
+OWNERSHIP = re.compile(r"deps\.assert_session_owner|media_access\.authorize\("
                        r"|\['user_id'\] != |\.get\('user_id'\) != ")
 
 # How this file spells "who is asking". signed_in_uid is the same id with a
@@ -70,21 +73,6 @@ SCOPED_ARGS = {"session_id", "listing_id", "record_id", "sid",
 # Each needs a reason, and the reason is asserted below — an exemption that
 # stops being true has to fail here rather than sit in a comment.
 EXEMPT = {
-    "media":
-        "The public photo URL. eBay's own ingestion fetches it with no "
-        "cookie, so it cannot require a session; `name` is contained "
-        "against traversal and nothing else is read.",
-    "media_video":
-        "The listing's video, played by a <video> tag. Same constraint as "
-        "`media` above and a DIFFERENT reason, so it is written out rather "
-        "than borrowed: eBay never fetches this URL (a video is PUSHED "
-        "through the Media API and referenced by the id eBay mints, not "
-        "pulled from a link), but the native shell authenticates with a "
-        "bearer token and a <video src> carries no header — so requiring a "
-        "session would leave every video unplayable in the app. It exposes "
-        "nothing a session id did not already expose: the same id serves "
-        "that listing's photos from `media`, and `name` is checked against "
-        "storage.safe_video_name before any path is built from it.",
     "tokens_confirm":
         "`session_id` is a Stripe Checkout session, not a listing session — "
         "a different namespace. It requires a login and confirms against "
@@ -341,6 +329,28 @@ def test_the_delete_is_scoped_in_the_query_itself():
     # And the route still hands it a uid rather than defaulting to None.
     route = ast.unparse(FUNCS["delete_listing"])
     assert "db.delete_listing(listing_id, deps.uid(request))" in route
+
+
+def test_the_media_guard_compares_the_owner():
+    """The four /media handlers are seen as guarded because they call
+    media_access.authorize. That is only a check while the decision behind
+    it compares the listing's owner with the caller -- and the media routes
+    were the last exemptions in this file, because for years they had no
+    check at all (eBay's ingestion and a native <img> carry no session).
+    Pin the far end, as the delete and the job readers are pinned."""
+    src = (MAIN.parent / "services" / "media_access.py").read_text()
+    fns = {n.name: n for n in ast.parse(src).body
+           if isinstance(n, ast.FunctionDef)}
+    assert "decide(" in ast.unparse(fns["authorize"]), \
+        "media_access.authorize no longer asks decide()"
+    decide = ast.unparse(fns["decide"])
+    assert "caller == owner" in decide, \
+        "media_access.decide no longer compares the caller with the owner"
+    assert "_ticket_opens(ticket, owner, now)" in decide, \
+        "a media ticket is no longer checked against the listing's owner"
+    for name in ("media", "media_video", "media_photo_by_ticket",
+                 "media_video_by_ticket"):
+        assert name in SCOPED and name not in EXEMPT, name
 
 
 def test_the_job_readers_actually_use_the_uid_they_are_given():

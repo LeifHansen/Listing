@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 
 import pytest
 
@@ -184,14 +185,28 @@ def test_logged_out_there_is_nothing_to_export(dbmod):
 
 def test_a_listing_made_here_exports_a_link_to_every_photo(seller):
     """App-created listings hold FILENAMES. A filename in a spreadsheet is
-    useless; what goes in the file is the public URL that serves it — the
-    same /media URL eBay is handed at publish."""
+    useless; what goes in the file is the public URL that serves it — for a
+    published listing, its plain /media URL, public for as long as the
+    listing is."""
     _, rows, _ = _rows(seller)
     row = {r["id"]: r for r in rows}["sess-live"]
     links = row["image_urls"].split(listing_export.MULTI_SEP)
     assert links == ["http://testserver/media/sess-live/optimized/a.jpg",
                      "http://testserver/media/sess-live/optimized/b.jpg"]
     assert row["image_count"] == "2"
+
+
+def test_a_drafts_photo_links_are_signed_so_they_open_without_a_login(seller):
+    """A draft's photos are the seller's own (services/media_access), and the
+    file goes to whoever she hands it to -- an accountant has no login here.
+    So a draft's links carry a signature, the way eBay is handed them at
+    publish, and open the photo for about a week without one."""
+    _, rows, _ = _rows(seller)
+    row = {r["id"]: r for r in rows}["sess-draft"]
+    (link,) = row["image_urls"].split(listing_export.MULTI_SEP)
+    plain, _, query = link.partition("?")
+    assert plain == "http://testserver/media/sess-draft/optimized/c.jpg"
+    assert re.fullmatch(r"sig=[0-9a-f]{40}", query), link
 
 
 def test_an_imported_listing_exports_ebays_own_photo_urls(seller):

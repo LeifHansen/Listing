@@ -760,3 +760,89 @@ def clean_stop_recorded() -> bool:
         return (_mirror_dir() / CLEAN_STOP).exists()
     except OSError:
         return False
+
+
+# --- a deleted account's jobs (package media-pipeline) -----------------------
+
+# The owner a deleted account's job is left with. Never a real account id, and
+# set, so `snapshot` and every other reader refuse it to everyone.
+_FORGOTTEN_UID = "(deleted account)"
+
+
+class _Forgotten(dict):
+    """A deleted account's job record, left in memory only so that a worker
+    still holding the job sees the stop at its next checkpoint.
+
+    It takes nothing new. The item a worker had in flight still reports in
+    when it finishes (`update` with its title, the listing it saved), and a
+    plain record would carry that onto the volume again, under the mirror
+    the deletion has just removed."""
+
+    def __setitem__(self, key, value) -> None:
+        if key == "_rev":  # the stores' own bookkeeping, not content
+            super().__setitem__(key, value)
+
+    def update(self, *_args, **_kwargs) -> None:
+        return None
+
+
+def forget_user(uid: str) -> int:
+    """Remove what the job store holds about a deleted account. Returns how
+    many job records went. Never raises.
+
+    A record names its account (`_uid`) and carries the drafted titles, the
+    item notes and the search answers, in memory and in its mirror on the
+    volume, and mirrors are pruned only at boot, after a week. So each of
+    the account's jobs in memory is stopped as Stop stops one (a worker
+    walks away at its next checkpoint), keeps nothing but that (see
+    _Forgotten), can no longer be read by anyone, and loses its mirror, with
+    a write of it already on its way dropped. Mirrors an earlier boot wrote,
+    which this process never loaded, are read and removed when they are the
+    account's.
+    """
+    if not uid:
+        return 0
+    gone: list[str] = []
+    with _LOCK:
+        for job_id, job in list(_JOBS.items()):
+            if job.get("_uid") != uid:
+                continue
+            _JOBS[job_id] = _Forgotten(
+                id=job_id, kind=job.get("kind"), phase="stopped", done=True,
+                cancelled=True, _cancel=True, _uid=_FORGOTTEN_UID,
+                _rev=job.get("_rev", 0) + 1)
+            _SNAPSHOTS.pop(job_id, None)
+            _BRIEFS.pop(job_id, None)
+            gone.append(job_id)
+        # Newer than every snapshot taken so far, so a mirror write of one of
+        # these jobs that is still on its way lands as stale and is dropped.
+        fence = next(_SEQ)
+    with _MIRROR_LOCK:
+        for job_id in gone:
+            _WRITTEN[job_id] = fence
+            try:
+                _mirror_path(job_id).unlink(missing_ok=True)
+            except Exception as exc:  # noqa: BLE001 - the rest still go
+                log.warning("jobstore: couldn't remove the mirror of %s: %s",
+                            job_id, exc)
+    older = 0
+    try:
+        paths = sorted(_mirror_dir().glob("*.json"))
+    except Exception:  # noqa: BLE001 - no mirror directory yet
+        paths = []
+    for path in paths:
+        try:
+            record = json.loads(path.read_text())
+        except Exception:  # noqa: BLE001 - torn, or removed meanwhile
+            continue
+        if not isinstance(record, dict) or record.get("_uid") != uid:
+            continue
+        try:
+            with _MIRROR_LOCK:
+                path.unlink(missing_ok=True)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("jobstore: couldn't remove %s: %s", path.name, exc)
+            continue
+        if record.get("id") not in gone:
+            older += 1
+    return len(gone) + older

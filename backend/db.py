@@ -184,6 +184,10 @@ class DeletionNotice(Base):
     received_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[Optional[_dt.datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True)
+    # When a failed notice is next tried. NULL means now, which is where
+    # every notice starts; see erasure_retry_delay.
+    next_attempt_at: Mapped[Optional[_dt.datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True)
 
 
 class MediaPurge(Base):
@@ -203,8 +207,10 @@ class MediaPurge(Base):
     be detected later.
 
     Rows are deleted on success, so the table is a work queue and its size is
-    the backlog. A row that keeps failing keeps its place — there is no
-    give-up count, because nothing else remembers these objects exist.
+    the backlog. A row that keeps failing keeps its row — there is no
+    give-up count, because nothing else remembers these objects exist — but
+    not its place: it waits longer between tries and goes behind rows that
+    have been tried less (see pending_media_purges).
     """
 
     __tablename__ = "media_purges"
@@ -217,6 +223,10 @@ class MediaPurge(Base):
     attempts: Mapped[int] = mapped_column(default=0)
     last_error: Mapped[str] = mapped_column(String(255), default="")
     requested_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+    # When a purge that failed is next tried. NULL means now, which is where
+    # every row starts; see erasure_retry_delay.
+    next_attempt_at: Mapped[Optional[_dt.datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True)
 
 
 # A Shop Mode scan, before the seller has decided to buy the thing in their
@@ -956,6 +966,14 @@ _MIGRATIONS = (
     # The listing's revision (ListingRecord.rev). DEFAULT 0 so every row that
     # predates it reads as revision 0 and moves to 1 on its next write.
     "ALTER TABLE listings ADD COLUMN rev INTEGER DEFAULT 0",
+
+    # The erasure queue's retry schedule (package media-pipeline): when a
+    # failed photo purge or eBay deletion notice is next tried. Nullable with
+    # no default: NULL means "now", which is every row on the day this ships.
+    "ALTER TABLE media_purges ADD COLUMN next_attempt_at "
+    "TIMESTAMP WITH TIME ZONE",
+    "ALTER TABLE ebay_deletion_notices ADD COLUMN next_attempt_at "
+    "TIMESTAMP WITH TIME ZONE",
 )
 
 
@@ -2347,6 +2365,13 @@ def delete_user(user_id: str) -> Optional[list[str]]:
             # commit there is a window — small, but the state it produces
             # (rows gone, debt unrecorded) is undetectable afterwards.
             _queue_media_purges(s, user_id, listing_ids)
+            # The error log keeps the bug and loses the person: the row
+            # outlives the account on purpose (see ErrorEvent), the id that
+            # ties it to someone does not.
+            s.execute(update(ErrorEvent).where(ErrorEvent.user_id == user_id)
+                      .values(user_id=""))
+            # Tables other packages keep per account (see the seam).
+            _erase_account_extras(s, user_id, listing_ids)
             s.commit()
             return listing_ids
     except Exception as exc:  # noqa: BLE001 - reported, not swallowed
@@ -2392,21 +2417,40 @@ def _queue_media_purges(session, user_id: str, listing_ids: list[str]) -> None:
               "last_error": "", "requested_at": now} for lid in batch])
 
 
-def pending_media_purges(limit: int = 500) -> list[dict]:
-    """Photos still owed an erasure, oldest first. `[]` on a read failure --
-    the pass simply runs again later, and inventing work is worse than
-    skipping a round."""
+def pending_media_purges(limit: int = 500, *, due: bool = False,
+                         stuck_first: bool = False) -> list[dict]:
+    """Photos still owed an erasure, least-tried first. `[]` on a read
+    failure -- the pass simply runs again later, and inventing work is worse
+    than skipping a round.
+
+    Least-tried first, then oldest: read oldest-first, a few hundred rows
+    the bucket will never delete filled every page for ever and nothing
+    behind them was attempted. `due` leaves out rows still waiting out a
+    retry delay (the drain pass asks for that); the default is every row
+    owed, which is what the operator and the count see. `stuck_first` turns
+    the order round for the console, where the most-failed rows are the
+    ones to look at."""
     try:
         eng = _get_engine()
         if eng is None:
             return []
         with Session(eng) as s:
+            q = select(MediaPurge)
+            if due:
+                q = q.where(or_(MediaPurge.next_attempt_at.is_(None),
+                                MediaPurge.next_attempt_at <= _now()))
+            tries = (MediaPurge.attempts.desc() if stuck_first
+                     else MediaPurge.attempts.asc())
             rows = s.execute(
-                select(MediaPurge).order_by(MediaPurge.requested_at.asc())
+                q.order_by(tries, MediaPurge.requested_at.asc(),
+                           MediaPurge.listing_id.asc())
                 .limit(limit)).scalars().all()
             return [{"listing_id": r.listing_id, "user_id": r.user_id or "",
                      "attempts": r.attempts or 0,
-                     "last_error": r.last_error or ""} for r in rows]
+                     "last_error": r.last_error or "",
+                     "requested_at": _iso_utc(r.requested_at),
+                     "next_attempt_at": _iso_utc(r.next_attempt_at)}
+                    for r in rows]
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: pending_media_purges failed: {exc}")
         return []
@@ -2479,7 +2523,9 @@ def finish_media_purge(listing_id: str) -> None:
 def note_media_purge_failure(listing_id: str, error: str) -> None:
     """Count an attempt and keep the row. There is deliberately no give-up
     threshold: nothing else remembers these objects exist, so a purge that
-    stops being retried is a purge that never happens."""
+    stops being retried is a purge that never happens. What it does get is
+    a wait before the next try (erasure_retry_delay), so a row that fails
+    every time stops being retried on every pass."""
     try:
         eng = _get_engine()
         if eng is None:
@@ -2490,6 +2536,7 @@ def note_media_purge_failure(listing_id: str, error: str) -> None:
                 return
             row.attempts = (row.attempts or 0) + 1
             row.last_error = (error or "")[:255]
+            row.next_attempt_at = _now() + erasure_retry_delay(row.attempts)
             s.commit()
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: note_media_purge_failure failed: {exc}")
@@ -2635,29 +2682,52 @@ def finish_deletion_notice(notification_id: str, state: str,
             row.state = state
             row.attempts = (row.attempts or 0) + 1
             row.last_error = (last_error or "")[:255]
-            row.completed_at = _now() if state in ("done", "no_match") else None
+            finished = state in ("done", "no_match")
+            row.completed_at = _now() if finished else None
+            if finished:
+                # The notice is about a person who asked eBay to forget
+                # them. Carried out, the record that it happened keeps its
+                # digest and loses their id; a failed one keeps it, because
+                # the retry has to know whose data to look for.
+                row.ebay_user_id = ""
+            # A notice still owed waits before its next try, like a purge.
+            row.next_attempt_at = (None if finished else
+                                   _now() + erasure_retry_delay(row.attempts))
             s.commit()
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: finish_deletion_notice failed: {exc}")
 
 
-def pending_deletion_notices(limit: int = 100) -> list[dict]:
+def pending_deletion_notices(limit: int = 100, *, due: bool = False,
+                             stuck_first: bool = False) -> list[dict]:
     """Notices accepted but not yet completed — what a restart has to pick
-    back up, and what an operator alert should be counting."""
+    back up, and what an operator alert should be counting.
+
+    Least-tried first, then oldest, for the reason pending_media_purges
+    gives; `due` and `stuck_first` mean what they mean there."""
     try:
         eng = _get_engine()
         if eng is None:
             return []
         with Session(eng) as s:
+            q = (select(DeletionNotice)
+                 .where(DeletionNotice.state.in_(("pending", "failed"))))
+            if due:
+                q = q.where(or_(DeletionNotice.next_attempt_at.is_(None),
+                                DeletionNotice.next_attempt_at <= _now()))
+            tries = (DeletionNotice.attempts.desc() if stuck_first
+                     else DeletionNotice.attempts.asc())
             rows = s.execute(
-                select(DeletionNotice)
-                .where(DeletionNotice.state.in_(("pending", "failed")))
-                .order_by(DeletionNotice.received_at)
+                q.order_by(tries, DeletionNotice.received_at.asc(),
+                           DeletionNotice.notification_id.asc())
                 .limit(limit)).scalars().all()
             return [{"notification_id": r.notification_id,
                      "ebay_user_id": r.ebay_user_id,
                      "state": r.state, "attempts": r.attempts,
-                     "last_error": r.last_error} for r in rows]
+                     "last_error": r.last_error,
+                     "received_at": _iso_utc(r.received_at),
+                     "next_attempt_at": _iso_utc(r.next_attempt_at)}
+                    for r in rows]
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: pending_deletion_notices failed: {exc}")
         return []
@@ -5889,3 +5959,310 @@ def forget_publish_attempts(user_id: str) -> int:
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: forget_publish_attempts failed: {exc}")
         return 0
+
+
+# --- media pipeline: the erasure queue's schedule and its alarm -------------
+# (package media-pipeline. The queue tables are DeletionNotice and MediaPurge
+# above; services/deletion_queue.py is the pass that drains them.)
+
+def _iso_utc(value) -> Optional[str]:
+    """A stored timestamp as ISO-8601 in UTC, or None. SQLite hands back the
+    UTC wall time without its zone, Postgres with it; both read the same."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=_dt.timezone.utc)
+    return value.isoformat()
+
+
+def erasure_retry_delay(attempts: int,
+                        jitter: Optional[float] = None) -> _dt.timedelta:
+    """How long an erasure that has failed `attempts` times waits before its
+    next try: ERASURE_RETRY_FIRST_MINUTES (15) after the first failure,
+    doubling, never more than ERASURE_RETRY_MAX_HOURS (24). Never infinite:
+    nothing else remembers these objects, so a purge that stops being tried
+    is a purge that never happens.
+
+    Up to half is taken off at random (`jitter` in [0, 1] picks where; 1 is
+    the full delay), so a crowd of rows that failed together in one outage
+    does not come due again in the same second.
+    """
+    import random
+
+    first = _dt.timedelta(minutes=max(1, int(config.ERASURE_RETRY_FIRST_MINUTES)))
+    cap = _dt.timedelta(hours=max(1, int(config.ERASURE_RETRY_MAX_HOURS)))
+    doublings = min(max(int(attempts or 1), 1) - 1, 30)
+    full = min(first * (2 ** doublings), cap)
+    if jitter is None:
+        jitter = random.random()
+    return full * (0.5 + 0.5 * min(1.0, max(0.0, float(jitter))))
+
+
+def make_erasures_due() -> int:
+    """Bring every erasure that is waiting out a retry delay forward to now.
+    Boot and the operator's "run now" call it: both mean "try everything",
+    and a deploy is often the fix the waiting rows were waiting for.
+    Returns how many rows moved. RAISES StorageUnavailable."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return 0
+        with Session(eng) as s:
+            moved = s.execute(
+                update(MediaPurge).where(MediaPurge.next_attempt_at.is_not(None))
+                .values(next_attempt_at=None)).rowcount or 0
+            moved += s.execute(
+                update(DeletionNotice)
+                .where(DeletionNotice.state.in_(("pending", "failed")),
+                       DeletionNotice.next_attempt_at.is_not(None))
+                .values(next_attempt_at=None)).rowcount or 0
+            s.commit()
+            return int(moved)
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: make_erasures_due failed: {exc}")
+        raise StorageUnavailable("could not bring the erasure queue forward") from exc
+
+
+def erasure_overdue(hours: int = 24) -> dict:
+    """The erasures that have waited longer than `hours`: how many of each
+    kind, and when the oldest of them was asked for (None when nothing is
+    overdue). RAISES StorageUnavailable: zero overdue is a clean bill on a
+    promise made to somebody, and a failed read must not be able to say it.
+    """
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return {"media_purges": 0, "deletion_notices": 0,
+                    "oldest_requested_at": None}
+        cutoff = _now() - _dt.timedelta(hours=max(1, int(hours)))
+        owed_notice = (DeletionNotice.state.in_(("pending", "failed")),
+                       DeletionNotice.received_at < cutoff)
+        with Session(eng) as s:
+            media, oldest_media = s.execute(
+                select(func.count(), func.min(MediaPurge.requested_at))
+                .where(MediaPurge.requested_at < cutoff)).one()
+            notices, oldest_notice = s.execute(
+                select(func.count(), func.min(DeletionNotice.received_at))
+                .where(*owed_notice)).one()
+        oldest = [t if t.tzinfo else t.replace(tzinfo=_dt.timezone.utc)
+                  for t in (oldest_media, oldest_notice) if t is not None]
+        return {"media_purges": int(media or 0),
+                "deletion_notices": int(notices or 0),
+                "oldest_requested_at": _iso_utc(min(oldest)) if oldest else None}
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: erasure_overdue failed: {exc}")
+        raise StorageUnavailable("could not read how long the erasures have waited") from exc
+
+
+# The rest of the media pipeline's section: what an account deletion reaches
+# beyond the tables above, the queue's housekeeping, and the reads other
+# modules use instead of this module's private engine and models.
+
+# Tables other packages keep per account. Named, not imported: each arrives
+# with its own package at the merge, and delete_user has to reach it without
+# either package editing the other's lines. A name this build's schema does
+# not have is skipped.
+#
+# session_owners (package consistency) records who an upload session belongs
+# to before its first listing row exists. Those sessions hold photos -- an
+# unsaved upload's originals, GPS and all -- that no listing row names, so
+# their ids are queued for erasure with the account's listings before the
+# rows go (see _erase_account_extras).
+#
+# The AI-consent record (package ai-guard) belongs here too once its table
+# exists: add its name, keyed by `user_id`, to _ACCOUNT_TABLES_ELSEWHERE.
+# password_resets (package auth-limits) needs no entry: that package gives
+# it its own line in delete_user.
+_UPLOAD_OWNER_TABLE = "session_owners"
+_ACCOUNT_TABLES_ELSEWHERE: tuple[str, ...] = (_UPLOAD_OWNER_TABLE,)
+
+
+def _erase_account_extras(session, user_id: str,
+                          listing_ids: list[str]) -> list[str]:
+    """Inside delete_user's transaction: queue the account's unsaved uploads
+    for erasure and clear the other packages' per-account rows. Returns the
+    upload session ids queued.
+
+    An upload session that a listing row still names is someone else's
+    listing (the account's own rows are already gone by now), so its photos
+    are never queued from here. Raises, like the rest of delete_user: a
+    deletion that cannot record what it owes does not happen."""
+    tables = Base.metadata.tables
+    queued: list[str] = []
+    owners = tables.get(_UPLOAD_OWNER_TABLE)
+    if (owners is not None and "user_id" in owners.c
+            and "session_id" in owners.c):
+        held = set(listing_ids)
+        sessions = [sid for sid in session.execute(
+            select(owners.c.session_id).where(owners.c.user_id == user_id)
+        ).scalars().all() if sid and sid not in held]
+        for start in range(0, len(sessions), _PURGE_BATCH):
+            batch = sessions[start:start + _PURGE_BATCH]
+            listed = set(session.execute(
+                select(ListingRecord.id).where(ListingRecord.id.in_(batch))
+            ).scalars().all())
+            queued.extend(sid for sid in batch if sid not in listed)
+        if queued:
+            _queue_media_purges(session, user_id, queued)
+    for name in _ACCOUNT_TABLES_ELSEWHERE:
+        table = tables.get(name)
+        if table is not None and "user_id" in table.c:
+            session.execute(delete(table).where(table.c.user_id == user_id))
+    return queued
+
+
+def queue_media_purges(listing_ids: list[str], user_id: str = "") -> int:
+    """Record that these sessions' photos are owed an erasure, so the
+    deletion queue's strict, retried pass owns them. Returns how many were
+    queued. RAISES StorageUnavailable: the caller is about to forget the
+    objects, and must not do so unless this landed.
+
+    For the orphan sweep (an abandoned upload's bucket copy, which no row
+    names once its directory is gone) and anything else that removes the
+    last record of stored photos. A row already queued is re-armed."""
+    ids = sorted({str(i) for i in listing_ids if i})
+    if not ids:
+        return 0
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return 0
+        with Session(eng) as s:
+            _queue_media_purges(s, user_id or "", ids)
+            s.commit()
+        return len(ids)
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: queue_media_purges failed: {exc}")
+        raise StorageUnavailable("could not record the photos still owed an "
+                                 "erasure") from exc
+
+
+def media_purge_pending(listing_id: str) -> bool:
+    """Whether this session's photos are owed an erasure (an account that
+    was deleted, an upload that was abandoned). False with no database.
+    RAISES StorageUnavailable: the media routes refuse to serve rather than
+    guess when they cannot tell."""
+    if not listing_id:
+        return False
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return False
+        with Session(eng) as s:
+            return s.get(MediaPurge, listing_id) is not None
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: media_purge_pending failed: {exc}")
+        raise StorageUnavailable("could not read the erasure queue") from exc
+
+
+# How many finished notices one prune statement removes. A batch, so the
+# first prune after this ships (a backlog of every notice eBay ever sent)
+# never holds one long delete on a table the notice endpoint writes to.
+_NOTICE_PRUNE_BATCH = 500
+
+
+def prune_deletion_notices(days: int) -> int:
+    """Remove eBay deletion notices finished more than `days` ago. Returns
+    how many went. RAISES StorageUnavailable.
+
+    Only `done` and `no_match`: a notice still pending or failed is a promise
+    not yet kept, at any age. A redelivery of a pruned notice is recorded
+    afresh and carried out again, which is harmless: the purge is idempotent
+    and finds nothing left to erase."""
+    if days <= 0:
+        return 0
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return 0
+        cutoff = _now() - _dt.timedelta(days=int(days))
+        gone = 0
+        with Session(eng) as s:
+            while True:
+                ids = s.execute(
+                    select(DeletionNotice.notification_id)
+                    .where(DeletionNotice.state.in_(("done", "no_match")),
+                           DeletionNotice.completed_at.is_not(None),
+                           DeletionNotice.completed_at < cutoff)
+                    .limit(_NOTICE_PRUNE_BATCH)).scalars().all()
+                if not ids:
+                    return gone
+                s.execute(delete(DeletionNotice)
+                          .where(DeletionNotice.notification_id.in_(ids)))
+                s.commit()
+                gone += len(ids)
+                if len(ids) < _NOTICE_PRUNE_BATCH:
+                    return gone
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: prune_deletion_notices failed: {exc}")
+        raise StorageUnavailable("could not prune the finished deletion "
+                                 "notices") from exc
+
+
+def owed_refund_state(user_id: str, entry_id: str) -> str:
+    """What the ledger says about a refund that could not be paid.
+
+    "payable": the spend is there and has not all come back, so the failure
+    was the write and the debt stands. "already_settled": everything the
+    spend cost has been given back. "gone": no such spend for this account
+    (deleted with the account, or never its own). "unavailable": there is no
+    database to ask.
+
+    RAISES StorageUnavailable when the ledger could not be read. Only an
+    answer from the ledger itself may write a debt off: calling a transient
+    failure "gone" would drop money a seller is owed."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return "unavailable"
+        with Session(eng) as s:
+            entry = s.get(TokenLedger, entry_id)
+            if (entry is None or entry.kind != "spend"
+                    or entry.user_id != user_id):
+                return "gone"
+            total = (entry.free_part or 0) + (entry.paid_part or 0)
+            # The same sum token_refund clamps against.
+            back = int(s.execute(
+                select(func.coalesce(func.sum(TokenLedger.tokens), 0))
+                .where(TokenLedger.kind == "refund",
+                       TokenLedger.user_id == user_id,
+                       or_(TokenLedger.ref == entry_id,
+                           TokenLedger.ref.like(f"{entry_id}:%")))
+            ).scalar() or 0)
+            return "already_settled" if back >= total else "payable"
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: owed_refund_state failed: {exc}")
+        raise StorageUnavailable("could not read the token ledger") from exc
+
+
+def count_listing_videos(user_id: str) -> int:
+    """How many videos this account keeps, Shop Mode scans left out as
+    count_listings leaves them out: the number an account's video limit
+    (services/workload.storage_refusal) is checked against.
+
+    A video lives in its listing's `videos` list, so only that member of each
+    row comes back, not the whole document. Only entries with a `file` are
+    counted: those are the videos this app stores, on the volume and in the
+    bucket. A video imported from eBay has no file here (we never held its
+    bytes) and costs nothing to keep; counting it showed an importing
+    seller videos the app does not hold and, once uploads ask the limit,
+    would refuse their first real upload for videos that live on eBay.
+
+    0 with no database configured, the same rule as count_listings. RAISES
+    StorageUnavailable when the rows could not be read: a count invented as
+    zero would let an account past its limit."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return 0
+        with Session(eng) as s:
+            rows = s.execute(
+                select(ListingRecord.data["videos"])
+                .where(ListingRecord.user_id == user_id,
+                       ListingRecord.status != SCANNED)).scalars()
+            return sum(1 for videos in rows if isinstance(videos, list)
+                       for v in videos
+                       if isinstance(v, dict) and str(v.get("file") or "").strip())
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: count_listing_videos failed: {exc}")
+        raise StorageUnavailable("could not count this account's videos") from exc

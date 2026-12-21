@@ -1335,6 +1335,85 @@ def _env_pair(name: str, default: tuple[int, int]) -> tuple[int, int]:
 UPLOAD_LIMIT_REQUESTS = _env_pair("UPLOAD_LIMIT_REQUESTS", (300, 600))
 UPLOAD_LIMIT_MB = _env_pair("UPLOAD_LIMIT_MB", (4096, 8192))
 
+# --- Media access: who may fetch a listing's photos and videos -------------
+# (package media-access; services/media_access.py holds the rules.)
+#
+# A draft's photos and every video are the seller's own until they publish,
+# and the /media URL that names them is not a secret: it is handed to eBay,
+# echoed back by the store sync and written into CSV exports. The switch
+# decides what happens to a fetch by someone else:
+#
+#   off      serve it, as every version before this one did;
+#   report   serve it, and log the fetch that `enforce` would refuse -- the
+#            default, and the step that shows who really fetches what;
+#   enforce  refuse it with the same 404 a missing file gets.
+#
+# Roll out in that order: deploy (report), ship the app builds that attach a
+# media ticket to their <img> and <video> URLs, read the "would refuse" lines
+# until only strangers are left in them, then set enforce. An installed app
+# without tickets cannot show a draft's photos once this says enforce.
+# Anything else in the variable is read as report, and said so at boot.
+MEDIA_ACCESS_MODES = ("off", "report", "enforce")
+MEDIA_ACCESS_MODE = os.getenv("MEDIA_ACCESS_MODE", "").strip().lower() or "report"
+if MEDIA_ACCESS_MODE not in MEDIA_ACCESS_MODES:
+    log.warning("MEDIA_ACCESS_MODE=%r is not one of %s -- using report",
+                MEDIA_ACCESS_MODE, ", ".join(MEDIA_ACCESS_MODES))
+    MEDIA_ACCESS_MODE = "report"
+# How long a signed photo link works: the links handed to eBay and Depop at
+# publish and written into an export. Rounded up to a whole UTC day, so every
+# link minted on one day is the same link and eBay is not made to download an
+# unchanged photo again. A published listing's photos stay public after the
+# signature runs out, so this only bounds how long a link to a DRAFT works.
+# Lowering it retires every link minted under the longer lifetime at once:
+# the lever on links that went further than meant, short of a new SECRET_KEY.
+MEDIA_LINK_TTL_DAYS = min(90, max(1, _env_int("MEDIA_LINK_TTL_DAYS", 7)))
+# How long a media ticket (the native shell's key for its own photos and
+# videos) lasts: between this many hours and twice it. Deterministic within
+# a period, so an image cache keyed by URL stays warm across app launches.
+MEDIA_TICKET_HOURS = min(168, max(1, _env_int("MEDIA_TICKET_HOURS", 12)))
+
+
+# --- Media pipeline: erasure queue, photo intake, storage --------------------
+# (package media-pipeline: services/deletion_queue.py, services/images.py,
+# services/workload.py.)
+#
+# A photo purge or an eBay deletion notice that failed waits before its next
+# try: this many minutes after the first failure, doubling, never longer than
+# ERASURE_RETRY_MAX_HOURS. A forced pass (main._finish_pending_deletions(
+# force=True), meant for boot and the console's "Run the queues now") skips
+# the wait.
+ERASURE_RETRY_FIRST_MINUTES = max(1, _env_int("ERASURE_RETRY_FIRST_MINUTES", 15))
+ERASURE_RETRY_MAX_HOURS = max(1, _env_int("ERASURE_RETRY_MAX_HOURS", 24))
+# How long one drain pass may spend on each half of the queue (photos, then
+# eBay notices) before it leaves the rest for the next pass.
+ERASURE_PASS_SECONDS = max(10, _env_int("ERASURE_PASS_SECONDS", 300))
+# This many purges in a row refused by the bucket itself (unreachable, or
+# latched off) ends the photo half of a pass: the rest wait, uncharged.
+ERASURE_BUCKET_DOWN_AFTER = max(1, _env_int("ERASURE_BUCKET_DOWN_AFTER", 3))
+# An erasure still outstanding after this many hours is counted as overdue on
+# the console's Compliance tab.
+ERASURE_OVERDUE_HOURS = max(1, _env_int("ERASURE_OVERDUE_HOURS", 24))
+# Days a carried-out eBay deletion notice is kept (without the eBay id, which
+# goes the moment it is carried out) before the drain pass removes it. The
+# retention period is the owner's legal choice; 0 keeps them for ever.
+DELETION_NOTICE_TTL_DAYS = max(0, _env_int("DELETION_NOTICE_TTL_DAYS", 30))
+# How many photos are decoded at once, across the whole process, when the
+# decode cannot be done at a reduced scale: a PNG, HEIC, WebP, AVIF, TIFF,
+# GIF or BMP, or any photo still over IMAGE_DECODE_HEAVY_PIXELS once drafted.
+# A 12MP HEIC takes about 120MB to decode, on a 2GB machine. A JPEG does not
+# wait. Keep it above 1: a photo waiting its turn still holds a server
+# thread. One that waits longer than IMAGE_DECODE_WAIT_SECONDS is refused as
+# "busy" rather than queued for ever.
+IMAGE_DECODE_CONCURRENCY = max(1, _env_int("IMAGE_DECODE_CONCURRENCY", 2))
+IMAGE_DECODE_WAIT_SECONDS = max(1, _env_int("IMAGE_DECODE_WAIT_SECONDS", 120))
+IMAGE_DECODE_HEAVY_PIXELS = max(1_000_000,
+                                _env_int("IMAGE_DECODE_HEAVY_PIXELS", 16_000_000))
+# How much one account may keep: listings (Shop Mode scans, which the seller
+# never sees, are not counted) and the videos its listings hold. Checked by
+# services/workload.storage_refusal when an upload would add one. The numbers
+# are the owner's to set, per plan if plans differ; 0 means no limit.
+ACCOUNT_MAX_LISTINGS = max(0, _env_int("ACCOUNT_MAX_LISTINGS", 10000))
+ACCOUNT_MAX_VIDEOS = max(0, _env_int("ACCOUNT_MAX_VIDEOS", 250))
 
 # --- Config warnings -------------------------------------------------------
 # The credentials an operator types by hand into `fly secrets`. Each is paired
