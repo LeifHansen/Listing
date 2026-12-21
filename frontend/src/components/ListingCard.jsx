@@ -3,7 +3,7 @@ import { motion } from "framer-motion";
 import {
   ImageOff, ArrowRight, Trash2, Eye, Heart, RotateCcw, RotateCw, Loader2,
   SkipForward, Undo2, Clock, AlertTriangle, Ban, HandCoins, Gavel, Pencil,
-  ChevronDown, Copy, Split,
+  ChevronDown, Copy, Split, MoreHorizontal, RefreshCcw,
 } from "lucide-react";
 import { cn, formatMoney, mediaUrl, timeUntil } from "@/lib/utils";
 import { auctionEndLabel, useAuctionCountdown } from "@/lib/auctionClock";
@@ -14,10 +14,14 @@ import { hasSalePrice, saleDiscount, salePrice } from "@/lib/sales";
 import { askingPrice, formatSummary, isAuctionFormat } from "@/lib/listingFormat";
 import { useOptimisticTurn } from "@/views/listing/useOptimisticTurn";
 import { quickEditPanelId } from "@/views/listing/QuickEdit";
+import { Menu } from "@/components/ui/Menu";
 import { buyerWaiting, isDraft, isLive, keptWhenEnded } from "@/lib/listingsView";
 import { effectiveState, salePriceFor, saleWhen } from "@/lib/saleEvents";
 
-// Views / watchers on a live listing — eBay's traffic, where we have it.
+// Views / watchers on a live listing — eBay's traffic, where we have it. The
+// icons carry it to the eye; the words after each number carry it to a
+// screen reader, which a tooltip never reached (and a tooltip is all a
+// phone ever had: there is no hover to show it).
 function MetricsRow({ views, watchers, className }) {
   if (views == null && watchers == null) return null;
   return (
@@ -26,11 +30,13 @@ function MetricsRow({ views, watchers, className }) {
       {views != null && (
         <span className="inline-flex items-center gap-1" title="Views (last 90 days)">
           <Eye size={13} aria-hidden /> {views}
+          <span className="sr-only">{views === 1 ? " view" : " views"} in the last 90 days</span>
         </span>
       )}
       {watchers != null && (
         <span className="inline-flex items-center gap-1" title="Watchers">
           <Heart size={13} aria-hidden /> {watchers}
+          <span className="sr-only">{watchers === 1 ? " watcher" : " watchers"}</span>
         </span>
       )}
     </div>
@@ -42,7 +48,7 @@ function MetricsRow({ views, watchers, className }) {
 // once another marketplace is connected (`showEbay`) it gets a chip too, so
 // a card reads "eBay ✓ · Etsy ✓" side by side rather than leaving eBay to be
 // inferred from the badge.
-function MarketplaceChips({ listing, status = "", showEbay = false }) {
+function marketplaceEntries(listing, status, showEbay) {
   const entries = Object.entries(listing.marketplaces || {})
     .filter(([key, st]) => key !== "ebay" && st && (st.status || st.error));
   if (showEbay) {
@@ -53,9 +59,15 @@ function MarketplaceChips({ listing, status = "", showEbay = false }) {
       entries.unshift(["ebay", { status: "published" }]);
     }
   }
-  const others = entries;
+  return entries;
+}
+
+const marketLabel = (key) => (key === "ebay" ? "eBay" : key.charAt(0).toUpperCase() + key.slice(1));
+
+function MarketplaceChips({ listing, status = "", showEbay = false }) {
+  const others = marketplaceEntries(listing, status, showEbay);
   if (!others.length) return null;
-  const label = (key) => (key === "ebay" ? "eBay" : key.charAt(0).toUpperCase() + key.slice(1));
+  const label = marketLabel;
   // The one thing a seller cannot see from the pill: a revise from here
   // replaces the whole Etsy copy, so an edit made on etsy.com does not
   // survive the next "Update". Said on the pill until the revise merges.
@@ -85,7 +97,11 @@ function MarketplaceChips({ listing, status = "", showEbay = false }) {
 }
 
 // Live for 60+ days: old listings sink in eBay search, so relisting fresh is
-// worth surfacing on the card itself.
+// worth surfacing on the card itself. The chip says the fact ("Live 60+
+// days") rather than a verdict only its tooltip explained: a phone has no
+// hover, and "stale" alone told a seller nothing they could act on. What to
+// do about it is the card menu's "End and relist…" on a phone, and the
+// tooltip's advice on a desktop.
 function StaleChip({ className }) {
   return (
     <span
@@ -94,7 +110,7 @@ function StaleChip({ className }) {
         "px-2 py-0.5 text-11 font-bold text-warning-ink", className)}
       title="Live for 60+ days — old listings sink in eBay search. Open it and relist fresh for a placement boost."
     >
-      <Clock size={11} aria-hidden /> stale
+      <Clock size={11} aria-hidden /> Live 60+ days
     </span>
   );
 }
@@ -236,6 +252,37 @@ function NeedsInfoChip({ className, title }) {
   );
 }
 
+// What a phone cannot hover for. On a desktop these are the chips' tooltips;
+// a phone has no hover, so below the desktop shell they are lines of their
+// own on the card: why a marketplace turned the listing down (the chip only
+// says "Etsy !"), and that an offer is answered in eBay, and when it lapses.
+// Only when there is something to say: most cards draw nothing here.
+function PhoneNotes({ listing, status, showEbay, offers, expiresAt, className }) {
+  const refused = marketplaceEntries(listing, status, showEbay).filter(([, st]) => st.error);
+  if (!refused.length && !(offers > 0)) return null;
+  const soon = timeUntil(expiresAt);
+  // One line on a 320px row where it can be: one offer is "within 5h"; with
+  // several, which one runs out first needs saying.
+  const offerNote = !soon ? " — offers lapse after 48 hours"
+    : offers === 1 ? ` within ${soon.replace(/^in /, "")}`
+      : ` — the first expires ${soon}`;
+  return (
+    <span className={cn("flex flex-col gap-0.5 desk:hidden", className)}>
+      {offers > 0 && (
+        <span className="text-12 font-semibold text-blue-ink">
+          {offers === 1 ? "Answer it in eBay" : "Answer them in eBay"}
+          {offerNote}
+        </span>
+      )}
+      {refused.map(([key, st]) => (
+        <span key={key} className="text-12 font-medium text-warning-ink line-clamp-2">
+          {marketLabel(key)}: {st.error}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 // A live listing in one of the seller's eBay sales (lib/saleEvents): while the
 // sale runs, the asking price struck through beside what buyers pay now, and
 // how long that lasts; before it starts, when it will. The figure is worked
@@ -353,6 +400,17 @@ const ROUND_BUTTON = cn(
 const HOVER_BLUE = "hover:text-blue-ink hover:border-blue/40 transition-colors";
 const HOVER_RED = "hover:text-error-ink hover:border-error/40 transition-colors";
 
+// Each row of the card's menu is a whole finger tall on a touch screen.
+const MENU_ROW = "touch:[&>button]:min-h-12";
+// The open menu is as wide as its longest row and never under 14rem, and at
+// the phone's largest text sizes both grow past a small screen, off its left
+// edge (the menu hangs left from the ⋯ at the card's right). Never wider
+// than the screen less a margin: the rows then truncate, where they ran off
+// the screen. Menu's own placement is the design system's (MG-08); this is
+// the card's side of it, and does nothing should the list move out of this
+// element.
+const PHONE_MENU = "[&>ul]:min-w-[min(14rem,calc(100vw-2.5rem))] [&>ul]:max-w-[calc(100vw-2.5rem)]";
+
 // ListingCard — one saved listing, as a grid tile (`layout="grid"`, the
 // default) or as a compact row (`layout="list"`). Click opens it in the
 // workflow; when onDelete is provided, a trash button removes it. The delete
@@ -381,6 +439,15 @@ const HOVER_RED = "hover:text-error-ink hover:border-error/40 transition-colors"
 // beside it.
 // `sale` is the eBay sale this listing is in, or undefined (store
 // saleByListing): a struck-through price and a chip while it runs.
+// `onRelist(item)` (live listings) is "End and relist…" — the bulk bar's End &
+// relist for this one listing. It is only offered from the card's menu,
+// which is the phone's: on a desktop it stays a tick and the bulk bar.
+// Below the desktop shell the card's round buttons give way to that menu: one
+// ⋯ that holds the card's next step first, every working action by name, and
+// the ones that take a listing away last, after a rule, in red — each still
+// through the same handler and so the same confirm. The round buttons stay in
+// the document, hidden by CSS, which is where a desktop and the tests find
+// them.
 // `meta` is one short muted line under the title — the fact the grid is
 // currently ordered by when the card does not otherwise show it ("Listed
 // Mar 12" under a date sort; lib/listingSort.sortMeta). A string, so the memo
@@ -392,8 +459,8 @@ const HOVER_RED = "hover:text-error-ink hover:border-error/40 transition-colors"
 // parents already keep stable.
 export const ListingCard = memo(function ListingCard({
   item, onOpen, onDelete, onEnd, ending, onStartOver, startingOver, onSkip, skipped,
-  onDuplicate, onSplit, onRotate, stale, metrics, needsInfo, needsInfoWhy, selectable, selected, onSelect,
-  onQuickEdit, quickEditOpen = false,
+  onDuplicate, onSplit, onRotate, onRelist, stale, metrics, needsInfo, needsInfoWhy, selectable,
+  selected, onSelect, onQuickEdit, quickEditOpen = false,
   showEbayChip = false, meta = "", sale,
   layout = "grid", className,
 }) {
@@ -730,6 +797,54 @@ export const ListingCard = memo(function ListingCard({
     </>
   );
 
+  // The phone's menu (see the comment above the component). Built from the
+  // same props as the round buttons, so it can never offer what the desktop
+  // row would not, apart from End and relist, which is the menu's own.
+  const menuItems = [
+    onOpen && {
+      key: "open", label: CTA[item.status] || (draft ? "Edit draft" : "Open"),
+      icon: <ArrowRight aria-hidden />, onSelect: () => onOpen(item.id),
+    },
+    list && onQuickEdit && {
+      key: "quick-edit", label: quickEditOpen ? "Close quick edit" : "Quick edit",
+      icon: <Pencil aria-hidden />, onSelect: () => onQuickEdit(item.id),
+    },
+    rotatable && {
+      key: "rotate", label: "Rotate photo 90°", icon: <RotateCw aria-hidden />,
+      onSelect: () => turn.rotate(), disabled: turn.rotating,
+    },
+    splittable && {
+      key: "split", label: "Split into two listings…", icon: <Split aria-hidden />,
+      onSelect: () => onSplit(item),
+    },
+    onDuplicate && {
+      key: "duplicate", label: "Duplicate as a new draft", icon: <Copy aria-hidden />,
+      onSelect: () => onDuplicate(item.id),
+    },
+    onSkip && {
+      key: "skip", label: skipped ? "Un-skip this draft" : "Skip this draft",
+      icon: skipped ? <Undo2 aria-hidden /> : <SkipForward aria-hidden />,
+      onSelect: () => onSkip(item),
+    },
+    onStartOver && {
+      key: "start-over", label: "Start over with the AI", icon: <RotateCcw aria-hidden />,
+      onSelect: () => onStartOver(item), disabled: startingOver,
+    },
+    onRelist && {
+      key: "relist", label: "End and relist…", icon: <RefreshCcw aria-hidden />,
+      onSelect: () => onRelist(item), danger: true, divider: true, disabled: ending,
+    },
+    onEnd ? {
+      key: "end", label: "End listing on eBay…", icon: <Ban aria-hidden />,
+      onSelect: () => onEnd(item), danger: true, divider: !onRelist, disabled: ending,
+    } : onDelete && {
+      key: "delete", label: "Delete listing…", icon: <Trash2 aria-hidden />,
+      onSelect: () => onDelete(item), danger: true, divider: true,
+    },
+  ].filter(Boolean).map((entry) => ({ ...entry, className: MENU_ROW }));
+  // Opening the listing alone is what tapping the card does: no menu for it.
+  const hasMenu = menuItems.some((entry) => entry.key !== "open");
+
   const cardClass = cn(
     // h-full fills whatever height the caller gave the card, so a grid that
     // passes `className="h-full"` gets a row of cards that line up even when
@@ -738,7 +853,9 @@ export const ListingCard = memo(function ListingCard({
     // leave it alone and keep a card sized to its own content.
     "w-full h-full text-left bg-card rounded-card border shadow-card overflow-hidden",
     "flex cursor-pointer",
-    list ? "flex-row items-center gap-3 p-2.5 sm:p-3" : "flex-col",
+    // A phone's row keeps its photo at the top, where the tick sits on its
+    // corner; a desktop row centres it as it always has.
+    list ? "flex-row items-center max-desk:items-start gap-3 p-2.5 sm:p-3" : "flex-col",
     selected ? "border-blue ring-2 ring-blue/60" : "border-line",
     // A listing eBay won't take, or has already refused, over something the
     // seller has to fill in. The warning line under the card says WHICH
@@ -766,6 +883,9 @@ export const ListingCard = memo(function ListingCard({
   const motionProps = {
     type: "button",
     onClick: () => onOpen?.(item.id),
+    // What a list moves the focus to when it brings this card on screen
+    // (the grid's "Show more").
+    "data-listing-open": "",
     // Colour alone is never the whole message: it can't be read by a screen
     // reader and it isn't there for anyone who can't tell amber from cream.
     // The same fact reaches the accessible name and the hover tooltip.
@@ -816,7 +936,13 @@ export const ListingCard = memo(function ListingCard({
               currency={overlay.bid_currency || l.currency} endsAt={endsAt} />
           ) : (
             <>
-              <StatusBadge status={item.status} />
+              {/* On a phone's row an offer says "live on eBay" by itself:
+                  only a live eBay listing takes one, and the line under the
+                  chips says to answer it there. Same reasoning as the
+                  auction's single chip above, and the line it saves is the
+                  difference between one listing on a small screen and two. */}
+              <StatusBadge status={item.status}
+                className={offers > 0 && live ? "max-desk:hidden" : undefined} />
               {showFormat && <FormatBadge listing={l} />}
             </>
           )}
@@ -827,29 +953,41 @@ export const ListingCard = memo(function ListingCard({
               currency={metrics.offer_currency || l.currency}
               expiresAt={metrics.offer_expires_at} />
           )}
-          {showOrigin && <OriginBadge item={item} />}
+          {/* Not on a phone's row: it is one more chip on a line that wraps
+              there, and what it means (which edits each kind allows) was
+              only ever in its tooltip. The tile keeps it on its photo. */}
+          {showOrigin && <OriginBadge item={item} className="max-desk:hidden" />}
           {stale && <StaleChip />}
           {needsInfo && <NeedsInfoChip title={needsInfoWhy} />}
           {/* After the blockers: they say what to fix, this says how far to
               trust the rest. */}
           {confidence && <ConfidenceChip level={confidence} />}
           <MarketplaceChips listing={l} status={item.status} showEbay={showEbayChip} />
+          {/* A little tighter on a phone, where it shares one line with an
+              offer at 320px instead of taking a line of its own. */}
           {(hasMetrics || watchers != null) && (
-            <MetricsRow views={hasMetrics ? metrics.views : null} watchers={watchers} />
+            <MetricsRow views={hasMetrics ? metrics.views : null} watchers={watchers}
+              className="max-desk:gap-2.5" />
           )}
         </span>
+        <PhoneNotes listing={l} status={item.status} showEbay={showEbayChip}
+          offers={offers} expiresAt={metrics?.offer_expires_at} />
         {sold && (
           <SoldLines listing={l} soldFor={soldFor} knownSale={knownSale} discount={discount} />
         )}
         {live && sale && <SaleLine sale={sale} listing={l} />}
         {/* Phone: the price/CTA column would squeeze the badge line into one
-            chip per row, so it folds into the content instead. */}
-        <span className="flex sm:hidden items-center gap-2.5">
+            chip per row, so it folds into the content instead — wrapping
+            rather than clipping, the next step at its end, and room at its
+            right for the card's ⋯, which sits on this line (see below). */}
+        <span className={cn(
+          "flex desk:hidden flex-wrap items-center gap-x-2.5 gap-y-1 min-h-9",
+          hasMenu && "pr-10")}>
           {price}
-          <CtaHint status={item.status} className="whitespace-nowrap" />
+          <CtaHint status={item.status} className="whitespace-nowrap ml-auto" />
         </span>
       </span>
-      <span className="hidden sm:flex shrink-0 flex-col items-end gap-1.5 pl-1">
+      <span className="hidden desk:flex shrink-0 flex-col items-end gap-1.5 pl-1">
         {price}
         <CtaHint status={item.status} className="whitespace-nowrap" />
       </span>
@@ -866,8 +1004,9 @@ export const ListingCard = memo(function ListingCard({
         <div className={cn(
           "absolute top-3 left-3 right-3 flex flex-wrap items-start gap-1.5 pr-16",
           // The tick sits in this corner (see the checkbox below), so the
-          // badges start after it rather than under it.
-          selectable && "pl-8",
+          // badges start after it rather than under it -- after its whole
+          // 48px tap area on a phone.
+          selectable && "pl-8 max-desk:pl-10",
         )}>
           {liveAuction ? (
             <AuctionChip bids={bids} bidsKnown={bidsKnown} high={overlay.high_bid}
@@ -912,6 +1051,8 @@ export const ListingCard = memo(function ListingCard({
           {confidence && <ConfidenceChip level={confidence} />}
           <MarketplaceChips listing={l} status={item.status} showEbay={showEbayChip} />
         </div>
+        <PhoneNotes listing={l} status={item.status} showEbay={showEbayChip}
+          offers={offers} expiresAt={metrics?.offer_expires_at} />
         {sold && (
           <SoldLines listing={l} soldFor={soldFor} knownSale={knownSale} discount={discount}
             className="flex-col items-start" />
@@ -924,7 +1065,7 @@ export const ListingCard = memo(function ListingCard({
       </div>
       {/* Room at the foot of the tile for the Quick edit strip, which is
           laid over it from outside the button (see below). */}
-      {onQuickEdit && <span aria-hidden className="block h-10 shrink-0" />}
+      {onQuickEdit && <span aria-hidden className="block h-10 touch:h-12 shrink-0" />}
     </motion.button>
   );
 
@@ -940,7 +1081,7 @@ export const ListingCard = memo(function ListingCard({
           knowing how tall the photo is. The box itself lets clicks through to
           the card; the control takes its own back. */}
       {!list && rotateButton && (
-        <div className="absolute inset-x-px top-px aspect-[4/3] z-10 pointer-events-none">
+        <div className="absolute inset-x-px top-px aspect-[4/3] z-10 pointer-events-none max-desk:hidden">
           {rotateButton}
         </div>
       )}
@@ -952,7 +1093,7 @@ export const ListingCard = memo(function ListingCard({
         <button
           {...quickEditProps}
           className={cn(
-            "absolute inset-x-px bottom-px z-10 h-10 flex items-center gap-1.5 px-4",
+            "absolute inset-x-px bottom-px z-10 h-10 touch:h-12 flex items-center gap-1.5 px-4",
             "rounded-b-[calc(var(--radius-card)-1px)] border-t border-line/70",
             "text-12 font-semibold cursor-pointer transition-colors duration-150",
             quickEditOpen
@@ -976,31 +1117,58 @@ export const ListingCard = memo(function ListingCard({
           separate actions and neither is ever an accident: the checkbox
           ticks, the card opens. Opposite corner from the card's own buttons,
           which it shares the tile with. */}
+      {/* On a phone the label is the 48px tap area, laid over the photo's
+          corner (the tile's, and the row's, whose photo sits at its top
+          there), with the chip drawn in the middle of it. A desktop keeps
+          the chip it had: on the tile's corner, or before the row. */}
       {selectable && (
         <label
           title="Select this listing for a bulk action"
           className={cn(
-            "z-10 flex items-center cursor-pointer",
+            "z-10 flex items-center justify-center cursor-pointer",
             list
-              ? "shrink-0 order-first pl-0.5"
-              : "absolute top-2.5 left-2.5 rounded-md p-1 bg-card/90 backdrop-blur border border-line shadow-card",
+              ? "shrink-0 order-first pl-0.5 max-desk:absolute max-desk:top-0 max-desk:left-0 max-desk:size-12 max-desk:pl-0"
+              : "absolute top-2.5 left-2.5 max-desk:top-0 max-desk:left-0 max-desk:size-12",
           )}
         >
-          <input
-            type="checkbox"
-            checked={!!selected}
-            onChange={() => onSelect?.(item.id)}
-            aria-label={`Select "${l.title || item.title || "this listing"}"`}
-            className="size-4 accent-(--brand-blue) cursor-pointer"
-          />
+          <span className={cn(
+            "flex items-center rounded-md",
+            list
+              ? "max-desk:p-1 max-desk:bg-card/90 max-desk:backdrop-blur max-desk:border max-desk:border-line max-desk:shadow-card"
+              : "p-1 bg-card/90 backdrop-blur border border-line shadow-card",
+          )}>
+            <input
+              type="checkbox"
+              checked={!!selected}
+              onChange={() => onSelect?.(item.id)}
+              aria-label={`Select "${l.title || item.title || "this listing"}"`}
+              className="size-4 touch:size-5 accent-(--brand-blue) cursor-pointer"
+            />
+          </span>
         </label>
       )}
       {actions && (
         <div className={cn(
-          "z-10 flex items-center gap-1.5",
+          "z-10 flex items-center gap-1.5 max-desk:hidden",
           list ? "shrink-0" : "absolute top-3 right-3",
         )}>
           {actions}
+        </div>
+      )}
+      {/* The phone's ⋯: on the tile, over the photo's top-right corner, where
+          the round buttons were; on a row, at the end of its price line, as
+          far from the tick and the title as the row allows. No z-index of
+          its own, so the open menu stacks over the cards after this one. */}
+      {hasMenu && (
+        <div className={cn("absolute desk:hidden",
+          list ? "bottom-1.5 right-1.5" : "top-1.5 right-1.5")}>
+          <Menu label={`More actions: ${name}`} items={menuItems} size="iconSm"
+            className={PHONE_MENU}
+            triggerClassName={cn("touch:size-9",
+              list ? "rounded-full"
+                : "rounded-full bg-card/85 backdrop-blur border border-line shadow-card")}>
+            <MoreHorizontal aria-hidden />
+          </Menu>
         </div>
       )}
     </div>
