@@ -29,6 +29,17 @@ const ENTRY_LABELS = {
   reversal: "Purchase refunded",
 };
 
+// The same rows in a build that sells nothing (tokenPurchasesAllowed false:
+// the store builds). A token bought on the web is still the seller's and
+// still shown, but the words for it do not talk about buying: App Review
+// and Google Play both read "bought", "purchased" or "can't be bought here"
+// in an app that sells nothing as pointing at a purchase somewhere else.
+const ENTRY_LABELS_NO_SALES = {
+  ...ENTRY_LABELS,
+  purchase: "Tokens added",
+  reversal: "Tokens removed",
+};
+
 const FEATURE_LABELS = {
   identify: "listing draft",
   refine: "AI refine",
@@ -139,6 +150,8 @@ export function TokensDialog() {
 
   const free = tokens.free_remaining ?? tokens.free_quota ?? 0;
   const purchased = tokens.purchased ?? 0;
+  const sells = tokenPurchasesAllowed();
+  const entryLabels = sells ? ENTRY_LABELS : ENTRY_LABELS_NO_SALES;
   const bestValue = tokens.packs?.length
     ? tokens.packs.reduce((a, b) => (a.usd_cents / a.tokens <= b.usd_cents / b.tokens ? a : b)).id
     : null;
@@ -164,7 +177,9 @@ export function TokensDialog() {
                   <span className="text-sm font-semibold text-ink-secondary">tokens</span>
                 </div>
                 <div className="text-13 text-ink-secondary">
-                  {free} free (resets {tokens.resets_on || "the 1st"}) · {purchased} purchased (never expire)
+                  {free} free (resets {tokens.resets_on || "the 1st"})
+                  {sells ? ` · ${purchased} purchased (never expire)`
+                    : purchased > 0 ? ` · ${purchased} that don't expire` : ""}
                 </div>
               </>
             ) : (
@@ -198,9 +213,9 @@ export function TokensDialog() {
         {/* Packs. Not on an Android build that may not sell them: see
             tokenPurchasesAllowed — and nothing there says where else to buy,
             which Google Play counts as the same link out. */}
-        {!tokenPurchasesAllowed() ? (
+        {!sells ? (
           <p className="text-13 text-ink-secondary rounded-card border border-line p-3">
-            Tokens can't be bought in this app.
+            You get {tokens.free_quota ?? 50} free tokens every month.
           </p>
         ) : tokens.stripe ? (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -275,7 +290,7 @@ export function TokensDialog() {
                     {history.entries.map((e, i) => (
                       <li key={i} className="flex items-baseline justify-between gap-3 py-1.5">
                         <span className="min-w-0 text-ink-secondary truncate">
-                          {ENTRY_LABELS[e.kind] || e.kind}
+                          {entryLabels[e.kind] || e.kind}
                           {e.feature ? ` · ${FEATURE_LABELS[e.feature] || e.feature}` : ""}
                           {e.note ? ` · ${e.note}` : ""}
                         </span>

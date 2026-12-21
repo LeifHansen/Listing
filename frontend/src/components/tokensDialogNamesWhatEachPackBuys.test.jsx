@@ -18,6 +18,14 @@ import { AppProvider, useApp } from "@/store";
 import { ToastProvider } from "@/components/ui/Toaster";
 import { TokensDialog } from "@/components/TokensDialog";
 
+// Whether this build may sell tokens (lib/platform tokenPurchasesAllowed):
+// true on the web, false in a store build that was not made to sell.
+const build = vi.hoisted(() => ({ sells: true }));
+vi.mock("@/lib/platform", async (importOriginal) => ({
+  ...(await importOriginal()),
+  tokenPurchasesAllowed: () => build.sells,
+}));
+
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 function json(body, status = 200) {
@@ -96,6 +104,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  build.sells = true;
   await act(async () => { root?.unmount(); });
   root = null;
   host?.remove();
@@ -124,5 +133,30 @@ describe("the tokens dialog", () => {
     const toggle = named("Recent activity");
     expect(toggle).toBeTruthy();
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  // A store build sells nothing, and says nothing about buying: no packs,
+  // no "purchased", no "Bought tokens", no "can't be bought in this app",
+  // which App Review and Google Play read as pointing at a purchase made
+  // somewhere else. A token bought on the web is still shown, as added.
+  it("in a build that does not sell, says nothing about buying", async () => {
+    build.sells = false;
+    routes["/api/tokens/history"] = { entries: [
+      { kind: "purchase", tokens: 100, created_at: "2026-12-01T10:00:00Z" },
+      { kind: "reversal", tokens: -100, created_at: "2026-12-02T10:00:00Z" },
+    ] };
+    await mount();
+    const toggle = named("Recent activity");
+    if (toggle) await act(async () => { toggle.click(); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+    const text = dialog().textContent;
+    expect(named("Buy 100 tokens for $4.99")).toBeUndefined();
+    expect(text).not.toMatch(/purchas|bought|buy/i);
+    expect(text).toContain("free tokens every month");
+    expect(text).toContain("100 that don't expire");
+    // The rows were drawn, in the words for a build that sells nothing.
+    expect(text).toContain("Tokens added");
+    expect(text).toContain("Tokens removed");
   });
 });
