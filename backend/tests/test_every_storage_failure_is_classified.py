@@ -253,6 +253,20 @@ WHY_A_BLANK_IS_SAFE = {
         "(404) rather than opening it; the row holds two random ids and a "
         "time, nothing the seller wrote",
 
+    # --- AI consent and the AI usage meter (db.AiConsentEvent, db.AiUsage) -
+    "ai_consent_latest":
+        "answers UNAVAILABLE, not None, for a configured database that would "
+        "not answer; services/ai_consent turns that into a 503, so a failed "
+        "read is taken neither for 'never agreed' nor for 'agreed'",
+    "ai_usage":
+        "answers None (not []) on a read failure; the meter keeps the last "
+        "figure it read plus this machine's own calls, and the operator's "
+        "card shows the providers as unavailable rather than a month of nothing",
+    "ai_forget_account":
+        "returns False: not forgotten, and says so. delete_user does not use "
+        "it; it erases the same rows with _ai_forget_account inside its own "
+        "transaction, which raises with the rest of the deletion",
+
     # --- the publish attempt ledger (db.PublishAttempt) -------------------
     "settle_publish_attempt":
         "returns False and the attempt stays as it was. A create left pending "

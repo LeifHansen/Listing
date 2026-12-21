@@ -810,6 +810,8 @@ class AiUsage(Base):
     kind: Mapped[str] = mapped_column(String(24), primary_key=True)
     units: Mapped[int] = mapped_column(default=0)
     micros: Mapped[int] = mapped_column(BigInteger, default=0)
+    updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+
 
 class SessionOwner(Base):
     """Who a session id was put to work for, from the moment it was.
@@ -2372,6 +2374,10 @@ def delete_user(user_id: str) -> Optional[list[str]]:
                       .values(user_id=""))
             # Tables other packages keep per account (see the seam).
             _erase_account_extras(s, user_id, listing_ids)
+            # The AI agreements the seller gave or withdrew, and their own AI
+            # usage counters (keyed by scope, not by a user_id column, so the
+            # seam's table list cannot reach them).
+            _ai_forget_account(s, user_id)
             s.commit()
             return listing_ids
     except Exception as exc:  # noqa: BLE001 - reported, not swallowed
@@ -5472,7 +5478,9 @@ def ai_consent_add(user_id: str, action: str, version: str, policy_rev: str,
 
 
 def ai_consent_history(user_id: str, limit: int = 20) -> list[dict]:
-    """The account's consent events, newest first. [] on any failure."""
+    """The account's consent events, newest first. [] with no database.
+    RAISES StorageUnavailable when a configured database would not answer:
+    an empty record reads as "this seller never agreed to anything"."""
     try:
         eng = _get_engine()
         if eng is None:
@@ -5487,7 +5495,9 @@ def ai_consent_history(user_id: str, limit: int = 20) -> list[dict]:
             return [_consent_dict(r) for r in rows]
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: ai_consent_history failed: {exc}")
-        return []
+        raise StorageUnavailable(
+            "Couldn't read your AI choices just now. Try again in a moment."
+        ) from exc
 
 
 def _ai_forget_account(s, user_id: str) -> None:
@@ -6069,12 +6079,18 @@ def erasure_overdue(hours: int = 24) -> dict:
 # their ids are queued for erasure with the account's listings before the
 # rows go (see _erase_account_extras).
 #
-# The AI-consent record (package ai-guard) belongs here too once its table
-# exists: add its name, keyed by `user_id`, to _ACCOUNT_TABLES_ELSEWHERE.
+# publish_attempts (package publish) is the record of each create sent to a
+# marketplace for one of the account's listings; the listings are gone with
+# the account, and so is the record.
+#
+# The AI-consent record and the AI usage counters (package ai-guard) are
+# erased by _ai_forget_account, which delete_user calls next to this seam:
+# the counters are keyed by scope ("u:<id>"), not by a user_id column.
 # password_resets (package auth-limits) needs no entry: that package gives
 # it its own line in delete_user.
 _UPLOAD_OWNER_TABLE = "session_owners"
-_ACCOUNT_TABLES_ELSEWHERE: tuple[str, ...] = (_UPLOAD_OWNER_TABLE,)
+_ACCOUNT_TABLES_ELSEWHERE: tuple[str, ...] = (_UPLOAD_OWNER_TABLE,
+                                              "publish_attempts")
 
 
 def _erase_account_extras(session, user_id: str,

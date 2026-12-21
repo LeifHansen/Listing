@@ -302,6 +302,37 @@ def test_an_unsaved_upload_is_owed_an_erasure_with_the_account(dbmod):
         assert left == ["theirs01"]
 
 
+def test_the_ai_record_and_the_publish_record_go_with_the_account(dbmod):
+    """Three tables arrived with other packages and keep a row per seller:
+    the AI agreements they gave or withdrew, their own AI usage counters
+    (keyed by scope "u:<id>", not by a user_id column) and the record of
+    each create sent to a marketplace. Each package wrote a way to forget
+    them, and delete_user called none of the three. Another seller's rows,
+    and the app's own monthly bill, stay."""
+    uid = _user(dbmod)
+    other = _user(dbmod, "u-2", "other@example.com")
+    for who in (uid, other):
+        assert dbmod.ai_consent_add(who, "grant", "v1", "r1", ["anthropic"])
+        assert dbmod.ai_usage_add(f"u:{who}", "2026-12-21", "text", units=2)["ok"]
+        dbmod.upsert_listing(f"l-{who}", {"title": "A"}, user_id=who)
+        outcome, _ = dbmod.begin_publish_attempt(
+            f"l-{who}", who, "ebay", operation="create", client_key=f"k-{who}")
+        assert outcome == "opened"
+    assert dbmod.ai_usage_add("app", "2026-12", "anthropic", units=4)["ok"]
+
+    assert dbmod.delete_user(uid) == [f"l-{uid}"]
+
+    assert dbmod.ai_consent_history(uid) == []
+    assert dbmod.ai_usage("2026-12-21", scope=f"u:{uid}") == []
+    with dbmod._get_engine().connect() as conn:
+        left = [r.user_id for r in conn.execute(
+            dbmod.PublishAttempt.__table__.select())]
+    assert left == [other]
+    assert len(dbmod.ai_consent_history(other)) == 1
+    assert dbmod.ai_usage("2026-12-21", scope=f"u:{other}") != []
+    assert dbmod.ai_usage("2026-12", scope="app") != []
+
+
 def test_photos_queued_for_erasure_are_owed_until_purged(dbmod):
     """The orphan sweep's hand-off writes through this: once its directory
     is gone, nothing but this row remembers an abandoned upload's bucket
