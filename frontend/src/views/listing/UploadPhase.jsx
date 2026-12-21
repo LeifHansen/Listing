@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Sparkles, FolderOpen, Trash2, Camera, MessageSquareText, Check, CheckCheck, X,
-  ChevronDown, ChevronUp, ImagePlus,
+  ChevronDown, ChevronUp, ImagePlus, PenLine,
 } from "lucide-react";
 import { cn, once } from "@/lib/utils";
 import { turnedUprightMessage } from "@/lib/turnedUpright";
@@ -10,6 +10,7 @@ import {
   api, pollJob, postJson, downscaleAllForUpload, isPhotoFile, PHOTO_ACCEPT,
   UPLOAD_TIMEOUT_MS,
 } from "@/lib/api";
+import { AI_CONSENT_DECLINED } from "@/lib/aiConsent";
 import { useApp } from "@/store";
 import { readLocal, writeLocal, clearLocal } from "@/lib/localPrefs";
 import { Button } from "@/components/ui/Button";
@@ -604,6 +605,74 @@ export function UploadPhase({ defaultOpen = false }) {
       }
       finish(up.session_id, out);
     } catch (e) {
+      // A no to the AI is an answer, not a failure: the photos are still
+      // here, and the other button makes the listing without it.
+      if (e?.code === AI_CONSENT_DECLINED) {
+        toast("Nothing was sent. To make this listing without AI, tap “Write it myself”.",
+          { kind: "info", ttl: 10000 });
+      } else {
+        toast(`Error: ${e.message}`, { kind: "error" });
+      }
+    } finally {
+      setBusy(false);
+      setStage(null);
+    }
+  })();
+
+  // A listing without the AI. The photos go up as a plain upload marked
+  // ai=off -- the server's manual path, never refused for AI and never shown
+  // to any model -- and a blank draft holding them is SAVED before anything
+  // says it exists. Only then does the editor open on it. Without this a
+  // seller who said no to the AI (or who knows exactly what they have) had no
+  // way to make a listing at all: the only button sent the photos to it.
+  //
+  // One listing only: splitting a pile into items is the AI's job, so the
+  // button is not offered while bulk mode is on.
+  const writeMyself = () => once("manual", async () => {
+    if (!files.length || bulkOn) return;
+    setBusy(true);
+    setStage(null);
+    try {
+      const prepped = await downscaleAllForUpload(files.map((f) => f.file));
+      const fd = new FormData();
+      prepped.forEach((f) => fd.append("files", f));
+      fd.append("remove_bg", cutMode === "cloud" ? "true" : "false");
+      if (cutMode === "device") fd.append("cutout", "device");
+      fd.append("ai", "off");
+      const up = await api("/api/upload",
+        { method: "POST", body: fd, timeoutMs: UPLOAD_TIMEOUT_MS });
+      const images = up.optimized || [];
+      try {
+        await postJson(`/api/save/${up.session_id}`, { images });
+      } catch (e) {
+        // The pile stays on screen: nothing was saved under a listing, so the
+        // seller has nothing to find in Drafts and the button is the way on.
+        toast(`Your photos went up, but the draft wasn't saved: ${e.message} `
+          + "Try again.", { kind: "error" });
+        return;
+      }
+      const optResults = up.optimize_results || [];
+      if (cutting) {
+        const warning = bgFailureMessage(optResults, prepped.length);
+        if (warning) toast(warning, { kind: "warning", ttl: 10000 });
+      }
+      if (cutMode === "device") {
+        cutoutQueue?.add?.(optResults
+          .filter((r) => r?.bg_pending)
+          .map((r) => ({ session_id: up.session_id, name: r.file, kind: r.bg_pending })));
+      }
+      files.forEach((f) => URL.revokeObjectURL(f.url));
+      setFiles([]);
+      let listing = { images };
+      try {
+        const rec = await api(`/api/listings/${up.session_id}`);
+        if (rec?.listing) listing = rec.listing;
+      } catch {
+        // Saved is saved: the editor opens on what was sent, and the next
+        // save fills in the rest from the server's own defaults.
+      }
+      finish(up.session_id, { listing });
+    } catch (e) {
       toast(`Error: ${e.message}`, { kind: "error" });
     } finally {
       setBusy(false);
@@ -979,12 +1048,26 @@ export function UploadPhase({ defaultOpen = false }) {
                 />
               )}
 
-              <Button variant="primary" size="lg" className="self-start" onClick={process}>
-                <Sparkles aria-hidden />
-                {bulkOn
-                  ? `Split ${files.length} photos into listings`
-                  : "Identify with AI"}
-              </Button>
+              <div className="flex flex-wrap gap-3">
+                <Button variant="primary" size="lg" onClick={process}>
+                  <Sparkles aria-hidden />
+                  {bulkOn
+                    ? `Split ${files.length} photos into listings`
+                    : "Identify with AI"}
+                </Button>
+                {/* The way that sends nothing to any AI service. */}
+                {!bulkOn && (
+                  <Button variant="secondary" size="lg" onClick={writeMyself}>
+                    <PenLine aria-hidden />
+                    Write it myself
+                  </Button>
+                )}
+              </div>
+              {!bulkOn && (
+                <p className="-mt-2 text-sm text-ink-secondary">
+                  "Write it myself" opens a blank draft with these photos. Nothing is sent to an AI service.
+                </p>
+              )}
             </Card>
           </motion.div>
         )}
