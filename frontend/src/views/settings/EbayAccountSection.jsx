@@ -11,8 +11,12 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toaster";
 import { useSettings } from "./context";
 import { ForeignListingsNotice } from "./ForeignListingsNotice";
+import { ConnectUnavailable } from "./ConnectUnavailable";
 
 const SELLER_HUB = "https://www.ebay.com/sh/ovw";
+// What the server needs before anyone can connect eBay, for the admin line
+// when the server did not name what it is missing.
+const EBAY_SETTINGS = ["EBAY_CLIENT_ID", "EBAY_CLIENT_SECRET", "EBAY_RUNAME"];
 
 // eBay's payments-program status, as a pill a seller can read. OPTED_IN is
 // what a finished payout setup looks like; anything else is worth a glance.
@@ -95,31 +99,11 @@ export function EbayAccountSection() {
             </Button>
           </div>
         ) : (
-          <div className="rounded-tile bg-warning-soft border border-warning/30 p-4 flex gap-3">
-            <AlertTriangle size={18} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
-            <div className="text-sm min-w-0">
-              <p className="font-bold text-ink">“Sign in with eBay” isn’t set up on the server</p>
-              {(ebay.oauth_missing || []).length > 0 ? (
-                <p className="text-ink-secondary mt-0.5">
-                  Missing on the server:{" "}
-                  {ebay.oauth_missing.map((name, i) => (
-                    <span key={name}>
-                      {i > 0 && ", "}
-                      <code className="text-ink font-semibold">{name}</code>
-                    </span>
-                  ))}
-                  . Publishing stays a dry run until set.
-                </p>
-              ) : (
-                <p className="text-ink-secondary mt-0.5">
-                  Set <code className="text-ink font-semibold">EBAY_CLIENT_ID</code>,{" "}
-                  <code className="text-ink font-semibold">EBAY_CLIENT_SECRET</code> and{" "}
-                  <code className="text-ink font-semibold">EBAY_RUNAME</code>{" "}
-                  on the server. Publishing stays a dry run until then.
-                </p>
-              )}
-            </div>
-          </div>
+          <ConnectUnavailable
+            label="eBay"
+            consequence="Until it is, nothing you publish goes live on eBay. Your drafts are kept."
+            missing={(ebay.oauth_missing || []).length ? ebay.oauth_missing : EBAY_SETTINGS}
+          />
         )}
       </div>
     );
@@ -140,7 +124,7 @@ export function EbayAccountSection() {
         </span>
         <div className="min-w-0 flex-1">
           {ebay.username ? (
-            <p className="font-semibold text-ink truncate">
+            <p className="font-semibold text-ink break-words">
               Connected as <strong>{ebay.username}</strong>
               {ebay.env === "sandbox" && (
                 <TagPill tone="yellow" className="ml-2 align-middle">Sandbox</TagPill>
@@ -155,9 +139,9 @@ export function EbayAccountSection() {
               it — on the text column rather than at the row's end, so a
               phone never truncates the account name to make room for it. */}
           <p className="text-13 text-ink-secondary flex flex-wrap items-center gap-x-2 gap-y-1">
-            {ebay.email && <span className="truncate">{ebay.email}</span>}
+            {ebay.email && <span className="min-w-0 break-all">{ebay.email}</span>}
             <a href={SELLER_HUB} target="_blank" rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 font-semibold text-blue-ink">
+              className="hit-48 inline-flex items-center gap-1 font-semibold text-blue-ink">
               Seller Hub <ExternalLink size={12} aria-hidden />
             </a>
             {payments && <TagPill tone={payments.tone}>{payments.label}</TagPill>}

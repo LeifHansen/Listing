@@ -115,7 +115,7 @@ export function ReturnsPaymentSection() {
 
       <a
         href={data.manage_url} target="_blank" rel="noopener noreferrer"
-        className="inline-flex items-center gap-1 text-sm font-semibold text-blue-ink self-start"
+        className="inline-flex items-center gap-1 min-h-11 touch:min-h-12 text-sm font-semibold text-blue-ink self-start"
       >
         Manage policies on eBay <ExternalLink size={13} aria-hidden />
       </a>

@@ -169,7 +169,7 @@ export function TokensDialog() {
               </>
             ) : (
               <div className="text-sm text-ink-secondary">
-                <button type="button" className="font-semibold text-blue-ink cursor-pointer" onClick={() => { setTokensOpen(false); openAuth(); }}>
+                <button type="button" className="hit-48 font-semibold text-blue-ink underline underline-offset-2 cursor-pointer" onClick={() => { setTokensOpen(false); openAuth(); }}>
                   Log in
                 </button>{" "}
                 to see your balance — {tokens.free_quota ?? 50} free a month.
@@ -213,19 +213,22 @@ export function TokensDialog() {
                 )}
               >
                 {p.id === bestValue && (
-                  <span className="absolute -top-2.5 left-3 rounded-full bg-blue text-on-accent font-display text-11 font-bold px-2 py-0.5 inline-flex items-center gap-1">
-                    <Check size={10} aria-hidden /> Best value
+                  <span className="absolute -top-3 left-3 rounded-full bg-blue text-on-accent font-display text-12 font-bold px-2 py-0.5 inline-flex items-center gap-1">
+                    <Check size={12} aria-hidden /> Best value
                   </span>
                 )}
                 <div className="font-display text-sm font-bold text-ink">{p.label}</div>
                 <div className="font-display text-xl font-bold text-ink">{p.tokens}</div>
-                <div className="text-xs text-ink-faint mb-2">
+                <div className="text-xs text-ink-secondary mb-2">
                   tokens · {fmtUsd(Math.round(p.usd_cents / p.tokens))}/token
                 </div>
+                {/* Named for what it buys, not only its price: a screen
+                    reader heard four buttons called "$4.99", "$19.99"… */}
                 <Button
                   variant={p.id === bestValue ? "primary" : "secondary"}
-                  size="sm"
+                  size="md"
                   className="mt-auto"
+                  aria-label={`Buy ${p.tokens} tokens for ${fmtUsd(p.usd_cents)}`}
                   loading={buying === p.id}
                   disabled={buying != null}
                   onClick={() => buy(p.id)}
@@ -251,7 +254,7 @@ export function TokensDialog() {
               type="button"
               onClick={() => setHistoryOpen((o) => !o)}
               aria-expanded={historyOpen}
-              className="text-13 font-semibold text-ink-secondary hover:text-ink cursor-pointer inline-flex items-center gap-1.5"
+              className="text-13 font-semibold text-ink-secondary hover:text-ink cursor-pointer inline-flex items-center gap-1.5 min-h-11 touch:min-h-12"
             >
               <History size={14} aria-hidden />
               {historyOpen ? "Hide activity" : "Recent activity"}
@@ -259,13 +262,13 @@ export function TokensDialog() {
             {historyOpen && (
               <div className="mt-2.5">
                 {history == null && (
-                  <p className="text-13 text-ink-faint">Loading…</p>
+                  <p className="text-13 text-ink-secondary">Loading…</p>
                 )}
                 {history?.error && (
                   <p className="text-13 text-ink-secondary">{history.error}</p>
                 )}
                 {history?.entries?.length === 0 && (
-                  <p className="text-13 text-ink-faint">Nothing yet.</p>
+                  <p className="text-13 text-ink-secondary">Nothing yet.</p>
                 )}
                 {history?.entries?.length > 0 && (
                   <ul className="text-13 divide-y divide-line max-h-56 overflow-y-auto">
@@ -281,7 +284,7 @@ export function TokensDialog() {
                             e.tokens > 0 ? "text-success-ink" : "text-ink")}>
                             {e.tokens > 0 ? `+${e.tokens}` : e.tokens}
                           </span>
-                          <span className="text-ink-faint tabular-nums text-12">
+                          <span className="text-ink-secondary tabular-nums text-12">
                             {fmtDate(e.created_at)}
                           </span>
                         </span>

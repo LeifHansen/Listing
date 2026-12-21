@@ -3,8 +3,9 @@ import { CONDITIONS, conditionLabel } from "@/lib/conditions";
 import { Field, Input } from "@/components/ui/fields";
 import { cn } from "@/lib/utils";
 import { useSettings } from "./context";
-import { CardSave, PrefsGate, PrefSelect, PrefToggle } from "./PrefControls";
+import { CardSave, PrefsGate, PrefSelect, PrefToggle, SaveForm } from "./PrefControls";
 import { useAutosave } from "./useAutosave";
+import { SaveStatus } from "./SaveStatus";
 
 /**
  * What every NEW listing starts with: whether it takes offers (and at what
@@ -45,7 +46,7 @@ export function SellingDefaultsSection() {
 function Group({ title, children }) {
   return (
     <div className="py-6 first:pt-0 last:pb-0 flex flex-col gap-4">
-      <h3 className="text-12 font-bold uppercase tracking-wide text-ink-faint">{title}</h3>
+      <h3 className="text-13 font-bold uppercase tracking-wide text-ink-secondary">{title}</h3>
       {children}
     </div>
   );
@@ -91,21 +92,26 @@ function BestOfferCard() {
         note="Fixed-price only, not auctions. Live listings unchanged."
       />
       {on && (
-        <div className="flex flex-col gap-4 pl-14">
-          <div className="grid grid-cols-2 gap-4">
+        <SaveForm label="Save offer limits" onSave={save} disabled={Boolean(problem)}
+          className="flex flex-col gap-4 pl-14">
+          {/* Named by their labels, as shown: a name of other words is one a
+              seller using voice control cannot say. Bottom-aligned, because
+              on a small phone the two labels wrap to different heights and
+              the boxes stood at two levels. */}
+          <div className="grid grid-cols-2 items-end gap-4">
             <Field label="Auto-accept at" hint="% of price">
               <Input
                 type="number" min="1" max="100" step="1" inputMode="numeric"
+                name="best_offer_auto_accept_pct" enterKeyHint="done"
                 placeholder="e.g. 90" value={accept}
-                aria-label="Auto-accept offers at this percentage of the price"
                 onChange={(e) => setAccept(e.target.value)}
               />
             </Field>
             <Field label="Auto-decline below" hint="% of price">
               <Input
                 type="number" min="1" max="100" step="1" inputMode="numeric"
+                name="best_offer_auto_decline_pct" enterKeyHint="done"
                 placeholder="e.g. 60" value={decline}
-                aria-label="Auto-decline offers below this percentage of the price"
                 onChange={(e) => setDecline(e.target.value)}
               />
             </Field>
@@ -115,8 +121,8 @@ function BestOfferCard() {
               {problem || limitsExample(a, d)}
             </p>
           )}
-          <CardSave label="Save offer limits" onSave={save} disabled={Boolean(problem)} />
-        </div>
+          <CardSave />
+        </SaveForm>
       )}
     </div>
   );
@@ -140,20 +146,22 @@ function PromotedListingsCard() {
         note="eBay charges the ad rate only when it sells via the ad."
       />
       {on && (
-        <div className="flex flex-col gap-4 pl-14">
+        <SaveForm label="Save ad rate" onSave={save} disabled={Boolean(problem)}
+          className="flex flex-col gap-4 pl-14">
           <Field
             label="Ad rate" hint="% of sale price"
             note="Blank uses eBay’s suggested rate."
           >
             <Input
               type="number" min="2" max="100" step="0.1" inputMode="decimal"
+              name="auto_promote_rate" enterKeyHint="done"
               placeholder="eBay’s suggestion" value={rate} className="max-w-44"
               onChange={(e) => setRate(e.target.value)}
             />
           </Field>
           {problem && <p className="text-xs text-error-ink font-medium">{problem}</p>}
-          <CardSave label="Save ad rate" onSave={save} disabled={Boolean(problem)} />
-        </div>
+          <CardSave />
+        </SaveForm>
       )}
     </div>
   );
@@ -171,10 +179,12 @@ const PRICING_STRATEGIES = [
 function PricingStrategyPicker() {
   const { prefs, savePref } = useSettings();
   const save = useCallback((value) => savePref("pricing_strategy", value), [savePref]);
-  // The segmented control saves on tap; the status line under it answers.
+  // The segmented control saves on tap; the status line under it answers,
+  // and its Retry sends the strategy the seller picked.
   const { status, run } = useAutosave(save);
+  const [last, setLast] = useState(null);
   const current = PRICING_STRATEGIES.find((s) => s.value === prefs.pricing_strategy);
-  const pick = (value) => run(value).catch(() => {});
+  const pick = (value) => { setLast(value); run(value).catch(() => {}); };
   return (
     <div className="flex flex-col gap-2 max-w-lg">
       <div role="radiogroup" aria-label="Pricing strategy"
@@ -187,7 +197,8 @@ function PricingStrategyPicker() {
               disabled={status.kind === "saving"}
               onClick={() => pick(s.value)}
               className={cn(
-                "h-10 rounded-[12px] text-13 font-semibold cursor-pointer transition-colors duration-150",
+                "min-h-10 touch:min-h-12 px-2 py-1.5 leading-tight rounded-[12px] text-13 font-semibold",
+                "cursor-pointer transition-colors duration-150",
                 active ? "bg-card text-ink shadow-card" : "text-ink-secondary hover:text-ink",
               )}
             >
@@ -196,11 +207,7 @@ function PricingStrategyPicker() {
           );
         })}
       </div>
-      <span role="status" aria-live="polite" className="text-xs min-h-4">
-        {status.kind === "saving" && <span className="text-ink-faint">Saving…</span>}
-        {status.kind === "saved" && <span className="text-success-ink font-semibold">Saved</span>}
-        {status.kind === "error" && <span className="text-error-ink">Couldn’t save — {status.message}</span>}
-      </span>
+      <SaveStatus status={status} onRetry={() => last && pick(last)} />
     </div>
   );
 }
@@ -219,16 +226,19 @@ function ListingDefaultsFields() {
           <option key={c} value={c}>{conditionLabel(c)}</option>
         ))}
       </PrefSelect>
-      <Field label="Quantity" note="Used only when listing more than one.">
-        <div className="flex flex-wrap items-center gap-3">
-          <Input
-            type="number" min="1" step="1" inputMode="numeric" className="max-w-32"
-            value={quantity}
-            onChange={(e) => setQuantity(e.target.value)}
-          />
-          <CardSave label="Save quantity" onSave={save} />
-        </div>
-      </Field>
+      <SaveForm label="Save quantity" onSave={save}>
+        <Field label="Quantity" note="Used only when listing more than one.">
+          <div className="flex flex-wrap items-center gap-3">
+            <Input
+              type="number" min="1" step="1" inputMode="numeric" className="max-w-32"
+              name="quantity" enterKeyHint="done"
+              value={quantity}
+              onChange={(e) => setQuantity(e.target.value)}
+            />
+            <CardSave />
+          </div>
+        </Field>
+      </SaveForm>
     </div>
   );
 }
