@@ -367,6 +367,10 @@ Run on both platforms before promoting a build.
       editor the same test shows **Check again** in place of **Publish** on
       the bar. The server finishes a publish without the phone, so reopening
       the app instead of checking shows the listing live; that is right too
+- [ ] **An auction** (sandbox only): publish one auction. eBay accepts it and
+      Seller Hub shows its **Custom label (SKU)** starting `qf-`. Repeat the
+      test above with an auction: **Check again** finds it. Then run a store
+      sync and check that the auction stays one card, not two (audit PB-03)
 - [ ] Log in → **Forgot password?** sends the link (the same message whether
       or not the address has an account); the link opens the website's
       **Choose a new password**, and the new password then signs in on the

@@ -419,7 +419,15 @@ Ordered by what it costs a seller.
   caches keyed on `token[-12:]` churn on each refresh; `RateLimited.retry_after`
   is captured and never honoured; `probe_block_scope` fires six Verify calls
   per 240.
-- Auction publishes have no SKU-based recovery for a lost response.
+- Auction publishes now carry the SKU too, and a lost one is looked for
+  among the seller's newest active listings (GetMyeBaySelling, newest
+  first; audit PB-03). Still to confirm in the eBay sandbox: AddItem takes
+  the SKU on an auction, that list returns it, and GetItem returns it to
+  the store sync.
+- eBay has deprecated AddItem, AddFixedPriceItem and ReviseItem, to be
+  decommissioned on June 30, 2027 (migrate to the Listing API), and
+  GetSellerList from November 30, 2026. Publishing and editing go through
+  the first three (audit PB-13).
 - `EbayAccount` vs `MarketplaceAccount` (merging them is a schema change;
   the other duplicate helpers and the dormant `IDENTIFY_CHAIN=v1` went in the
   2026-11-15 review, and `RESEARCH_PASS` turned out to be live: it defaults

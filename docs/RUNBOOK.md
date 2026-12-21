@@ -132,8 +132,8 @@ Before you merge:
   way the card offers **Check again** rather than **Publish**. Check again
   (`POST /api/listings/{id}/reconcile`) asks eBay by the listing's SKU and
   sends nothing; the next store sync also finds it (audit PB-02, PB-07 and
-  PB-12). An auction carries no SKU, so for one the
-  answer stays "can't tell" until the seller looks on eBay (PB-03).
+  PB-12). An auction is looked for among the seller's newest active listings
+  by the same SKU, since eBay can't look one up by SKU directly (PB-03).
 
 ## 4. Stopping and deploying
 
