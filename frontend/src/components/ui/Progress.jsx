@@ -14,11 +14,16 @@ export function BrandProgress({ value, caption, label, className }) {
   // itself at 6% so the bar would "read alive" from the first paint, and the
   // seller read that as progress that had not happened — a label saying 0%
   // over a fill that plainly was not. Once there is progress the fill is never
-  // narrower than its own height (`min-w-6` on an `h-6` track), so 1% is a
+  // narrower than the track is high (the same length on both), so 1% is a
   // round bead at the start of the track rather than a squashed sliver.
   // The % label sits inside the fill once there's room; before that it rides
   // just past the fill's leading edge, in ink on the track — anchored to the
   // fill itself so it follows the real edge, bead and all.
+  //
+  // The track and the bead are measured in the label's own em (the track
+  // sets the label's size), with the old 24px as their floor: a fixed h-6
+  // kept its 24px at 200% text while the label inside it doubled, and cut
+  // the top and bottom off "50%" and its pill.
   const labelInside = pct >= 16;
   return (
     <div className={className}>
@@ -28,12 +33,12 @@ export function BrandProgress({ value, caption, label, className }) {
         aria-valuenow={pct}
         aria-valuemin={0}
         aria-valuemax={100}
-        className="relative h-6 rounded-full bg-bg-sunken border border-line-strong overflow-hidden"
+        className="relative h-[max(1.5rem,1.7em)] text-xs rounded-full bg-bg-sunken border border-line-strong overflow-hidden"
       >
         <div
           className={cn(
             "brand-progress-fill absolute inset-y-0 left-0 rounded-full transition-[width] duration-700 ease-out",
-            pct > 0 && "min-w-6",
+            pct > 0 && "min-w-[max(1.5rem,1.7em)]",
           )}
           style={{ width: `${pct}%` }}
         >
