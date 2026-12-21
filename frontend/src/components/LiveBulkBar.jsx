@@ -113,8 +113,11 @@ function WideBar({
     <div data-bulk-bar="" className="sticky top-[calc(var(--top-chrome)+0.5rem)] z-20 flex flex-col gap-2
       rounded-card border border-blue/35 bg-blue-soft/90 backdrop-blur px-3 py-2.5 shadow-card">
       <div className="flex items-center gap-2 min-w-0">
+        {/* Under touch (a tablet gets this bar) the label is 48px tall and
+            reaches the bar's left edge, so a thumb that lands beside or
+            just above the box still ticks it. */}
         <label className="flex items-center gap-2 text-13 font-semibold text-ink cursor-pointer select-none min-w-0
-          touch:min-h-11">
+          touch:min-h-12 touch:-ml-3 touch:pl-3.5">
           <input
             type="checkbox"
             checked={allSelected}

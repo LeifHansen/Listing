@@ -589,6 +589,10 @@ export const legs = [
         await page.locator(`input[type=checkbox][aria-label^="Select \\"Vintage item number ${n} "]`).first().check();
       }
       await page.waitForSelector("[data-bulk-bar]");
+      // A tablet gets the wide bar, and a finger on it: Select all, Clear
+      // and every action take a thumb.
+      t.none(await page.evaluate(() => window.__phone.tapTargets({ scope: "[data-bulk-bar]" })),
+        "bar controls too small to tap on a tablet");
       await page.locator('[data-bulk-bar] button[aria-label="More bulk actions"]').click();
       await settle(page, 300);
       // The reason is written on the row (a finger cannot raise its
