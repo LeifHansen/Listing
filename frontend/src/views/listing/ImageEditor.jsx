@@ -1085,6 +1085,31 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
     else setTool("move");
   };
 
+  // Focus stays in the studio. The control that has it can go with what it
+  // is in -- the rail when the crop tray takes its place, the crop tray or
+  // the crop box once a crop is applied or cancelled, a tray put away with
+  // Back, a failure notice answered -- and focus then drops to the page
+  // behind the studio, where a screen reader starts again from the top. It
+  // goes instead to the open tray's first control, else to the tool the lost
+  // control belonged to (its `data-focus-home`), else to the photo.
+  const rootRef = useRef(null);
+  const focusedRef = useRef(null);
+  const noteFocus = (e) => { focusedRef.current = e.target; };
+  useEffect(() => {
+    const had = focusedRef.current;
+    const root = rootRef.current;
+    if (!had || had.isConnected || !root) return;
+    focusedRef.current = null;
+    const now = document.activeElement;
+    if (now && now !== document.body) return;
+    const home = had.closest?.("[data-focus-home]")?.getAttribute("data-focus-home");
+    const next = root.querySelector(
+      "[data-studio-tray] button:not(:disabled), [data-studio-tray] input:not(:disabled)")
+      || (home && root.querySelector(`[data-focus-for="${home}"]:not(:disabled)`))
+      || root.querySelector("[data-studio-stage][tabindex]");
+    next?.focus();
+  });
+
   const deviceCut = !!(lastCut && lastCut.name === name && !lastCut.cloud);
   const cutting = !!aiBusy && aiBusy.startsWith("Removing the background");
   // A token is charged only where token billing is on: the server charges
@@ -1251,13 +1276,14 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
         // The X stays drawn while the studio is locked, so it looks locked.
         className={cn(busy && "[&>div:first-child>button]:opacity-40 [&>div:first-child>button]:pointer-events-none")}
       >
-        <div onKeyDown={onStudioKey}>
+        <div ref={rootRef} onFocus={noteFocus} onKeyDown={onStudioKey}>
           {/* Wrapped, never scrolled sideways: a scrolling strip of buttons
               hid Redo and Compare past its edge with nothing to say they
               were there, and made the dialog 768 px wide on every phone. */}
           <div className="flex flex-wrap items-center gap-1 p-1.5 mb-2 rounded-[14px] bg-bg-sunken border border-line">
             {offerCut && (
-              <Tool icon={Eraser} label="Remove BG" onClick={removeBg} disabled={busy} />
+              <Tool icon={Eraser} label="Remove BG" onClick={removeBg} disabled={busy}
+                data-focus-for="cut" />
             )}
             {/* After a cut made on this device: the same cut on another
                 colour, handed over transparent, or done again by Photoroom. */}
@@ -1287,7 +1313,7 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
             <Tool icon={Paintbrush} label="Erase BG" active={tool === "brush" && brushMode === ERASE}
               onClick={() => chooseBrush(ERASE)} disabled={busy} />
             <span className="w-px self-stretch bg-line mx-1 shrink-0" aria-hidden />
-            <Tool icon={Crop} label="Crop" active={tool === "crop"}
+            <Tool icon={Crop} label="Crop" active={tool === "crop"} data-focus-for="crop"
               onClick={() => (tool === "crop" ? cancelCrop() : startCrop())} disabled={busy} />
             <Tool icon={RotateCw} label="Rotate" onClick={rotate} disabled={busy}
               aria-label="Rotate" title="Rotate 90° clockwise" />
@@ -1300,8 +1326,8 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
           <p id={hintId} className="text-xs text-ink-secondary mb-3 px-0.5">
             {hint}
           </p>
-          {failureNotice && <div className="mb-3">{failureNotice}</div>}
-          {tool === "crop" && <div className="mb-3">{cropControls}</div>}
+          {failureNotice && <div className="mb-3" data-focus-home="cut">{failureNotice}</div>}
+          {tool === "crop" && <div className="mb-3" data-focus-home="crop">{cropControls}</div>}
           {stageEl}
           <div className="mt-3 min-h-5 text-13" aria-hidden>
             {aiBusy && !cutting && <AIStatusInline message={aiBusy} />}
@@ -1373,7 +1399,7 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
         : "border-t border-line pb-[max(0.25rem,var(--safe-bottom))]")}>
       {tabs.map((t) => (
         <RailTab key={t.id} icon={t.icon} label={t.label} pressed={tray === t.id}
-          onClick={() => openTray(t.id)} disabled={busy}
+          data-focus-for={t.id} onClick={() => openTray(t.id)} disabled={busy}
           className={wide ? "flex-none min-h-12 py-1 gap-0.5" : undefined} />
       ))}
     </div>
@@ -1465,10 +1491,11 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
   // Apply crop are the way on, and the photo keeps the room the rail took.
   const cropping = tray === "crop";
   const trayEl = trayBody && (
-    <div className={cn("bg-card overflow-y-auto overscroll-contain p-3",
-      wide ? "w-64 shrink-0 border-l border-line"
-        : "shrink-0 max-h-[45%] bigtext:max-h-[60%] border-t border-line",
-      cropping && !wide && "pb-[max(0.75rem,var(--safe-bottom))]")}>
+    <div data-studio-tray data-focus-home={tray}
+      className={cn("bg-card overflow-y-auto overscroll-contain p-3",
+        wide ? "w-64 shrink-0 border-l border-line"
+          : "shrink-0 max-h-[45%] bigtext:max-h-[60%] border-t border-line",
+        cropping && !wide && "pb-[max(0.75rem,var(--safe-bottom))]")}>
       {trayBody}
     </div>
   );
@@ -1478,7 +1505,8 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
       open={!!name} onClose={requestClose} title="Photo studio" wide fullOnMobile
       className={cn(PHONE_PANEL, wide && WIDE_PANEL)}
     >
-      <div className="flex flex-col h-full min-h-0" onKeyDown={onStudioKey}>
+      <div ref={rootRef} onFocus={noteFocus} className="flex flex-col h-full min-h-0"
+        onKeyDown={onStudioKey}>
         {/* Cancel and Save in a bar of their own, so no amount of tools,
             photo or text size can push them off the screen. The dialog's own
             header (its title, for screen readers, and its X) is out of sight

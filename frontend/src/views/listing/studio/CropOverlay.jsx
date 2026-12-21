@@ -69,7 +69,7 @@ export function CropOverlay({ rect, frame, aspect, zoom = 1, onChange, hintId })
 
 
   return (
-    <div data-crop className="absolute inset-0">
+    <div data-crop data-focus-home="crop" className="absolute inset-0">
       <div
         className="absolute"
         style={{
