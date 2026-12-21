@@ -56,6 +56,8 @@ export const SectionHeadingLevel = HeadingLevel.Provider;
 export function Section({ id, title, hint, note, state, flagged, expand, collapsible = false,
                           defaultOpen = true, summary, children }) {
   const [open, setOpen] = useState(defaultOpen);
+  // Whether the body's height is animating (see the body below).
+  const [moving, setMoving] = useState(false);
   const ref = useRef(null);
   const body = useRef(null);
   const uid = useId();
@@ -156,7 +158,11 @@ export function Section({ id, title, hint, note, state, flagged, expand, collaps
         </div>
       ) : (
         <div className="flex items-center gap-x-3 gap-y-1 flex-wrap">
-          <span className="flex-1 min-w-0 flex items-center gap-1.5">
+          {/* Sized by its words before it grows, so a pill that doesn't fit
+              beside the title goes to the next line. With no size of its
+              own (flex-1) the title gave way instead, and at large text
+              "Price" broke into "Pri" and "ce". */}
+          <span className="flex-auto min-w-0 flex items-center gap-1.5">
             <Heading id={headingId} className={cn(titleClasses, "m-0")}>{title}</Heading>
             {tip}
           </span>
@@ -170,13 +176,18 @@ export function Section({ id, title, hint, note, state, flagged, expand, collaps
       )}
       <AnimatePresence initial={false}>
         {shown && (
+          // Clipped only while the height moves. Left clipped once open, it
+          // cut the focus ring off every full-width box in here and the
+          // 48px hit area off any ⓘ that wrapped to the right-hand edge.
           <motion.div
             id={bodyId}
             initial={collapsible ? { height: 0, opacity: 0 } : false}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
             transition={{ duration: 0.22, ease: "easeOut" }}
-            className={cn(collapsible && "overflow-hidden")}
+            onAnimationStart={() => setMoving(true)}
+            onAnimationComplete={() => setMoving(false)}
+            className={cn(collapsible && moving && "overflow-hidden")}
           >
             <div ref={body} className="pt-4">{children}</div>
           </motion.div>

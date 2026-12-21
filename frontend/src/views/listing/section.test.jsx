@@ -150,6 +150,19 @@ describe("Section", () => {
     expect(host.querySelector('button[aria-label="About More options"]')).not.toBeNull();
   });
 
+  it("does not clip what is in an open section once it has finished opening", async () => {
+    // Clipped for good, it cut the focus ring off every full-width box in
+    // More options, and the 48px hit area off an ⓘ at its right-hand edge.
+    render(<Section id="more" title="More options" collapsible defaultOpen={false}>
+      <input data-body />
+    </Section>);
+    act(() => host.querySelector("button[aria-expanded]").click());
+    const body = host.querySelector("[data-body]").closest("[id$='-body']");
+    await act(async () => { await new Promise((r) => setTimeout(r, 600)); });
+    expect(body.className).not.toContain("overflow-hidden");
+    expect(body.style.overflow).not.toBe("hidden");
+  });
+
   it("says what is inside a shut section, and stops once it is open", () => {
     render(<Section id="more" title="More options" collapsible defaultOpen={false}
       summary="Qty 3 · Promoted 8%">

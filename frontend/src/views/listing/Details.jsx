@@ -175,7 +175,9 @@ function AspectChecklist({ w, a, problem }) {
         )}
       >
         {shown.map((v) => (
-          <label key={v} className="flex items-center gap-3 min-h-11 touch:min-h-12 py-1 text-14 text-ink cursor-pointer">
+          // Out into the group's padding on the left, so a thumb landing a
+          // little left of the box still lands on its row.
+          <label key={v} className="flex items-center gap-3 min-h-11 touch:min-h-12 py-1 -mx-3 px-4 text-14 text-ink cursor-pointer">
             <input
               type="checkbox"
               checked={picked.has(v.toLowerCase())}

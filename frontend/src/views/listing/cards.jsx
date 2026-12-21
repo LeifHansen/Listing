@@ -738,9 +738,14 @@ export function PricingCard({ w }) {
           <span id={`${uid}-format`} className="text-13 font-semibold text-ink">
             Selling format
           </span>
+          {/* Three in a row while they fit, each as wide as its name and
+              the room left over shared out. A little past that a name may
+              take two lines; at large text they go one under the other,
+              since the third ran off the screen at 200%. */}
           <div role="group" aria-labelledby={`${uid}-format`}
             aria-describedby={`${uid}-format-note`} className={cn(
               "inline-flex w-full sm:w-auto rounded-input border border-line-control p-0.5 bg-bg-sunken",
+              "bigtext:flex-col",
               settled && "opacity-60",
             )}>
             {LISTING_FORMATS.map(([val, lbl]) => (
@@ -749,9 +754,9 @@ export function PricingCard({ w }) {
                 aria-pressed={fmt === val}
                 disabled={settled}
                 className={cn(
-                  "flex-1 sm:flex-none inline-flex items-center justify-center gap-1",
-                  "px-3.5 touch:px-2 h-9 touch:h-12 rounded-[9px] text-13 font-semibold",
-                  "whitespace-nowrap transition-colors duration-150",
+                  "flex-auto sm:flex-none bigtext:flex-none inline-flex items-center justify-center gap-1",
+                  "px-3.5 touch:px-2 h-9 touch:h-auto touch:min-h-12 rounded-[9px] text-13 font-semibold",
+                  "text-center leading-tight whitespace-nowrap touch:whitespace-normal transition-colors duration-150",
                   settled ? "cursor-not-allowed" : "cursor-pointer",
                   fmt === val ? "bg-card text-ink shadow-card" : "text-ink-secondary",
                   !settled && fmt !== val && "hover:text-ink",
@@ -1137,32 +1142,36 @@ function ShippingLine({ w }) {
 
   return (
     <div className="flex flex-col gap-3" data-shipping-line>
-      <p className="text-14 text-ink flex flex-wrap items-center gap-x-1.5 gap-y-1">
-        <Truck size={15} className="text-ink-faint shrink-0" aria-hidden />
-        <span>
-          Ships with{" "}
-          <strong className="font-semibold">
-            {policy ? policy.name : orphaned ? "a policy this account doesn’t have" : "your account default"}
-          </strong>
-          {policy?.summary && <span className="text-ink-secondary"> ({policy.summary})</span>}
-          {!override && policy && <span className="text-ink-faint"> · account default</span>}
-        </span>
-        {also.length > 0 && (
-          <span className="text-ink-secondary">· {also.join(" · ")}</span>
-        )}
-        {/* A word in a sentence, but a 48px target: the row grows round
-            it rather than the seller aiming at 21px of text. */}
-        <button
-          ref={changeRef}
-          type="button"
-          onClick={() => setChanging((c) => !c)}
-          aria-expanded={changing}
-          aria-label={changing ? "Done changing the shipping policy" : "Change the shipping policy"}
-          className="inline-flex items-center min-h-12 -my-3 px-1.5 text-blue-ink font-semibold cursor-pointer hover:underline"
-        >
-          {changing ? "done" : "change"}
-        </button>
-      </p>
+      {/* The truck keeps a column of its own: as one more item in the
+          wrapping row it sat alone on a line above a long policy name. */}
+      <div className="flex items-start gap-1.5 text-14 text-ink">
+        <Truck size={15} className="text-ink-faint shrink-0 mt-1" aria-hidden />
+        <p className="min-w-0 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+          <span>
+            Ships with{" "}
+            <strong className="font-semibold">
+              {policy ? policy.name : orphaned ? "a policy this account doesn’t have" : "your account default"}
+            </strong>
+            {policy?.summary && <span className="text-ink-secondary"> ({policy.summary})</span>}
+            {!override && policy && <span className="text-ink-faint"> · account default</span>}
+          </span>
+          {also.length > 0 && (
+            <span className="text-ink-secondary">· {also.join(" · ")}</span>
+          )}
+          {/* A word in a sentence, but a 48px target: the row grows round
+              it rather than the seller aiming at 21px of text. */}
+          <button
+            ref={changeRef}
+            type="button"
+            onClick={() => setChanging((c) => !c)}
+            aria-expanded={changing}
+            aria-label={changing ? "Done changing the shipping policy" : "Change the shipping policy"}
+            className="inline-flex items-center min-h-12 -my-3 px-1.5 text-blue-ink font-semibold cursor-pointer hover:underline"
+          >
+            {changing ? "done" : "change"}
+          </button>
+        </p>
+      </div>
       {changing && (
         <div className="flex flex-col gap-2 max-w-md" onKeyDown={escapeTo(() => setChanging(false))}>
           <Field
@@ -1751,7 +1760,9 @@ export function EtsyCard({ w }) {
           </FieldProblem>
         </div>
 
-        <label className="flex items-center gap-3 min-h-12 text-sm text-ink cursor-pointer">
+        {/* The row is the target, reaching into the page's margin on the
+            left so a thumb a little left of the box still lands on it. */}
+        <label className="flex items-center gap-3 min-h-12 -ml-4 pl-4 text-sm text-ink cursor-pointer">
           <input
             type="checkbox"
             checked={!!e.is_supply}
