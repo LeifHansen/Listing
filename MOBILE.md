@@ -397,7 +397,11 @@ Run on both platforms before promoting a build.
 - [ ] In a build **made to sell** (`THRYFT_NATIVE_PURCHASES=1`) with billing
       on (`TOKENS_ENABLED`): on iOS, **Buy tokens** opens Safari (not in-app)
       and the balance updates on return (needs `STRIPE_WEBHOOK_SECRET`). In
-      any other build, on either platform, there is no buy button at all
+      any other build, on either platform, the tokens dialog shows the
+      balance, the reset date and the costs, and no price, no buy button and
+      no word about buying anywhere ("purchased", "Bought tokens", "can't be
+      bought"): check the dialog, its Recent activity, and the out-of-tokens
+      toast
 
 ## Iterating
 

@@ -206,12 +206,10 @@ walk):
 
 Ordered by what it costs a seller.
 
-- [ ] **The editor drops unsaved edits on every exit.** Form state lives in
-      `useListingForm` and any navigation unmounts it; there is no dirty
-      flag, no `beforeunload`, no save-and-stay ("Save Draft" closes the
-      editor). Add dirty tracking, guard the exits (sidebar, "Back to batch",
-      "Fix this" → Settings, reload), and a save that stays.
-      `frontend/src/views/listing/useListingForm.js`, `NewListing.jsx`, `PublishBar.jsx`.
+- [x] **The editor drops unsaved edits on every exit.** Done: edits are
+      autosaved field by field and journalled on the device until the server
+      has them, so an exit, a reload or a killed app keeps what was typed
+      (`autosaveJournal.test.jsx`, `leavingTheEditorKeepsWhatWasTyped.test.jsx`).
 - [ ] **Bulk queue safety.** Per-card Publish stays live during "Publish
       all", and the loop publishes the snapshot captured at click, so a card
       the seller publishes by hand mid-run goes out twice and an edit typed
@@ -219,12 +217,13 @@ Ordered by what it costs a seller.
       each item and skip non-drafts, and persist inline edits (they are
       memory-only today and vanish on "Review & List" or reload).
       `frontend/src/views/listing/BulkMode.jsx`.
-- [ ] **`addImages` writes a minutes-old snapshot back over the form and the
-      server** (a delete during a long add is reverted). Use functional
-      `setForm` and PATCH only `images`. Same shape for `loadCategoryMeta`
-      (no request sequencing, can install the wrong category's aspects) and
-      for conflict resolution (updates the session but not the form).
-      `useListingForm.js`, `NewListing.jsx`.
+- [x] **`addImages` writes a minutes-old snapshot back over the form and the
+      server.** Done: the server puts added photos on the listing under the
+      row lock and says `attached: true`; the client keeps what changed
+      meanwhile (`addingPhotosKeepsWhatWasDoneMeanwhile.test.jsx`,
+      `test_added_photos_are_attached_by_the_server.py`). `loadCategoryMeta`
+      lets only the newest lookup land (`categoryMetaFollowsTheLatestPick.test.jsx`),
+      and a conflict answer reaches the form (`conflictAnswerReachesTheForm.test.jsx`).
 - [ ] **A background sync clobbers unpushed local price/quantity edits.**
       `_merge` overwrites `_LIVE_FIELDS` from eBay before `_reconcile` builds
       the local side, so a draft-saved price edit on an imported listing is
