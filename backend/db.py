@@ -807,14 +807,16 @@ def _get_engine():
             # reads no database now, but /api/ready and every request still
             # connect through here. Bound it well under 5s.
             #
-            # This bounds the CONNECT only; a server that accepts and then
-            # stalls is handled on the other side, by keeping the readiness
-            # read on the warm cache (see db_status and main._db_status_loop).
+            # connect_timeout bounds the CONNECT only. A server that accepts
+            # and then stalls, a peer that vanishes and a lock nobody lets go
+            # are bounded too now (socket keepalives, statement, lock and
+            # idle-in-transaction timeouts): see _connect_args and the infra
+            # section at the end of this file. The readiness read still stays
+            # on the warm cache (see db_status and main._db_status_loop).
             #
             # libpq-only: SQLite's connect() rejects the keyword outright, and
             # the test suite runs the billing invariants on SQLite.
-            connect_args = ({"connect_timeout": 3}
-                            if url.startswith("postgresql") else {})
+            connect_args = _connect_args(url)
             _engine = create_engine(
                 url,
                 pool_pre_ping=True, pool_size=10, max_overflow=20,
@@ -832,6 +834,7 @@ def _get_engine():
                 # next `except` block inherits without having to know.
                 hide_parameters=True,
             )
+            _bound_each_transaction(_engine, url)
         # Held locally from here: _engine is a global that can be cleared
         # while this boot is still running (see _initialized).
         engine = _engine
@@ -839,7 +842,13 @@ def _get_engine():
             Base.metadata.create_all(engine)  # may raise if DB unreachable
             for stmt in _MIGRATIONS:
                 try:
+                    if _already_in_place(engine, stmt):
+                        continue
                     with engine.begin() as conn:
+                        # Every caller waits on _engine_lock while this runs:
+                        # a lock wait here is bounded to seconds (and then
+                        # logged below, and retried next boot).
+                        _bound_boot_ddl(conn)
                         conn.execute(text(stmt))
                 except Exception as exc:  # noqa: BLE001 - see below
                     if _migration_already_applied(stmt, exc):
@@ -854,6 +863,7 @@ def _get_engine():
                     # answers the reads, and the next boot tries again.
                     log.warning("db: migration failed (will retry next boot): "
                                 "%s -- %s", stmt, exc)
+            _note_timeouts(engine)
             _initialized = engine
     return engine
 
@@ -4460,3 +4470,248 @@ def _knowledge_dict(row) -> dict:
         "last_fetched": row.last_fetched.isoformat() if row.last_fetched else "",
         "fetch_error": row.fetch_error,
     }
+
+
+# ===========================================================================
+# infra: bounds on every connection to PostgreSQL
+# ===========================================================================
+# Only the TCP connect used to be bounded. Measured on PostgreSQL 16 through
+# this engine: statement_timeout, lock_timeout and
+# idle_in_transaction_session_timeout were all 0 in force, a pg_sleep(6) ran
+# to the end, and one idle-in-transaction session holding nothing more than a
+# read lock on ebay_accounts kept the boot's ALTER TABLE waiting for as long
+# as it stayed open -- with _engine_lock held, so every other database caller
+# waited behind it, and an unrelated reader queued behind the waiting ALTER.
+#
+# PostgreSQL only. SQLite rejects every libpq keyword and has none of these
+# settings; it gets nothing from this section.
+
+_SOCKET_BOUNDS = {
+    "connect_timeout": 3,
+    # A peer that has gone silent is noticed after about a minute rather than
+    # the kernel's two hours of idle before the first keepalive...
+    "keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10,
+    "keepalives_count": 3,
+    # ...and a write it never acknowledges is given up on after 20s.
+    "tcp_user_timeout": 20000,
+}
+# The boot's DDL waits at most this long for a lock, and is not subject to
+# the statement timeout (an index build on a large table may be long). A
+# statement that times out is logged by _get_engine and retried next boot.
+_BOOT_LOCK_TIMEOUT = "5s"
+_TIMEOUT_NAMES = ("statement_timeout", "lock_timeout",
+                  "idle_in_transaction_session_timeout")
+_per_transaction_sql: Optional[str] = None
+_timeouts_seen: dict = {}
+# The largest value PostgreSQL takes for any of the three (an int of
+# milliseconds, about 24 days). Past it the server refuses the setting, which
+# on a direct host is every connection and on a pooled one every transaction.
+_PG_TIMEOUT_MAX_MS = 2147483647
+
+
+def _pg_timeouts() -> dict:
+    """The three server-side timeouts, in milliseconds (0 switches one off).
+
+    30s for a statement is far above anything this app runs on purpose; 10s
+    for a lock; a minute idle inside a transaction, which no code path here
+    does on purpose either. A value that is not a number costs its default,
+    and one past what the server accepts ("inf" among them) is held to that
+    ceiling: either would otherwise cost the database, not one knob.
+    """
+    def ms(name: str, default: int) -> int:
+        return int(min(config.env_float(name, default), _PG_TIMEOUT_MAX_MS))
+
+    return {
+        "statement_timeout": ms("DB_STATEMENT_TIMEOUT_MS", 30000),
+        "lock_timeout": ms("DB_LOCK_TIMEOUT_MS", 10000),
+        "idle_in_transaction_session_timeout": ms("DB_IDLE_TX_TIMEOUT_MS",
+                                                  60000),
+    }
+
+
+def _pooled(url: str) -> bool:
+    """Whether `url` reaches the server through a connection pooler.
+
+    A pooler (PgBouncer, which is what Neon's "-pooler" hosts are) may refuse
+    the startup `options` outright, which would stop the app connecting at
+    all, so a pooled endpoint gets the timeouts per transaction instead.
+    DB_POOLED says so when the host name cannot (1/0)."""
+    import os
+
+    switch = os.getenv("DB_POOLED", "").strip().lower()
+    if switch in ("1", "true", "yes", "on"):
+        return True
+    if switch in ("0", "false", "no", "off"):
+        return False
+    from sqlalchemy.engine import make_url
+
+    try:
+        return "-pooler" in (make_url(url).host or "")
+    except Exception:  # noqa: BLE001 - not a URL we can read: assume direct
+        return False
+
+
+def _connect_args(url: str) -> dict:
+    """libpq arguments for a PostgreSQL URL; nothing for anything else."""
+    if not url.startswith("postgresql"):
+        return {}
+    args = dict(_SOCKET_BOUNDS)
+    if not _pooled(url):
+        options = " ".join(f"-c {name}={ms}"
+                           for name, ms in _pg_timeouts().items())
+        # connect_args replace a value the URL carries rather than add to
+        # it, and Neon's routing parameter for clients without SNI travels
+        # in `options` too: keep it.
+        from sqlalchemy.engine import make_url
+
+        existing = make_url(url).query.get("options")
+        if isinstance(existing, tuple):
+            existing = " ".join(existing)
+        args["options"] = f"{existing} {options}" if existing else options
+    return args
+
+
+def _timeouts_sql() -> str:
+    return "SELECT " + ", ".join(f"set_config('{name}', '{ms}', true)"
+                                 for name, ms in _pg_timeouts().items())
+
+
+def _timeouts_for_this_transaction(conn) -> None:
+    """Engine "begin" hook for a pooled endpoint: the timeouts, for this
+    transaction only (set_config(..., true) is SET LOCAL), so nothing is
+    left behind on a server connection the pooler hands to someone else.
+    One round trip per transaction."""
+    conn.exec_driver_sql(_per_transaction_sql or _timeouts_sql())
+
+
+def _bound_each_transaction(engine, url: str) -> None:
+    global _per_transaction_sql
+    if engine.dialect.name != "postgresql" or not _pooled(url):
+        return
+    from sqlalchemy import event
+
+    _per_transaction_sql = _timeouts_sql()
+    event.listen(engine, "begin", _timeouts_for_this_transaction)
+    log.info("db: pooled endpoint: timeouts are set per transaction")
+
+
+def _bound_boot_ddl(conn) -> None:
+    """Inside one boot migration's transaction, on PostgreSQL: wait seconds,
+    not for ever, for the table's lock, and never cut the statement short."""
+    if conn.dialect.name != "postgresql":
+        return
+    conn.exec_driver_sql(
+        f"SELECT set_config('lock_timeout', '{_BOOT_LOCK_TIMEOUT}', true), "
+        "set_config('statement_timeout', '0', true)")
+
+
+def _note_timeouts(engine) -> None:
+    """Read back, once per boot, the timeouts an app connection really has.
+
+    "Are the timeouts in force" is then answerable rather than assumed: a
+    pooler can drop startup options without a word. Logged, and kept for
+    /api/admin/diagnostics (timeouts_in_force)."""
+    global _timeouts_seen
+    seen: dict = {"dialect": engine.dialect.name,
+                  **{name: None for name in _TIMEOUT_NAMES}}
+    if engine.dialect.name == "postgresql":
+        seen["pooled"] = _pooled(str(engine.url))
+        try:
+            with engine.connect() as conn:
+                row = conn.exec_driver_sql(
+                    "SELECT " + ", ".join(f"current_setting('{name}')"
+                                          for name in _TIMEOUT_NAMES)).one()
+            seen.update(zip(_TIMEOUT_NAMES, (str(v) for v in row)))
+        except Exception as exc:  # noqa: BLE001 - a note, never a boot failure
+            seen["error"] = type(exc).__name__
+        log.info("db: timeouts in force: statement %s, lock %s, idle in "
+                 "transaction %s%s", seen["statement_timeout"],
+                 seen["lock_timeout"],
+                 seen["idle_in_transaction_session_timeout"],
+                 " (per transaction, pooled)" if seen.get("pooled") else "")
+    _timeouts_seen = seen
+
+
+def timeouts_in_force() -> dict:
+    """What the last boot read back from the server (see _note_timeouts)."""
+    return dict(_timeouts_seen) or {"dialect": None}
+
+
+def _already_in_place(engine, stmt: str) -> bool:
+    """On PostgreSQL, whether a boot statement has nothing left to do, as the
+    catalog tells it -- which takes no lock on the table itself.
+
+    Every boot re-applied every statement, and an ALTER TABLE takes the
+    table's ACCESS EXCLUSIVE lock even when it then answers "already
+    exists": so on every boot, one idle transaction holding a read lock on a
+    table stalled the boot, and every query queued behind the ALTER. Now a
+    statement whose column, width or index is already there is not sent at
+    all; a statement this cannot read, or a catalog that cannot be asked,
+    is sent as before. Its own short transaction, so that a failed look
+    cannot poison the statement's."""
+    if engine.dialect.name != "postgresql":
+        return False
+    import re
+
+    table_column = ("SELECT data_type, character_maximum_length "
+                    "FROM information_schema.columns WHERE table_schema = "
+                    "current_schema() AND table_name = :t AND column_name = :c")
+    try:
+        with engine.connect() as conn:
+            m = re.match(r"ALTER TABLE (\w+) ADD COLUMN (?:IF NOT EXISTS )?(\w+)\b",
+                         stmt, re.I)
+            if m:
+                return conn.execute(text(table_column), {
+                    "t": m[1].lower(), "c": m[2].lower()}).first() is not None
+            m = re.match(r"ALTER TABLE (\w+) ALTER COLUMN (\w+) TYPE "
+                         r"VARCHAR\((\d+)\)$", stmt, re.I)
+            if m:
+                row = conn.execute(text(table_column), {
+                    "t": m[1].lower(), "c": m[2].lower()}).first()
+                if row is None:
+                    return False
+                if row[0] == "text":
+                    return True
+                return (row[0] == "character varying" and row[1] is not None
+                        and int(row[1]) >= int(m[3]))
+            m = re.match(r"CREATE (?:UNIQUE )?INDEX IF NOT EXISTS (\w+) ON ",
+                         stmt, re.I)
+            if m:
+                return conn.execute(text(
+                    "SELECT 1 FROM pg_indexes WHERE schemaname = "
+                    "current_schema() AND indexname = :i"),
+                    {"i": m[1].lower()}).first() is not None
+    except Exception:  # noqa: BLE001 - could not tell: send the statement
+        return False
+    return False
+
+
+def oldest_owed_erasure() -> Optional[_dt.datetime]:
+    """When the oldest erasure still owed was asked for, in UTC: a deleted
+    account's photos (media_purges) or an eBay account-deletion notice not
+    carried out yet (pending, or failed and waiting for somebody). None when
+    nothing is owed or no database is configured.
+
+    RAISES on a read failure, like the backlog counts: monitoring reads this
+    to decide whether a promise has been kept waiting for a day, and an
+    unreadable queue must not answer "nothing owed". Raises too while this
+    process has not connected yet: it is read from a monitoring thread, which
+    must never be the thing that builds the engine (main's status loop does
+    that at boot)."""
+    if not enabled():
+        return None
+    eng = _engine
+    if eng is None or _initialized is not eng:
+        raise StorageUnavailable("the database is not connected yet")
+    with Session(eng) as s:
+        stamps = [
+            s.execute(select(func.min(MediaPurge.requested_at))).scalar(),
+            s.execute(select(func.min(DeletionNotice.received_at))
+                      .where(DeletionNotice.state.in_(("pending", "failed"))))
+            .scalar(),
+        ]
+    # SQLite hands timezone-aware columns back naive; they were written in
+    # UTC (_now), so that is what they mean.
+    known = [t if t.tzinfo else t.replace(tzinfo=_dt.timezone.utc)
+             for t in stamps if t is not None]
+    return min(known) if known else None
