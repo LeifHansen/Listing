@@ -144,6 +144,33 @@ describe("the rest of More options", () => {
     expect(sets).toContainEqual(["quantity", 1]);
   });
 
+  // The Quantity box is in here, and More options starts shut. A blocker
+  // about the quantity used to send the seller to Price, where there is no
+  // quantity to fix (ED-05). Pointed here, it opens the section and lands
+  // the caret in the box.
+  it.each(["quantity", "more"])("opens itself and puts the caret in Quantity when a blocker points at %s", async (target) => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      await render(<MoreOptions w={stub([], { quantity: "0" },
+        { fixTarget: target, fixLevel: (t) => (t === target ? "true" : undefined) })} />);
+      const qty = control("Quantity");
+      expect(qty).toBeTruthy();
+      expect(qty.getAttribute("data-fix")).toBe("true");
+      expect(document.activeElement).toBe(qty);
+      expect(scroll).toHaveBeenCalled();
+    } finally {
+      delete Element.prototype.scrollIntoView;
+    }
+  });
+
+  it("stays shut, and marks nothing, while no blocker points into it", async () => {
+    await render(<MoreOptions w={stub([], {}, { fixTarget: "price", fixLevel: () => "true" })} />);
+    expect(host.querySelector('[data-section="more"] button[aria-expanded]').getAttribute("aria-expanded"))
+      .toBe("false");
+    expect(control("Quantity")).toBeFalsy();
+  });
+
   it("says nothing about an emptied quantity while the seller is still typing", async () => {
     await render(<MoreOptions w={stub([], { quantity: "" })} />);
     await openMore();

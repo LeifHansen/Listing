@@ -142,6 +142,23 @@ describe("Section", () => {
     expect(host.querySelector("button[aria-expanded]")).toBeNull();
   });
 
+  it("opens a shut section for a flag, whether the flag comes later or is there as it mounts", () => {
+    const more = (on) => (
+      <Section id="more" title="More options" collapsible defaultOpen={false} flagged={on}>
+        <input data-body />
+      </Section>
+    );
+    render(more(false));
+    expect(host.querySelector("[data-body]")).toBeNull();
+    act(() => roots[0].root.render(more(true)));
+    expect(host.querySelector("[data-body]")).not.toBeNull();
+    expect(document.activeElement).toBe(host.querySelector("[data-body]"));
+    // Mounted flagged: it used to scroll to the section and leave it shut.
+    render(more(true));
+    expect(host.querySelector("[data-body]")).not.toBeNull();
+    expect(document.activeElement).toBe(host.querySelector("[data-body]"));
+  });
+
   it("keeps the ⓘ of a collapsible section out of its header button", () => {
     render(<Section id="more" title="More options" hint="Fields most listings never need"
       collapsible defaultOpen={false}><input /></Section>);

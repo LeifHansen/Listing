@@ -1461,6 +1461,13 @@ export function MoreOptions({ w }) {
   // Empty is mid-typing, not a mistake: it says nothing until there is a
   // number in the box, and becomes 1 if the seller leaves it empty.
   const qtyLow = !isAuction && f.quantity !== "" && !(Number(f.quantity) >= 1);
+  // The way in for a blocker about the quantity (ED-05): the box is in here
+  // and the section starts shut, so a jump to either target opens it and
+  // lands the caret in the box. blockers.js still sends that blocker to
+  // Price, where there is no quantity to fix; this is ready for it to point
+  // here.
+  const qtyFlagged = w.fixTarget === "quantity" || w.fixTarget === "more";
+  const qtyFix = levelOf(w, "quantity") || levelOf(w, "more");
   const summary = [
     !isAuction && qty > 1 && `Qty ${qty}`,
     (f.subtitle || "").trim() && "Subtitle set",
@@ -1474,7 +1481,7 @@ export function MoreOptions({ w }) {
   return (
     <Section
       id="more" title="More options" collapsible defaultOpen={false}
-      summary={summary}
+      summary={summary} flagged={qtyFlagged}
     >
       <div className="flex flex-col gap-5">
         <div className="grid sm:grid-cols-3 gap-4">
@@ -1487,6 +1494,7 @@ export function MoreOptions({ w }) {
               <Input
                 type="number" min="1" inputMode="numeric"
                 value={f.quantity}
+                needsFix={qtyFix}
                 onChange={(e) => w.set("quantity", e.target.value)}
                 onBlur={() => { if (qtyLow || f.quantity === "") w.set("quantity", 1); }}
               />

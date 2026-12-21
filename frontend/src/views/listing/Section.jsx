@@ -55,7 +55,11 @@ export const SectionHeadingLevel = HeadingLevel.Provider;
 
 export function Section({ id, title, hint, note, state, flagged, expand, collapsible = false,
                           defaultOpen = true, summary, children }) {
-  const [open, setOpen] = useState(defaultOpen);
+  const wantsOpen = !!(flagged || expand);
+  // A section that is flagged as it mounts starts open: the transition
+  // below only sees changes after the first render, and the jump on mount
+  // used to take the seller to a section that stayed shut.
+  const [open, setOpen] = useState(defaultOpen || wantsOpen);
   // Whether the body's height is animating (see the body below).
   const [moving, setMoving] = useState(false);
   const ref = useRef(null);
@@ -71,7 +75,6 @@ export function Section({ id, title, hint, note, state, flagged, expand, collaps
   // "adjust state when a prop changes"), so the section is committed already
   // open rather than closed-then-open a frame later. See WorkflowCard's
   // history for why this is a transition and not a level.
-  const wantsOpen = !!(flagged || expand);
   const [prevWantsOpen, setPrevWantsOpen] = useState(wantsOpen);
   if (wantsOpen !== prevWantsOpen) {
     setPrevWantsOpen(wantsOpen);
