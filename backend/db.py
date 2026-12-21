@@ -713,6 +713,51 @@ class SessionOwner(Base):
     created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
 
 
+class PublishAttempt(Base):
+    """One create sent to a marketplace (or about to be), and what came back.
+
+    Written BEFORE the create goes out and settled by its answer: `pending`
+    while it is on the wire, then `confirmed` (the marketplace named the
+    listing it made), `failed` (it refused, or the request never left) or
+    `unknown` (it went out and the answer did not come back). An unknown
+    create is looked for on the marketplace before anything is sent again;
+    see services/publish_attempts.
+
+    `ux_publish_attempts_open` is the part an in-memory lock cannot be: at
+    most one open (pending or unknown) create per listing per marketplace,
+    whichever process, machine or restart is asking. `client_key` is the
+    key the client sent with the publish (or one the server made up), so a
+    repeated request can be answered with the first one's result.
+
+    Only creates are recorded: a revise or an end is answered for by the
+    listing it names, and repeating one does not make a second listing.
+    """
+    __tablename__ = "publish_attempts"
+    __table_args__ = (
+        UniqueConstraint("listing_id", "marketplace", "client_key",
+                         name="uq_publish_attempts_key"),
+        Index("ux_publish_attempts_open", "listing_id", "marketplace",
+              unique=True,
+              postgresql_where=text("state IN ('pending', 'unknown')"),
+              sqlite_where=text("state IN ('pending', 'unknown')")),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    listing_id: Mapped[str] = mapped_column(String(64), index=True)
+    user_id: Mapped[Optional[str]] = mapped_column(String(64), index=True,
+                                                   nullable=True)
+    marketplace: Mapped[str] = mapped_column(String(16))
+    operation: Mapped[str] = mapped_column(String(16))
+    client_key: Mapped[str] = mapped_column(String(64))
+    remote_key: Mapped[str] = mapped_column(String(64))
+    state: Mapped[str] = mapped_column(String(16))
+    remote_id: Mapped[str] = mapped_column(String(64))
+    result: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    error: Mapped[str] = mapped_column(String(300))
+    started_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+
+
 # Lightweight migrations for databases created before a column existed. Each
 # statement is guarded separately in _get_engine so an already-applied one does
 # not skip the rest.
@@ -4676,4 +4721,272 @@ def forget_session_owners(user_id: str) -> int:
             return int(gone or 0)
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: forget_session_owners failed: {exc}")
+        return 0
+
+
+# ---------------------------------------------------------------------------
+# Publish attempts (publish): see PublishAttempt.
+# ---------------------------------------------------------------------------
+
+# The states a create can be in that still need an answer: on the wire, or
+# sent and never answered for. At most one per listing per marketplace.
+OPEN_ATTEMPT_STATES = ("pending", "unknown")
+ATTEMPT_STATES = ("pending", "confirmed", "failed", "unknown")
+
+_ATTEMPT_UNREADABLE = ("We couldn't check this listing's last publish just "
+                       "now, so nothing was sent. Try again in a moment.")
+
+
+def _aware(value: Optional[_dt.datetime]) -> Optional[_dt.datetime]:
+    """SQLite hands timestamps back without a zone; they were written UTC."""
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=_dt.timezone.utc)
+    return value
+
+
+def _attempt_record(row: PublishAttempt) -> dict:
+    started, updated = _aware(row.started_at), _aware(row.updated_at)
+    return {
+        "id": row.id, "listing_id": row.listing_id, "user_id": row.user_id,
+        "marketplace": row.marketplace, "operation": row.operation,
+        "client_key": row.client_key, "remote_key": row.remote_key or "",
+        "state": row.state, "remote_id": row.remote_id or "",
+        "result": copy.deepcopy(row.result) if row.result else None,
+        "error": row.error or "",
+        "started_at": started.isoformat() if started else "",
+        "updated_at": updated.isoformat() if updated else "",
+    }
+
+
+def _open_attempt_row(s: Session, listing_id: str, marketplace: str):
+    return s.execute(
+        select(PublishAttempt)
+        .where(PublishAttempt.listing_id == listing_id,
+               PublishAttempt.marketplace == marketplace,
+               PublishAttempt.state.in_(OPEN_ATTEMPT_STATES))
+        .limit(1)).scalar_one_or_none()
+
+
+def _keyed_attempt_row(s: Session, listing_id: str, marketplace: str,
+                       client_key: str):
+    return s.execute(
+        select(PublishAttempt)
+        .where(PublishAttempt.listing_id == listing_id,
+               PublishAttempt.marketplace == marketplace,
+               PublishAttempt.client_key == client_key)
+        .limit(1)).scalar_one_or_none()
+
+
+def begin_publish_attempt(listing_id: str, user_id: Optional[str],
+                          marketplace: str, *, operation: str,
+                          client_key: str, remote_key: str = ""):
+    """Write down that a create is about to be sent, before it is.
+
+    ("opened", attempt)  recorded as pending: send it.
+    ("replay", attempt)  this client key was already used for this listing on
+                         this marketplace: that attempt, and nothing new. A
+                         FAILED attempt under the same key is the exception:
+                         nothing was made, so it is reopened and answered
+                         "opened".
+    ("busy", attempt)    another create for this listing is still open
+                         (pending or unknown): that one.
+    None                 no database: there is no ledger, and the caller
+                         does what it did before there was one.
+
+    RAISES StorageUnavailable when the ledger could not be written. Nothing
+    has been sent yet, so refusing costs a retry; sending with no record of
+    it is the thing this table exists to stop.
+    """
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return None
+        now = _now()
+        with Session(eng) as s:
+            prior = _keyed_attempt_row(s, listing_id, marketplace, client_key)
+            if prior is not None and prior.state != "failed":
+                return "replay", _attempt_record(prior)
+            busy = _open_attempt_row(s, listing_id, marketplace)
+            if busy is not None:
+                return "busy", _attempt_record(busy)
+            if prior is None:
+                prior = PublishAttempt(
+                    id=_uuid.uuid4().hex, listing_id=listing_id,
+                    user_id=user_id, marketplace=marketplace,
+                    client_key=client_key)
+                s.add(prior)
+            prior.operation = operation
+            prior.remote_key = remote_key or ""
+            prior.state = "pending"
+            prior.remote_id = ""
+            prior.result = None
+            prior.error = ""
+            prior.started_at = now
+            prior.updated_at = now
+            try:
+                s.commit()
+            except IntegrityError:
+                # Another process opened one, or used this key, between the
+                # read above and this write: the indexes decided, and its
+                # attempt is the answer.
+                s.rollback()
+                taken = (_open_attempt_row(s, listing_id, marketplace)
+                         or _keyed_attempt_row(s, listing_id, marketplace,
+                                               client_key))
+                if taken is None:
+                    raise
+                verdict = "replay" if taken.client_key == client_key else "busy"
+                return verdict, _attempt_record(taken)
+            return "opened", _attempt_record(prior)
+    except Exception as exc:  # noqa: BLE001 - see the docstring
+        log.warning(f"db: begin_publish_attempt failed: {exc}")
+        raise StorageUnavailable(_ATTEMPT_UNREADABLE) from exc
+
+
+def settle_publish_attempt(attempt_id: str, state: str, *, remote_id: str = "",
+                           error: str = "", only_from: Sequence[str] = ()) -> bool:
+    """Move an attempt to `state` ("confirmed" | "failed" | "unknown"),
+    recording the marketplace's listing id and why it failed when there is
+    one. `only_from`, when given, is the states it may be moved out of: a
+    check that found the listing must not overwrite a seller who settled it
+    a moment earlier. True when the row moved."""
+    if state not in ATTEMPT_STATES or not attempt_id:
+        return False
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return False
+        with Session(eng) as s:
+            row = s.get(PublishAttempt, attempt_id)
+            if row is None or (only_from and row.state not in only_from):
+                return False
+            row.state = state
+            if remote_id:
+                row.remote_id = str(remote_id)[:64]
+            if error or state != "failed":
+                row.error = (error or "")[:300]
+            row.updated_at = _now()
+            s.commit()
+            return True
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: settle_publish_attempt failed: {exc}")
+        return False
+
+
+def record_publish_answer(attempt_id: str, answer: dict) -> bool:
+    """Keep the answer a publish gave, so the same key asked again gets the
+    same answer without anything being sent. True when it was kept."""
+    if not attempt_id:
+        return False
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return False
+        with Session(eng) as s:
+            row = s.get(PublishAttempt, attempt_id)
+            if row is None:
+                return False
+            row.result = copy.deepcopy(answer)
+            row.updated_at = _now()
+            s.commit()
+            return True
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: record_publish_answer failed: {exc}")
+        return False
+
+
+def open_publish_attempt(listing_id: str, marketplace: str) -> Optional[dict]:
+    """The listing's open (pending or unknown) create on `marketplace`, or
+    None. RAISES on a read failure: this is the read a publish decides
+    "may I send a create?" from, and None would say yes."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return None
+        with Session(eng) as s:
+            row = _open_attempt_row(s, listing_id, marketplace)
+            return _attempt_record(row) if row is not None else None
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: open_publish_attempt failed: {exc}")
+        raise StorageUnavailable(_ATTEMPT_UNREADABLE) from exc
+
+
+def get_publish_attempt(listing_id: str, marketplace: str,
+                        client_key: str) -> Optional[dict]:
+    """The attempt this client key opened, or None. RAISES on a read
+    failure: None would let a repeated request be sent as a new one."""
+    if not client_key:
+        return None
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return None
+        with Session(eng) as s:
+            row = _keyed_attempt_row(s, listing_id, marketplace, client_key)
+            return _attempt_record(row) if row is not None else None
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: get_publish_attempt failed: {exc}")
+        raise StorageUnavailable(_ATTEMPT_UNREADABLE) from exc
+
+
+def publish_attempts_for(listing_id: str, limit: int = 20) -> list[dict]:
+    """The listing's attempts, newest first. RAISES on a read failure: an
+    empty list would tell the seller nothing is in doubt."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return []
+        with Session(eng) as s:
+            rows = s.execute(
+                select(PublishAttempt)
+                .where(PublishAttempt.listing_id == listing_id)
+                .order_by(PublishAttempt.started_at.desc(), PublishAttempt.id)
+                .limit(max(1, min(int(limit), 100)))).scalars().all()
+            return [_attempt_record(r) for r in rows]
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: publish_attempts_for failed: {exc}")
+        raise StorageUnavailable(_ATTEMPT_UNREADABLE) from exc
+
+
+def sweep_stale_publish_attempts(older_than_s: float) -> list[dict]:
+    """Every pending attempt started more than `older_than_s` ago becomes
+    unknown, and is returned. A pending row that old belongs to a process
+    that is gone: the create may or may not have reached the marketplace."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return []
+        cutoff = _now() - _dt.timedelta(seconds=max(0.0, float(older_than_s)))
+        with Session(eng) as s:
+            rows = s.execute(
+                select(PublishAttempt)
+                .where(PublishAttempt.state == "pending",
+                       PublishAttempt.started_at < cutoff)).scalars().all()
+            now = _now()
+            for row in rows:
+                row.state = "unknown"
+                row.updated_at = now
+            s.commit()
+            return [_attempt_record(r) for r in rows]
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: sweep_stale_publish_attempts failed: {exc}")
+        return []
+
+
+def forget_publish_attempts(user_id: str) -> int:
+    """Remove every attempt recorded for `user_id` (an account being
+    deleted). Returns how many went; 0 with no database or on a failure."""
+    if not user_id:
+        return 0
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return 0
+        with Session(eng) as s:
+            gone = s.execute(delete(PublishAttempt)
+                             .where(PublishAttempt.user_id == user_id)).rowcount
+            s.commit()
+            return int(gone or 0)
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: forget_publish_attempts failed: {exc}")
         return 0

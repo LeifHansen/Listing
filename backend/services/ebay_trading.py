@@ -1316,6 +1316,41 @@ def item_id_for_sku(token: str, sku: str) -> str:
     return _text(item, "ItemID") if item is not None else ""
 
 
+# The ErrorCodes eBay answers a GetItem with when there is no item to find.
+# Deliberately short: a code that is not here reads "could not tell", which
+# leaves an unknown publish unknown (safe), where a wrong entry here would
+# let a create be sent again on the strength of a lookup that merely failed.
+# To be confirmed against the sandbox for a lookup by SKU.
+_NOT_FOUND_CODES = frozenset({"17"})
+
+
+def find_by_sku(token: str, sku: str) -> tuple:
+    """Whether eBay has a listing carrying this SKU, in three answers:
+    ("found", item_id), ("absent",) when eBay said there is none, and
+    ("error", reason) when the lookup itself could not tell -- a transport
+    failure, a refused token, or an answer this client cannot read.
+
+    item_id_for_sku answers "" for both of the last two, which is right for
+    its callers (a "" leaves a lost publish unknown) and is not enough to
+    ever settle one as "not created". This is that third answer.
+    """
+    if not sku:
+        return ("error", "There is no key to look this listing up by.")
+    try:
+        root = _call("GetItem", token, f"<SKU>{_esc(sku)}</SKU>")
+    except TradingError as exc:
+        definite = not exc.unreachable and not exc.outcome_unknown
+        if definite and set(exc.codes or []) & _NOT_FOUND_CODES:
+            return ("absent",)
+        log.info("trading: lookup by sku %s could not tell (%s)", sku, exc)
+        return ("error", str(exc))
+    item = _find(root, "Item")
+    item_id = _text(item, "ItemID") if item is not None else ""
+    if not item_id:
+        return ("error", "eBay answered without naming a listing.")
+    return ("found", item_id)
+
+
 def _item_fields(listing: Listing, image_urls: Optional[list[str]] = None,
                  only: Optional[set[str]] = None) -> list[str]:
     """The <Item> children shared by create and revise: the listing's content.

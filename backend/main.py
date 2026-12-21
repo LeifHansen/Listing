@@ -75,6 +75,7 @@ from .services.experts.art import comps as art_comps
 from .services.experts.art import roster as art_roster
 from .services import crosspost, inventory_mirror
 from .services import listing_writes
+from .services import publish_attempts
 from .services import cutout_api, cutouts
 from .services import etsy as etsy_service
 from .services import deletion_queue
@@ -9263,6 +9264,10 @@ def _adopt_job_mirrors() -> None:
     # must be answering its health check long before that finishes.
     threading.Thread(target=_settle_interrupted_jobs,
                      args=(interrupted,), daemon=True).start()
+    # Creates a dead process left on the wire: unknown until checked, and
+    # the listings that carry them say so. Also off the startup path.
+    deps.in_background(publish_attempts.sweep_at_boot,
+                       what="publish attempt sweep")
 
 
 # How many items of one bulk batch are drafted at the same time. Each one is a
@@ -14301,7 +14306,7 @@ def _record_publish_verdict(session_id: str, uid: Optional[str],
 
 def _publish_targets(session_id: str, listing: Listing, mode: str,
                      targets: list[str], uid: Optional[str], base_url: str,
-                     prev_rec: dict) -> dict:
+                     prev_rec: dict, attempt_key: str = "") -> dict:
     """Publish one listing to several marketplaces, and record what happened.
 
     Everything the publish route does past its legacy single-eBay path: the
@@ -14319,7 +14324,8 @@ def _publish_targets(session_id: str, listing: Listing, mode: str,
         # DB record, never these working copies.
         return PublishContext(
             session_id=session_id, listing=listing.model_copy(deep=True),
-            mode=mode, base_url=base_url, uid=uid, prev_record=prev_rec)
+            mode=mode, base_url=base_url, uid=uid, prev_record=prev_rec,
+            attempt_key=attempt_key)
 
     def _publish_one(key: str) -> PublishOutcome:
         provider = marketplaces.get(key)
@@ -14390,6 +14396,8 @@ def _publish_body(outcomes: dict, mode: str) -> dict:
         message = f"Dry run only — connect {_names(dry)} to post for real."
     else:
         message = "Nothing was published."
+    states = {key: publish_attempts.answer_state(o, mode)
+              for key, o in outcomes.items()}
 
     return {
         "multi": True,
@@ -14411,6 +14419,12 @@ def _publish_body(outcomes: dict, mode: str) -> dict:
                 # present is in PublishOutcome — the seller must check that
                 # marketplace before publishing again, not fix a field.
                 **({"outcome_unknown": True} if o.outcome_unknown else {}),
+                # Where this marketplace's attempt stands: "confirmed",
+                # "failed", "unknown" or "pending" (an earlier create for it
+                # is still on the wire). Absent for a draft save or a dry
+                # run. Added beside outcome_unknown, which stays.
+                **({"state": states[key]} if states[key] else {}),
+                **({"attempt_id": o.attempt_id} if o.attempt_id else {}),
                 **({"promote_status": o.raw["promote_status"]}
                    if o.raw.get("promote_status") else {}),
                 **({"record_warning": o.raw["record_warning"]}
@@ -14440,6 +14454,27 @@ def publish(req: PublishRequest, request: Request,
         raise HTTPException(400, "mode must be 'draft' or 'live'")
     deps.assert_session_owner(req.session_id, request)
     uid = deps.uid(request)
+    # The client's key for this press of Publish (the body's
+    # idempotency_key, or the Idempotency-Key header). Optional: a client
+    # that sends none gets a server key that names the attempt and replays
+    # nothing, which is every installed app.
+    sent_key = (req.idempotency_key
+                or request.headers.get("idempotency-key") or "").strip()
+    try:
+        attempt_key = publish_attempts.client_key_for(sent_key)
+    except publish_attempts.BadKey as exc:
+        return listing_writes.refusal(400, "bad_idempotency_key", str(exc))
+    targets = _marketplace_targets(req.marketplaces)
+    legacy = not targets or targets == ["ebay"]
+    # A key this listing was already answered under gets that answer again,
+    # and nothing is sent: the client is retrying a request whose response
+    # it lost. Before the precondition, which the first request has moved on.
+    if sent_key and req.mode == "live" and legacy:
+        answered = publish_attempts.answered_before(
+            req.session_id, "ebay", attempt_key)
+        if answered is not None:
+            return JSONResponse(answered,
+                                headers={"Idempotent-Replayed": "true"})
     prev_rec = db.get_listing(req.session_id) or {}
     # The client's precondition (If-Match: <rev>, or base_updated_at), before
     # anything is sent anywhere: a publish made from a copy older than the
@@ -14468,23 +14503,30 @@ def publish(req: PublishRequest, request: Request,
     _restore_server_state(req.session_id, req.listing, prev_rec)
     storage.save_listing(req.session_id, req.listing)
 
-    targets = _marketplace_targets(req.marketplaces)
-
-    if not targets or targets == ["ebay"]:
-        # Legacy path — byte-identical responses; the provider already
-        # persisted the record exactly as the old inline code did (including
-        # racing rules around the background EPS refresh), so no second
-        # upsert here.
+    if legacy:
+        # Legacy path — the provider's own body, with `state` added beside
+        # `outcome_unknown` (and nothing renamed or removed); the provider
+        # already persisted the record exactly as the old inline code did
+        # (including racing rules around the background EPS refresh), so no
+        # second upsert here.
         provider = marketplaces.get("ebay")
         ctx = PublishContext(
             session_id=req.session_id, listing=req.listing, mode=req.mode,
-            base_url=_base_url(request), uid=uid, prev_record=prev_rec)
+            base_url=_base_url(request), uid=uid, prev_record=prev_rec,
+            attempt_key=attempt_key)
         outcome = provider.publish(ctx, provider.creds_for(uid))
         _record_publish_verdict(req.session_id, uid, [outcome], req.mode)
-        return JSONResponse(outcome.raw)
+        body = outcome.raw
+        state = publish_attempts.answer_state(outcome, req.mode)
+        if state and "state" not in body:
+            body["state"] = state
+        if sent_key and state in ("confirmed", "failed"):
+            publish_attempts.remember_answer(outcome.attempt_id, body)
+        return JSONResponse(body)
 
     outcomes = _publish_targets(req.session_id, req.listing, req.mode, targets,
-                                uid, _base_url(request), prev_rec)
+                                uid, _base_url(request), prev_rec,
+                                attempt_key=attempt_key)
     return JSONResponse(_publish_body(outcomes, req.mode))
 
 

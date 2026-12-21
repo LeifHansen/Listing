@@ -1978,11 +1978,21 @@ def create_on_ebay(token: str, listing: Listing, image_urls: list[str],
     # what it actually filed, not what we asked for.
     if res.get("category_id"):
         listing.category_id = res["category_id"]
+    adopt_created(listing, res["listing_id"], c, view_url=res.get("view_url", ""))
+    return res
+
+
+def adopt_created(listing: Listing, item_id: str, creds: Optional[dict],
+                  view_url: str = "") -> None:
+    """Mark `listing` as the eBay item `item_id`, made on the connected
+    account: what a create that eBay answered writes, and what a publish
+    whose lost create was found on eBay afterwards writes in its place."""
+    c = creds or {}
     # source="ebay" is what routes later edits down the Trading path, exactly
     # like a listing imported from the seller's store.
     listing.source = "ebay"
-    listing.ebay_listing_id = res["listing_id"]
-    listing.view_url = res.get("view_url", "")
+    listing.ebay_listing_id = str(item_id)
+    listing.view_url = view_url
     # Which account it landed on, so a later account switch can tell this
     # listing apart from one made on the next account. Both halves, and both
     # overwritten: this item was minted on THIS account, so an id the record
@@ -1991,7 +2001,6 @@ def create_on_ebay(token: str, listing: Listing, image_urls: list[str],
     # unknown, which `owns` reads by name.
     listing.ebay_account = (c.get("ebay_username") or "").strip()
     listing.ebay_account_id = (c.get("ebay_user_id") or "").strip()
-    return res
 
 
 def push_edit(token: str, listing: Listing,
