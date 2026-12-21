@@ -1088,6 +1088,12 @@ IMAGE_DECODE_CONCURRENCY = max(1, _env_int("IMAGE_DECODE_CONCURRENCY", 2))
 IMAGE_DECODE_WAIT_SECONDS = max(1, _env_int("IMAGE_DECODE_WAIT_SECONDS", 120))
 IMAGE_DECODE_HEAVY_PIXELS = max(1_000_000,
                                 _env_int("IMAGE_DECODE_HEAVY_PIXELS", 16_000_000))
+# How much one account may keep: listings (Shop Mode scans, which the seller
+# never sees, are not counted) and the videos its listings hold. Checked by
+# services/workload.storage_refusal when an upload would add one. The numbers
+# are the owner's to set, per plan if plans differ; 0 means no limit.
+ACCOUNT_MAX_LISTINGS = max(0, _env_int("ACCOUNT_MAX_LISTINGS", 10000))
+ACCOUNT_MAX_VIDEOS = max(0, _env_int("ACCOUNT_MAX_VIDEOS", 250))
 
 # --- Config warnings -------------------------------------------------------
 # The credentials an operator types by hand into `fly secrets`. Each is paired

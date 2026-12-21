@@ -2284,6 +2284,8 @@ def account_summary(request: Request) -> dict:
     give, so an unreachable database is reported as unknown, not as zero --
     both when db_status says it is down and when the read itself fails.
     """
+    from .services import workload
+
     user = deps.signed_in_user(request)
     counted = db.db_status().get("connected", False)
     # Counted in SQL, not measured off a page. These used to be
@@ -2310,6 +2312,9 @@ def account_summary(request: Request) -> dict:
         "listings": total,
         "live_listings": live,
         "ebay_connected": bool((db.get_ebay_account(user["id"]) or {}).get("refresh_token")),
+        # What the account keeps against its limits (listings, videos), or
+        # null when it could not be counted -- unknown, never zero.
+        "storage": workload.account_usage(user["id"]) if counted else None,
     }
 
 

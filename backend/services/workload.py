@@ -9,6 +9,9 @@ request and each batch used to decode on its own, so ten sellers uploading
 large photos at once was enough to run the machine out of memory, taking
 down every request in flight with it.
 
+It also holds the other limit on how much one account can make the
+machine keep: see storage_refusal at the end.
+
 So a decode that cannot be reduced first takes one of
 config.IMAGE_DECODE_CONCURRENCY slots, shared by the whole process. The
 wait is bounded: a photo that gets no slot within
@@ -104,3 +107,77 @@ def decode_slots_free() -> int:
     _current()
     with _LOCK:
         return _STATE["size"] - _STATE["held"]
+
+
+# --- how much one account may keep --------------------------------------------
+#
+# Every limit on storage was per request or per listing -- forty photos an
+# upload, one 150MB video a listing -- so one account could create listings
+# without bound, each with its video, and the bucket's bill was the only
+# backstop. These are counts the database already keeps, so the check needs no
+# bookkeeping of its own. A byte-accurate quota can follow; this bounds the
+# count, which bounds the bytes.
+
+STORAGE_LIMIT = "storage_limit"
+
+
+def _limit(name: str) -> Optional[int]:
+    try:
+        value = int(getattr(config, name, 0) or 0)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def account_usage(user_id: str) -> Optional[dict]:
+    """What an account keeps against its limits: {"listings",
+    "listings_limit", "videos", "videos_limit"}, a limit of None meaning
+    there is none. Listings are the ones the seller sees -- Shop Mode scans
+    are not counted. None without an account, or when the database cannot
+    say: a count that could not be read is never reported as zero."""
+    if not user_id:
+        return None
+    from .. import db  # here, not above: the photo pass imports this module
+    from ..errors import StorageUnavailable
+
+    try:
+        listings = db.count_listings(user_id)
+        videos = db.count_listing_videos(user_id)
+    except StorageUnavailable as exc:
+        log.info("storage usage: not counted for an account (%s)", exc)
+        return None
+    return {"listings": listings,
+            "listings_limit": _limit("ACCOUNT_MAX_LISTINGS"),
+            "videos": videos,
+            "videos_limit": _limit("ACCOUNT_MAX_VIDEOS")}
+
+
+def storage_refusal(user_id: str, *, listings: int = 0,
+                    videos: int = 0) -> Optional[dict]:
+    """The check an upload makes before it stores anything: None to go ahead,
+    or the body of the 409 to answer with when adding `listings` new listings
+    and `videos` new videos would take the account past a limit --
+    {"code": "storage_limit", "detail": a sentence saying what to delete,
+    "usage": account_usage(...)}.
+
+    Goes ahead without an account (anonymous intake has its own limits) and
+    when the counts cannot be read: a database that cannot count fails the
+    upload's own writes anyway, and refusing every upload during a read blip
+    would be worse."""
+    if listings <= 0 and videos <= 0:
+        return None
+    usage = account_usage(user_id)
+    if usage is None:
+        return None
+    limit = usage["listings_limit"]
+    if listings > 0 and limit is not None and usage["listings"] + listings > limit:
+        return {"code": STORAGE_LIMIT, "usage": usage, "detail": (
+            f"Your account has reached its limit of {limit:,} listings. "
+            "Delete listings you no longer need, then try again.")}
+    limit = usage["videos_limit"]
+    if videos > 0 and limit is not None and usage["videos"] + videos > limit:
+        return {"code": STORAGE_LIMIT, "usage": usage, "detail": (
+            f"Your listings already hold {limit:,} videos, the most one "
+            "account can keep. Remove a video you no longer need, then try "
+            "again.")}
+    return None

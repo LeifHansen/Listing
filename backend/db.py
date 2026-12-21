@@ -4641,7 +4641,8 @@ def erasure_overdue(hours: int = 24) -> dict:
 #
 # The AI-consent record (package ai-guard) belongs here too once its table
 # exists: add its name, keyed by `user_id`, to _ACCOUNT_TABLES_ELSEWHERE.
-# password_resets is cleared by its own line in delete_user.
+# password_resets (package auth-limits) needs no entry: that package gives
+# it its own line in delete_user.
 _UPLOAD_OWNER_TABLE = "session_owners"
 _ACCOUNT_TABLES_ELSEWHERE: tuple[str, ...] = (_UPLOAD_OWNER_TABLE,)
 
@@ -4802,3 +4803,28 @@ def owed_refund_state(user_id: str, entry_id: str) -> str:
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: owed_refund_state failed: {exc}")
         raise StorageUnavailable("could not read the token ledger") from exc
+
+
+def count_listing_videos(user_id: str) -> int:
+    """How many videos this account's listings hold, Shop Mode scans left out
+    as count_listings leaves them out: the number an account's video limit
+    (services/workload.storage_refusal) is checked against.
+
+    A video lives in its listing's `videos` list, so only that member of each
+    row is read, never the whole document. 0 with no database configured,
+    the same rule as count_listings. RAISES StorageUnavailable when the rows
+    could not be read: a count invented as zero would let an account past its
+    limit."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return 0
+        with Session(eng) as s:
+            rows = s.execute(
+                select(ListingRecord.data["videos"])
+                .where(ListingRecord.user_id == user_id,
+                       ListingRecord.status != SCANNED)).scalars()
+            return sum(len(v) for v in rows if isinstance(v, list))
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: count_listing_videos failed: {exc}")
+        raise StorageUnavailable("could not count this account's videos") from exc
