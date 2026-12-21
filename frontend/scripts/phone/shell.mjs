@@ -813,22 +813,19 @@ export const legs = [
     async run(t) {
       const { page } = await t.open({ api: t.makeApi({ drafts: 2, live: 20 }) });
       const top = t.screen.insets.top;
-      const probe = (selector) => page.evaluate((sel) => {
-        const el = document.querySelector(sel);
-        if (!el) return null;
-        const r = el.getBoundingClientRect();
-        const b = el.querySelector("button, input");
-        const br = b?.getBoundingClientRect();
-        const at = br && document.elementFromPoint(br.left + br.width / 2, br.top + br.height / 2);
-        return { top: Math.round(r.top), takes: !!b && (b === at || b.contains(at) || at?.contains(b)) };
-      }, selector);
-
+      // Account's jump bar is desktop-only since the Account tab became a
+      // header card and rows on a phone (3cc2d9c): on a phone it ran off the
+      // side of the screen. Hidden, it measures as a box at 0,0, which this
+      // check used to read as "sticks inside the status bar". What holds on
+      // a phone is that it is not drawn at all.
       await t.tab(page, "Account");
       await page.evaluate(() => window.scrollTo(0, 1500));
       await settle(page, 500);
-      const jump = await probe('nav[aria-label="Settings sections"]');
-      t.expect(jump && jump.top >= top, `Settings' section bar sticks at ${jump?.top}, inside the ${top}px status bar`);
-      t.expect(jump?.takes, "Settings' section bar's first button does not take a tap");
+      const jumpShown = await page.evaluate(() => {
+        const nav = document.querySelector('nav[aria-label="Settings sections"]');
+        return !!nav && getComputedStyle(nav).display !== "none" && nav.getClientRects().length > 0;
+      });
+      t.expect(!jumpShown, "Settings' desktop jump bar is drawn on a phone");
 
       await t.tab(page, "Manage");
       await page.evaluate(() => document.querySelector('main input[type="checkbox"]')?.click());
