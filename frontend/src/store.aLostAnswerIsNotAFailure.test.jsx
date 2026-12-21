@@ -250,6 +250,11 @@ describe("a bulk upload", () => {
     await settle();
     expect(said()).toContain("We couldn't confirm the upload went through");
     expect(said()).not.toContain("Bulk upload failed");
+    // Added on review: not sent to Drafts to look for it. A new batch asks
+    // about the pile before it drafts anything, so Drafts stays empty, and
+    // an empty Drafts says "upload it again". What is said is the risk.
+    expect(said()).not.toMatch(/drafts/i);
+    expect(said()).toContain("uploading this pile again could start a second batch");
     // The pile is still offered back, in case it did not go.
     expect(get().bulkRetry).toEqual(expect.objectContaining({ notes: "" }));
   });

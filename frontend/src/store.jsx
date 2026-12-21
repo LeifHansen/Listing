@@ -2682,10 +2682,15 @@ export function AppProvider({ children }) {
       // the notes with it, or the seller retypes every hint they just wrote.
       setBulkRetry({ files, removeBg, notes, cutMode });
       clearBulk();
-      // A lost answer is not a failed upload: the batch may be running.
+      // A lost answer is not a failed upload: the batch may be running. Not
+      // "check Drafts", though: a new batch stops to ask the seller about
+      // the pile before it drafts anything, and without the job id that
+      // question cannot be shown here, so Drafts would stay empty and read
+      // as "it failed" -- the very cue to upload a second, paid-for batch.
       toast(e.unknownOutcome
-        ? "We couldn't confirm the upload went through. Check Drafts in a "
-          + "minute before uploading this pile again."
+        ? "We couldn't confirm the upload went through. It may have started "
+          + "anyway, so uploading this pile again could start a second batch "
+          + "of the same photos."
         : `Bulk upload failed: ${e.message}`,
       { kind: e.unknownOutcome ? "warning" : "error" });
     }
