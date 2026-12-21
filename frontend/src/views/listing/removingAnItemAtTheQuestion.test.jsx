@@ -200,6 +200,22 @@ describe("removing an item at the guidance step", () => {
       expect(submitted).toEqual([]);
     });
 
+  it("does not call a refused removal too late to undo: it is already back",
+    async () => {
+      // Approve sent it early and the server said no, so the card is back
+      // on screen while its Undo is still up. That Undo has nothing left to
+      // take back, and "it stays out" would contradict the screen.
+      await mount({ refuse: true });
+
+      await click(removers()[0]);
+      await click(approve());
+      expect(names()).toHaveLength(3);
+      await click(undos()[0]);
+
+      expect(document.body.textContent).not.toContain("Too late to undo");
+      expect(names()).toHaveLength(3);
+    });
+
   it("sends the answer once, however many times it is pressed", async () => {
     let release;
     const hold = new Promise((r) => { release = r; });

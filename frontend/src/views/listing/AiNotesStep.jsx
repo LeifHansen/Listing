@@ -518,13 +518,21 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
   // says why.
   const removals = useDeferredRemovals();
 
+  // Removals that will never go through, though their Undo may still be on
+  // screen: refused by the server (so already back on screen), or let go
+  // with a discarded upload. Their Undo has nothing to take back.
+  const refused = useRef(new Set());
+  const discarded = useRef(false);
+
   // Undo, from a removal's toast. Honest when it is too late: once the
   // request has gone (a merge or the answer sent it early), it stays gone.
+  // Not said of one that never went through: it is not out.
   const takeBack = (id, putBack) => {
     if (removals.takeBack(id)) {
       putBack();
       return;
     }
+    if (refused.current.has(id) || discarded.current) return;
     toast("It had already been sent, so it stays out.", { title: "Too late to undo" });
   };
 
@@ -550,7 +558,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
     const id = removals.hold(() => sendRemoval(() => {
       const row = now().find((it) => idOf(it) === key);
       return onDeletePhoto(row ? row.gi : key, src);
-    }, forget));
+    }, () => { refused.current.add(id); forget(); }));
     toast("The AI won't see it.", {
       title: "Photo removed",
       ttl: UNDO_MS,
@@ -577,7 +585,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
         || row?.photos?.[0];
       if (!row || !photo) throw new Error("gone");
       return onDeleteItem(row.gi, photo);
-    }, forget));
+    }, () => { refused.current.add(id); forget(); }));
     toast(`${name} — nothing is drafted or charged for it.`, {
       title: "Item removed",
       ttl: UNDO_MS,
@@ -797,6 +805,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
     setDiscarding(true);
     try {
       await onDiscard();
+      discarded.current = true;
     } catch {
       parked.forEach((sendIt) => sendIt());
     } finally {

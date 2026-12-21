@@ -66,6 +66,9 @@ const button = (text) => [...host.querySelectorAll("button")]
   .find((b) => b.textContent.trim() === text);
 const answer = (text) => [...document.body.querySelectorAll('[role="dialog"] button')]
   .find((b) => b.textContent.trim() === text);
+// A removal's Undo, on its toast (also portalled to the body).
+const undo = () => [...document.body.querySelectorAll("button")]
+  .find((b) => b.textContent.trim() === "Undo");
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
@@ -118,6 +121,20 @@ describe("discarding an upload at the review step", () => {
     await settle();
 
     expect(deletes).toEqual([]);
+  });
+
+  it("does not call a removal let go with the upload too late to undo", async () => {
+    // It was never sent: it went with the upload, and there is nothing left
+    // to bring it back to. "It had already been sent" would not be true.
+    await mount({ onDiscard: vi.fn(async () => {}) });
+
+    await click([...host.querySelectorAll("button")]
+      .find((b) => b.getAttribute("aria-label") === "Remove photo 1"));
+    await click(button("Discard this upload"));
+    await click(answer("Discard upload"));
+    await click(undo());
+
+    expect(document.body.textContent).not.toContain("Too late to undo");
   });
 
   it("sends them after all when the discard fails, and stays", async () => {
