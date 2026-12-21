@@ -1782,30 +1782,37 @@ export function useListingForm() {
     }
     const id = sessionId;
     const when = timeOf(entry.at);
+    // A field changed elsewhere since the edit was made goes back as a
+    // conflict, never over the other side's value -- for a live listing
+    // too, where Update Live Listing would otherwise carry the older edit
+    // over a revision made in Seller Hub or on the desktop.
+    const putBack = () => {
+      if (seededFor.current !== id) return;
+      conflictsRef.current = { ...conflictsRef.current, ...held };
+      setConflicts(conflictsRef.current);
+      layBack(id, back);
+      const names = [...new Set(Object.keys(held).map(fieldLabel))];
+      if (names.length) {
+        toast(`${listOf(names)} ${names.length === 1 ? "was" : "were"} changed on another device `
+          + "since. Your version is still here and hasn't been saved over it.", {
+          kind: "warning",
+          action: { label: "Use theirs", onClick: () => resolveRef.current?.(Object.keys(held), "theirs") },
+        });
+      }
+    };
     if (isLive) {
       toast(`You changed this listing at ${when}, and those changes never reached eBay.`, {
         kind: "warning", sticky: true,
-        action: { label: "Put them back", onClick: () => layBack(id, back) },
+        action: { label: "Put them back", onClick: putBack },
       });
       return;
     }
-    conflictsRef.current = held;
     // Restoring from the device's journal, an external store, once per
     // listing opened (the ref guard above): it cannot be derived during
     // render, because reading it there would also have to remove a spent
     // entry, and a render must not write storage.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setConflicts(held);
-    layBack(id, back);
     toast(`Restored changes from ${when} that hadn't been saved yet.`, { kind: "info" });
-    const names = [...new Set(Object.keys(held).map(fieldLabel))];
-    if (names.length) {
-      toast(`${listOf(names)} ${names.length === 1 ? "was" : "were"} changed on another device `
-        + "since. Your version is still here and hasn't been saved over it.", {
-        kind: "warning",
-        action: { label: "Use theirs", onClick: () => resolveRef.current?.(Object.keys(held), "theirs") },
-      });
-    }
+    putBack();
   }, [journalOn, formFor, sessionId, account, saved, isLive, toast, layBack]);
 
   // ---------- a save that did not land ----------

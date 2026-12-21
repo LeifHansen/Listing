@@ -259,6 +259,28 @@ describe("an unsent edit laid back over the listing", () => {
     expect(patches()).toHaveLength(0);
   });
 
+  it("is put back on a live listing as a conflict where the listing was revised elsewhere since", async () => {
+    // The price was 30 when this device changed it to 25, and has been
+    // revised to 35 since (Seller Hub, the desktop). Put back silently, the
+    // 25 would go to eBay over the 35 with the next Update Live Listing.
+    putEdit(GUEST, "s1", {
+      base: { title: "Old title", price: 30 },
+      mine: { title: "Typed on the bus", price: 25 },
+      live: true,
+    });
+    const get = await openEditor({ status: "published", listing: { ...LISTING, price: 35 } });
+    const put = [...document.querySelectorAll("button")]
+      .find((b) => b.textContent === "Put them back");
+    await act(async () => { put.click(); });
+
+    expect(get().form.form.title).toBe("Typed on the bus");
+    expect(String(get().form.form.price)).toBe("25");
+    expect(get().form.editConflicts).toEqual([
+      expect.objectContaining({ field: "price", label: "Price", theirs: 35 }),
+    ]);
+    expect(document.body.textContent).toContain("Price was changed on another device since");
+  });
+
   it("belongs to the account that typed it, and is not shown to anyone else", async () => {
     putEdit("someone-else", "s1", { base: { title: "Old title" }, mine: { title: "Not yours" } });
     const get = await openEditor();
