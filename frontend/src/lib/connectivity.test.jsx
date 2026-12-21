@@ -12,6 +12,7 @@ import {
   connectivity, installConnectivity, isOnline, onConnectivityChange,
   reportDevice, reportReachable, reportUnreachable, useConnectivity,
 } from "./connectivity";
+import { installAppLifecycle } from "./appLifecycle";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -112,6 +113,172 @@ describe("what the requests show", () => {
 
     reportDevice(true);
     expect(connectivity()).toBe("online");
+  });
+});
+
+describe("coming back on screen", () => {
+  let visibility;
+  let stopLifecycle = () => {};
+
+  beforeEach(() => {
+    visibility = "visible";
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+    stopLifecycle = installAppLifecycle();
+  });
+
+  afterEach(() => {
+    stopLifecycle();
+    delete document.visibilityState;
+  });
+
+  function leaveAndReturn() {
+    visibility = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    visibility = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+
+  it("asks the device again, in case its 'online' was missed while frozen", () => {
+    uninstall = installConnectivity();
+    goOffline();
+
+    onLine = true;  // the network came back with no event delivered
+    leaveAndReturn();
+
+    expect(connectivity()).toBe("online");
+  });
+
+  it("does not wipe what the last request showed when nothing changed", () => {
+    uninstall = installConnectivity();
+    reportUnreachable();
+
+    leaveAndReturn();
+
+    expect(connectivity()).toBe("unreachable");
+  });
+
+  it("asks the native network plugin again, where there is one", async () => {
+    let connected = true;
+    window.Capacitor = {
+      Plugins: {
+        Network: {
+          getStatus: () => Promise.resolve({ connected }),
+          addListener: () => Promise.resolve({ remove() {} }),
+        },
+      },
+    };
+    try {
+      uninstall = installConnectivity();
+      await Promise.resolve();
+
+      connected = false;  // lost while the app was away, no event delivered
+      leaveAndReturn();
+
+      await vi.waitFor(() => expect(connectivity()).toBe("offline"));
+    } finally {
+      delete window.Capacitor;
+    }
+  });
+
+  it("does not wipe what the last request showed when the plugin says nothing changed", async () => {
+    // The plugin's "connected" is the device's word, not the server's: on
+    // the way back it may only change the device flag, as the web check
+    // above does. Reported as news, it cleared "unreachable" on every return
+    // while the server was still not answering.
+    const getStatus = vi.fn(() => Promise.resolve({ connected: true }));
+    window.Capacitor = {
+      Plugins: {
+        Network: { getStatus, addListener: () => Promise.resolve({ remove() {} }) },
+      },
+    };
+    const settled = () => new Promise((r) => setTimeout(r, 0));
+    try {
+      uninstall = installConnectivity();
+      await settled();
+      reportUnreachable();
+
+      leaveAndReturn();
+      await settled();
+
+      expect(getStatus).toHaveBeenCalledTimes(2);
+      expect(connectivity()).toBe("unreachable");
+    } finally {
+      delete window.Capacitor;
+    }
+  });
+});
+
+describe("the native network plugin", () => {
+  let heard;
+  let remove;
+
+  function plugin({ connected = true, failing = false } = {}) {
+    heard = null;
+    remove = vi.fn();
+    window.Capacitor = {
+      Plugins: {
+        Network: failing
+          ? {
+              getStatus: () => Promise.reject(new Error("not implemented")),
+              addListener: () => { throw new Error("not implemented"); },
+            }
+          : {
+              getStatus: () => Promise.resolve({ connected, connectionType: "wifi" }),
+              addListener: (event, fn) => {
+                if (event === "networkStatusChange") heard = fn;
+                return Promise.resolve({ remove });
+              },
+            },
+      },
+    };
+  }
+
+  afterEach(() => { delete window.Capacitor; });
+
+  it("is believed over the webview when it says there is no network", async () => {
+    plugin({ connected: false });
+    uninstall = installConnectivity();
+
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(window.navigator.onLine).toBe(true);
+    expect(connectivity()).toBe("offline");
+  });
+
+  it("is followed as the network comes and goes", async () => {
+    plugin();
+    uninstall = installConnectivity();
+    await vi.waitFor(() => expect(heard).toBeTypeOf("function"));
+
+    heard({ connected: false, connectionType: "none" });
+    expect(connectivity()).toBe("offline");
+
+    heard({ connected: true, connectionType: "cellular" });
+    expect(connectivity()).toBe("online");
+  });
+
+  it("is let go of when the app stops listening", async () => {
+    plugin();
+    uninstall = installConnectivity();
+    await vi.waitFor(() => expect(heard).toBeTypeOf("function"));
+
+    uninstall();
+    uninstall = () => {};
+    await vi.waitFor(() => expect(remove).toHaveBeenCalled());
+    heard({ connected: false });
+
+    expect(connectivity()).toBe("online");
+  });
+
+  it("leaves the webview's own events in charge when it fails", async () => {
+    plugin({ failing: true });
+    uninstall = installConnectivity();
+    await Promise.resolve();
+
+    goOffline();
+
+    expect(connectivity()).toBe("offline");
   });
 });
 

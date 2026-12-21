@@ -7,7 +7,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  installAppLifecycle, isBackground, onBackground, onForeground,
+  backgroundCount, installAppLifecycle, isBackground, onBackground, onForeground,
+  whenForeground,
 } from "./appLifecycle";
 
 let uninstall = () => {};
@@ -193,5 +194,58 @@ describe("listening", () => {
     setVisibility("hidden");
 
     expect(left).toHaveBeenCalledTimes(1);
+  });
+});
+
+/* Telling a suspension from a network failure.
+ *
+ * A request in flight when the phone locks dies when the OS suspends the
+ * app, and on the way back it fails exactly like a dropped connection. The
+ * request layer compares two readings of the departure count to know which
+ * it was, and a poll waits on whenForeground() instead of asking while the
+ * app is off screen.
+ */
+describe("what a request can ask", () => {
+  it("counts each departure once, however many signals announce it", () => {
+    const native = nativeApp();
+    uninstall = installAppLifecycle();
+    const before = backgroundCount();
+
+    native.fire("pause");
+    setVisibility("hidden");
+    setVisibility("visible");
+    setVisibility("hidden");
+
+    expect(backgroundCount() - before).toBe(2);
+  });
+
+  it("leaves the count alone while the app stays on screen", () => {
+    uninstall = installAppLifecycle();
+    const before = backgroundCount();
+
+    window.dispatchEvent(new Event("pageshow"));
+    setVisibility("visible");
+
+    expect(backgroundCount()).toBe(before);
+  });
+
+  it("is told at once that the app is on screen", async () => {
+    uninstall = installAppLifecycle();
+
+    await expect(whenForeground()).resolves.toBeUndefined();
+  });
+
+  it("waits for the app to come back when it is off screen", async () => {
+    uninstall = installAppLifecycle();
+    setVisibility("hidden");
+    let back = false;
+    const waiting = whenForeground().then(() => { back = true; });
+
+    await Promise.resolve();
+    expect(back).toBe(false);
+
+    setVisibility("visible");
+    await waiting;
+    expect(back).toBe(true);
   });
 });

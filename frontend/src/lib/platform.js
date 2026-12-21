@@ -32,20 +32,32 @@ export function apiUrl(path) {
 // --- session token (native only) -------------------------------------------
 // The web app authenticates with an httponly cookie, which a cross-origin
 // fetch from the shell never carries. The auth endpoints already return a
-// bearer token for exactly this case; it's stored only in the native build
+// bearer token for exactly this case; it's kept only in the native build
 // (API_BASE set) so the web app keeps its cookie-only posture.
 //
-// That token used to live in localStorage, which on a native shell is an
-// ordinary file inside the app container: readable by anything with access to
-// a device backup, and not protected by the device passcode. A long-lived
-// credential to someone's eBay-connected account does not belong there. It
-// now lives in the Keychain (iOS) / EncryptedSharedPreferences over the
-// Keystore (Android) via capacitor-secure-storage-plugin.
+// Where the native build keeps it: the iOS Keychain, and on Android a value
+// encrypted under an RSA key held in AndroidKeyStore and written to the
+// plugin's own SharedPreferences file (`cap_sec`) — both through
+// capacitor-secure-storage-plugin, reached via Capacitor's global registry
+// rather than an import so the WEB bundle neither grows nor changes.
 //
-// The plugin is reached through Capacitor's global registry rather than an
-// import, so the WEB bundle neither grows nor changes behaviour, and a native
-// build whose plugin hasn't been synced yet still works — it falls back to
-// localStorage rather than logging everyone out.
+// And nowhere else. localStorage on a phone is an ordinary file inside the
+// app container: it travels in device backups (WKWebView storage is part of
+// an iOS backup, and the Android template allows backups), the passcode does
+// not protect it, and the token in it is 30 days of someone's eBay-connected
+// store. This module used to fall back to it whenever the plugin was missing
+// or refused a write, so a build made without `cap sync` — or a Keychain
+// having a bad day — silently put the credential in the clear, and the app
+// went on working, so nothing ever said so.
+//
+// Now a native session that secure storage cannot hold is kept in MEMORY for
+// this launch only, and the seller signs in again next time: an annoyance in
+// place of a leak. The degradation is not silent either — see
+// sessionPersistence(), which the screens can read and listen to, and the
+// one crash-feed report per launch that tells the owner a build shipped
+// without its secure store. Only a development build in a desktop browser
+// may still keep the token in localStorage: there is nothing to protect
+// there, and signing in on every reload would be the price.
 
 const TOKEN_KEY = "thryft-session-token";
 
@@ -57,6 +69,24 @@ function securePlugin() {
   }
 }
 
+// `import.meta.env.DEV` is a compile-time constant, so a production build
+// reduces this to `false`; and a native shell never qualifies, even in
+// development, because a phone is exactly where the clear-text copy leaks.
+function insecureStoreAllowed() {
+  return import.meta.env.DEV === true && !isNative();
+}
+
+function dropClearTextCopy() {
+  try { localStorage.removeItem(TOKEN_KEY); } catch (e) { /* storage unavailable: no copy to drop */ }
+}
+
+// A plugin call as a promise, whether the plugin returns one, a value, or
+// throws before returning anything — so a synchronous throw from a broken
+// bridge cannot escape into the sign-in or sign-out that called it.
+function attempt(call) {
+  return new Promise((resolve) => resolve(call()));
+}
+
 // The synchronous answer for the request wrapper. Hydrated by loadToken()
 // before the first authenticated call (see tokenReady).
 let memoryToken = null;
@@ -66,33 +96,147 @@ function localToken() {
   try { return localStorage.getItem(TOKEN_KEY); } catch (e) { return null; }
 }
 
+// --- how the session is kept, said out loud ---------------------------------
+// "cookie"   the web build: an httponly cookie the server set.
+// "secure"   the native secure store holds it; it survives closing the app.
+// "memory"   the native secure store is missing or refused the write: the
+//            session lasts until the app closes, and the seller will be
+//            asked to sign in again next time.
+// "dev"      a development build in a browser, kept in localStorage.
+// Read it with sessionPersistence(); hear about a change with
+// onSessionPersistence(fn) — e.g. to tell the seller, once, why they will
+// have to sign in again.
+let persistence = null;
+const persistenceListeners = new Set();
+
+export function sessionPersistence() {
+  if (!API_BASE) return "cookie";
+  if (persistence) return persistence;
+  if (insecureStoreAllowed()) return "dev";
+  return securePlugin() ? "secure" : "memory";
+}
+
+export function onSessionPersistence(fn) {
+  persistenceListeners.add(fn);
+  return () => persistenceListeners.delete(fn);
+}
+
+function setPersistence(next) {
+  const before = sessionPersistence();
+  persistence = next;
+  const now = sessionPersistence();
+  if (now === before) return;
+  for (const fn of [...persistenceListeners]) {
+    try { fn(now); } catch (e) { /* one listener's failure is not the others' */ }
+  }
+}
+
+// A native build whose secure store is missing or refusing goes on working
+// (in memory), so nothing else would ever tell the owner. One report per
+// reason per launch, through the crash feed — loaded lazily because
+// clientErrors itself imports this module.
+const reportedDegradations = new Set();
+
+function reportDegraded(reason) {
+  if (!isNative() || reportedDegradations.has(reason)) return;
+  reportedDegradations.add(reason);
+  import("@/lib/clientErrors")
+    .then(({ reportClientError }) => reportClientError("secure-storage", new Error(
+      `Secure storage ${reason} on ${nativePlatform()}; the session is kept in memory only.`)))
+    .catch(() => { /* the report is a courtesy; the app is already safe */ });
+}
+
+// --- a reinstall starts signed out ------------------------------------------
+// iOS keeps Keychain items after the app is deleted. Reinstalled inside the
+// token's 30 days, the app used to open signed in as whoever used it last —
+// on a phone that changed hands, somebody else's store, with nothing to say
+// why. localStorage, unlike the Keychain, is deleted with the app, so a
+// launch that finds none of this app's own keys there is a fresh install, and
+// whatever the Keychain still holds was left by a previous one.
+//
+// Read once, when this module loads, before anything this launch writes. An
+// install that has run before — the marker below, or any key of this app's
+// (including the pre-rename "quickflip-" ones) — keeps its session, so the
+// update that brings this in signs nobody out. The marker is a device key:
+// it holds no seller data and must survive a sign-out.
+const INSTALLED_KEY = "thryft-installed";
+
+function readFreshInstall() {
+  if (!API_BASE) return false;
+  try {
+    if (localStorage.getItem(INSTALLED_KEY)) return false;
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = String(localStorage.key(i) || "");
+      if (key.startsWith("thryft-") || key.startsWith("quickflip-")) return false;
+    }
+    return true;
+  } catch (e) {
+    // Storage that cannot be read proves nothing: never purge on a guess.
+    return false;
+  }
+}
+
+const freshInstall = readFreshInstall();
+
+function markInstalled() {
+  try { localStorage.setItem(INSTALLED_KEY, "1"); } catch (e) { /* asked again next launch */ }
+}
+
+// Make the stored entry unusable: remove it, or, when the store refuses the
+// removal, overwrite it with an empty value (which loadToken reads as
+// "nothing stored"). Never throws.
+function eraseSecureEntry(secure) {
+  return attempt(() => secure.remove({ key: TOKEN_KEY }))
+    .catch(() => attempt(() => secure.set({ key: TOKEN_KEY, value: "" })))
+    .catch(() => {});
+}
+
 async function loadToken() {
   const secure = securePlugin();
+  if (isNative()) markInstalled();
   if (!secure) {
-    memoryToken = localToken();
+    if (insecureStoreAllowed()) {
+      memoryToken = localToken();
+      return;
+    }
+    // Never read a clear-text token outside a development browser, and do
+    // not leave one lying there either: a build from before the Keychain
+    // wrote it, and it is the copy a backup would carry off the phone.
+    dropClearTextCopy();
+    reportDegraded("is missing");
+    return;
+  }
+  if (freshInstall) {
+    // Nothing this install wrote can be in there yet.
+    await eraseSecureEntry(secure);
     return;
   }
   try {
-    const { value } = await secure.get({ key: TOKEN_KEY });
+    const { value } = await attempt(() => secure.get({ key: TOKEN_KEY }));
     if (value) {
       memoryToken = value;
       // Anything left in localStorage from a build that predates this is a
       // copy of the same credential sitting in the clear. Now that the
       // Keychain has it, that copy is pure liability.
-      try { localStorage.removeItem(TOKEN_KEY); } catch (e) { /* ignore */ }
+      dropClearTextCopy();
       return;
     }
   } catch (e) { /* nothing stored yet — the plugin rejects on a missing key */ }
-  // Migrate a token from the old location, then delete it from there. Doing
-  // this instead of ignoring it is what keeps the upgrade from signing
-  // everyone out.
+  // Migrate a token from the old location. Doing this instead of ignoring
+  // it is what keeps the upgrade from signing everyone out.
   const legacy = localToken();
-  if (legacy) {
-    memoryToken = legacy;
-    try {
-      await secure.set({ key: TOKEN_KEY, value: legacy });
-      localStorage.removeItem(TOKEN_KEY);
-    } catch (e) { /* keep using it from memory this session */ }
+  if (!legacy) return;
+  memoryToken = legacy;
+  // Off the disk BEFORE the Keychain write, not after it. With the removal
+  // after the write, a write that was refused left the clear-text copy in
+  // place indefinitely — read back and re-tried on every launch, and never
+  // deleted.
+  dropClearTextCopy();
+  try {
+    await attempt(() => secure.set({ key: TOKEN_KEY, value: legacy }));
+  } catch (e) {
+    setPersistence("memory");
+    reportDegraded("refused a write");
   }
 }
 
@@ -117,13 +261,17 @@ export function storeToken(token) {
   const secure = securePlugin();
   if (secure) {
     // Never leave a copy behind in the clear.
-    try { localStorage.removeItem(TOKEN_KEY); } catch (e) { /* ignore */ }
+    dropClearTextCopy();
     if (token) {
       // A Keychain WRITE that fails costs this session's persistence, not
       // the session: the in-memory copy is already live, and the next launch
-      // simply asks the seller to sign in again.
-      return Promise.resolve(secure.set({ key: TOKEN_KEY, value: token }))
-        .catch(() => {});
+      // simply asks the seller to sign in again — which is now said, not
+      // discovered (sessionPersistence).
+      return attempt(() => secure.set({ key: TOKEN_KEY, value: token }))
+        .then(() => setPersistence("secure"), () => {
+          setPersistence("memory");
+          reportDegraded("refused a write");
+        });
     }
     // A removal is the other way round. The token is a self-contained JWT
     // good for 30 days, and loadToken() reads it back on the next cold
@@ -137,15 +285,33 @@ export function storeToken(token) {
     // value as "nothing stored", which turns an unremovable credential into
     // an unusable one. If even that fails there is nothing further to try
     // from here, and it must still not raise into the logout that called it.
-    return Promise.resolve(secure.remove({ key: TOKEN_KEY }))
-      .catch(() => Promise.resolve(secure.set({ key: TOKEN_KEY, value: "" })))
-      .catch(() => {});
+    return eraseSecureEntry(secure);
   }
-  try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
-  } catch (e) { /* private mode — session lasts until the app closes */ }
+  if (insecureStoreAllowed()) {
+    try {
+      if (token) localStorage.setItem(TOKEN_KEY, token);
+      else localStorage.removeItem(TOKEN_KEY);
+    } catch (e) { /* private mode — session lasts until the page closes */ }
+    return Promise.resolve();
+  }
+  // No secure store and not a development browser: memory only. The copy a
+  // build from before the Keychain may have left is removed on the way.
+  dropClearTextCopy();
+  if (token) reportDegraded("is missing");
   return Promise.resolve();
+}
+
+// The server has said the session `token` carried is over: a 401 from the
+// app's own routes, or /api/auth/me answering that nobody is signed in. An
+// expired token used to stay in the Keychain for good, sent on every launch
+// and with every request after it, because the cold-start answer ("nobody")
+// never reached anything that removes it (lib/api.js now calls this).
+//
+// Only if it is still the token in use: a sign-in that finished while the
+// refusal was on its way has stored a new one, and that one is not dead.
+export function forgetToken(token) {
+  if (!API_BASE || !token || memoryToken !== token) return Promise.resolve();
+  return storeToken(null);
 }
 
 // "ios", "android", or "web" (the browser, and the tests).

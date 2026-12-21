@@ -20,6 +20,9 @@
  *   reportUnreachable()   a request ended with no answer at all (a network
  *                         error or a timeout, not an abort the app asked for).
  *
+ * In the native shell, the Network plugin (when the build carries it) feeds
+ * the device's word through reportDevice() as well; see installConnectivity.
+ *
  * Everything else reads:
  *
  *   connectivity()              "online" | "offline" | "unreachable"
@@ -33,6 +36,8 @@
  * changes.
  */
 import { useSyncExternalStore } from "react";
+
+import { onForeground } from "@/lib/appLifecycle";
 
 const listeners = new Set();
 let device = true;      // what the device claims
@@ -97,15 +102,64 @@ export function installConnectivity(win = window) {
   device = win.navigator?.onLine !== false;
   reachable = true;
   state = compute();
+  let live = true;
 
   const onOnline = () => reportDevice(true);
   const onOffline = () => reportDevice(false);
   win.addEventListener("online", onOnline);
   win.addEventListener("offline", onOffline);
 
+  // The native shell's Network plugin, in a build that carries it, knows the
+  // device's network better than the webview does: an Android webview that
+  // was never told otherwise reports navigator.onLine true forever. Read once
+  // at start and on every change. A plugin that is missing, or that fails,
+  // leaves the web events above in charge. (Read off window.Capacitor rather
+  // than imported, so a build without the plugin needs nothing.)
+  const handles = [];
+  const network = win.Capacitor?.Plugins?.Network;
+  const hear = (status) => {
+    if (live && typeof status?.connected === "boolean") reportDevice(status.connected);
+  };
+  // The same answer, read on the way back on screen (below): only a change
+  // is news, because reportDevice(true) also clears "unreachable".
+  const recheck = (status) => {
+    if (typeof status?.connected === "boolean" && status.connected !== device) hear(status);
+  };
+  const askPlugin = (then = hear) => {
+    try {
+      Promise.resolve(network.getStatus?.()).then(then, () => {});
+    } catch (e) { /* the web events still work */ }
+  };
+  if (network) {
+    askPlugin();
+    try {
+      handles.push(Promise.resolve(network.addListener?.("networkStatusChange", hear))
+        .catch(() => null));
+    } catch (e) { /* the web events still work */ }
+  }
+
+  // Asked again on the way back on screen. An `online` event that came while
+  // the page was frozen may never be delivered, and since a request is now
+  // refused while the device says it has no network, a stale "offline" would
+  // stop the whole app rather than one screen. Only a CHANGE is reported, so
+  // coming back does not wipe what the last request showed.
+  const stopResync = onForeground(() => {
+    if (network?.getStatus) {
+      askPlugin(recheck);
+      return;
+    }
+    const hasNetwork = win.navigator?.onLine !== false;
+    if (live && hasNetwork !== device) reportDevice(hasNetwork);
+  });
+
   return () => {
+    live = false;
+    stopResync();
     win.removeEventListener("online", onOnline);
     win.removeEventListener("offline", onOffline);
+    for (const handle of handles) {
+      handle.then((h) => h?.remove?.()).catch(() => {});
+    }
     listeners.clear();
     device = true;
     reachable = true;
