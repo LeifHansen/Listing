@@ -34,8 +34,9 @@ async function numberedPhoto(route) {
 }
 
 /** The editor open on a draft with `photos` photos. `calls` collects the
- *  order saves and deletes the page sends. */
-async function openEditor(t, { photos = 8, textScale = 1 } = {}) {
+ *  order saves and deletes the page sends. `device`, when given, is a screen
+ *  the harness has no name for. */
+async function openEditor(t, { photos = 8, textScale = 1, device = null } = {}) {
   const images = photoNames(photos);
   const calls = { orders: [], deletes: [] };
   const api = t.makeApi({
@@ -54,7 +55,7 @@ async function openEditor(t, { photos = 8, textScale = 1 } = {}) {
   });
   api["/api/listings/d1"] = { ...api["/api/listings/d1"], listing: t.listing(1, { images }) };
   api["/api/listings"].listings[0].listing.images = images;
-  const app = await t.open({ api, textScale });
+  const app = await t.open({ api, textScale, ...(device ? { device } : {}) });
   await app.page.route("**/media/**", numberedPhoto);
   await t.tab(app.page, "List");
   await app.page.getByRole("button", { name: /Review & List/i }).first().evaluate((el) => el.click());
@@ -318,6 +319,33 @@ export const legs = [
       await page.evaluate(() => document.querySelector('[role="dialog"] button:not([aria-label="Close"])')?.scrollIntoView({ block: "center" }));
       await page.waitForTimeout(150);
       await t.shot(page, "sheet-200");
+    },
+  },
+  {
+    // A finger on a wide screen: the editor's photo column is narrow there,
+    // and four (or three) tiles across it left the two finger-sized corner
+    // buttons running into each other -- drawn over each other on a 13-inch
+    // tablet upright. None of these widths has a name in the harness.
+    name: "under a finger on a wide screen every tile's bin, options button and photo can be tapped on its own",
+    devices: ["tablet"],
+    async run(t) {
+      const screens = {
+        "13-inch-upright": { width: 1024, height: 1366, insets: { top: 24, bottom: 20 } },
+        "11-inch-on-its-side": { width: 1180, height: 820, insets: { top: 24, bottom: 20 } },
+        "13-inch-on-its-side": { width: 1366, height: 1024, insets: { top: 24, bottom: 20 } },
+      };
+      for (const [label, device] of Object.entries(screens)) {
+        const { page, context } = await openEditor(t, { photos: 8, device });
+        for (let i = 0; i < 8; i += 1) {
+          const tile = await checkTile(page, i);
+          t.expect(!tile.missing, `${label}: no tile ${i + 1}`);
+          t.none(tile.taps, `${label}: controls on photo ${i + 1} that cannot be tapped cleanly`);
+        }
+        await page.evaluate(() => document.querySelector("#card-photos")?.scrollIntoView({ block: "start" }));
+        await page.waitForTimeout(150);
+        await t.shot(page, label);
+        await context.close();
+      }
     },
   },
   {

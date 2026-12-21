@@ -241,8 +241,14 @@ export function PhotosCard({ w, onEdit, onDelete, onRemoveVideo }) {
           // Two across on a phone narrower than 26rem: each tile carries two
           // corner buttons with a 48px tap each, and below about 100px a
           // tile has no room left between them for the photo's own tap.
-          // From there up the grid is what it was.
+          // From there up the grid is what it was -- except under a finger
+          // on a wide screen (a tablet on its side, a 13-inch one upright).
+          // There the editor's photo column is narrow, the tiles came out
+          // 68-90px, and the two finger-sized buttons ran into each other
+          // (on the 13-inch one upright, drawn over each other). One column
+          // fewer gives them their room back.
           "grid grid-cols-2 min-[26rem]:grid-cols-3 sm:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4",
+          "touch:lg:grid-cols-2 touch:xl:grid-cols-3",
           "gap-3 rounded-tile",
           // The whole grid takes the drop, not just the tile at the end — a
           // seller aiming at their photos shouldn't have to hit a small target.
