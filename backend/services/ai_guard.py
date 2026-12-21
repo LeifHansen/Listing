@@ -604,6 +604,57 @@ def admit_caller(user_id: Optional[str], client: str, cls: str,
         raise _busy()
 
 
+# --- the operator's view ------------------------------------------------------------
+
+def diagnostics() -> dict:
+    """For /api/admin/diagnostics: whether AI runs and, if not, why; this
+    month's provider calls and estimated cost against the budget; the calls
+    in flight; and the agreement sellers are asked for. Counts only. Never
+    raises: a part that cannot be read is None."""
+    period = _month()
+    budget = config.AI_MONTHLY_BUDGET_USD
+    out: dict = {
+        "enabled": bool(config.AI_ENABLED),
+        "paused": None,
+        "consent_required": bool(config.AI_CONSENT_REQUIRED),
+        "consent_version": None,
+        "recipients": None,
+        "without_accounts": None,
+        "period": period,
+        "budget_usd": budget,
+        "spend_usd": None,
+        "providers": None,
+        "in_flight": {name: slots.busy for name, slots in _SLOTS.items()},
+        "waiting": {name: slots.waiting for name, slots in _SLOTS.items()},
+    }
+    try:
+        spend = spend_micros()
+        out["spend_usd"] = round(spend / 1_000_000, 4)
+        if not config.AI_ENABLED:
+            out["paused"] = "operator"
+        elif budget and spend >= int(budget * 1_000_000):
+            out["paused"] = "budget"
+        rows = db.ai_usage(period, "app") if db.enabled() else None
+        if rows is not None:
+            out["providers"] = {
+                r["kind"]: {"calls": r["units"],
+                            "cost_usd": round(r["micros"] / 1_000_000, 4)}
+                for r in rows}
+    except Exception as exc:  # noqa: BLE001 - diagnostics answer regardless
+        log.warning("ai guard: diagnostics could not read usage (%s)",
+                    type(exc).__name__)
+    try:
+        shown = ai_consent.disclosure()
+        out["consent_version"] = shown["version"]
+        out["recipients"] = [r["key"] for r in shown["recipients"]]
+        out["without_accounts"] = (not ai_consent.accounts()
+                                   and without_accounts_allowed())
+    except Exception as exc:  # noqa: BLE001
+        log.warning("ai guard: diagnostics could not read the agreement "
+                    "(%s)", type(exc).__name__)
+    return out
+
+
 # --- tests ----------------------------------------------------------------------------
 
 def reset() -> None:

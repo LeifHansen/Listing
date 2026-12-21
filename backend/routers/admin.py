@@ -23,6 +23,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from .. import config, crypto, db, errors, objstore, storage
 from ..services import cutout_api, deletion_queue, errorlog, owed_refunds
+from ..services import ai_guard
 from . import deps
 
 router = APIRouter()
@@ -112,6 +113,11 @@ def _diagnostics() -> dict:
         # cost against PHOTOROOM_MONTHLY_BUDGET_USD. From the database, so it
         # is best-effort: None when it cannot be read, never a month of zero.
         "cutout_usage": _cutout_usage(),
+        # AI (services/ai_guard): whether it runs and, if not, whether the
+        # operator's switch or the monthly budget stopped it; this month's
+        # provider calls and estimated cost; the calls in flight; and the
+        # agreement version sellers are asked for. Counts only.
+        "ai": ai_guard.diagnostics(),
         "tokens_enabled": config.tokens_enabled(),
         "tokens_missing": config.tokens_missing(),
         "stripe_live_mode": config.stripe_live_mode(),
