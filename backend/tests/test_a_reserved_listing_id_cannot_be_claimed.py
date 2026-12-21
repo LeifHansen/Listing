@@ -50,7 +50,7 @@ def _signed_in(email: str) -> TestClient:
     client = TestClient(main.app, raise_server_exceptions=False)
     assert client.post("/api/auth/signup",
                        json={"email": email,
-                             "password": "password123"}).status_code < 400
+                             "password": "a-long-passphrase"}).status_code < 400
     return client
 
 

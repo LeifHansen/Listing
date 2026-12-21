@@ -70,7 +70,7 @@ class Shop:
     @staticmethod
     def _sign_up(client, email: str) -> str:
         r = client.post("/api/auth/signup",
-                        json={"email": email, "password": "password123"})
+                        json={"email": email, "password": "a-long-passphrase"})
         assert r.status_code < 400, r.text
         return r.json()["user"]["id"]
 
@@ -190,7 +190,7 @@ def test_the_owner_on_the_native_app_gets_her_photo_with_her_bearer_token(shop):
     the bearer token is the owner's like a cookie is."""
     item = shop.listing(shop.alice_id)
     token = shop.alice.post("/api/auth/login", json={
-        "email": "alice@example.com", "password": "password123"}).json()["token"]
+        "email": "alice@example.com", "password": "a-long-passphrase"}).json()["token"]
     res = shop.nobody.get(shop.urls(item)["photo"],
                           headers={"Authorization": f"Bearer {token}"})
     assert res.status_code == 200 and res.content == PHOTO

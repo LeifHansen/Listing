@@ -48,7 +48,7 @@ MP4 = b"\x00\x00\x00\x18ftypmp42" + bytes(range(256)) * 16
 class Seller:
     def __init__(self, db, client, email):
         r = client.post("/api/auth/signup",
-                        json={"email": email, "password": "password123"})
+                        json={"email": email, "password": "a-long-passphrase"})
         assert r.status_code < 400, r.text
         self.db, self.client = db, client
         self.id = r.json()["user"]["id"]

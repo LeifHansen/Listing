@@ -57,7 +57,7 @@ def _png() -> bytes:
 def _signup(email: str) -> TestClient:
     client = TestClient(main.app, raise_server_exceptions=False)
     r = client.post("/api/auth/signup",
-                    json={"email": email, "password": "password123"})
+                    json={"email": email, "password": "a-long-passphrase"})
     assert r.status_code < 400, r.text
     return client
 

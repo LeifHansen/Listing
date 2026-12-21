@@ -34,7 +34,7 @@ MP4 = b"\x00\x00\x00\x18ftypmp42" + bytes(range(256)) * 16
 
 def _sign_up(client: TestClient, email: str) -> str:
     res = client.post("/api/auth/signup",
-                      json={"email": email, "password": "password123"})
+                      json={"email": email, "password": "a-long-passphrase"})
     assert res.status_code < 400, res.text
     return res.json()["user"]["id"]
 

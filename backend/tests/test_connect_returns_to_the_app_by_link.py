@@ -77,7 +77,7 @@ def world(dbmod, monkeypatch):
     def seller(email: str) -> SimpleNamespace:
         app = TestClient(main.app)
         res = app.post("/api/auth/signup",
-                       json={"email": email, "password": "password123"})
+                       json={"email": email, "password": "a-long-passphrase"})
         assert res.status_code == 200, res.text
         body = res.json()
         # The app talks to the server with its bearer token, and nothing else.
@@ -596,7 +596,7 @@ def test_the_website_still_lands_on_its_redirect(world):
     world.seller("alice@example.com")
     b = _browser()
     assert b.post("/api/auth/login", json={
-        "email": "alice@example.com", "password": "password123"}).status_code == 200
+        "email": "alice@example.com", "password": "a-long-passphrase"}).status_code == 200
     onward = b.get("/api/ebay/connect")
     state = parse_qs(urlsplit(onward.headers["location"]).query)["state"][0]
     assert main.NATIVE_RETURN_COOKIE not in b.cookies
@@ -615,7 +615,7 @@ def test_a_website_connect_clears_an_app_flow_left_in_the_browser(world):
     _start(alice, b)                       # abandoned at eBay
     assert b.cookies.get(main.NATIVE_RETURN_COOKIE) == "link"
     assert b.post("/api/auth/login", json={
-        "email": "alice@example.com", "password": "password123"}).status_code == 200
+        "email": "alice@example.com", "password": "a-long-passphrase"}).status_code == 200
 
     onward = b.get("/api/ebay/connect")    # the website, same browser
     state = parse_qs(urlsplit(onward.headers["location"]).query)["state"][0]

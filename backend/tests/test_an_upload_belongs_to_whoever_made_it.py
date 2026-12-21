@@ -25,7 +25,7 @@ from backend.models import Listing  # noqa: E402
 
 def _signup(client: TestClient, email: str) -> str:
     r = client.post("/api/auth/signup",
-                    json={"email": email, "password": "password123"})
+                    json={"email": email, "password": "a-long-passphrase"})
     assert r.status_code < 400, r.text
     return r.json().get("token") or ""
 
