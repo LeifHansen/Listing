@@ -290,6 +290,7 @@ export const legs = [
       await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
       const toast = page.locator('[role="status"][aria-live="off"]').first();
       const shown = await toast.waitFor({ timeout: 4000 }).then(() => true, () => false);
+      const shownAt = Date.now();
       t.expect(shown, "deleting a draft raised no toast");
       if (!shown) return;
       const said = await page.evaluate(() => [...document.querySelectorAll('[aria-live="polite"], [aria-live="assertive"]')]
@@ -302,8 +303,11 @@ export const legs = [
       t.none(await page.evaluate(() => window.__phone.smallText({ scope: '[role="status"][aria-live="off"]' })),
         "toast text too small to read");
       await t.shot(page, "toast");
-      await page.waitForTimeout(5600);
-      t.expect(await toast.count() === 1 || text.length < 70, "a toast went before five and a half seconds");
+      // The shortest stay is five seconds from when it showed; the checks
+      // above used some of them. (How a long message stays longer is held by
+      // components/ui/toasterLiveRegion.test.jsx.)
+      await page.waitForTimeout(Math.max(0, 4000 - (Date.now() - shownAt)));
+      t.expect(await toast.count() === 1, "a toast went before four seconds; the shortest stay is five");
     },
   },
   {
@@ -337,6 +341,7 @@ export const legs = [
       await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
       const toast = page.locator('[role="status"][aria-live="off"]').first();
       const shown = await toast.waitFor({ timeout: 4000 }).then(() => true, () => false);
+      const shownAt = Date.now();
       t.expect(shown, "deleting a draft raised no toast");
       if (!shown) return;
       await page.waitForTimeout(400);
