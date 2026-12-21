@@ -138,6 +138,10 @@ function defaultTool(layout) {
 
 const RECOLOURING = "Changing the background…";
 
+// What Tab stops at among the studio's own controls.
+const TABBABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), '
+  + 'textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
+
 export function ImageEditor({ sessionId, name, onClose, onSaved }) {
   // Which photo is open RIGHT NOW. This dialog is one long-lived instance
   // whose `name` prop changes (NewListing renders it unkeyed), so an in-flight
@@ -1028,6 +1032,7 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
 
   // Undo and redo from the keyboard, anywhere in the studio but a text box.
   const onStudioKey = (e) => {
+    if (e.key === "Tab") { wrapTab(e); return; }
     const mod = e.metaKey || e.ctrlKey;
     if (!mod || e.altKey || e.target?.matches?.("input:not([type=range]), textarea")) return;
     const k = e.key.toLowerCase();
@@ -1109,6 +1114,28 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
       || root.querySelector("[data-studio-stage][tabindex]");
     next?.focus();
   });
+
+  // Tab goes round the studio's own controls on a phone. The Dialog's Tab
+  // trap counts its X as the first control, and the phone layout hides that
+  // X (Cancel is the way out): Tab from the last control went to the hidden
+  // X and stayed put, and Shift+Tab from Cancel left the studio for the page
+  // behind it.
+  const wrapTab = (e) => {
+    const root = rootRef.current;
+    if (!phone || !root) return;
+    // A control the browser would skip (hidden by a class, say) is not an
+    // end to wrap from. Where checkVisibility is missing (older WebViews),
+    // every control in the DOM counts, as it always did.
+    const items = [...root.querySelectorAll(TABBABLE)]
+      .filter((el) => el.tabIndex >= 0 && !el.closest('[hidden], [aria-hidden="true"]')
+        && el.checkVisibility?.({ visibilityProperty: true }) !== false);
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (document.activeElement !== (e.shiftKey ? first : last)) return;
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  };
 
   const deviceCut = !!(lastCut && lastCut.name === name && !lastCut.cloud);
   const cutting = !!aiBusy && aiBusy.startsWith("Removing the background");
