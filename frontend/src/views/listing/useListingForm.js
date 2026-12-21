@@ -645,10 +645,18 @@ export function useListingForm() {
     if (aiBusy) photoSync().commitAll(sessionId);
   }, [aiBusy, sessionId, photoSync]);
   // Closing the editor, or the app leaving the screen, ends every Undo.
+  // What closing sends is answered after this editor is gone, so the queue
+  // is told first that no listing is open here any more: a late failure is
+  // still said, but never put on screen. Its `show` writes the session, and
+  // by then the session may be the next listing the seller opened.
   useEffect(() => {
     const sync = photoSync();
     const stop = sync.whenAppLeaves();
-    return () => { stop(); sync.commitAll(); };
+    return () => {
+      stop();
+      if (photoIo.current) photoIo.current = { ...photoIo.current, sessionId: null };
+      sync.commitAll();
+    };
   }, [photoSync]);
 
   // Delete a photo, with Undo. It leaves the grid (and the session) at once;

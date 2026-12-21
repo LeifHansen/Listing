@@ -15,6 +15,10 @@
  * editor closes, or the app leaves the screen. Until then it is still on the
  * server, so an order saved meanwhile carries it where it was, and Undo puts
  * it back without the server having lost anything.
+ *
+ * One more follows from sending deletes as the editor closes: an answer that
+ * comes back after it has closed is said, but never written into the session
+ * -- by then that may be another listing's.
  */
 import { act, useEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -100,6 +104,60 @@ async function mountEditor() {
     value.app.setSession({ sessionId: "s1", listing: { images: [...PHOTOS] } });
   });
   return () => value;
+}
+
+/** The editor as the app mounts it (Workflow): only while a listing is open,
+ *  so closing one unmounts it and opening the next mounts a fresh one. */
+function Editor({ out }) {
+  const form = useListingForm();
+  useEffect(() => {
+    out.form = form;
+    return () => { out.form = null; };
+  });
+  return null;
+}
+
+function Shell({ out }) {
+  const app = useApp();
+  useEffect(() => { out.app = app; });
+  return app.session ? <Editor out={out} /> : null;
+}
+
+async function mountShell() {
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  const out = { app: null, form: null };
+  await act(async () => {
+    root.render(
+      <ToastProvider>
+        <AppProvider>
+          <Shell out={out} />
+        </AppProvider>
+      </ToastProvider>,
+    );
+  });
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  return out;
+}
+
+/** A fetch whose photo writes are answered only when the test says, with
+ *  `status`; everything else is answered at once. */
+function heldAnswers(status, detail) {
+  const held = { sent: [], answerAll: () => {} };
+  const waiting = [];
+  held.fetch = vi.fn((url, opts = {}) => {
+    const u = String(url);
+    if (u.includes("/api/delete-image") || u.includes("/images/order")) {
+      held.sent.push([u.includes("delete") ? "delete" : "order", JSON.parse(opts.body)]);
+      return new Promise((resolve) => { waiting.push(resolve); });
+    }
+    return answer(200, {});
+  });
+  held.answerAll = () => {
+    while (waiting.length) waiting.shift()(answer(status, { detail }));
+  };
+  return held;
 }
 
 /** The toast's Undo button, as the seller would press it. */
@@ -276,6 +334,48 @@ describe("deleting a photo", () => {
     expect(get().form.form.images).toEqual(PHOTOS);
     expect(get().app.session.listing.images).toEqual(PHOTOS);
     expect(document.body.textContent).toContain("Couldn't delete the photo, so it's still in the listing");
+  });
+
+  it("never writes a delete that fails after the editor closed into the listing open now", async () => {
+    const server = heldAnswers(403, "You can't change this listing.");
+    vi.stubGlobal("fetch", server.fetch);
+    const out = await mountShell();
+    await act(async () => { out.app.setSession({ sessionId: "s1", listing: { images: [...PHOTOS] } }); });
+    await act(async () => { out.form.deleteImage("img_2.jpg"); });
+
+    // Closing the listing sends its held delete...
+    await act(async () => { out.app.setSession(null); });
+    await settle();
+    expect(server.sent).toEqual([["delete", { session_id: "s1", name: "img_2.jpg" }]]);
+    // ...and another listing is open by the time it is answered.
+    await act(async () => { out.app.setSession({ sessionId: "s2", listing: { images: ["b_1.jpg", "b_2.jpg"] } }); });
+    await act(async () => { server.answerAll(); });
+    await settle();
+
+    expect(out.app.session.sessionId).toBe("s2");
+    expect(out.app.session.listing.images).toEqual(["b_1.jpg", "b_2.jpg"]);
+    expect(out.form.form.images).toEqual(["b_1.jpg", "b_2.jpg"]);
+    // The seller still hears that it did not happen.
+    expect(document.body.textContent).toContain("Couldn't delete the photo");
+  });
+
+  it("never writes an order that fails after the editor closed into the listing open now", async () => {
+    const server = heldAnswers(409, "This listing's photos changed somewhere else — reopen it and try the reorder again.");
+    vi.stubGlobal("fetch", server.fetch);
+    const out = await mountShell();
+    await act(async () => { out.app.setSession({ sessionId: "s1", listing: { images: [...PHOTOS] } }); });
+    await act(async () => { out.form.reorderImages(["img_3.jpg", "img_1.jpg", "img_2.jpg"]); });
+    await settle();
+    expect(server.sent).toEqual([["order", { images: ["img_3.jpg", "img_1.jpg", "img_2.jpg"] }]]);
+
+    await act(async () => { out.app.setSession(null); });
+    await act(async () => { out.app.setSession({ sessionId: "s2", listing: { images: ["b_1.jpg", "b_2.jpg"] } }); });
+    await act(async () => { server.answerAll(); });
+    await settle();
+
+    expect(out.app.session.listing.images).toEqual(["b_1.jpg", "b_2.jpg"]);
+    expect(out.form.form.images).toEqual(["b_1.jpg", "b_2.jpg"]);
+    expect(document.body.textContent).toContain("Photo order not saved");
   });
 
   it("will not delete the last photo", async () => {
