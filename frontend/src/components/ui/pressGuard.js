@@ -45,7 +45,14 @@ function watch(doc) {
   const idOf = (e) => (e.pointerId ?? "mouse");
   // Capture, on the document: this has to see a press before whatever it
   // presses gets the chance to open something.
-  doc.addEventListener("pointerdown", (e) => { downAt.set(idOf(e), now()); }, true);
+  doc.addEventListener("pointerdown", (e) => {
+    const t = now();
+    // A press whose lift never came (the page hidden mid-press, a native
+    // sheet taking the touch) is not held any more; forget it, or the map
+    // only ever grows.
+    for (const [id, at] of downAt) if (t - at > HELD_CAP_MS) downAt.delete(id);
+    downAt.set(idOf(e), t);
+  }, true);
   const lift = (e) => {
     const id = idOf(e);
     const t = now();
@@ -71,8 +78,11 @@ export function usePressSettle(openKey, ms = SETTLE_MS) {
     if (!openKey) return undefined;
     const openedAt = now();
     // Fingers down at the moment it opened, by when each went down (a new
-    // press with the same pointer id is a different press).
-    const holding = [...downAt.entries()];
+    // press with the same pointer id is a different press). Not one that
+    // went down longer ago than the cap: its lift was lost, and waiting the
+    // cap out for it on every overlay from then on would leave each one
+    // deaf to taps for three seconds.
+    const holding = [...downAt.entries()].filter(([, t]) => openedAt - t <= HELD_CAP_MS);
     let timer = 0;
     const check = () => {
       const elapsed = now() - openedAt;

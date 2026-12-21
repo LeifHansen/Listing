@@ -7,7 +7,8 @@
  *
  * What is protected: a dialog takes no tap in its first half second, nor any
  * tap whose press began in that time, nor any while a finger that was down
- * when it opened is still down. Enter, Space and a screen reader's activate
+ * when it opened is still down -- but a press whose lift was lost long
+ * before does not hold it shut. Enter, Space and a screen reader's activate
  * -- which cannot double-tap by accident -- are never delayed. A confirm whose
  * answer cannot be taken back opens with focus on Cancel, and a key held
  * down does not repeat into its buttons.
@@ -144,6 +145,22 @@ describe("a finger still down when the dialog opened", () => {
     await wait(100);
     await tap(button("Delete"));
     expect(answer).toBe(true);
+  });
+
+  it("is not waited for when its lift was lost long before the dialog opened", async () => {
+    // A press whose pointerup never arrived (the app sent to the background
+    // mid-press, say) must not hold every later dialog shut for the cap.
+    await mount({ confirmLabel: "Delete", danger: true });
+    const lost = await act(async () => down(document.body));
+    try {
+      await wait(10_000);
+      await act(async () => { trigger().click(); });
+      await wait(600);                      // settled, like any other dialog
+      await tap(button("Delete"));
+      expect(answer).toBe(true);
+    } finally {
+      document.body.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: lost }));
+    }
   });
 });
 
