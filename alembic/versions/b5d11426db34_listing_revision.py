@@ -14,7 +14,7 @@ first listing row exists, so the owner check has something to read in
 that window. A new table; nothing existing changes.
 
 Revision ID: b5d11426db34
-Revises: d7f2b9a4c815
+Revises: b8e4f2a6c913
 Create Date: 2026-12-20 21:30:00.000000
 """
 from __future__ import annotations
@@ -24,7 +24,7 @@ import sqlalchemy as sa
 
 
 revision = 'b5d11426db34'
-down_revision = 'd7f2b9a4c815'
+down_revision = 'b8e4f2a6c913'
 branch_labels = None
 depends_on = None
 

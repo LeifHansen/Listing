@@ -11,7 +11,7 @@ Nullable with no default on both: NULL means "now", which is every existing
 row on the day this applies. Mirrors the two ALTERs in db._MIGRATIONS.
 
 Revision ID: c6e2f8a41d73
-Revises: d7f2b9a4c815
+Revises: e8c3a91f4b27
 Create Date: 2026-12-20 23:30:00.000000
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ import sqlalchemy as sa
 
 
 revision = 'c6e2f8a41d73'
-down_revision = 'd7f2b9a4c815'
+down_revision = 'e8c3a91f4b27'
 branch_labels = None
 depends_on = None
 

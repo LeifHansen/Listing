@@ -13,7 +13,7 @@ spent_tickets: the single-use tickets (a connect link) already used, each
 kept until it would have expired anyway. A random id and a time; no account.
 
 Revision ID: e5a1c9d3b7f2
-Revises: d7f2b9a4c815
+Revises: e5c1a9d3f720
 Create Date: 2026-12-20 12:00:00.000000
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ import sqlalchemy as sa
 
 
 revision = 'e5a1c9d3b7f2'
-down_revision = 'd7f2b9a4c815'
+down_revision = 'e5c1a9d3f720'
 branch_labels = None
 depends_on = None
 
