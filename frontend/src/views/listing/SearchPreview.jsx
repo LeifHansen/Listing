@@ -60,7 +60,7 @@ export function SearchPreview({ w }) {
           {first ? (
             <img src={first} alt="" className="size-full object-contain" />
           ) : (
-            <span className="text-11 text-ink-faint text-center px-2">No photo yet</span>
+            <span className="text-12 text-ink-secondary text-center px-2">No photo yet</span>
           )}
         </div>
         <div className="min-w-0 flex-1 flex flex-col gap-1">
@@ -82,11 +82,14 @@ export function SearchPreview({ w }) {
           <p className="text-13 text-ink-secondary">
             {conditionLabel(f.condition) || "Condition"}
           </p>
+          {/* An auction with no opener yet says so once: it used to read
+              "Starting bid starting bid", the placeholder and the suffix
+              both drawn. */}
           <p className="font-display text-19 font-bold text-ink leading-tight" data-preview-price>
             {auction
-              ? (opener ? `${opener}` : "Starting bid")
+              ? (opener || "Starting bid")
               : (price || "Price")}
-            {auction && <span className="text-12 font-semibold text-ink-secondary"> starting bid</span>}
+            {auction && opener && <span className="text-12 font-semibold text-ink-secondary"> starting bid</span>}
             {fmt !== AUCTION && auction && price && (
               <span className="text-12 font-semibold text-ink-secondary"> · Buy It Now {price}</span>
             )}

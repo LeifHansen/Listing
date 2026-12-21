@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react";
-import { Plus, X, AlertTriangle, Check, ChevronRight, CornerDownLeft } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import {
+  Plus, X, AlertCircle, AlertTriangle, Check, ChevronRight, CircleHelp, CornerDownLeft,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
 import { Field, Input, Select } from "@/components/ui/fields";
 import { specificRowIndex } from "./specifics";
-import { Section } from "./Section";
+import { FieldProblem, Required, Section } from "./Section";
 import { RefusalNotes, issuesFor } from "./publishShared";
 
 /* Details -- the item specifics, as chips.
@@ -33,35 +35,75 @@ const GHOSTS = 6;
 
 const norm = (s) => (s || "").trim().toLowerCase();
 
-// The trust marker for one specific: ✓ = the AI read it off the item (tag,
-// label, print) or it's unambiguous; ⚠ = a reasonable inference worth a
-// glance; nothing = the seller typed or confirmed it (or it's empty).
-function ConfidenceMark({ row }) {
+// Where a specific's value came from: "high" = the AI read it off the item
+// (tag, label, print) or it's unambiguous; "medium" = a reasonable inference
+// worth a glance; null = the seller typed it (an edit clears the mark), or
+// it is empty. Taken from the row's own `confidence`, never invented.
+const PROVENANCE = {
+  high: {
+    name: "Read from your photos by the AI",
+    chip: "read from your photos by the AI",
+    line: "The AI read this off the item.",
+  },
+  medium: {
+    name: "Inferred by the AI — worth a glance",
+    chip: "inferred by the AI, worth a glance",
+    line: "The AI inferred this from the photos. Check it against the item.",
+  },
+};
+
+function provenanceOf(row) {
   if (!row || !(row.value || "").trim() || !row.confidence) return null;
-  const high = row.confidence === "high";
-  const label = high
-    ? "Read from your photos by the AI"
-    : "Inferred by the AI — worth a glance";
+  return row.confidence === "high" ? "high" : "medium";
+}
+
+// The mark for one specific: ✓ read, ? inferred, nothing for the seller's
+// own. An image with a name rather than a focusable tooltip: it sits inside
+// a chip that is already a button (a focus stop inside a button is a control
+// inside a control), and a phone has no hover to show a title on. The words
+// are in the key under the chips, in the chip's name, and in the editor the
+// chip opens. The inferred mark is not the ⚠ any more: that is what an
+// empty required chip carries now.
+function ConfidenceMark({ row }) {
+  const p = provenanceOf(row);
+  if (!p) return null;
+  const high = p === "high";
   return (
     <span
-      title={label} aria-label={label} tabIndex={0}
-      className={cn("inline-flex shrink-0 cursor-help outline-none",
-        high ? "text-success-ink" : "text-warning-ink")}
+      role="img" aria-label={PROVENANCE[p].name}
+      className={cn("inline-flex shrink-0", high ? "text-success-ink" : "text-warning-ink")}
     >
-      {high ? <Check size={13} aria-hidden /> : <AlertTriangle size={13} aria-hidden />}
+      {high ? <Check size={14} aria-hidden /> : <CircleHelp size={14} aria-hidden />}
+    </span>
+  );
+}
+
+// The same provenance in words, for the editor a chip opens. The icon is
+// decoration here: the sentence says it.
+function ProvenanceLine({ row, id }) {
+  const p = provenanceOf(row);
+  if (!p) return null;
+  const high = p === "high";
+  return (
+    <span id={id} data-provenance={p} className="inline-flex items-start gap-1.5">
+      {high
+        ? <Check size={14} className="shrink-0 mt-[0.2em] text-success-ink" aria-hidden />
+        : <CircleHelp size={14} className="shrink-0 mt-[0.2em] text-warning-ink" aria-hidden />}
+      <span>{PROVENANCE[p].line}</span>
     </span>
   );
 }
 
 // One labelled group under the chips. The rule under the heading is what
 // makes the page scannable without boxes.
+// An h3: these sit under the section's own h2 heading.
 function SpecGroup({ title, count, children }) {
   return (
     <section className="flex flex-col gap-3">
       <div className="flex items-baseline flex-wrap gap-x-2 gap-y-0.5 pb-1.5 border-b border-line">
-        <h4 className="text-13 font-bold text-ink">{title}</h4>
+        <h3 className="text-14 font-bold text-ink">{title}</h3>
         {count != null && (
-          <span className="font-display text-12 font-semibold text-ink-faint tabular-nums">{count}</span>
+          <span className="font-display text-12 font-semibold text-ink-secondary tabular-nums">{count}</span>
         )}
       </div>
       {children}
@@ -76,8 +118,9 @@ function SpecGroup({ title, count, children }) {
 //
 // Not wrapped in <Field>: that renders a <label>, and a label around a group of
 // checkboxes hijacks every click inside it.
-function AspectChecklist({ w, a }) {
+function AspectChecklist({ w, a, problem }) {
   const [showAll, setShowAll] = useState(false);
+  const uid = useId();
   const [draft, setDraft] = useState("");
   // Whether eBay's list is law or advice. SELECTION_ONLY refuses anything not
   // on it; FREE_TEXT ships the same boxes but the values are only what eBay
@@ -106,37 +149,40 @@ function AspectChecklist({ w, a }) {
     : options.filter((v, i) => i < VISIBLE || picked.has(v.toLowerCase()));
   const hidden = options.length - shown.length;
 
+  const described = [problem && `${uid}-problem`, provenanceOf(row) && `${uid}-from`]
+    .filter(Boolean).join(" ") || undefined;
   return (
     <div className="flex flex-col gap-1.5 min-w-0">
-      <span className="text-13 font-semibold text-ink flex items-center gap-1.5">
-        {a.name}
-        <span className="font-normal text-ink-faint inline-flex items-center gap-1.5">
-          <span className="text-12">
-            {selected.length ? `${selected.length} selected`
-              : open ? "tick all that apply — or add your own"
-                : "tick all that apply"}
-          </span>
-          <ConfidenceMark row={row} />
-          {missing && (
-            <span className="text-12 font-semibold text-warning-ink">Required</span>
-          )}
+      <span className="text-13 font-semibold text-ink flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+        <span id={`${uid}-name`}>{a.name}</span>
+        {a.required && <span className="font-normal text-ink-faint"><Required /></span>}
+        <span className="font-normal text-ink-secondary text-12">
+          {selected.length ? `${selected.length} selected`
+            : open ? "tick all that apply — or add your own"
+              : "tick all that apply"}
         </span>
       </span>
+      {/* Named by the aspect, and described by what is wrong with it and
+          where its ticks came from -- a group takes no aria-required, so
+          the missing words carry it. */}
       <div
         role="group"
-        aria-label={a.name}
+        aria-labelledby={`${uid}-name`}
+        aria-describedby={described}
         className={cn(
-          "flex flex-col gap-1.5 rounded-input border border-line bg-card px-3 py-2.5",
+          "flex flex-col rounded-input border border-line-control bg-card px-3 py-1.5",
           missing && "ring-2 ring-warning/60",
         )}
       >
         {shown.map((v) => (
-          <label key={v} className="flex items-start gap-2.5 text-14 text-ink cursor-pointer">
+          // Out into the group's padding on the left, so a thumb landing a
+          // little left of the box still lands on its row.
+          <label key={v} className="flex items-center gap-3 min-h-11 touch:min-h-12 py-1 -mx-3 px-4 text-14 text-ink cursor-pointer">
             <input
               type="checkbox"
               checked={picked.has(v.toLowerCase())}
               onChange={(e) => w.toggleSpecificValue(a.name, v, e.target.checked)}
-              className="size-4 mt-0.5 shrink-0 accent-blue"
+              className="size-5 shrink-0 accent-blue"
             />
             <span className="min-w-0">{v}</span>
           </label>
@@ -145,7 +191,7 @@ function AspectChecklist({ w, a }) {
           <button
             type="button"
             onClick={() => setShowAll(true)}
-            className="self-start text-12 font-semibold text-ink-secondary underline underline-offset-2 cursor-pointer hover:text-ink"
+            className="self-start inline-flex items-center min-h-11 touch:min-h-12 text-13 font-semibold text-ink-secondary underline underline-offset-2 cursor-pointer hover:text-ink"
           >
             Show {hidden} more
           </button>
@@ -158,7 +204,7 @@ function AspectChecklist({ w, a }) {
             A closed list gets no such box: there, an off-list value is one
             eBay refuses. */}
         {open && (
-          <div className="flex items-center gap-1.5 pt-0.5">
+          <div className="flex items-center gap-2 py-1.5">
             <input
               type="text"
               value={draft}
@@ -177,7 +223,7 @@ function AspectChecklist({ w, a }) {
                 if (draft.trim()) w.toggleSpecificValue(a.name, draft.trim(), true);
                 setDraft("");
               }}
-              className="min-w-0 flex-1 bg-card text-ink border border-line rounded-input px-2.5 py-1 text-13 placeholder:text-ink-faint hover:border-line-strong focus:border-blue focus:outline-none focus:ring-2 focus:ring-blue/25 transition-colors"
+              className="min-w-0 flex-1 h-11 touch:h-12 bg-card text-ink border border-line-control rounded-input px-3 text-15 placeholder:text-ink-faint hover:border-ink-secondary focus:border-blue focus:outline-none focus:ring-2 focus:ring-blue/25 transition-colors"
             />
             <button
               type="button"
@@ -186,13 +232,19 @@ function AspectChecklist({ w, a }) {
                 w.toggleSpecificValue(a.name, draft.trim(), true);
                 setDraft("");
               }}
-              className="shrink-0 rounded-full border border-line px-2.5 py-1 text-12 font-semibold text-ink-secondary cursor-pointer hover:border-blue hover:text-blue-ink disabled:opacity-40 disabled:cursor-default disabled:hover:border-line disabled:hover:text-ink-secondary transition-colors"
+              className="shrink-0 inline-flex items-center h-11 touch:h-12 rounded-full border border-line-control px-4 text-13 font-semibold text-ink-secondary cursor-pointer hover:border-blue hover:text-blue-ink disabled:opacity-40 disabled:cursor-default disabled:hover:border-line-control disabled:hover:text-ink-secondary transition-colors"
             >
               Add
             </button>
           </div>
         )}
       </div>
+      <FieldProblem id={`${uid}-problem`} level={problem?.level}>{problem?.text}</FieldProblem>
+      {provenanceOf(row) && (
+        <span className="text-13 leading-snug text-ink-secondary">
+          <ProvenanceLine row={row} id={`${uid}-from`} />
+        </span>
+      )}
     </div>
   );
 }
@@ -204,18 +256,22 @@ function Chip({ a, value, row, refused, saidByEbay, open, onClick }) {
   const ghost = !a.required && !value;
   const label = missing ? `${a.name} — required`
     : ghost ? `+ ${a.name}` : `${a.name}: ${value}`;
+  const from = !missing && !ghost ? provenanceOf(row) : null;
   return (
     <button
       type="button"
       data-chip={a.name}
       data-chip-state={refused ? "refused" : missing ? "missing" : ghost ? "ghost" : "filled"}
+      // What Section focuses when a blocker sends the seller here: the
+      // first chip that needs them, which the order below puts first.
+      data-fix={refused ? "true" : missing ? "warn" : undefined}
       aria-pressed={open}
       aria-label={refused
         ? `${label} — ${saidByEbay ? "eBay refused this" : "fix this to publish"}`
-        : label}
+        : from ? `${label}, ${PROVENANCE[from].chip}` : label}
       onClick={onClick}
       className={cn(
-        "inline-flex items-center gap-1.5 max-w-full rounded-full border px-3 h-9 text-13",
+        "inline-flex items-center gap-1.5 max-w-full rounded-full border px-3 h-9 touch:h-12 text-13",
         "cursor-pointer transition-colors duration-150 text-left",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue/40",
         // Red beats the amber "required and empty" ring: one is a rule we
@@ -228,6 +284,8 @@ function Chip({ a, value, row, refused, saidByEbay, open, onClick }) {
         open && "border-blue ring-2 ring-blue/25",
       )}
     >
+      {refused && <AlertCircle size={15} className="shrink-0 text-error-ink" aria-hidden />}
+      {missing && !refused && <AlertTriangle size={15} className="shrink-0" aria-hidden />}
       {missing || ghost ? (
         <span className="truncate">{label}</span>
       ) : (
@@ -281,7 +339,7 @@ function ChipEditor({ a, children, onNext, onClose, hasNext }) {
         <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close the editor">
           <X aria-hidden /> Close
         </Button>
-        <span className="ml-auto text-12 text-ink-faint hidden sm:inline">
+        <span className="ml-auto text-12 text-ink-secondary hidden sm:inline">
           Enter — {hasNext ? "next required" : "done"} · Esc — close
         </span>
       </div>
@@ -320,16 +378,26 @@ export function DetailsCard({ w }) {
     return i >= 0 ? w.form.item_specifics[i] : null;
   };
 
-  // The chips, in reading order: required (empty ones amber), then the
-  // filled recommended, then the first few empty recommended as ghosts.
-  // Everything after a refusal, and after "Show N more".
+  // The chips, in the order a seller has to deal with them: what needs
+  // them (required and empty, or named in a refusal), then the values the
+  // AI filled in and marked, then the seller's own, then the first few
+  // empty optional ones as ghosts -- everything after a refusal, and after
+  // "Show N more". Required used to come first whether filled or not, which
+  // put a confident Brand ahead of the empty Size the publish was waiting on.
   const [showAll, setShowAll] = useState(false);
   const showEvery = showAll || refused.length > 0;
+  const needsSeller = (a) => refusedNames.has(norm(a.name)) || (a.required && !valueOf(a));
+  const byAi = (a) => !!provenanceOf(rowOf(a));
+  const needs = aspects.filter(needsSeller);
+  const rest = aspects.filter((a) => !needsSeller(a));
+  const aiFilled = rest.filter((a) => valueOf(a) && byAi(a));
+  const ownFilled = rest.filter((a) => valueOf(a) && !byAi(a));
   const filledRec = recommendedAll.filter((a) => valueOf(a));
-  const emptyRec = recommendedAll.filter((a) => !valueOf(a));
+  const emptyRec = rest.filter((a) => !valueOf(a));
   const ghosts = showEvery ? emptyRec : emptyRec.slice(0, GHOSTS);
   const hiddenCount = emptyRec.length - ghosts.length;
-  const chips = [...required, ...filledRec, ...ghosts];
+  const chips = [...needs, ...aiFilled, ...ownFilled, ...ghosts];
+  const flagged = w.fixTarget === "specifics";
 
   const aspectNames = new Set(aspects.map((a) => norm(a.name)));
   // Free-form rows: everything not already shown as a category aspect.
@@ -393,13 +461,39 @@ export function DetailsCard({ w }) {
     w.set("item_specifics", w.form.item_specifics.filter((_, j) => j !== i));
   };
 
+  // What is wrong with one aspect, in words: refused, or required and
+  // empty. Red once eBay (or the check before publishing) named it, or once
+  // a blocker has sent the seller here; amber while it is only our own
+  // prediction.
+  const problemFor = (a, empty, missingText) => {
+    if (refusedNames.has(norm(a.name))) {
+      return {
+        level: "true",
+        text: saidByEbay
+          ? `eBay refused the listing over the ${a.name}. Fill it in or change it, then publish again.`
+          : `Fix the ${a.name} to publish: eBay would refuse it as it is.`,
+      };
+    }
+    if (a.required && empty) {
+      return {
+        level: flagged ? "true" : "warn",
+        text: `${missingText}: eBay requires it in this category.`,
+      };
+    }
+    return null;
+  };
+
   // The control for one aspect -- what the chip editor holds.
   const renderControl = (a) => {
     // eBay's multi-select aspects — the item-specifics CHECKBOXES. A dropdown
     // can only ever hold one answer. CARDINALITY alone decides this, not the
     // mode: plenty of eBay's tick-box specifics come back FREE_TEXT + MULTI.
     if (a.cardinality === "MULTI" && a.values?.length) {
-      return <AspectChecklist key={a.name} w={w} a={a} />;
+      const none = w.getSpecificValues(a.name).length === 0;
+      return (
+        <AspectChecklist key={a.name} w={w} a={a}
+          problem={problemFor(a, none, `Tick at least one for ${a.name}`)} />
+      );
     }
     const rowIndex = specificRowIndex(w.form.item_specifics, a.name);
     const row = rowIndex >= 0 ? w.form.item_specifics[rowIndex] : null;
@@ -423,22 +517,24 @@ export function DetailsCard({ w }) {
     const refusedHere = refusedNames.has(norm(a.name));
     const ringCls = refusedHere ? "ring-2 ring-error/70"
       : missing ? "ring-2 ring-warning/60" : undefined;
-    const badge = (
-      <span className="inline-flex items-center gap-1.5">
-        <ConfidenceMark row={row} />
-        {refusedHere ? (
-          <span className="text-12 font-semibold text-error-ink">
-            {saidByEbay ? "eBay refused this" : "Fix this to publish"}
-          </span>
-        ) : missing && (
-          <span className="text-12 font-semibold text-warning-ink">Required</span>
-        )}
-      </span>
-    );
+    const choose = a.mode === "SELECTION_ONLY" && a.values?.length;
+    const problem = problemFor(a, !shown.trim(),
+      `${choose ? "Choose" : "Enter"} the ${a.name}`);
+    const problemId = `spec-${listId}-problem`;
+    // The words go under the control and are tied to it; the label stays
+    // the aspect's name, so the box is not called "Size Required".
+    const controlProps = {
+      "aria-required": a.required || undefined,
+      "aria-invalid": problem?.level === "true" || undefined,
+      "aria-describedby": problem ? problemId : undefined,
+      needsFix: problem?.level,
+    };
     return (
-      <Field key={a.name} label={a.name} hint={badge}>
-        {a.mode === "SELECTION_ONLY" && a.values?.length ? (
-          <Select value={shown} className={ringCls}
+      <Field key={a.name} label={a.name}
+        hint={a.required ? <Required /> : undefined}
+        note={provenanceOf(row) ? <ProvenanceLine row={row} /> : undefined}>
+        {choose ? (
+          <Select value={shown} className={ringCls} {...controlProps}
             onChange={(e) => setValue(e.target.value)}>
             <option value="">— select —</option>
             {shown && !a.values.includes(shown) && (
@@ -456,6 +552,7 @@ export function DetailsCard({ w }) {
               value={shown}
               placeholder={a.name}
               className={ringCls}
+              {...controlProps}
               list={a.values?.length ? `sugg-${listId}` : undefined}
               onChange={(e) => setValue(e.target.value)}
             />
@@ -466,16 +563,18 @@ export function DetailsCard({ w }) {
             )}
           </>
         )}
+        <FieldProblem id={problemId} level={problem?.level}>{problem?.text}</FieldProblem>
         {extras.length > 0 && (
-          <span className="flex flex-wrap items-center gap-1.5 mt-1.5">
+          <span className="flex flex-wrap items-center gap-2 mt-1.5">
             {extras.map((s) => (
               <span key={s.i}
-                className="inline-flex items-center gap-1 rounded-full bg-bg-sunken border border-line px-2 py-0.5 text-12 font-semibold text-ink-secondary">
+                className="inline-flex items-center gap-1.5 rounded-full bg-bg-sunken border border-line pl-3 pr-1 h-9 text-13 font-semibold text-ink-secondary">
                 {s.value}
+                {/* Drawn small, taken at 48px (hit-48). */}
                 <button type="button" aria-label={`Remove ${a.name}: ${s.value}`}
                   onClick={() => removeRow(s.i)}
-                  className="cursor-pointer text-ink-faint hover:text-error-ink">
-                  <X size={11} aria-hidden />
+                  className="hit-48 inline-grid place-items-center size-7 rounded-full cursor-pointer text-ink-secondary hover:text-error-ink">
+                  <X size={14} aria-hidden />
                 </button>
               </span>
             ))}
@@ -496,9 +595,9 @@ export function DetailsCard({ w }) {
       hint={aspects.length
         ? "What buyers filter by. Tap a chip to change it; the amber ones are required"
           + (w.isLive ? "" : " and block the publish until filled")
-          + ". ✓ marks a value the AI read off the item, ⚠ one it inferred."
+          + ". ✓ marks a value the AI read off the item, ? one it inferred."
         : "Details buyers filter by — only the required ones gate publishing"}
-      state={w.completion.specifics} flagged={w.fixTarget === "specifics"}
+      state={w.completion.specifics} flagged={flagged}
       expand={refused.length > 0}
     >
       <div className="flex flex-col gap-4">
@@ -523,7 +622,7 @@ export function DetailsCard({ w }) {
 
         {aspects.length > 0 && (
           <div className="flex flex-col gap-3" data-chips>
-            <p className="text-12 font-semibold text-ink-faint tabular-nums">{summary}</p>
+            <p className="text-12 font-semibold text-ink-secondary tabular-nums">{summary}</p>
             <div className="flex flex-wrap gap-2" role="list" aria-label="Item specifics">
               {chips.map((a) => (
                 <span key={a.name} role="listitem" className="max-w-full">
@@ -538,14 +637,18 @@ export function DetailsCard({ w }) {
                   />
                 </span>
               ))}
+              {/* In a list item of its own: a list holds items, and a bare
+                  button among them is a list a screen reader cannot count. */}
               {hiddenCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setShowAll(true)}
-                  className="inline-flex items-center gap-1 rounded-full px-3 h-9 text-13 font-semibold text-blue-ink cursor-pointer hover:underline underline-offset-2"
-                >
-                  Show {hiddenCount} more <ChevronRight size={14} aria-hidden />
-                </button>
+                <span role="listitem" className="max-w-full">
+                  <button
+                    type="button"
+                    onClick={() => setShowAll(true)}
+                    className="inline-flex items-center gap-1 rounded-full px-3 h-9 touch:h-12 text-13 font-semibold text-blue-ink cursor-pointer hover:underline underline-offset-2"
+                  >
+                    Show {hiddenCount} more <ChevronRight size={14} aria-hidden />
+                  </button>
+                </span>
               )}
             </div>
             {/* What a ghost chip MEANS: the fill has already read these
@@ -570,11 +673,14 @@ export function DetailsCard({ w }) {
           <SpecGroup title="eBay asked for these" count={unlisted.length}>
             <div className="flex flex-col gap-2.5">
               {unlisted.map((name) => (
-                <Field key={name} label={name}>
+                <Field key={name} label={name} hint={<Required />}>
                   <Input
                     value={w.getSpecific(name)}
                     placeholder={name}
                     className="ring-2 ring-error/70"
+                    needsFix="true"
+                    aria-required="true"
+                    aria-invalid="true"
                     onChange={(e) => w.upsertSpecific(name, e.target.value)}
                   />
                 </Field>
@@ -586,25 +692,32 @@ export function DetailsCard({ w }) {
         {freeRows.length > 0 && (
           <SpecGroup title="Your own specifics" count={freeRows.length}>
             <div className="flex flex-col gap-2.5">
-              {freeRows.map((s) => (
-                <div key={s.i} className="flex gap-2.5 items-center">
-                  <Input
-                    value={s.name} placeholder="Name" className="flex-1"
-                    aria-label="Specific name"
-                    onChange={(e) => setRow(s.i, "name", e.target.value)}
-                  />
-                  <Input
-                    value={s.value} placeholder="Value" className="flex-[1.4]"
-                    aria-label="Specific value"
-                    onChange={(e) => setRow(s.i, "value", e.target.value)}
-                  />
-                  <ConfidenceMark row={s} />
-                  <Button variant="ghost" size="iconSm" aria-label="Remove specific"
-                    onClick={() => removeRow(s.i)}>
-                    <X size={15} />
-                  </Button>
-                </div>
-              ))}
+              {freeRows.map((s, n) => {
+                // Each row's boxes named for the row: three rows of "Specific
+                // name" / "Specific value" was a form nobody could find their
+                // way round by ear.
+                const named = (s.name || "").trim();
+                const which = named || `specific ${n + 1}`;
+                return (
+                  <div key={s.i} className="flex gap-2.5 items-center">
+                    <Input
+                      value={s.name} placeholder="Name" className="flex-1 min-w-0"
+                      aria-label={`Name of specific ${n + 1}`}
+                      onChange={(e) => setRow(s.i, "name", e.target.value)}
+                    />
+                    <Input
+                      value={s.value} placeholder="Value" className="flex-[1.4] min-w-0"
+                      aria-label={`Value of ${which}`}
+                      onChange={(e) => setRow(s.i, "value", e.target.value)}
+                    />
+                    <ConfidenceMark row={s} />
+                    <Button variant="ghost" size="iconSm" aria-label={`Remove ${which}`}
+                      onClick={() => removeRow(s.i)}>
+                      <X size={15} aria-hidden />
+                    </Button>
+                  </div>
+                );
+              })}
             </div>
           </SpecGroup>
         )}
@@ -622,12 +735,12 @@ export function DetailsCard({ w }) {
           {/* The key, one quiet line — it explains the two marks a seller
               actually sees on the chips, and nothing else. */}
           {w.form.item_specifics.length > 0 && (
-            <span className="text-12 text-ink-faint inline-flex items-center gap-3 flex-wrap">
+            <span className="text-13 text-ink-secondary inline-flex items-center gap-x-3 gap-y-1 flex-wrap">
               <span className="inline-flex items-center gap-1">
-                <Check size={13} className="text-success-ink" aria-hidden /> AI read it off the item
+                <Check size={14} className="text-success-ink" aria-hidden /> AI read it off the item
               </span>
               <span className="inline-flex items-center gap-1">
-                <AlertTriangle size={13} className="text-warning-ink" aria-hidden /> AI inferred it
+                <CircleHelp size={14} className="text-warning-ink" aria-hidden /> AI inferred it — worth a glance
               </span>
             </span>
           )}

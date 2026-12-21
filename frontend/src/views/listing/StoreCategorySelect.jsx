@@ -48,6 +48,12 @@ export function StoreCategorySelect({ value, onChange, name = "", ...rest }) {
     <Field
       label="Store category"
       hint="(your eBay Store)"
+      // What happens to a listing on a shelf the store no longer has, in
+      // view: the option alone said "not in your store any more" and left
+      // the seller to guess what eBay would do with it.
+      note={orphaned
+        ? "That shelf isn’t in your eBay Store any more. Pick another, or the listing goes to the top level of your store."
+        : undefined}
       help={"Where this listing sits in your own store's menu — separate from "
         + "the eBay category above, which is what decides the fields eBay "
         + "asks for. We match it from the draft; change it here, or leave it "
