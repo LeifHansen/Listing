@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProvider, useApp } from "@/store";
 import { ToastProvider } from "@/components/ui/Toaster";
 import { DraftsStrip } from "@/views/listing/DraftsStrip";
+import { resetDraftWork } from "@/views/listing/draftPatches";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -67,11 +68,22 @@ function blocked(id, title) {
 function server(state) {
   return (url, opts = {}) => {
     const path = String(url);
+    // One record: what a publish from a card is built from (it reads the
+    // saved draft fresh rather than trusting the grid's copy).
+    if (path.startsWith("/api/listings/")) {
+      return json(state.listings.find((l) => path === `/api/listings/${l.id}`) || {});
+    }
     if (path.startsWith("/api/listings")) {
       return json({ authed: true, db: { configured: true, connected: true },
                     listings: state.listings });
     }
     if (path.startsWith("/api/save/")) return json({ ok: true });
+    if (path === "/api/category-suggestions") {
+      return json({ suggestions: [
+        { category_id: "15687", path: "Clothing > Men > Casual Shirts" },
+        { category_id: "53159", path: "Clothing > Women > Tops" },
+      ] });
+    }
     if (path === "/api/publish") {
       const id = JSON.parse(opts.body || "{}").session_id;
       return json(state.publish(id));
@@ -123,9 +135,11 @@ async function mount(listings, publish = () => ({ published: true })) {
   };
 }
 
-// Publish the nth card, answering the confirm dialog that guards it.
+// Publish the nth card, answering the confirm dialog that guards it. The
+// dialog opens once the saved draft has been read back, a beat after the tap.
 async function publishCard(ui, index = 0) {
   await act(async () => { ui.buttons("Publish")[index].click(); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(10); });
   const confirmButton = [...document.querySelectorAll("button")]
     .find((b) => (b.textContent || "").trim() === "Publish live");
   expect(confirmButton).toBeTruthy();
@@ -134,7 +148,10 @@ async function publishCard(ui, index = 0) {
 }
 
 describe("a listing that needs updating before it can be posted", () => {
-  beforeEach(() => { localStorage.clear(); vi.useFakeTimers(); });
+  // A publish nobody answered keeps its card held while it is checked with
+  // eBay, and that hold outlives the grid by design (draftPatches): each
+  // test starts from none.
+  beforeEach(() => { localStorage.clear(); resetDraftWork(); vi.useFakeTimers(); });
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -219,6 +236,113 @@ describe("a listing that needs updating before it can be posted", () => {
     await publishCard(ui);
 
     expect(ui.text()).not.toContain("eBay needs a shorter title.");
+
+    await act(async () => { ui.root.unmount(); });
+  });
+});
+
+/* A blocker is also the way to its fix (NL-20). The amber line was words
+ * only: the seller read "Price", then went looking for the price — on a
+ * phone, past the other blockers and the card's own buttons, or into the
+ * editor and down its whole form. Each blocker is a button now. The price,
+ * the starting bid and the category are fixed on the card itself, so the tap
+ * lands in that control; anything else opens the draft in the editor. */
+describe("a blocker on a draft card", () => {
+  beforeEach(() => { localStorage.clear(); resetDraftWork(); vi.useFakeTimers(); });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    document.body.innerHTML = "";
+  });
+
+  const fixFor = (ui, label) => ui.buttons(label)
+    .find((b) => /\b(Fix|Open)$/.test((b.textContent || "").trim()));
+
+  it("puts the seller in the price box of that card when the price is missing", async () => {
+    const ui = await mount([ready("d0", "Enamel Coffee Pot"),
+      blocked("d1", "Flamingo Camp Shirt")]);
+
+    const fix = fixFor(ui, "Set what you're asking for it.");
+    expect(fix.textContent).toContain("Fix");
+    await act(async () => { fix.click(); });
+
+    const box = document.activeElement;
+    expect(box.getAttribute("data-draft-field")).toBe("price");
+    expect(box.closest("[data-draft-card]").getAttribute("data-draft-card")).toBe("d1");
+    expect(ui.app().session).toBeFalsy();
+
+    await act(async () => { ui.root.unmount(); });
+  });
+
+  it("goes to the starting bid when an auction has none", async () => {
+    const item = ready("d1", "Hornby Locomotive");
+    item.listing = { ...item.listing, listing_format: "AUCTION", auction_start_price: null };
+    const ui = await mount([item]);
+
+    await act(async () => { fixFor(ui, "An auction needs a starting bid.").click(); });
+
+    expect(document.activeElement.getAttribute("data-draft-field"))
+      .toBe("auction_start_price");
+
+    await act(async () => { ui.root.unmount(); });
+  });
+
+  it("opens the category matches when the category is missing", async () => {
+    const item = ready("d1", "Flamingo Camp Shirt");
+    item.listing = { ...item.listing, category_id: "" };
+    const ui = await mount([item]);
+    expect(document.querySelector('[aria-label="Pick the right category"]')).toBeNull();
+
+    await act(async () => { fixFor(ui, "eBay category").click(); });
+    await ui.tick(10);
+
+    expect(document.querySelector('[aria-label="Pick the right category"]')).toBeTruthy();
+
+    await act(async () => { ui.root.unmount(); });
+  });
+
+  // The category line is a button that leaves the screen when it is
+  // pressed, and the matches leave when one is picked: the focus went with
+  // them, to the page, so a keyboard or a screen reader landed at the top of
+  // the screen (ED-05's complaint about the editor, here on the card).
+  it("keeps the keyboard in the category matches it opens, and on the line after", async () => {
+    const item = ready("d1", "Flamingo Camp Shirt");
+    item.listing = { ...item.listing, category_id: "" };
+    const ui = await mount([item]);
+    const picker = () => document.querySelector('[aria-label="Pick the right category"]');
+    const line = () => document.querySelector('[data-draft-card="d1"] [data-draft-field="category"]');
+
+    await act(async () => { fixFor(ui, "eBay category").click(); });
+    await ui.tick(10);
+    expect(picker().contains(document.activeElement)).toBe(true);
+
+    const close = picker().querySelector('[aria-label="Close category picker"]');
+    await act(async () => { close.click(); });
+    await ui.tick(10);
+    expect(document.activeElement).toBe(line());
+
+    await act(async () => { line().click(); });
+    await ui.tick(10);
+    const pick = [...picker().querySelectorAll("button")]
+      .find((b) => (b.textContent || "").includes("Casual Shirts"));
+    await act(async () => { pick.click(); });
+    await ui.tick(10);
+    expect(document.activeElement).toBe(line());
+
+    await act(async () => { ui.root.unmount(); });
+  });
+
+  it("opens the draft in the editor for a fix the card has no control for", async () => {
+    const item = ready("d1", "Flamingo Camp Shirt");
+    item.listing = { ...item.listing, images: [] };
+    const ui = await mount([item]);
+
+    const open = fixFor(ui, "A listing needs at least one photo.");
+    expect(open.textContent).toContain("Open");
+    await act(async () => { open.click(); });
+    await ui.tick(10);
+
+    expect(ui.app().session?.sessionId).toBe("d1");
 
     await act(async () => { ui.root.unmount(); });
   });

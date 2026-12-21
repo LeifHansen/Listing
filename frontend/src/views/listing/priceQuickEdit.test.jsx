@@ -210,6 +210,32 @@ describe("the price on a draft card", () => {
     leave(field);
     expect(picks).toEqual([{ price: null }]);
   });
+
+  // A save the server refused must not leave its number in the box: the
+  // card read $60, the draft held $45, and the next publish was assumed to
+  // carry the $60 (ED-12). The box goes back to what is stored; what was not
+  // saved is said under it by the card (aRefusedCardEditIsNotLeftOnScreen).
+  it("puts the saved price back when the save is refused", async () => {
+    render({ listing_format: "FIXED_PRICE", price: 45 },
+      () => Promise.resolve({ ok: false, message: "The database is busy." }));
+    const field = labelled("Price");
+    change(field, "60");
+    await act(async () => {
+      field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    expect(field.value).toBe("45");
+  });
+
+  it("keeps the typed price while a save that landed refreshes the card", async () => {
+    render({ listing_format: "FIXED_PRICE", price: 45 },
+      () => Promise.resolve({ ok: true }));
+    const field = labelled("Price");
+    change(field, "60");
+    await act(async () => {
+      field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    expect(field.value).toBe("60");
+  });
 });
 
 describe("what eBay says to open an auction at", () => {

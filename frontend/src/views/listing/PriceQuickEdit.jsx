@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/fields";
 import {
   AUCTION, AUCTION_BIN, isAuctionFormat, listingFormat,
 } from "@/lib/listingFormat";
-import { useDraftPatch } from "./CategoryQuickPick";
+import { UnsavedEdits, useDraftPatch } from "./CategoryQuickPick";
 
 /* What a draft is ASKING, on the face of the card — and, for an auction, what
  * eBay's own market says it should open at.
@@ -36,36 +36,53 @@ import { useDraftPatch } from "./CategoryQuickPick";
 // A money field that saves when you LEAVE it, not on every keystroke: this
 // control patches the server, and a per-character PATCH would send "1", "12",
 // "12." and "12.5" on the way to $12.50.
-function MoneyField({ label, value, onCommit, disabled, flagged }) {
+//
+// `onCommit` may answer with a promise of { ok }. A refused save puts the
+// stored value back in the box: a number left there that the server never
+// took read as saved, and was what the next publish was assumed to carry.
+// What was not saved is said under the control instead (UnsavedEdits).
+function MoneyField({ label, value, onCommit, disabled, flagged, field }) {
   const asText = value == null || value === "" ? "" : String(value);
   const [text, setText] = useState(asText);
   // The saved value can change underneath this field — another tab, a sync,
   // the refresh after our own save normalises 12.5 to 12.50, a suggestion
   // applied from the panel below. Adjusting state during render (React's
   // documented pattern, as in WorkflowCard) keeps the box showing what is
-  // stored without an effect and a second paint.
+  // stored without an effect and a second paint. Setting `seen` to null is
+  // how a refused save asks for the same: the next render puts back whatever
+  // is stored by then.
   const [seen, setSeen] = useState(asText);
   if (asText !== seen) { setSeen(asText); setText(asText); }
+
+  const send = (next) => {
+    Promise.resolve(onCommit(next)).then((out) => {
+      if (out && out.ok === false) setSeen(null);
+    });
+  };
 
   const commit = () => {
     const trimmed = text.trim();
     if (trimmed === "") {
-      if (value != null && value !== "") onCommit(null);
+      if (value != null && value !== "") send(null);
       return;
     }
     const next = Number(trimmed);
     // Not a number, or a negative one: put the stored value back rather than
     // sending something the listing model will reject.
     if (!Number.isFinite(next) || next < 0) { setText(asText); return; }
-    if (next !== Number(value)) onCommit(next);
+    if (next !== Number(value)) send(next);
   };
 
   return (
     <label className="flex min-w-0 flex-1 flex-col gap-1">
-      <span className="text-11 font-semibold text-ink-faint">{label}</span>
+      <span className="text-11 font-semibold text-ink-secondary">{label}</span>
       <Input
         type="number" step="0.01" min="0" inputMode="decimal"
-        className="h-9 text-13"
+        // 16px on a phone, where anything smaller makes iOS zoom the page
+        // the moment the box is tapped; 48px tall there (the field's own
+        // touch size). The compact 36px / 13px it always was with a mouse.
+        className="h-9 text-13 touch:text-15"
+        data-draft-field={field}
         aria-label={label}
         placeholder="0.00"
         disabled={disabled}
@@ -146,7 +163,7 @@ function SuggestionPanel({ data, fields, currency, onApply, applied }) {
           title={row.why}
           className={cn(
             "w-full flex items-center justify-between gap-2 text-left rounded-input border",
-            "px-2.5 py-1.5 text-12 cursor-pointer transition-colors duration-150",
+            "px-2.5 py-1.5 text-12 touch:min-h-12 cursor-pointer transition-colors duration-150",
             applied[row.key] === row.amount
               ? "border-blue bg-blue-soft"
               : "border-line bg-card hover:border-line-strong",
@@ -215,6 +232,7 @@ export function PriceQuickEdit({ listing, onPick, saving, className }) {
         {fields.start && (
           <MoneyField
             label={`Starting bid (${currency})`}
+            field="auction_start_price"
             value={l.auction_start_price}
             disabled={saving}
             flagged={!(Number(l.auction_start_price) > 0)}
@@ -225,6 +243,7 @@ export function PriceQuickEdit({ listing, onPick, saving, className }) {
           <MoneyField
             label={fields.format === AUCTION_BIN
               ? `Buy It Now (${currency})` : `Price (${currency})`}
+            field="price"
             value={l.price}
             disabled={saving}
             flagged={!(Number(l.price) > 0)}
@@ -244,6 +263,7 @@ export function PriceQuickEdit({ listing, onPick, saving, className }) {
           disabled={saving || !!market?.loading}
           className={cn(
             "inline-flex items-center gap-1.5 self-start rounded-input px-1 py-1",
+            "touch:min-h-12 touch:px-2 touch:-ml-1",
             "text-12 font-semibold cursor-pointer transition-colors duration-150",
             "text-blue-ink hover:bg-bg-sunken disabled:opacity-60",
           )}
@@ -285,9 +305,24 @@ export function PriceQuickEdit({ listing, onPick, saving, className }) {
  * the change to eBay.
  */
 export function DraftPriceEdit({ item, className }) {
-  const { saving, save } = useDraftPatch(item, "the price");
+  const { saving, save, failed, retry, dismiss } = useDraftPatch(item, "the price");
+  const pick = (patch) => save(patch, priceShown(patch, item.listing));
   return (
-    <PriceQuickEdit listing={item.listing} onPick={save} saving={saving}
-      className={className} />
+    <div className={className}>
+      <PriceQuickEdit listing={item.listing} onPick={pick} saving={saving} />
+      <UnsavedEdits failed={failed} onRetry={retry} onDismiss={dismiss}
+        saving={saving} className="mt-1.5" />
+    </div>
   );
+}
+
+// A price edit as the seller would name it: "price $120.00", "starting bid
+// $9.99", "price (cleared)".
+function priceShown(patch, listing) {
+  const l = listing || {};
+  const [field, value] = Object.entries(patch || {})[0] || [];
+  const name = field === "auction_start_price" ? "starting bid"
+    : listingFormat(l) === AUCTION_BIN ? "Buy It Now price" : "price";
+  const money = formatMoney(value, l.currency || "USD");
+  return money ? `${name} ${money}` : `${name} (cleared)`;
 }

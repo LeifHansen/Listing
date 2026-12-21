@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProvider, useApp } from "@/store";
 import { ToastProvider } from "@/components/ui/Toaster";
 import { DraftsStrip } from "@/views/listing/DraftsStrip";
+import { resetDraftWork } from "@/views/listing/draftPatches";
 import {
   CELEBRATE_EXIT_MS, CELEBRATE_HOLD_MS, liveLabel, publishedCardMotion,
   withCelebrating,
@@ -69,6 +70,11 @@ function blocked(id, title, updated = "2026-03-08T00:00:00Z") {
 function server(state) {
   return (url, opts = {}) => {
     const path = String(url);
+    // One record: what a publish from a card is built from (it reads the
+    // saved draft fresh rather than trusting the grid's copy).
+    if (path.startsWith("/api/listings/")) {
+      return json(state.listings.find((l) => path === `/api/listings/${l.id}`) || {});
+    }
     if (path.startsWith("/api/listings")) {
       return json({ authed: true, db: { configured: true, connected: true },
                     listings: state.listings });
@@ -126,9 +132,11 @@ async function mount(listings) {
   };
 }
 
-// Publish the nth card, answering the confirm dialog that guards it.
+// Publish the nth card, answering the confirm dialog that guards it. The
+// dialog opens once the saved draft has been read back, a beat after the tap.
 async function publishCard(ui, index = 0) {
   await act(async () => { ui.buttons("Publish")[index].click(); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(10); });
   const confirmButton = [...document.querySelectorAll("button")]
     .find((b) => (b.textContent || "").trim() === "Publish live");
   expect(confirmButton).toBeTruthy();
@@ -137,7 +145,7 @@ async function publishCard(ui, index = 0) {
 }
 
 describe("a draft that publishes leaves the drafts grid", () => {
-  beforeEach(() => { localStorage.clear(); vi.useFakeTimers(); });
+  beforeEach(() => { localStorage.clear(); resetDraftWork(); vi.useFakeTimers(); });
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
