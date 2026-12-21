@@ -930,7 +930,11 @@ export function AppProvider({ children }) {
   const [authStatus, setAuthStatus] = useState("checking");
   // Everything outside the store that sets the user -- the sign-in form, the
   // profile card after a save -- does it with the server's answer in hand.
+  // Counted, so that loadAuth can tell an answer about the session before
+  // one of these from an answer about the session in use (see loadAuth).
+  const userSets = useRef(0);
   const setUser = useCallback((next) => {
+    userSets.current += 1;
     setUserState(next);
     setAuthStatus("ready");
   }, []);
@@ -978,6 +982,14 @@ export function AppProvider({ children }) {
       const was = authStatusNow.current;
       let signedIn = false;
       let definitive = false;
+      // A sign-in or a sign-out while the question is out makes its answer
+      // old news: it describes the session as it was when asked. Acted on,
+      // a "nobody" asked just before the seller signed in ended the session
+      // they had just started (as an expiry, sign-in form and all), and a
+      // seller asked about just before signing out was signed back in.
+      const asked = [userSets.current, signOuts.current];
+      const overtaken = () => userSets.current !== asked[0] || signOuts.current !== asked[1];
+      let stale = false;
       // What a definitive answer means. `next` is who the server says is
       // signed in, null for nobody.
       const answered = (next) => {
@@ -1044,6 +1056,10 @@ export function AppProvider({ children }) {
           if (!storedToken()) res = { user: null };
         }
         if (!res) res = await api("/api/auth/me");
+        if (overtaken()) {
+          stale = true;
+          return;
+        }
         // A renewed session: the server hands a fresh token back when the
         // one in use is getting on, so a seller who keeps using the app is
         // never signed out mid-listing by a date. (The cookie is its own.)
@@ -1051,6 +1067,10 @@ export function AppProvider({ children }) {
         answered(res.user || null);
         setAuthStatus("ready");
       } catch (e) {
+        if (overtaken()) {
+          stale = true;
+          return;
+        }
         // A server that cannot ANSWER is not a server saying "not signed in".
         // /api/auth/me is 503 when the session lookup itself fails (a
         // database blip used to make that lookup answer "anonymous" instead),
@@ -1095,7 +1115,7 @@ export function AppProvider({ children }) {
         const intent = authIntent.current;
         if (intent) {
           authIntent.current = null;
-          if (!signedIn) {
+          if (!signedIn && !stale) {
             setAuthMode(intent);
             setAuthOpen(true);
           }
