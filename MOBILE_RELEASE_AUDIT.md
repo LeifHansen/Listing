@@ -35,9 +35,9 @@ marked open, even where the code side is done.
 5. **Follow-up, at the owner's request.** The publish reconcile route and
    the "Check again" button behind it (PB-02, PB-12), then the auction
    lookup (PB-03), added after this report was first published. That work
-   turned up one new finding: eBay has deprecated the calls the app
-   publishes and edits with (PB-13). The counts, rows and evidence below
-   include all of it, so they total 256.
+   turned up one new finding: eBay is retiring the Trading API the app
+   publishes and edits with (PB-13), and a plan for the move followed. The
+   counts, rows and evidence below include all of it, so they total 256.
 
 Severity:
 
@@ -336,10 +336,199 @@ a decision. **None of them is marked done.**
     start time; GetItem returns an auction's SKU to the store sync; and the
     settle window and not-found codes (PB-02, PB-03, PB-08). `MOBILE.md`
     lists the steps.
-26. Plan the move off eBay's deprecated listing calls (PB-13). AddItem,
-    AddFixedPriceItem and ReviseItem are to be decommissioned on June 30,
-    2027; publishing and editing stop working then unless the app has moved
-    to eBay's Listing API. Not started here.
+26. Move off eBay's Trading API (PB-13). eBay retires every Trading call
+    by June 30, 2027, so publishing, editing, the store sync and offers stop
+    working then unless the app has moved. The plan is written: "Plan:
+    moving off eBay's Trading API" below. The owner's part comes first:
+    add the new scopes (`sell.listing` and others) to the keysets, apply
+    for `commerce.message`, decide how sellers reconnect, and authorize
+    production test listings if the sandbox doesn't serve the Listing API.
+    None of the move is built.
+
+## Plan: moving off eBay's Trading API (PB-13)
+
+Written December 21, 2026, at the owner's request. Nothing in this section
+is built yet. The eBay facts come from eBay's developer pages and its
+Listing API schema (`listing.graphqls`), read that day; the sources are at
+the end. Where eBay doesn't say, the plan says so and names the check that
+settles it.
+
+### What eBay is retiring
+
+- eBay's Q4 2026 developer newsletter says all Trading API calls "are in
+  the process of being deprecated and being decommissioned by June 30,
+  2027".
+- Seven of the 13 Trading calls the app makes carry that date on their own
+  reference page: AddFixedPriceItem, AddItem, VerifyAddFixedPriceItem,
+  VerifyAddItem, ReviseFixedPriceItem, ReviseItem and EndItem. GetItem,
+  GetMyeBaySelling, GetBestOffers, GetStore, GetMyMessages and
+  ReviseMyMessages have no notice of their own yet. The plan treats all 13
+  as gone on June 30, 2027. The app does not call GetSellerList.
+- Not affected:
+  - The app already sends OAuth user tokens to Trading
+    (`X-EBAY-API-IAF-TOKEN`), not Auth'n'Auth tokens, which eBay is also
+    retiring.
+  - Its other eBay APIs are the modern ones: Account, Inventory locations,
+    Marketing, Negotiation, Taxonomy, Media, Notification, Message and
+    Browse.
+- Every eBay call is made by the server. The iOS and Android apps never
+  call eBay, so the move needs no new store build as long as the app's own
+  API keeps its shape.
+
+### Each feature and where it moves
+
+| Feature | Trading call now | Code | Moves to | Open |
+|---|---|---|---|---|
+| Publish | AddFixedPriceItem, AddItem | `ebay_trading.create_listing`, `build_add_item`; `listing_sync.create_on_ebay` | Listing API `createListing`, `listingTerms.listingFormat` FIXED_PRICE or AUCTION | photo links, eBay International Shipping |
+| Pre-publish check | VerifyAddFixedPriceItem, VerifyAddItem | `verify_listing`; `listing_sync.verifier` | `createListing` with `options.operationMode` VALIDATE | — |
+| Edit | ReviseFixedPriceItem, ReviseItem | `revise_listing`, `build_revise_item` | `updateListing` | listings made outside the app |
+| End | EndItem | `end_listing` | `endListing` with an `endListingReason` (NOT_AVAILABLE) | — |
+| One listing, its status | GetItem | `get_listing`, `listing_status` | `sellerListings`, one listing id per call | eBay says it lacks some GetItem fields |
+| Find a publish that may have landed (Check again, PB-02, PB-03) | GetItem by SKU; GetMyeBaySelling newest first | `find_by_sku`, `find_recent_by_sku`, `find_created` | `sellerListingSearch` with the `skus` filter, both formats | how soon a new listing shows up |
+| Store sync | GetMyeBaySelling Active, Unsold, Sold | `active_listing_ids`, `unsold_listing_ids`, `sold_sales` | `sellerListingSearch` (active, ended); the price a buyer paid from the `orders` query | eBay's guide doesn't map SoldList |
+| Grid numbers | GetMyeBaySelling Active | `active_listing_counts` | Bids and offers: not found yet. Watchers: the schema sorts by watch count but returns no count | the grid may lose watchers |
+| Best Offers waiting | GetBestOffers | `pending_offers`, `all_pending_offers` | `sellerNegotiationHistory` | — |
+| Store shelves | GetStore | `store_categories` | Stores API `getStoreCategories` | its scope |
+| eBay messages | GetMyMessages, ReviseMyMessages | `my_messages`, `mark_messages_read` | Message API, already written in `services/ebay_messages.py` behind `EBAY_MESSAGING_ENABLED` | eBay's approval of `commerce.message` |
+
+### What eBay's schema settles
+
+- **New OAuth scopes, so every seller reconnects once.**
+  - `createListing`, `updateListing`, `endListing` and `relistListing`
+    require `https://api.ebay.com/oauth/api_scope/sell.listing`.
+    `sellerListings` and `sellerListingSearch` take `sell.listing.read` or
+    `sell.listing`. `sellerNegotiationHistory` takes `sell.offer.read` or
+    `sell.offer`, and `orders` takes `sell.order.read` or `sell.order`. The
+    app requests none of these today.
+  - A token refresh keeps the scopes the seller first granted
+    (`ebay_auth.refresh_access_token` leaves `scope` out on purpose). So
+    each connected seller has to reconnect eBay before any new call works
+    for them.
+  - Asking for a scope the keyset hasn't been granted fails the whole
+    consent screen. That is why `commerce.message` sits behind a flag. The
+    new scopes go into the connect flow only after the owner has confirmed
+    them on the keyset.
+- **Duplicate protection fits what the app already does.**
+  - `createListing` requires an `idempotencyKey`. It "must be 32
+    characters long, contain only hexadecimal characters (0–9 and A–F), and
+    be unique for the seller across all eBay marketplaces". That is exactly
+    the UUID the app already derives from each listing's key (the md5 of
+    `qf-<id>`), so a resend of the same publish carries the same key.
+  - With `inventoryTrackingBySku` left at its default (true), "The SKU must
+    be unique across active listings and cannot be reused until the
+    existing listing has ended". That holds for auctions and fixed price
+    alike. eBay's guide gives the refusal: `LSTNG_SKU_IN_USE`.
+  - One lookup, `sellerListingSearch` by SKU, replaces both GetItem by SKU
+    and the newest-first walk PB-03 added.
+- **Every field the publish sends today has a place.**
+  - Photos: `product.imageUrls`, HTTPS, up to 24. One video:
+    `product.videoIds`.
+  - Store shelf: `product.categories.storePrimaryCategoryId`.
+  - Condition and condition descriptors. Item specifics: `product.aspects`,
+    sent whole, as the app already does.
+  - Auction start, reserve and Buy It Now prices. Best Offer with
+    auto-accept and auto-decline.
+  - GTC: fixed price must be GTC.
+  - Business policy ids and item location.
+  - Package weight and dimensions: `fulfillmentTerms.packageSpecifications`.
+- **Errors come back in an HTTP 200, as a typed result.** For example
+  `CreateListingSuccess`, or `CreateListingValidationError` with
+  `violations[].violationCode` and `inputPath`. The client branches on the
+  type and the code, never on the message.
+- **Inventory API listings can't be edited or ended this way**
+  (`LSTNG_INVENTORY_LISTINGS_NOT_EDITABLE`). Trading can't edit them today
+  either, so nothing is lost.
+
+### Still unknown (a one-week spike settles these)
+
+1. Whether eBay's sandbox serves the Listing API, and at what address. None
+   of the pages read say. If it doesn't, the write tests need a test
+   account and disposable listings on production, which only the owner can
+   authorize.
+2. Whether `listingId` is the same number as Trading's ItemID. The schema
+   calls it permanent for the life of the listing. If it isn't the same,
+   every stored item id needs mapping before the switch.
+3. Whether `updateListing` and `endListing` accept listings created in
+   Seller Hub or another tool. eBay's guide says the GraphQL APIs work
+   "only for listings that were created through the Trading API", and the
+   app edits listings it didn't create.
+4. Whether `product.imageUrls` takes the app's own HTTPS photo links or
+   only eBay-hosted ones. If only eBay-hosted, each photo goes through the
+   Media API's `createImageFromUrl` first.
+5. What `createListing` answers when the same `idempotencyKey` comes
+   twice, and whether `LSTNG_SKU_IN_USE` names the listing already there.
+   The recovery must work even if neither does: look the SKU up.
+6. How soon a new listing appears in `sellerListingSearch`. That sets
+   `SETTLE_WINDOW_S`.
+7. eBay International Shipping (`GlobalShipping` today), and which `orders`
+   fields carry the price the buyer actually paid.
+8. Call limits per operation. eBay's limits page refused automated reads.
+9. Watcher, bid and Best Offer counts for the grid.
+
+### Owner decisions and actions
+
+1. Confirm GraphQL access. Then add `sell.listing`, `sell.listing.read`,
+   `sell.offer.read`, `sell.order.read` and the Stores API's scope to the
+   production and sandbox keysets in eBay's developer portal. Nothing here
+   asks for them until that is done.
+2. Apply now for `commerce.message` if the eBay messages inbox should keep
+   working after June 30, 2027.
+3. Decide how sellers are asked to reconnect. Recommended: a banner from
+   the first release that has the new client, with the old path working
+   until the cutover.
+4. If the sandbox doesn't serve the Listing API: authorize a test account
+   and disposable listings on production, or accept less write testing.
+5. Decide when. Recommended: after the mobile launch, as a server-only
+   release, with every switch flipped well before June 30, 2027.
+
+### How it is built
+
+- **A new client.** `services/ebay_listing_api.py` keeps the same function
+  names, return shapes and errors as `ebay_trading` (`TradingError`,
+  `UnknownOutcome`, the unreachable and rate-limit errors). So
+  `listing_sync`, `ebay_provider`, `preflight` and `main` don't change
+  shape.
+- **One switch per operation.** Each is set in config and can be turned
+  back without a deploy. A seller who hasn't reconnected stays on Trading
+  until June 30, 2027. The app records which scope set each seller
+  connected with, so it knows who can use the new calls and who to ask.
+- **Order of work:**
+  1. Spike, against the sandbox or an owner-authorized test account: the
+     nine unknowns above.
+  2. The client, its error mapping, GraphQL fakes for the tests, the
+     connect flow with the new scopes, and the reconnect prompt.
+  3. Reads, in shadow first. Both APIs are asked, Trading's answer is used,
+     and differences are logged until there are none: ids and field names
+     only, no buyer data. Covers find by SKU, one listing, the store sync,
+     shelves and offers.
+  4. The pre-publish check. VALIDATE creates nothing, so it is the first
+     write.
+  5. End, then edit.
+  6. Publish, last. The publish-ledger contract tests run against both
+     clients first, so the switch can't pass by losing a check: no blind
+     republish, Check again, adopting a duplicate, an edit under a new key.
+  7. Messages, once eBay approves `commerce.message`.
+  8. Remove the Trading client once every switch has run on the new API
+     for two weeks without a fallback.
+- **Size.** `ebay_trading.py` is 2,465 lines, and 212 backend test files
+  reference it or its XML.
+- **Suggested dates.**
+  - Spike and owner actions by January 31, 2027.
+  - Reads switched by the end of March.
+  - Writes by the end of April.
+  - Trading removed by June 1, leaving a month before June 30.
+
+### Sources (read December 21, 2026)
+
+- https://developer.ebay.com/updates/newsletter/q4_2026
+- https://developer.ebay.com/develop/guides/sell/modern-apis-migration-guide
+- https://developer.ebay.com/develop/guides/sell/listing-creation
+- https://developer.ebay.com/develop/api/sell/listing and its schema,
+  https://developer.ebay.com/develop/api/spec/listing.graphqls
+- The Trading reference pages,
+  `https://developer.ebay.com/devzone/xml/docs/reference/ebay/<Call>.html`
+- eBay's API deprecation status page and call-limits page refused
+  automated reads.
 
 ## Release checklist
 
@@ -370,7 +559,9 @@ a decision. **None of them is marked done.**
 - [x] MOBILE.md, docs/APP_STORE.md and LAUNCH_CHECKLIST.md brought up to date
 - [ ] Owner items 1–19 above
 - [ ] Device checks 20–24 above
-- [ ] eBay sandbox checks and the deprecation plan, items 25–26 above
+- [ ] eBay sandbox checks, item 25 above
+- [x] A plan for moving off eBay's Trading API (PB-13)
+- [ ] The move itself, and the owner's part of it, item 26 above
 - [x] Publish reconcile route and Check again (PB-02, PB-12)
 - [x] A lost auction is found without sending anything (PB-03; sandbox
       confirmation is item 25)
@@ -510,7 +701,7 @@ modified" names the main files; the commits have the full list.
 | PB-07 | P1 | A deploy kills in-flight publishes; the lock and job reservations die with the process | Fixed | [infra] The stop now reaches the server because of the exec. The shutdown waits, within SHUTDOWN_GRACE_S, for an eBay publish under way. It sees the publish through the per-listing publish_guard lock, which EbayProvider.publish holds from reading the record to writing the outcome. A publish it gives up on is named in the log as… | lifecycle.py (watch, ebay_publishes_under_way), main.py (_lifespan), Dockerfile, fly.toml (comment only) |
 | PB-09 | P1 | End-and-relist cut short can leave a publishable clone of a listing that is still live | Not fixed | Remaining: Stamp relist_of on clones, mirror step/clone id on the job, boot-time cleanup, regression test. | — |
 | PB-12 | P1 | Unknown is a toast, not a state: nothing on the card or after a reload says check first | Fixed | The drafts card and the editor's bar read the record's attempt_state (publishShared.attemptInDoubt), so a reload, another device or a reinstalled app still says the last publish was never confirmed. Check again (checkPublish) takes Publish's place while eBay is in doubt, ahead of any missing-field blockers, and the answer is shown in words (role=status). A live publish goes out under one key per listing (publishKeyFor), kept under the seller's account while the outcome is in doubt and dropped once an answer settles it. The key is reused only for the same request: the server replays a known key before anything else, so an edit made after a create that landed offline goes out under a new key and is sent as a revise, not answered from the create. Tests: checkAgainAsksEbayAndSendsNothing.test.jsx; phone legs drafts and editor-cards "never confirmed" (320px to Max, light and dark). | publishShared.jsx, PublishBar.jsx, useListingForm.js, DraftsStrip.jsx, checkAgainAsksEbayAndSendsNothing.test.jsx, scripts/phone/drafts.mjs, scripts/phone/editor-cards.mjs |
-| PB-13 | P1 | eBay has deprecated the calls the app publishes and edits with: AddItem, AddFixedPriceItem and ReviseItem are to be decommissioned on June 30, 2027 | Needs owner | Found while building PB-03, from eBay's Trading API reference pages (read December 21, 2026): each of the three says "This call has been deprecated and will be decommissioned on June 30, 2027" and names the Listing API's createListing / updateListing mutations as the replacement. GetSellerList is deprecated from November 30, 2026 (nothing here uses it). GetItem and GetMyeBaySelling carry no notice. Until then publishing and editing work as they do. Remaining: an owner decision and a migration to the Listing API, tested against the sandbox before June 30, 2027 (owner item 26). | — |
+| PB-13 | P1 | eBay is retiring the Trading API the app publishes, edits, syncs and reads offers with: every Trading call is to be decommissioned by June 30, 2027 | Needs owner | Found while building PB-03. Each Trading reference page for AddItem, AddFixedPriceItem, the two Revise calls, the two VerifyAdd calls and EndItem says "This call has been deprecated and will be decommissioned on June 30, 2027", naming the Listing API (createListing, updateListing, endListing) as the replacement. eBay's Q4 2026 developer newsletter extends that to all Trading calls, which covers the app's GetItem, GetMyeBaySelling, GetBestOffers, GetStore, GetMyMessages and ReviseMyMessages too. The Listing API's schema requires new OAuth scopes (`sell.listing`, `sell.listing.read`), so every connected seller must reconnect once, and the keyset must carry the scopes first. Its required idempotencyKey (32 hex characters, unique per seller) is the UUID the app already derives per listing, and its SKU-unique rule and search by SKU keep the publish recovery (PB-02, PB-03, PB-12). Until then everything works as it does. The plan, nine open questions for a spike, and the owner's part are in "Plan: moving off eBay's Trading API" (owner item 26). Nothing is built. | — |
 | PS-02 | P1 | No full-screen touch editor: no pinch-zoom or pan, small preview, 36 px tools | Fixed | [studio] A full-screen touch editor: the photo fills the screen, pinch zooms and two fingers pan (1x to 8x), Zoom in / Zoom out / Fit buttons and arrow, +, - and 0 keys do the same, and the tools sit in a labelled rail (Cut out, Brush, Crop, Adjust, More) of 48 px tabs that open trays; down the side on a phone on its side. | ImageEditor.jsx, useStudioViewport.js, viewMath.js, useStudioPointer.js |
 | PS-03 | P1 | Touches paint by accident; a cancelled touch leaves a stroke that Save writes and Undo cannot remove | Fixed | [studio] A photo opens under Move and nothing paints until Brush is chosen; a second finger turns a stroke into a pinch and takes the stroke back, and a touch the system cancels leaves nothing behind for Save to write. | ImageEditor.jsx, useStudioPointer.js |
 | PS-04 | P1 | Crop has no handles, no adjustment and no Apply: any drag over about 8 CSS px commits, with no 500 px guard | Fixed | [studio] Crop is a box with eight handles (48 px to a finger at any zoom), moved by finger, mouse or arrow keys, with Free / Square / 4:5 / Original shapes, applied only by Apply crop and undone in one step. A box under eBay's 500 px is refused with the reason; Undo and Redo wait while a box is set up; Save applies a box that i… | ImageEditor.jsx, CropOverlay.jsx, cropMath.js |

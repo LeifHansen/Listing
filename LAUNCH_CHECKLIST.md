@@ -424,10 +424,11 @@ Ordered by what it costs a seller.
   first; audit PB-03). Still to confirm in the eBay sandbox: AddItem takes
   the SKU on an auction, that list returns it, and GetItem returns it to
   the store sync.
-- eBay has deprecated AddItem, AddFixedPriceItem and ReviseItem, to be
-  decommissioned on June 30, 2027 (migrate to the Listing API), and
-  GetSellerList from November 30, 2026. Publishing and editing go through
-  the first three (audit PB-13).
+- eBay retires every Trading API call by June 30, 2027, including the ones
+  that publish, edit, end, sync and read offers. The replacement (the
+  Listing API) needs new OAuth scopes, so every seller reconnects once. The
+  plan and the owner's part are in the audit, "Plan: moving off eBay's
+  Trading API" (PB-13). Nothing is built yet.
 - `EbayAccount` vs `MarketplaceAccount` (merging them is a schema change;
   the other duplicate helpers and the dormant `IDENTIFY_CHAIN=v1` went in the
   2026-11-15 review, and `RESEARCH_PASS` turned out to be live: it defaults
