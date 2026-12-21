@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 
+import { onBackground } from "@/lib/appLifecycle";
+
 /* Removals at the review step wait out their Undo before they reach the
  * server.
  *
@@ -80,13 +82,13 @@ export function useDeferredRemovals() {
     return senders;
   }, []);
 
+  // The background, as lib/appLifecycle.js hears it: not only the page
+  // being hidden, but the native shell's pause and a page being unloaded,
+  // which on a phone can come before that -- or instead of it.
   useEffect(() => {
-    const onHide = () => {
-      if (document.visibilityState === "hidden") flush();
-    };
-    document.addEventListener("visibilitychange", onHide);
+    const stop = onBackground(() => { flush(); });
     return () => {
-      document.removeEventListener("visibilitychange", onHide);
+      stop();
       flush();
     };
   }, [flush]);

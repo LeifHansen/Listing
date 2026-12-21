@@ -10,8 +10,9 @@
  *
  * And that one tap can be taken back. The card goes at the tap, but the
  * server only hears of it once the Undo on the toast has run out — or when
- * the answer is sent, which must not race it, or the step goes away. A tap
- * that landed by accident costs nothing, because nothing was sent.
+ * the answer is sent, which must not race it, or the step goes away, or the
+ * app does. A tap that landed by accident costs nothing, because nothing was
+ * sent.
  */
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -20,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AiNotesStep } from "./AiNotesStep";
 import { UNDO_MS } from "./review/useRemovals";
 import { ToastProvider } from "@/components/ui/Toaster";
+import { installAppLifecycle } from "@/lib/appLifecycle";
 import { openRows, tellTheAi } from "@/test/openRows";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -223,6 +225,35 @@ describe("removing an item at the guidance step", () => {
       await settle();
 
       expect(sent).toEqual([{ item: 2, photo: P(4) }]);
+    });
+
+  it("sends a removal still waiting on its Undo when the app goes to the background",
+    async () => {
+      // On a phone that can be the last moment the page runs at all, and
+      // the native shell's pause can come before the page is hidden, or
+      // instead of it. A stand-in for Capacitor's App plugin fires it.
+      const native = {};
+      window.Capacitor = { Plugins: { App: { addListener: (name, fn) => {
+        native[name] = fn;
+        return Promise.resolve({ remove() {} });
+      } } } };
+      Object.defineProperty(document, "visibilityState",
+                            { configurable: true, get: () => "visible" });
+      const uninstall = installAppLifecycle();
+      try {
+        const { sent } = await mount();
+
+        await click(removers()[1]);
+        expect(sent).toEqual([]);
+        await act(async () => { native.pause(); });
+        await settle();
+
+        expect(sent).toEqual([{ item: 1, photo: P(2) }]);
+      } finally {
+        uninstall();
+        delete window.Capacitor;
+        delete document.visibilityState;
+      }
     });
 
   it("keeps each item's notes with that item, across the renumbering",
