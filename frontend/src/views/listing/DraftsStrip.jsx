@@ -363,9 +363,13 @@ export function DraftsStrip({ search = "", only = null, publishAll = false, empt
     // the meantime: not this grid's to publish.
     if (!rec || !isDraft(rec)) return { stop: "gone" };
     const listing = rec.listing || {};
+    const saved = { ...item, status: rec.status, listing };
     const blockers = blockersFor(listing, effectiveTargets, { etsySettings });
-    if (blockers.length) return { stop: "blocked", blockers };
-    return { item: { ...item, status: rec.status, listing } };
+    // The saved copy rides along with a stop for blockers, so a caller that
+    // changes a field on its way out (publishWithFix) checks THAT, and never
+    // has the grid's copy to fall back on.
+    if (blockers.length) return { stop: "blocked", blockers, item: saved };
+    return { item: saved };
   };
 
   const unsavedWords = (unsaved) => {
@@ -561,9 +565,19 @@ export function DraftsStrip({ search = "", only = null, publishAll = false, empt
         if (fresh.stop === "gone") await loadListings({ quiet: true });
         return false;
       }
-      const base = fresh.item || item;
-      const next = { ...base,
-        listing: { ...(base.listing || {}), [action.field]: action.value } };
+      // The fix goes into the saved draft as just read. A blocker that is
+      // still there with the fix in (a price cleared since, in the editor or
+      // on another device) stops it here: the grid's copy is never the
+      // fallback, because publishListing saves what it is given over the
+      // draft — that is how the old price went live and back into the draft.
+      const next = { ...fresh.item,
+        listing: { ...fresh.item.listing, [action.field]: action.value } };
+      const still = blockersFor(next.listing, effectiveTargets, { etsySettings });
+      if (still.length) {
+        toast(stopWords({ stop: "blocked", blockers: still }), { kind: "warning" });
+        await loadListings({ quiet: true });
+        return false;
+      }
       holdDrafts([item.id], "publishing");
       const { published, res, error, reason, unconfirmed } = await publishItem(next);
       if (error) {
