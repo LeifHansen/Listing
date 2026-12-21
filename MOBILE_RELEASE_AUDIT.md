@@ -32,6 +32,10 @@ marked open, even where the code side is done.
    cheapest and most important. That included a P0 left open (PB-01) and a
    contract bug between two packages that only showed once both were merged
    (ED-10).
+5. **Follow-up, at the owner's request.** The publish reconcile route and
+   the "Check again" button behind it (PB-02, PB-12), added after this
+   report was first published. The counts, rows and evidence below include
+   it.
 
 Severity:
 
@@ -45,16 +49,16 @@ Severity:
 
 | Severity | Fixed | Partly fixed | Not fixed | Needs owner | Total |
 |---|---:|---:|---:|---:|---:|
-| P0 | 26 | 4 | 0 | 0 | 30 |
-| P1 | 100 | 7 | 7 | 1 | 115 |
+| P0 | 27 | 3 | 0 | 0 | 30 |
+| P1 | 101 | 6 | 7 | 1 | 115 |
 | P2 | 55 | 15 | 10 | 2 | 82 |
 | P3 | 21 | 2 | 4 | 1 | 28 |
-| **All** | **202** | **28** | **21** | **4** | **255** |
+| **All** | **204** | **26** | **21** | **4** | **255** |
 
-All 30 P0 findings have a code fix, and 26 of them are fully fixed. The other
-four are partly fixed. Each is waiting on something that can't be done from
-the code alone: legal wording (AI-03), an owner decision (AI-04), a check on a
-real phone (OA-01), or the publish-reconcile route (PB-02, below).
+All 30 P0 findings have a code fix, and 27 of them are fully fixed. The other
+three are partly fixed. Each is waiting on something that can't be done from
+the code alone: legal wording (AI-03), an owner decision (AI-04), or a check
+on a real phone (OA-01).
 
 What changed, in short:
 
@@ -86,9 +90,16 @@ What changed, in short:
     keeps an attempt ledger, will not send a second create while one is in
     doubt, and recovers a create whose answer was lost.
   - Both the grid and the editor say "check eBay first" instead of "publish
-    again".
-  - Not done: the reconcile route behind a "Check again" button, Etsy/Depop
-    attempt ledgers, and a server-side bulk publish (PB-02/04/06/12).
+    again", and say it again after a reload or on another device: the
+    record carries the doubt.
+  - **Check again** asks eBay about a publish nobody could confirm and sends
+    nothing. It takes Publish's place while eBay is in doubt. A found listing
+    is recorded as live; one eBay says it doesn't have is publishable again.
+  - A live publish goes out under one key per listing, so the same request
+    pressed again after a lost answer gets the first answer instead of a
+    second publish. Anything else, such as an edit made since, gets a new key.
+  - Not done: Etsy/Depop attempt ledgers, auction lookups, and a
+    server-side bulk publish (PB-03/04/06).
 - **AI consent.**
   - Consent is per account and versioned against the policy and the
     recipient list. It is timestamped, can be withdrawn in Account → AI &
@@ -150,15 +161,15 @@ needs a real phone.
 
 | Gate | Result |
 |---|---|
-| Frontend unit and component tests (`npx vitest run`) | 341 files, 2,850 tests, all passed |
+| Frontend unit and component tests (`npx vitest run`) | 342 files, 2,871 tests, all passed |
 | ESLint (`npm run lint`) | clean |
 | Production build (`npm run build`) | built |
 | Script tests (`node --test scripts/*.test.mjs`) | 44 passed, 0 failed |
-| Backend tests, full dependencies (`pytest backend/tests`) | 6,315 passed, 0 skipped |
-| Backend tests, CI lint-job dependencies | 3,219 passed, 351 skipped (those suites run in the smoke job, which fails on any skip) |
+| Backend tests, full dependencies (`pytest backend/tests`) | 6,335 passed, 0 skipped |
+| Backend tests, CI lint-job dependencies | 3,220 passed, 353 skipped (those suites run in the smoke job, which fails on any skip) |
 | `ruff check backend` | clean |
-| Phone legs (`npm run phone`, every file, on the final build) | 467 of 469 passed. account 35/35, drafts 47/47, editor-cards 19/19, home 38/38, manage 31/31, manage-tools 46/46, messages 37/37, photos 16/16, review 33/33, shop 41/41, studio 18/18, ui 36/36, shell 70/72. Both shell failures are one leg, listed under limitations. A third shell check was stale (it read the phone-hidden Account jump bar as "inside the status bar"); it was corrected and re-run. |
-| CI on the PR, at `50b147a`, the last code commit | All 7 checks passed: Lint + unit tests, Cutout safety, Frontend build, App smoke test (full backend suite failing on any skip, `npm run reach`, `npm run smoke`), iOS compile, Android bundle, Build + link check |
+| Phone legs (`npm run phone`, every file) | 479 of 481 passed. account 35/35, drafts 55/55, editor-cards 23/23, home 38/38, manage 31/31, manage-tools 46/46, messages 37/37, photos 16/16, review 33/33, shop 41/41, studio 18/18, ui 36/36, shell 70/72. Both shell failures are one leg, listed under limitations. A third shell check was stale (it read the phone-hidden Account jump bar as "inside the status bar"); it was corrected and re-run. The full run was on the build before the last client fix (`8442a73`, which changes only the publish key); drafts and editor-cards, the only files that publish, were run again on the final build: 55/55 and 23/23. |
+| CI on the PR, at `8442a73`, the last code commit | All 7 checks passed: Lint + unit tests, Cutout safety, Frontend build, App smoke test (full backend suite failing on any skip, `npm run reach`, `npm run smoke`), iOS compile, Android bundle, Build + link check |
 
 Tests added in this work pin the specific failures they fix. A few examples:
 
@@ -167,6 +178,11 @@ Tests added in this work pin the specific failures they fix. A few examples:
   PB-01 got past it.
 - `publishRefusesAStaleCopy.test.jsx` covers a lost publish answer in the
   editor.
+- `test_check_again_settles_a_publish_without_sending_it.py` and
+  `checkAgainAsksEbayAndSendsNothing.test.jsx` cover Check again end to end:
+  found, absent, too soon, eBay unreachable, disconnected, auction, a
+  stranger's listing, the rate limit, and that no create, revise or end is
+  ever sent by it.
 - `test_added_photos_are_attached_by_the_server.py` checks the `attached`
   flag.
 - `tokensDialogNamesWhatEachPackBuys.test.jsx` checks that a store build says
@@ -176,7 +192,11 @@ Tests added in this work pin the specific failures they fix. A few examples:
 
 The tests added in the final pass were run against the code before each fix
 and fail there. The package reviews ran the same check on their packages'
-tests. No performance figures are claimed. Nothing was benchmarked on a device
+tests. The Check again client tests were checked the same way: against the
+four client files as they were before, 18 of the first 20 fail; the 2 that
+pass guard what was already right (no key for a guest or a draft save, no
+Check again on a live listing). The 21st, added when a reread found that a
+kept key could swallow a later edit, fails on the code before that fix. No performance figures are claimed. Nothing was benchmarked on a device
 (CP-12 below).
 
 Marketplace safety: no real seller listing was created, changed or ended.
@@ -186,13 +206,19 @@ eBay, Etsy and Depop are mocked in every test and phone leg.
 
 ### Engineering, open
 
-- **Publish reconciliation (PB-02, PB-12; P0/P1).** The server keeps the
-  attempt ledger and refuses a second create while one is in doubt, and both
-  the grid and the editor say to check eBay. Still missing:
-  - `POST /api/listings/{id}/reconcile` and the "Check again" button that
-    would use it;
-  - a client idempotency key;
-  - after a reload, the card does not yet show the attempt state.
+- **What Check again cannot settle (PB-02, PB-12 are fixed; these are
+  what is left around them).**
+  - An auction carries no SKU, so eBay cannot be asked about it; its answer
+    stays "can't tell" and the seller is told to look on eBay (PB-03).
+  - The lookup asks the eBay account connected now. A seller who switches
+    accounts while a publish is in doubt is checked against the new one.
+    The publish path has the same limit.
+  - A listing found on eBay is recorded as it stands. Edits made after the
+    lost publish are not pushed to eBay by the check, the same as the
+    publish path's own adoption (PB-08).
+  - The settle window (`SETTLE_WINDOW_S`, 120 s) and eBay's not-found codes
+    still need confirming against the eBay sandbox (owner question in
+    PB-08).
 - **Auction SKUs (PB-03), Etsy/Depop ledgers (PB-06), relist clones (PB-09),
   relist double-submit (PB-10).** Etsy and Depop should stay switched off
   (`MARKETPLACES_ENABLED`, production: eBay only) until PB-06 is done.
@@ -319,7 +345,7 @@ a decision. **None of them is marked done.**
 - [x] MOBILE.md, docs/APP_STORE.md and LAUNCH_CHECKLIST.md brought up to date
 - [ ] Owner items 1–19 above
 - [ ] Device checks 20–24 above
-- [ ] Publish reconcile route and Check again (PB-02, PB-12)
+- [x] Publish reconcile route and Check again (PB-02, PB-12)
 - [ ] System-browser marketplace sign-in (OA-01)
 - [ ] Signed IPA/AAB uploaded to TestFlight and Play internal testing
 - [ ] Store review submitted (owner, after the above)
@@ -360,7 +386,7 @@ modified" names the main files; the commits have the full list.
 | OA-02 | P0 | Android: the connect flow cannot return to the app (interstitial targets capacitor://localhost) | Fixed | [oauth] Android comes back to the app. The deep link is the same on both platforms whatever NATIVE_APP_ORIGIN says. Installed Android builds that still connect inside their WebView are now sent to Android's own origin (https://localhost) instead of iOS's capacitor://localhost, by the end page and by the Cancel and Back links al… | main.py |
 | OA-03 | P0 | iOS binary shows the full purchase flow whenever the server has TOKENS_ENABLED and a Stripe key | Fixed | tokenPurchasesAllowed() is false on every native platform unless the build sets VITE_NATIVE_PURCHASES (platform.js:394-398); native-prepare bundleEnv sets it only from THRYFT_NATIVE_PURCHASES, drops inherited VITE_ purchase flags and prints that (native-prepare.mjs:372-393, :499-502; 14f1663, deb1e74); server treats app-shell o… | platform.js, native-prepare.mjs, config.py, tokens.py |
 | PB-01 | P0 | Editor publish bar shows an unknown outcome as a refusal and says to publish again | Fixed | Unknown is asked before error: the panel says it may already be live, the bar says Not confirmed yet and to check eBay, fan-out rows are marked not confirmed with nothing to fix, a lost answer the store never confirmed lands in the panel instead of a Publish error toast. Tests use the body the server sends (e685001). | PublishBar.jsx, useListingForm.js, publishBar.test.jsx, publishRefusesAStaleCopy.test.jsx, marketplaces/ebay_provider.py |
-| PB-02 | P0 | No durable publish attempt: unknown or in-flight creates leave no trace and a retry is not reconciled first | Partly fixed | Remaining: No POST /api/listings/{id}/reconcile route; eBay only (Etsy/Depop see PB-06); no client sends the key (PB-12). | services/publish_attempts.py, main.py, ebay_provider.py, test_a_publish_that_may_have_landed_is_checked_before_it_is_sent_again.py |
+| PB-02 | P0 | No durable publish attempt: unknown or in-flight creates leave no trace and a retry is not reconciled first | Fixed | Every eBay create and relist is written down before it is sent and an open one is looked for on eBay by SKU before anything is sent again (services/publish_attempts.py). POST /api/listings/{id}/reconcile asks the same question without publishing, under the listing's publish lock: found means adopted and recorded live; absent past the settle window means settled, and a publish may go; anything else stays unknown with retry_after. Per-seller limit (RECONCILE_MAX_CALLS), 404 for another seller's listing, 503 when the ledger can't be read. eBay only: Etsy/Depop stay off until PB-06; auctions stay "can't tell" (PB-03). Tests: test_check_again_settles_a_publish_without_sending_it.py (18), test_a_publish_that_may_have_landed_is_checked_before_it_is_sent_again.py. | services/publish_attempts.py, marketplaces/ebay_provider.py, main.py, ratelimit.py, test_check_again_settles_a_publish_without_sending_it.py |
 | PS-01 | P0 | Studio dialog renders 768 px wide on every phone: Save, Cancel, Close and most tools are off-screen | Fixed | [studio] On every phone the studio is the whole screen, with Cancel and Save in a bar of their own that nothing can push off; on its side it fills the frame clear of the notch; on the desktop the toolbar wraps. The phone panel is sized by the screen (dvw/dvh), so a wider page behind it no longer drags Save off the edge. | ImageEditor.jsx, useStudioLayout.js |
 | AI-05 | P1 | Provider work that is never charged or counted, even with billing on | Partly fixed | Remaining: Count/cap finish-all per listing; add the cancelled-upload, reference-add and crosspost-count tests. | main.py |
 | AI-06 | P1 | No concurrency ceiling, budget, kill switch, metering or Retry-After for Claude, Gemini or SerpApi | Fixed | services/ai_guard.py adds provider slots at each call site (claude_ai.py:117, google_ai.py:390, google_lookup.py:126, imagesearch.py:66), metering into ai_usage, AI_ENABLED and AI_MONTHLY_BUDGET_USD pausing with 503 ai_paused (ai_guard.py:366-373), an app-wide waiting cap (AI_MAX_WAITING), Retry-After on 429/503 exposed via COR… | services/ai_guard.py, claude_ai.py, google_ai.py, google_lookup.py |
@@ -455,7 +481,7 @@ modified" names the main files; the commits have the full list.
 | PB-06 | P1 | Etsy and Depop creates have no lock, no idempotency and no durable unknown; a crosspost re-run re-creates | Not fixed | Remaining: Per-listing lock, attempt ledger and reconcile for Etsy and Depop; keep both disabled until then. | — |
 | PB-07 | P1 | A deploy kills in-flight publishes; the lock and job reservations die with the process | Fixed | [infra] The stop now reaches the server because of the exec. The shutdown waits, within SHUTDOWN_GRACE_S, for an eBay publish under way. It sees the publish through the per-listing publish_guard lock, which EbayProvider.publish holds from reading the record to writing the outcome. A publish it gives up on is named in the log as… | lifecycle.py (watch, ebay_publishes_under_way), main.py (_lifespan), Dockerfile, fly.toml (comment only) |
 | PB-09 | P1 | End-and-relist cut short can leave a publishable clone of a listing that is still live | Not fixed | Remaining: Stamp relist_of on clones, mirror step/clone id on the job, boot-time cleanup, regression test. | — |
-| PB-12 | P1 | Unknown is a toast, not a state: nothing on the card or after a reload says check first | Partly fixed | Remaining: Drive card and bar from attempt_state; persist one client key per listing; Check again via a reconcile route. | DraftsStrip.jsx, publishShared.jsx |
+| PB-12 | P1 | Unknown is a toast, not a state: nothing on the card or after a reload says check first | Fixed | The drafts card and the editor's bar read the record's attempt_state (publishShared.attemptInDoubt), so a reload, another device or a reinstalled app still says the last publish was never confirmed. Check again (checkPublish) takes Publish's place while eBay is in doubt, ahead of any missing-field blockers, and the answer is shown in words (role=status). A live publish goes out under one key per listing (publishKeyFor), kept under the seller's account while the outcome is in doubt and dropped once an answer settles it. The key is reused only for the same request: the server replays a known key before anything else, so an edit made after a create that landed offline goes out under a new key and is sent as a revise, not answered from the create. Tests: checkAgainAsksEbayAndSendsNothing.test.jsx; phone legs drafts and editor-cards "never confirmed" (320px to Max, light and dark). | publishShared.jsx, PublishBar.jsx, useListingForm.js, DraftsStrip.jsx, checkAgainAsksEbayAndSendsNothing.test.jsx, scripts/phone/drafts.mjs, scripts/phone/editor-cards.mjs |
 | PS-02 | P1 | No full-screen touch editor: no pinch-zoom or pan, small preview, 36 px tools | Fixed | [studio] A full-screen touch editor: the photo fills the screen, pinch zooms and two fingers pan (1x to 8x), Zoom in / Zoom out / Fit buttons and arrow, +, - and 0 keys do the same, and the tools sit in a labelled rail (Cut out, Brush, Crop, Adjust, More) of 48 px tabs that open trays; down the side on a phone on its side. | ImageEditor.jsx, useStudioViewport.js, viewMath.js, useStudioPointer.js |
 | PS-03 | P1 | Touches paint by accident; a cancelled touch leaves a stroke that Save writes and Undo cannot remove | Fixed | [studio] A photo opens under Move and nothing paints until Brush is chosen; a second finger turns a stroke into a pinch and takes the stroke back, and a touch the system cancels leaves nothing behind for Save to write. | ImageEditor.jsx, useStudioPointer.js |
 | PS-04 | P1 | Crop has no handles, no adjustment and no Apply: any drag over about 8 CSS px commits, with no 500 px guard | Fixed | [studio] Crop is a box with eight handles (48 px to a finger at any zoom), moved by finger, mouse or arrow keys, with Free / Square / 4:5 / Original shapes, applied only by Apply crop and undone in one step. A box under eBay's 500 px is refused with the reason; Undo and Redo wait while a box is set up; Save applies a box that i… | ImageEditor.jsx, CropOverlay.jsx, cropMath.js |

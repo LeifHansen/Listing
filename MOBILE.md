@@ -358,6 +358,15 @@ Run on both platforms before promoting a build.
 - [ ] **View on eBay** and the Seller Hub links open in the in-app browser and
       closing it returns to the app — the app itself never turns into eBay
 - [ ] Publish a test listing and end it — the full loop
+- [ ] **A publish whose answer never came** (an eBay *sandbox* account only —
+      never a real seller's): press **Publish** on a draft card and switch on
+      airplane mode before it answers. The card says eBay never confirmed it
+      and offers **Check again**. Switch airplane mode off and tap **Check
+      again**: it finds the listing and the card leaves Drafts (or, if the
+      publish never reached the server, says nothing was waiting). From the
+      editor the same test shows **Check again** in place of **Publish** on
+      the bar. The server finishes a publish without the phone, so reopening
+      the app instead of checking shows the listing live; that is right too
 - [ ] Log in → **Forgot password?** sends the link (the same message whether
       or not the address has an account); the link opens the website's
       **Choose a new password**, and the new password then signs in on the

@@ -125,8 +125,15 @@ Before you merge:
   flight are drafted again after the boot, so the app pays for their AI calls
   twice, and the batch waits out the restart.
 - **Avoid merging while a seller is publishing.** A publish cut off half-way
-  can leave a live eBay listing that the app shows as a draft until the next
-  store sync (audit PB-02 and PB-07).
+  can leave a live eBay listing that the app cannot confirm. Its create is
+  written down as pending before it is sent; for its first five minutes the
+  card says it is still being sent, and after that it reads as unknown (the
+  boot sweep, `publish_attempts.sweep_at_boot`, or the next check). Either
+  way the card offers **Check again** rather than **Publish**. Check again
+  (`POST /api/listings/{id}/reconcile`) asks eBay by the listing's SKU and
+  sends nothing; the next store sync also finds it (audit PB-02, PB-07 and
+  PB-12). An auction carries no SKU, so for one the
+  answer stays "can't tell" until the seller looks on eBay (PB-03).
 
 ## 4. Stopping and deploying
 
