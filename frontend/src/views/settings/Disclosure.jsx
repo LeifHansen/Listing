@@ -47,13 +47,19 @@ export function Disclosure({ id, icon: Icon, title, summary, defaultOpen = false
       // only thing above it.
       className="desk:scroll-mt-16 border-t border-line first:border-t-0"
     >
+      {/* The heading is for a screen reader's list of headings; the row
+          inside it looks like every other row (rows.jsx), not like a
+          heading, so the button takes back the body face and weight the
+          <h3> would hand down. Both lines wrap rather than run under the
+          chevron or end in "…": at 200% text a summary on one line said
+          "Offers, pri…". */}
       <h3 className={cn("m-0", openOnDesk && "desk:hidden")}>
         <button
           type="button"
           onClick={() => setOpen((o) => !o)}
           aria-expanded={open}
           aria-controls={open || openOnDesk ? panelId : undefined}
-          className="w-full flex items-center gap-3 min-h-14 py-3 text-left cursor-pointer group"
+          className="w-full flex items-center gap-3 min-h-14 py-3 text-left cursor-pointer group font-sans font-normal"
         >
           {Icon && (
             <span className="grid place-items-center size-10 rounded-[12px] bg-blue-soft text-blue-ink shrink-0">
@@ -61,9 +67,9 @@ export function Disclosure({ id, icon: Icon, title, summary, defaultOpen = false
             </span>
           )}
           <span className="flex-1 min-w-0">
-            <span id={titleId} className="block font-bold text-15 text-ink">{title}</span>
+            <span id={titleId} className="block font-bold text-15 text-ink break-words">{title}</span>
             {summary && (
-              <span className="block text-13 text-ink-secondary truncate">{summary}</span>
+              <span className="block text-13 text-ink-secondary break-words">{summary}</span>
             )}
           </span>
           <motion.span

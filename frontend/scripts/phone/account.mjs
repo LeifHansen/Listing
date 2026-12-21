@@ -116,7 +116,19 @@ async function everyDialogScreen(page, ask, arg) {
   return [...seen.values()];
 }
 
-const taps = (scope) => window.__phone.tapTargets({ scope });
+// A probe a fraction of a pixel above the bottom of the screen passes the
+// harness's own "is it on screen" test, but elementFromPoint rounds it onto
+// the edge and finds nothing there. The harness means the screen's edge not
+// to count as a neighbour, so "nothing" is dropped here; anything else a
+// probe lands on still counts. (Handed off: the bounds test in harness.mjs
+// wants the rounding.)
+const taps = (scope) => window.__phone.tapTargets({ scope }).flatMap((p) => {
+  if (p.problem === "covered by nothing") return [];
+  const sides = p.problem.match(/^(tap area under \d+px) — (.*)$/);
+  if (!sides) return [p];
+  const real = sides[2].split("; ").filter((side) => !side.endsWith(": nothing"));
+  return real.length ? [{ ...p, problem: `${sides[1]} — ${real.join("; ")}` }] : [];
+});
 const small = (scope) => window.__phone.smallText({ scope });
 const nameless = (scope) => window.__phone.unnamed({ scope });
 
@@ -150,6 +162,37 @@ const sticksOut = (scope) => {
       + ` in a box from ${Math.round(left)} to ${Math.round(right)}`];
   });
 };
+
+/** How the rows of the Account screen draw their title and their line of
+ *  state: one way for every title and one for every summary, whatever the
+ *  row does when pressed (views/settings/rows.jsx). A folded row's button
+ *  sits inside an <h3>, and drew both lines in the headings' display face
+ *  and weight until it said otherwise. The header's token button is not a
+ *  row. */
+const rowLooks = (scope) => {
+  const look = (el) => {
+    const s = getComputedStyle(el);
+    return `${s.fontFamily.split(",")[0].replace(/["']/g, "").trim()} ${s.fontWeight}`;
+  };
+  const titles = new Map();
+  const summaries = new Map();
+  for (const el of document.querySelectorAll(`${scope} button, ${scope} a`)) {
+    if (el.closest('[aria-label="Your account"]') || !el.getClientRects().length) continue;
+    const text = el.querySelector(":scope > span.flex-1");
+    if (!text) continue;
+    const [title, summary] = text.children;
+    if (title) titles.set(look(title), title.textContent.trim());
+    if (summary) summaries.set(look(summary), summary.textContent.trim());
+  }
+  return { titles: [...titles], summaries: [...summaries] };
+};
+
+/** Row words cut short with an ellipsis instead of wrapping onto another
+ *  line. sticksOut cannot see these: the box that clips them is their own.
+ *  At 200% the Selling defaults row said "Offers, pri…". */
+const cutShort = (scope) => [...document.querySelectorAll(`${scope} span.flex-1 > span`)]
+  .filter((el) => el.getClientRects().length && el.scrollWidth > el.clientWidth + 1)
+  .map((el) => `"${el.textContent.trim().slice(0, 40)}" needs ${el.scrollWidth}px of ${el.clientWidth}px`);
 
 async function openLogIn(t, page) {
   await t.tab(page, "Account");
@@ -219,6 +262,11 @@ export const legs = [
         const box = await r.boundingBox();
         t.expect(box && box.height >= 48, `the "${title}" row is ${Math.round(box?.height)}px tall`);
       }
+      const looks = await page.evaluate(rowLooks, "main");
+      t.expect(looks.titles.length === 1,
+        `row titles are drawn ${looks.titles.length} ways: ${JSON.stringify(looks.titles)}`);
+      t.expect(looks.summaries.length === 1,
+        `row summaries are drawn ${looks.summaries.length} ways: ${JSON.stringify(looks.summaries)}`);
       t.none(await everyScreen(page, taps, "main"), "controls too small to tap");
       t.none(await page.evaluate(small, "main"), "text too small");
       t.none(await page.evaluate(nameless, "main"), "controls with no name");
@@ -319,6 +367,7 @@ export const legs = [
       let over = await page.evaluate(() => window.__phone.overflow());
       t.expect(!over, `at 200% the screen scrolls sideways: ${JSON.stringify(over)}`);
       t.none(await page.evaluate(sticksOut, "main"), "words cut off at the screen's edge at 200%");
+      t.none(await page.evaluate(cutShort, "main"), "row words cut short at 200%");
       for (const title of ROWS) {
         const r = row(page, title);
         await r.scrollIntoViewIfNeeded();
