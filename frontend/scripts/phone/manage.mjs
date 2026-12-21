@@ -69,6 +69,31 @@ function cardsNow() {
   };
 }
 
+// An empty state, against the top of the tab bar: its last line (the action,
+// or the sentence when it has none) has to end above the bar, or the seller
+// sees a drawing and has to scroll to find out what it means.
+function emptyStateNow() {
+  const art = document.querySelector('main img[src*="/empty-"]');
+  const box = art?.parentElement;
+  if (!box) return null;
+  const bar = document.querySelector('nav[data-shell="tabbar"]');
+  const floor = bar && getComputedStyle(bar).display !== "none"
+    ? bar.getBoundingClientRect().top : innerHeight;
+  return {
+    title: (box.querySelector("h3")?.textContent || "").trim(),
+    bottom: Math.round(box.lastElementChild.getBoundingClientRect().bottom),
+    floor: Math.round(floor),
+  };
+}
+
+function emptyStateClear(t, e, what) {
+  t.expect(e, `${what}: no empty state`);
+  if (e) {
+    t.expect(e.bottom <= e.floor,
+      `${what}: "${e.title}" ends at y${e.bottom}, under the tab bar at y${e.floor}`);
+  }
+}
+
 // Marks what this file's tap check leaves to someone else, for the length of
 // one check: a tab pill the sideways-scrolling row has cut at its edge (a
 // swipe away from whole, like a card under the tab bar is a scroll away), and
@@ -186,6 +211,16 @@ export const legs = [
       t.none(await tapProblems(three.page), "controls that cannot be tapped cleanly (3 listings)");
       await t.shot(three.page, "3-listings");
 
+      // Nothing sold or ended yet. On a phone the Inactive tab says what it
+      // does with what lands on it; empty, its own sentence says the same,
+      // and has to be readable without a scroll.
+      await three.page.locator("[data-tabs-row] button[aria-pressed]", { hasText: /^Inactive/ }).click();
+      await three.page.waitForTimeout(400);
+      emptyStateClear(t, await three.page.evaluate(emptyStateNow), "the empty Inactive tab");
+      t.expect(await three.page.locator("main p", { hasText: "clear after a month" }).isVisible(),
+        "the empty Inactive tab does not say it clears itself out");
+      await t.shot(three.page, "inactive-empty");
+
       const none = await openManage(t, { api: store(t, { live: 0, drafts: 0 }) });
       const art = await none.page.evaluate(() => {
         const img = document.querySelector('main img[src*="empty-inventory"]');
@@ -194,6 +229,7 @@ export const legs = [
       t.expect(art?.shown, "the empty tab has no empty-shelf drawing");
       t.expect(await none.page.getByRole("button", { name: "Create Listing" }).isVisible(),
         "the empty tab offers no Create Listing");
+      emptyStateClear(t, await none.page.evaluate(emptyStateNow), "the empty Active tab");
       t.expect(!(await none.page.evaluate(() => window.__phone.overflow())), "the empty tab scrolls sideways");
       t.none(await tapProblems(none.page), "controls that cannot be tapped cleanly (empty)");
       await t.shot(none.page, "0-listings");
@@ -215,6 +251,9 @@ export const legs = [
       t.expect(said.cards === 0, `${said.cards} cards still shown for a search that matches none`);
       t.expect(said.words, "no sentence naming the search that found nothing");
       t.expect(said.art, "no empty-search drawing");
+      await page.locator('header[data-shell="appbar"] input[type=search]').blur();
+      await page.waitForTimeout(300);
+      emptyStateClear(t, await page.evaluate(emptyStateNow), "a search that found nothing");
       t.expect(!(await page.evaluate(() => window.__phone.overflow())), "the no-match screen scrolls sideways");
       await t.shot(page, "no-match");
     },
@@ -329,7 +368,15 @@ export const legs = [
     devices: ["se", "iphone"],
     themes: ["light", "dark"],
     async run(t) {
-      const { page } = await openManage(t, { api: store(t, { live: 60, drafts: 2 }) });
+      // One listing that has ended, so Inactive holds something: over an
+      // empty Inactive its empty state says it instead (the leg above).
+      const api = store(t, { live: 60, drafts: 2 });
+      const records = api["/api/listings"].listings;
+      const ended = { ...records.find((r) => r.status === "published"), id: "e1", status: "ended",
+        updated_at: new Date(Date.now() - 2 * 86400e3).toISOString() };
+      records.push(ended);
+      api["/api/listings/e1"] = ended;
+      const { page } = await openManage(t, { api });
       const row = await page.evaluate(() => {
         const el = document.querySelector("[data-tabs-row]");
         if (!el) return null;

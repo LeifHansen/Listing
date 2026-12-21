@@ -15,6 +15,10 @@ const pill = (label) => [...document.querySelectorAll("button[aria-pressed]")]
   .find((b) => b.textContent.startsWith(label));
 const describedAs = (el) => document.getElementById(el.getAttribute("aria-describedby"))?.textContent;
 const art = () => document.querySelector("main img, img[src^='/brand/mobile/']")?.getAttribute("src");
+// Inactive's sentence as a visible line, not as the pills' hidden description.
+const inactiveSays = TABS.find((t) => t.id === "inactive").sub;
+const lineUnderTheTabs = () => [...document.querySelectorAll("p")]
+  .find((p) => p.textContent === inactiveSays);
 
 let m;
 beforeEach(() => { localStorage.clear(); });
@@ -46,6 +50,25 @@ describe("an empty tab", () => {
     expect(m.text()).toContain("No matches");
     expect(art()).toBe("/brand/mobile/empty-search.webp");
     expect(m.button("Clear filters")).toBeTruthy();
+  });
+
+  it("says once, in its own words, that an empty Inactive tab clears itself out", async () => {
+    m = await mountManage([live("a", "Wool jacket")]);
+    await m.click(pill("Inactive"));
+
+    expect(m.text()).toContain("Ended listings clear after a month.");
+    // The line under the tabs says the same at more length; over the empty
+    // state it was said twice, and on a small phone the pair pushed the
+    // empty state's sentence under the tab bar.
+    expect(lineUnderTheTabs()).toBeUndefined();
+  });
+
+  it("keeps the line under the tabs while Inactive holds something", async () => {
+    const ended = { ...live("e", "Old lamp"), status: "ended" };
+    m = await mountManage([live("a", "Wool jacket"), ended]);
+    await m.click(pill("Inactive"));
+
+    expect(lineUnderTheTabs()).toBeTruthy();
   });
 
   it("draws the empty search when the search box found nothing", async () => {

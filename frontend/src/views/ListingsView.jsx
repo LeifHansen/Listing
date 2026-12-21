@@ -76,8 +76,18 @@ const CrosspostWizard = lazy(() => import("@/views/crosspost/CrosspostWizard")
 // The empty states' drawings, from the mobile state kit: an empty shelf for a
 // tab with nothing on it, and a search that came back empty for a question
 // that did (components/ui/illustrations, StateIllustration).
-const InventoryArt = (props) => <StateIllustration name="empty-inventory" {...props} />;
-const SearchArt = (props) => <StateIllustration name="empty-search" {...props} />;
+//
+// On a short phone screen (an SE, a small Android, any phone on its side)
+// the full-size drawing and the card's padding put an empty tab's sentence
+// and its one action under the tab bar: the seller saw a cartoon and had to
+// scroll to learn what it meant. There the drawing is smaller and the padding
+// tighter. A desktop window of the same height keeps the kit's full size.
+const SHORT_ART = "max-desk:[@media(max-height:700px)]:w-20";
+const SHORT_EMPTY = "max-desk:[@media(max-height:700px)]:py-4";
+const InventoryArt = ({ className, ...props }) => (
+  <StateIllustration name="empty-inventory" className={cn(SHORT_ART, className)} {...props} />);
+const SearchArt = ({ className, ...props }) => (
+  <StateIllustration name="empty-search" className={cn(SHORT_ART, className)} {...props} />);
 
 export const TABS = [
   {
@@ -758,7 +768,7 @@ export function ListingsView({ search = "" }) {
     const filtered = !isEmptyFilters(listingFilters);
     body = (
       <Card className="p-0">
-        <EmptyState
+        <EmptyState className={SHORT_EMPTY}
           illustration={q || filtered ? SearchArt : tab.empty.illustration}
           title={q || filtered ? "No matches" : tab.empty.title}
           message={
@@ -899,7 +909,9 @@ export function ListingsView({ search = "" }) {
           <ViewToggle value={listingsLayout} onChange={setListingsLayout}
             className="max-desk:hidden" />
         </div>
-        {tab.id === "inactive" && (
+        {/* Not over an empty tab: its empty state says the same in fewer
+            words, and on a small phone the two pushed it under the tab bar. */}
+        {tab.id === "inactive" && counts.inactive > 0 && (
           <p className="desk:hidden text-13 text-ink-secondary">{tab.sub}</p>
         )}
       </div>
