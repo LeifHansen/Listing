@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, FolderTree, Pencil } from "lucide-react";
 import { patchJson, postJson } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -21,6 +21,31 @@ function CategoryQuickPick({ listing, onPick, saving }) {
   const l = listing || {};
   const [open, setOpen] = useState(false);
   const [sugg, setSugg] = useState(null); // null | {loading} | {items} | {error}
+  const lineRef = useRef(null);
+  const listRef = useRef(null);
+
+  // The keyboard follows the swap. The line is a button that leaves the
+  // screen when it is pressed, and the matches leave when one is picked; the
+  // focus used to go with them, to the page, so a keyboard or a screen
+  // reader was dropped at the top of the screen (ED-05's complaint about the
+  // editor, here on the card a blocker opens this from). Into the list when
+  // it opens, so Escape and Tab start there; back to the line when it folds,
+  // once the line takes focus again (it is off while a pick saves) and only
+  // if nothing else has taken the focus by then.
+  const wasOpen = useRef(false);
+  const returning = useRef(false);
+  useEffect(() => {
+    if (open && !wasOpen.current) {
+      listRef.current?.querySelector("button")?.focus({ preventScroll: true });
+    }
+    if (!open && wasOpen.current) returning.current = true;
+    wasOpen.current = open;
+    if (returning.current && !open && !saving) {
+      returning.current = false;
+      const at = document.activeElement;
+      if (!at || at === document.body) lineRef.current?.focus({ preventScroll: true });
+    }
+  }, [open, saving]);
 
   const path = (l.category_suggestion || "").trim();
   const id = String(l.category_id ?? "").trim();
@@ -59,6 +84,7 @@ function CategoryQuickPick({ listing, onPick, saving }) {
   if (!open) {
     return (
       <button
+        ref={lineRef}
         type="button"
         onClick={load}
         disabled={saving}
@@ -86,13 +112,15 @@ function CategoryQuickPick({ listing, onPick, saving }) {
   // (CategorySuggestList), so a category picked on a card looks exactly
   // like one picked in the editor.
   return (
-    <CategorySuggestList
-      sugg={sugg}
-      currentId={id}
-      onChoose={choose}
-      onClose={() => setOpen(false)}
-      emptyText="No matches — edit the title in Review & List and try again."
-    />
+    <div ref={listRef}>
+      <CategorySuggestList
+        sugg={sugg}
+        currentId={id}
+        onChoose={choose}
+        onClose={() => setOpen(false)}
+        emptyText="No matches — edit the title in Review & List and try again."
+      />
+    </div>
   );
 }
 

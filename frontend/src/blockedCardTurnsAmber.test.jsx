@@ -78,6 +78,12 @@ function server(state) {
                     listings: state.listings });
     }
     if (path.startsWith("/api/save/")) return json({ ok: true });
+    if (path === "/api/category-suggestions") {
+      return json({ suggestions: [
+        { category_id: "15687", path: "Clothing > Men > Casual Shirts" },
+        { category_id: "53159", path: "Clothing > Women > Tops" },
+      ] });
+    }
     if (path === "/api/publish") {
       const id = JSON.parse(opts.body || "{}").session_id;
       return json(state.publish(id));
@@ -291,6 +297,37 @@ describe("a blocker on a draft card", () => {
     await ui.tick(10);
 
     expect(document.querySelector('[aria-label="Pick the right category"]')).toBeTruthy();
+
+    await act(async () => { ui.root.unmount(); });
+  });
+
+  // The category line is a button that leaves the screen when it is
+  // pressed, and the matches leave when one is picked: the focus went with
+  // them, to the page, so a keyboard or a screen reader landed at the top of
+  // the screen (ED-05's complaint about the editor, here on the card).
+  it("keeps the keyboard in the category matches it opens, and on the line after", async () => {
+    const item = ready("d1", "Flamingo Camp Shirt");
+    item.listing = { ...item.listing, category_id: "" };
+    const ui = await mount([item]);
+    const picker = () => document.querySelector('[aria-label="Pick the right category"]');
+    const line = () => document.querySelector('[data-draft-card="d1"] [data-draft-field="category"]');
+
+    await act(async () => { fixFor(ui, "eBay category").click(); });
+    await ui.tick(10);
+    expect(picker().contains(document.activeElement)).toBe(true);
+
+    const close = picker().querySelector('[aria-label="Close category picker"]');
+    await act(async () => { close.click(); });
+    await ui.tick(10);
+    expect(document.activeElement).toBe(line());
+
+    await act(async () => { line().click(); });
+    await ui.tick(10);
+    const pick = [...picker().querySelectorAll("button")]
+      .find((b) => (b.textContent || "").includes("Casual Shirts"));
+    await act(async () => { pick.click(); });
+    await ui.tick(10);
+    expect(document.activeElement).toBe(line());
 
     await act(async () => { ui.root.unmount(); });
   });
