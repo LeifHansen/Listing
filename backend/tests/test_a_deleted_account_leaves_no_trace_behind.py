@@ -24,6 +24,7 @@ records and owed refunds are removed. Finished notices are removed later too
 """
 from __future__ import annotations
 
+import contextlib
 import json
 
 import pytest
@@ -234,20 +235,39 @@ def test_an_ebay_deletion_notice_leaves_no_trace_either(dbmod, volume):
 
 # ------------------------------------------- uploads no listing row names yet
 
+@contextlib.contextmanager
 def _upload_owners(db):
     """The upload-owner table package consistency adds (session_owners), in
     its shape. This branch does not have it yet; delete_user reaches it by
-    name, so the cascade covers it the moment the merge brings it in."""
+    name, so the cascade covers it the moment the merge brings it in.
+
+    A stand-in is taken out of the models again when the test is done. Left
+    in db.Base.metadata, it was a table the models declared and no migration
+    builds, and every schema-agreement test that ran after it in the same
+    process failed (test_the_migrations_and_the_models_agree,
+    test_a_new_column_reaches_existing_databases)."""
     from sqlalchemy import Column, DateTime, String, Table
 
     table = db.Base.metadata.tables.get("session_owners")
-    if table is None:
+    stand_in = table is None
+    if stand_in:
         table = Table("session_owners", db.Base.metadata,
                       Column("session_id", String(64), primary_key=True),
                       Column("user_id", String(64), index=True),
                       Column("created_at", DateTime(timezone=True)))
-    table.create(db._get_engine(), checkfirst=True)
-    return table
+    try:
+        table.create(db._get_engine(), checkfirst=True)
+        yield table
+    finally:
+        if stand_in:
+            db.Base.metadata.remove(table)
+
+
+def test_the_stand_in_table_leaves_the_models_as_it_found_them(dbmod):
+    before = set(dbmod.Base.metadata.tables)
+    with _upload_owners(dbmod):
+        pass
+    assert set(dbmod.Base.metadata.tables) == before
 
 
 def test_an_unsaved_upload_is_owed_an_erasure_with_the_account(dbmod):
@@ -257,29 +277,29 @@ def test_an_unsaved_upload_is_owed_an_erasure_with_the_account(dbmod):
     stranded the bucket copy for good."""
     import datetime as dt
 
-    owners = _upload_owners(dbmod)
-    uid = _user(dbmod)
-    other = _user(dbmod, "u-2", "other@example.com")
-    dbmod.upsert_listing("saved01", {"title": "A"}, user_id=uid)
-    dbmod.upsert_listing("theirs02", {"title": "B"}, user_id=other)
-    now = dt.datetime.now(dt.timezone.utc)
-    with dbmod._get_engine().begin() as conn:
-        conn.execute(owners.insert(), [
-            {"session_id": "unsaved01", "user_id": uid, "created_at": now},
-            {"session_id": "saved01", "user_id": uid, "created_at": now},
-            # Recorded for this account, but a listing row now names it,
-            # and that row is someone else's: its photos are theirs.
-            {"session_id": "theirs02", "user_id": uid, "created_at": now},
-            {"session_id": "theirs01", "user_id": other, "created_at": now},
-        ])
+    with _upload_owners(dbmod) as owners:
+        uid = _user(dbmod)
+        other = _user(dbmod, "u-2", "other@example.com")
+        dbmod.upsert_listing("saved01", {"title": "A"}, user_id=uid)
+        dbmod.upsert_listing("theirs02", {"title": "B"}, user_id=other)
+        now = dt.datetime.now(dt.timezone.utc)
+        with dbmod._get_engine().begin() as conn:
+            conn.execute(owners.insert(), [
+                {"session_id": "unsaved01", "user_id": uid, "created_at": now},
+                {"session_id": "saved01", "user_id": uid, "created_at": now},
+                # Recorded for this account, but a listing row now names it,
+                # and that row is someone else's: its photos are theirs.
+                {"session_id": "theirs02", "user_id": uid, "created_at": now},
+                {"session_id": "theirs01", "user_id": other, "created_at": now},
+            ])
 
-    assert dbmod.delete_user(uid) == ["saved01"]
+        assert dbmod.delete_user(uid) == ["saved01"]
 
-    owed = {r["listing_id"] for r in dbmod.pending_media_purges()}
-    assert owed == {"saved01", "unsaved01"}
-    with dbmod._get_engine().connect() as conn:
-        left = sorted(r.session_id for r in conn.execute(owners.select()))
-    assert left == ["theirs01"]
+        owed = {r["listing_id"] for r in dbmod.pending_media_purges()}
+        assert owed == {"saved01", "unsaved01"}
+        with dbmod._get_engine().connect() as conn:
+            left = sorted(r.session_id for r in conn.execute(owners.select()))
+        assert left == ["theirs01"]
 
 
 def test_photos_queued_for_erasure_are_owed_until_purged(dbmod):
