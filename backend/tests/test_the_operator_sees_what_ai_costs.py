@@ -12,6 +12,10 @@ from __future__ import annotations
 import pytest
 
 pytest.importorskip("fastapi")
+# backend.main imports Pillow and the Anthropic SDK at load; the lint job
+# installs neither, and the full suite (smoke) runs this file with both.
+pytest.importorskip("PIL")
+pytest.importorskip("anthropic")
 
 from fastapi.testclient import TestClient  # noqa: E402
 

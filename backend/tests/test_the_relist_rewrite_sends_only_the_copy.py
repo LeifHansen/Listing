@@ -17,6 +17,9 @@ from types import SimpleNamespace
 import pytest
 
 pytest.importorskip("pydantic")
+# services/claude_ai imports the Anthropic SDK, which the lint job does not
+# install; the full suite (smoke) runs this file with it.
+pytest.importorskip("anthropic")
 
 from backend.models import ItemSpecific, Listing  # noqa: E402
 from backend.services import claude_ai  # noqa: E402
