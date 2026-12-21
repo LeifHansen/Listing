@@ -93,4 +93,32 @@ describe("quick edits on their way to the server", () => {
     expect(out.ok).toBe(false);
     expect(draftPatchPending("d1")).toBe(false);
   });
+
+  // Two edits of one field can be on their way at once: a price typed, then
+  // a suggested price tapped before the first answer came. Whether the field
+  // is saved is the NEWER one's answer. An older refusal arriving late used
+  // to sit under a price that had saved, stop the publish, and offer a Retry
+  // that would put the older number back over the newer.
+  it("lets the newest edit of a field decide whether it is saved", async () => {
+    const typed = deferred();
+    const tapped = deferred();
+    trackDraftPatch("d1", { patch: { price: 30 }, what: "the price" }, () => typed.promise);
+    trackDraftPatch("d1", { patch: { price: 39.99 }, what: "the price" }, () => tapped.promise);
+    tapped.resolve();
+    await Promise.resolve();
+    typed.reject(new Error("The database is busy."));
+    expect(await settleDraftPatches("d1")).toEqual([]);
+  });
+
+  it("keeps the newest edit's refusal when an older one saves after it", async () => {
+    const typed = deferred();
+    const tapped = deferred();
+    trackDraftPatch("d1", { patch: { price: 30 }, what: "the price" }, () => typed.promise);
+    trackDraftPatch("d1", { patch: { price: 39.99 }, what: "the price" }, () => tapped.promise);
+    tapped.reject(new Error("The database is busy."));
+    await Promise.resolve();
+    typed.resolve();
+    const failed = await settleDraftPatches("d1");
+    expect(failed.map((f) => f.patch)).toEqual([{ price: 39.99 }]);
+  });
 });

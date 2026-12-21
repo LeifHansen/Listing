@@ -27,8 +27,10 @@ import { useSyncExternalStore } from "react";
 
 const inFlight = new Map();   // id -> Set<Promise>
 const failures = new Map();   // id -> Map<fields, { fields, patch, what, shown, message }>
+const newest = new Map();     // id -> Map<fields, the newest edit's number>, while unanswered
 const holds = new Map();      // id -> what the card is waiting on (see HOLD_WORDS)
 let run = null;               // { done, total } while a publish run is going
+let edits = 0;
 let version = 0;
 const watchers = new Set();
 
@@ -68,6 +70,24 @@ export const patchFields = (patch) => Object.keys(patch || {}).sort().join(",");
 export function trackDraftPatch(id, { patch, what, shown }, send) {
   const key = String(id);
   const fields = patchFields(patch);
+  // Two edits of the same field can be on their way at once (a price typed,
+  // then a suggested price tapped before the first answer), and whether the
+  // field is saved is the NEWER one's answer. An older one answering late
+  // used to leave its refusal under a price that had saved (stopping the
+  // publish, with a Retry that put the older number back), or to clear the
+  // newer one's refusal with its own success. So only the newest edit of a
+  // field, while it is unanswered, records a verdict.
+  const mine = ++edits;
+  const latest = newest.get(key) || new Map();
+  latest.set(fields, mine);
+  newest.set(key, latest);
+  const decides = () => {
+    const now = newest.get(key);
+    if (now?.get(fields) !== mine) return false;
+    now.delete(fields);
+    if (!now.size) newest.delete(key);
+    return true;
+  };
   let settle;
   const promise = new Promise((resolve) => { settle = resolve; });
   const pending = inFlight.get(key) || new Set();
@@ -90,18 +110,20 @@ export function trackDraftPatch(id, { patch, what, shown }, send) {
   }
   sent.then(
     () => {
-      const mine = failures.get(key);
-      if (mine) {
-        mine.delete(fields);
-        if (!mine.size) failures.delete(key);
+      const refused = failures.get(key);
+      if (decides() && refused) {
+        refused.delete(fields);
+        if (!refused.size) failures.delete(key);
       }
       finish({ ok: true });
     },
     (e) => {
       const message = (e && e.message) || "The server didn't take it.";
-      const mine = failures.get(key) || new Map();
-      mine.set(fields, { fields, patch, what, shown: shown || what, message });
-      failures.set(key, mine);
+      if (decides()) {
+        const refused = failures.get(key) || new Map();
+        refused.set(fields, { fields, patch, what, shown: shown || what, message });
+        failures.set(key, refused);
+      }
       finish({ ok: false, message });
     },
   );
@@ -197,6 +219,7 @@ export const draftUnanswered = (id) => unanswered.has(String(id));
 export function resetDraftWork() {
   inFlight.clear();
   failures.clear();
+  newest.clear();
   holds.clear();
   unanswered.clear();
   run = null;
