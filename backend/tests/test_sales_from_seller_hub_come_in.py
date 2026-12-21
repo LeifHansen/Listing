@@ -14,6 +14,8 @@ are not shown to the one now connected.
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 pytest.importorskip("fastapi")
@@ -41,6 +43,12 @@ def shop(dbmod, monkeypatch):
                                                  "password": "password123"}).status_code < 400
     uid = dbmod.get_user_by_email("hub@example.com")["id"]
     return client, dbmod, uid, ebay, creds
+
+
+def _hours_ago(hours: float) -> str:
+    """A moment in the past, in the format eBay returns a promotion's dates in."""
+    then = datetime.now(timezone.utc) - timedelta(hours=hours)
+    return then.strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
 def _events(client, **params):
@@ -121,7 +129,12 @@ def test_the_pull_is_not_repeated_inside_its_window(shop):
 
 def test_a_finished_sale_is_not_fetched_again(shop):
     client, _db, _uid, ebay, _creds = shop
-    ebay.seed("555", status="ENDED", end="2026-11-20T00:00:00.000Z")
+    # Ended an hour ago, whenever the suite is run. This was a fixed date,
+    # and a sale that ended more than KEEP_ENDED (30 days) ago is dropped by
+    # the very pull that records it: once that date was a month gone, the
+    # second pull had no row to remember it by and fetched it again — the
+    # keep window doing its job, not the behaviour this test is about.
+    ebay.seed("555", status="ENDED", start=_hours_ago(48), end=_hours_ago(1))
     _events(client)
     ebay.calls.clear()
     client.post("/api/sale-events/refresh", json={"force": True})
