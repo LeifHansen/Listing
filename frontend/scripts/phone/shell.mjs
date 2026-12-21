@@ -255,10 +255,19 @@ export const legs = [
     async run(t) {
       const { page } = await t.open({ api: busy(t), textScale: 2 });
       const bar = await page.evaluate(() => {
-        const nav = document.querySelector('nav[data-shell="tabbar"]').getBoundingClientRect();
+        const tabbar = document.querySelector('nav[data-shell="tabbar"]');
+        const nav = tabbar.getBoundingClientRect();
         const head = document.querySelector('header[data-shell="appbar"]').getBoundingClientRect();
-        return { nav: [nav.left, nav.right], head: [head.left, head.right], w: innerWidth };
+        return {
+          nav: [nav.left, nav.right], head: [head.left, head.right], w: innerWidth,
+          shown: getComputedStyle(tabbar).display !== "none" && nav.height > 40,
+          keyboard: document.documentElement.getAttribute("data-keyboard") === "open",
+        };
       });
+      // A word too long for its card widens the layout past the screen at
+      // this size; that once read as a keyboard, and the tab bar went.
+      t.expect(!bar.keyboard, "with nothing focused, the app takes the screen for one with a keyboard up");
+      t.expect(bar.shown, "the tab bar is not on the screen");
       t.expect(bar.nav[0] >= 0 && bar.nav[1] <= bar.w, `the tab bar spans ${bar.nav} on a ${bar.w}px screen`);
       t.expect(bar.head[0] >= -0.5 && bar.head[1] <= bar.w + 0.5, `the app bar spans ${bar.head} on a ${bar.w}px screen`);
       t.none(await page.evaluate(() => window.__phone.tapTargets({ scope: 'nav[data-shell="tabbar"]' })),

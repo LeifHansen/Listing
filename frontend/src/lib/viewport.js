@@ -60,8 +60,11 @@ import { useEffect } from "react";
 // browser's collapsing address bar, the other thing that changes the height,
 // is under 100.
 const RESIZE_MEANS_KEYBOARD = 120;
-// The visual viewport has to end at least this far above the layout's bottom.
-// Pinch-zoom and the iOS accessory bar alone produce small differences.
+// The visual viewport has to end at least this far above the layout's bottom,
+// and be at least this much shorter than its width alone explains. The iOS
+// accessory bar alone produces small differences; a zoomed-in view (pinch-zoom,
+// or a page wider than the screen, which a phone's browser fits by widening
+// the layout) is shorter in proportion to how much narrower it is.
 const OVERLAP_MEANS_KEYBOARD = 60;
 
 const TYPED_INTO = /^(INPUT|TEXTAREA|SELECT)$/;
@@ -78,15 +81,24 @@ export function summonsKeyboard(el) {
 
 /** What the keyboard is doing, from the numbers a browser gives.
  *
- *  `layoutHeight` is window.innerHeight; `baseline` the tallest it has been
- *  at this width; `visual` the visualViewport ({height, offsetTop}) or null;
- *  `typing` whether a field is focused. Pure, so the two models above can be
- *  tested without a phone. */
-export function keyboardState({ layoutHeight, baseline, visual, typing }) {
+ *  `layoutHeight` and `layoutWidth` are window.innerHeight and innerWidth;
+ *  `baseline` the tallest the layout has been at this width; `visual` the
+ *  visualViewport ({height, offsetTop, width}) or null; `typing` whether a
+ *  field is focused. Pure, so the two models above can be tested without a
+ *  phone. */
+export function keyboardState({ layoutHeight, layoutWidth, baseline, visual, typing }) {
   const overlap = visual
     ? Math.max(0, Math.round(layoutHeight - visual.height - visual.offsetTop))
     : 0;
-  if (overlap >= OVERLAP_MEANS_KEYBOARD) return { open: true, inset: overlap };
+  // A view narrower than the layout is zoomed in on it, and shorter by the
+  // same proportion without any keyboard. At 200% text on a 320px phone a
+  // word too long for its card widens the layout to 358px, and the 68px
+  // that cost was taken for a keyboard: the tab bar went, on Home.
+  const zoom = visual?.width > 0 && layoutWidth > 0 ? layoutWidth / visual.width : 1;
+  const unexplained = visual ? layoutHeight / zoom - visual.height : 0;
+  if (overlap >= OVERLAP_MEANS_KEYBOARD && unexplained >= OVERLAP_MEANS_KEYBOARD) {
+    return { open: true, inset: overlap };
+  }
   const lost = baseline - layoutHeight;
   if (typing && lost >= RESIZE_MEANS_KEYBOARD) return { open: true, inset: 0 };
   return { open: false, inset: 0 };
@@ -118,7 +130,7 @@ export function installViewport(win = window) {
     // it was before (a desktop window dragged shorter is not a keyboard).
     // With a field focused it can only be corrected upwards.
     if (!typing || layoutHeight > baseline) baseline = layoutHeight;
-    const state = keyboardState({ layoutHeight, baseline, visual, typing });
+    const state = keyboardState({ layoutHeight, layoutWidth: win.innerWidth, baseline, visual, typing });
     const open = announced == null ? state.open : announced || state.open;
     root.style.setProperty("--keyboard-inset", `${state.inset}px`);
     if (open) root.setAttribute("data-keyboard", "open");
