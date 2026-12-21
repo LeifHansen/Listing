@@ -196,4 +196,38 @@ describe("a card edit the server refused", () => {
       .toContain("Jeans");
     expect(alerts()[0]).toContain("Not saved: category “Pants”");
   });
+
+  // The fourth control on the card, and the one a refused publish's
+  // one-tap fix is about: a pick the server did not take must not sit in
+  // the box looking chosen.
+  it("does the same for the shipping policy", async () => {
+    const srv = makeServer();
+    const rest = srv.fetch;
+    srv.fetch = vi.fn((url, opts) => {
+      const path = String(url);
+      if (path === "/api/ebay/status") return answer({ connected: true });
+      if (path === "/api/ebay/policies") {
+        return answer({
+          policies: { fulfillment: [
+            { id: "F1", name: "Ground Advantage" },
+            { id: "F2", name: "Priority Mail" },
+          ] },
+          selected: { fulfillment_policy_id: "F1" },
+        });
+      }
+      return rest(url, opts);
+    });
+    await mount(srv);
+    const pick = () => host.querySelector('select[aria-label="Shipping policy"]');
+
+    await act(async () => {
+      pick().value = "F2";
+      pick().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await settle();
+
+    expect(srv.patches).toEqual([{ fulfillment_policy_id: "F2" }]);
+    expect(pick().value).toBe("");
+    expect(alerts()[0]).toContain("Not saved: shipping policy “Priority Mail”");
+  });
 });
