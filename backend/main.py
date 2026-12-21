@@ -9598,6 +9598,15 @@ def _run_video_upload(session_id: str, name: str, uid: Optional[str]) -> None:
         log.warning("video: couldn't record eBay's id for %s: %s", session_id, exc)
 
 
+def _new_video_name() -> str:
+    """A video's file name: random, so it cannot be guessed from the time.
+
+    It was video_<epoch seconds>.mp4, which anyone who knew roughly when a
+    seller added a video could walk second by second. 64 random bits, in the
+    shape storage.video_dir's name check accepts."""
+    return f"video_{secrets.token_hex(8)}.mp4"
+
+
 @app.post("/api/listings/{session_id}/video")
 async def add_listing_video(session_id: str, request: Request,
                             file: UploadFile = File(...)) -> dict:
@@ -9637,7 +9646,7 @@ async def add_listing_video(session_id: str, request: Request,
                  "try again.")
     # Minted here, never taken from the client: the name ends up in a public
     # /media URL and comes back as a path segment.
-    name = f"video_{int(time.time())}.mp4"
+    name = _new_video_name()
     dest = (await run_in_threadpool(storage.video_dir, session_id)) / name
     written = 0
     try:
