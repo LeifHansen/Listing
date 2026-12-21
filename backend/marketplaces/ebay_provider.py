@@ -21,10 +21,11 @@ from fastapi import HTTPException
 
 from .. import config, db, ebay_auth, storage
 from ..config import log
-from ..models import Listing
+from ..models import Listing, MarketplaceState
 from ..services import (ebay, ebay_account, ebay_messages, ebay_trading,
-                        image_import, listing_sync, preflight, promotions,
-                        publish_attempts, publish_guard, sync_merge, taxonomy)
+                        image_import, listing_sync, listing_writes, preflight,
+                        promotions, publish_attempts, publish_guard,
+                        sync_merge, taxonomy)
 from ..services.background import run_in_background
 from . import register
 from .base import PublishContext, PublishOutcome
@@ -328,8 +329,32 @@ RECORD_WARNING = ("It's live on eBay, but we couldn't update your copy here. "
                   "post a second listing.")
 
 
+def _write_changes(session_id: str, base: Optional[dict], dump: dict,
+                   status: str, uid: Optional[str]):
+    """What this publish changed, onto the row as it is now.
+
+    `base` is the record the publish read inside its lock (ctx.prev_record)
+    and `dump` the listing it would write. A publish holds its copy for as
+    long as eBay takes to answer, and writing that copy whole reverted
+    everything that landed meanwhile: another device's price and the marks
+    that send it to eBay, a sale, a photo reorder, a video eBay had just
+    accepted. Through listing_writes.save_changes only the fields this
+    publish changed are written, and `status` only when it moves the stage
+    the publish read -- never off sold.
+
+    With no record read (a session never saved) there is nothing to diff
+    against, and the write is the plain upsert it always was; with no
+    database save_changes makes that same plain upsert itself.
+    """
+    if not base:
+        return db.upsert_listing(session_id, dump, status=status, user_id=uid)
+    return listing_writes.save_changes(
+        session_id, base, dump, status=status, fallback_status=status,
+        user_id=uid, store=db)
+
+
 def _record_published(session_id: str, dump: dict, status: str,
-                      uid: Optional[str]) -> bool:
+                      uid: Optional[str], *, base: Optional[dict] = None) -> bool:
     """Persist a publish outcome, retrying once, and say whether it landed.
 
     db.upsert_listing swallows its own failures by design (a database blip
@@ -339,12 +364,15 @@ def _record_published(session_id: str, dump: dict, status: str,
     and what stops a second live listing being posted for the same item. So
     this one gets a retry and, failing that, a loud log and a warning the
     seller can actually act on.
+
+    `base` is the record the publish read: only what it changed is written
+    (see _write_changes).
     """
-    if db.upsert_listing(session_id, dump, status=status, user_id=uid):
+    if _write_changes(session_id, base, dump, status, uid):
         return True
     log.warning("publish: status write failed (session=%s status=%s) — retrying",
                 session_id, status)
-    if db.upsert_listing(session_id, dump, status=status, user_id=uid):
+    if _write_changes(session_id, base, dump, status, uid):
         return True
     log.error("publish: COULD NOT record status=%s for session=%s — the "
               "listing is live on eBay but our record still says otherwise",
@@ -428,6 +456,14 @@ def _with_stored_identity(ctx: PublishContext) -> PublishContext:
     if changed:
         log.info("publish: taking %s from the stored record for session=%s",
                  ", ".join(changed), ctx.session_id)
+    # The per-marketplace map too, from this read rather than the route's.
+    # A publish that waited on the lock behind another carries the map from
+    # before that one finished, and the record write diffs the listing
+    # against THIS read: the older map would read as this publish removing
+    # what the other one had just recorded.
+    states, _ = marketplace_state.owned_state_from(stored)
+    ctx.listing.marketplaces = {key: MarketplaceState(**value)
+                                for key, value in states.items()}
     # replace(), not a new context: every other field -- the attempt key
     # the ledger records this publish under among them -- carries over.
     return dataclasses.replace(ctx, prev_record=fresh)
@@ -1069,9 +1105,8 @@ class EbayProvider:
                 message = (f"This listing belongs to your other eBay account "
                            f"(@{owner}); you're connected as @{connected}. "
                            "Reconnect that account to change it.")
-                db.upsert_listing(session_id, listing.model_dump(),
-                                  status=prev_rec.get("status") or "published",
-                                  user_id=uid)
+                _write_changes(session_id, prev_rec, listing.model_dump(),
+                               prev_rec.get("status") or "published", uid)
                 return PublishOutcome(
                     ok=False, message=message,
                     issues=[{"target": "account", "level": "error",
@@ -1087,8 +1122,8 @@ class EbayProvider:
             prev_status = (prev_rec.get("status")
                            if prev_rec.get("status") in STICKY_STATUSES else "published")
             if mode == "draft":
-                db.upsert_listing(session_id, listing.model_dump(),
-                                  status=prev_status, user_id=uid)
+                _write_changes(session_id, prev_rec, listing.model_dump(),
+                               prev_status, uid)
                 return PublishOutcome(
                     ok=True, message="Saved.",
                     raw={"dry_run": False, "mode": "draft",
@@ -1133,8 +1168,8 @@ class EbayProvider:
                          session_id, [p.get("title") for p in problems])
                 problems = []
             if problems:
-                db.upsert_listing(session_id, listing.model_dump(),
-                                  status=prev_status, user_id=uid)
+                _write_changes(session_id, prev_rec, listing.model_dump(),
+                               prev_status, uid)
                 log.info("%s blocked by preflight: session=%s issues=%d",
                          "relist" if relist else "revise", session_id,
                          len(problems))
@@ -1183,8 +1218,8 @@ class EbayProvider:
                     res = listing_sync.push_edit(creds["access_token"], listing,
                                                  image_urls=urls)
             except ValueError as exc:  # TradingError — eBay's own reason
-                db.upsert_listing(session_id, listing.model_dump(),
-                                  status=prev_status, user_id=uid)
+                _write_changes(session_id, prev_rec, listing.model_dump(),
+                               prev_status, uid)
                 publish_attempts.mark_listing(session_id, "ebay", attempt, uid)
                 issues = ebay_account.publish_block_issues(
                     exc, creds, listing=listing,
@@ -1253,7 +1288,7 @@ class EbayProvider:
             if unsent or deferred:
                 listing.mark_dirty(*unsent, *deferred)
             recorded = _record_published(session_id, listing.model_dump(),
-                                         "published", uid)
+                                         "published", uid, base=prev_rec)
             publish_attempts.mark_listing(session_id, "ebay", attempt, uid)
             # And the on-disk copy, which the create/relist path a few hundred
             # lines below has always written and this one never did. The row
@@ -1321,9 +1356,8 @@ class EbayProvider:
         # entirely different item — the offer is never claimed. Every draft
         # save on a connected account left one behind.
         if mode == "draft":
-            db.upsert_listing(session_id, listing.model_dump(),
-                              status="published" if was_live else "draft",
-                              user_id=ctx.uid)
+            _write_changes(session_id, prev_rec, listing.model_dump(),
+                           "published" if was_live else "draft", ctx.uid)
             message = ("Saved to your drafts. It is NOT on eBay — press "
                        "Publish Live when you're ready to list it."
                        if creds else
@@ -1346,9 +1380,8 @@ class EbayProvider:
             problems = preflight.errors_only(
                 preflight_issues(ctx.uid, listing, "live"))
             if problems:
-                db.upsert_listing(session_id, listing.model_dump(),
-                                  status="published" if was_live else "draft",
-                                  user_id=ctx.uid)
+                _write_changes(session_id, prev_rec, listing.model_dump(),
+                               "published" if was_live else "draft", ctx.uid)
                 log.info("publish blocked by preflight: session=%s issues=%d",
                          session_id, len(problems))
                 return _not_ready(problems, mode)
@@ -1393,8 +1426,8 @@ class EbayProvider:
                 return _not_sent(res, mode)
             if how == "refused":  # TradingError — eBay's own reason
                 exc = res
-                db.upsert_listing(session_id, listing.model_dump(),
-                                  status="draft", user_id=ctx.uid)
+                _write_changes(session_id, prev_rec, listing.model_dump(),
+                               "draft", ctx.uid)
                 publish_attempts.mark_listing(session_id, "ebay", attempt, ctx.uid)
                 issues = ebay_account.publish_block_issues(
                     exc, creds, listing=listing,
@@ -1424,7 +1457,7 @@ class EbayProvider:
             # an id that never lands is indistinguishable from "never listed".
             _stamp_owner(listing, creds)
             recorded = _record_published(session_id, listing.model_dump(),
-                                         "published", ctx.uid)
+                                         "published", ctx.uid, base=prev_rec)
             publish_attempts.mark_listing(session_id, "ebay", attempt, ctx.uid)
             storage.save_listing(session_id, listing)
             result = {"published": True, "mode": "live",
@@ -1450,8 +1483,8 @@ class EbayProvider:
                     # would look like an explicit request.
                     chosen_by_seller=bool(listing.promote))
                 # promote() records the rate it actually used on the listing.
-                db.upsert_listing(session_id, listing.model_dump(),
-                                  status="published", user_id=ctx.uid)
+                _write_changes(session_id, prev_rec, listing.model_dump(),
+                               "published", ctx.uid)
             log.info("trading publish ok: session=%s item=%s adopted=%s",
                      session_id, res["listing_id"],
                      bool(res.get("already_listed")))
@@ -1495,9 +1528,8 @@ class EbayProvider:
         log.warning("publish: no route for session=%s (already_live=%s "
                     "item_id=%s) — legacy inventory-managed record",
                     session_id, already_live, bool(listing.ebay_listing_id))
-        db.upsert_listing(session_id, listing.model_dump(),
-                          status="published" if was_live else "draft",
-                          user_id=ctx.uid)
+        _write_changes(session_id, prev_rec, listing.model_dump(),
+                       "published" if was_live else "draft", ctx.uid)
         msg = ("This listing was published by an older version of the app, and "
                "eBay won't let it be edited from here. End it on eBay, then "
                "use Relist to publish it fresh.")

@@ -14354,14 +14354,25 @@ def _publish_targets(session_id: str, listing: Listing, mode: str,
     # can still be running here — a plain re-read-then-upsert loses whichever
     # side commits first. (Concurrent providers make that race likelier, not
     # rarer: each one is writing its own marketplace's state at the same time.)
-    top = marketplace_state.derive_top_status(prev_rec.get("status") or "", outcomes)
+    base_status = prev_rec.get("status") or ""
+    top = marketplace_state.derive_top_status(base_status, outcomes)
 
     def _fold(data: dict) -> dict:
         for key, outcome in outcomes.items():
             marketplace_state.merge_state(data, key, outcome)
         return data
 
-    data = db.mutate_listing_data(session_id, _fold, status=top, user_id=uid)
+    def _top(current: Optional[str]) -> Optional[str]:
+        # The stage as the row has it under the lock, not as the request
+        # read it: moved only when the fan-out moved it, only while the row
+        # is still where the request found it, and never off sold. A sale
+        # recorded while the marketplaces were answering is newer than
+        # anything this publish knew.
+        if (current or "") == "sold" or top == base_status:
+            return None
+        return top if (current or "") == base_status else None
+
+    data = db.mutate_listing_data(session_id, _fold, status=_top, user_id=uid)
     if data is None:
         # No row yet (or no DB): fall back to creating one from the request.
         data = _fold(listing.model_dump())

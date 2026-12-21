@@ -134,7 +134,7 @@ def test_the_remapped_category_is_actually_written_to_the_record(monkeypatch):
 
     written: dict = {}
     monkeypatch.setattr(ebay_provider, "_record_published",
-                        lambda sid, data, status, uid: written.update(data) or True)
+                        lambda sid, data, status, uid, **_k: written.update(data) or True)
 
     out = ebay_provider.EbayProvider()._publish_locked(
         PublishContext(session_id="s1", listing=listing, mode="live",
