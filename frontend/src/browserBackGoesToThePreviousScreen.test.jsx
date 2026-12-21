@@ -50,7 +50,11 @@ async function mount() {
   vi.resetModules();
   const { installScreenHistory } = await import("@/lib/back");
   uninstall = installScreenHistory();
-  const { default: App } = await import("@/App");
+  const { default: App, ROUTES } = await import("@/App");
+  // The screens are files of their own, fetched once the app is idle
+  // (lib/lazyRoute); here they are fetched first, so what is pinned is
+  // where Back goes and not how long a busy machine takes to import a file.
+  await Promise.all(Object.values(ROUTES).map((r) => r.preload()));
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);

@@ -18,6 +18,16 @@
  * open dialog, the screen's own back, the previous screen — see lib/back).
  * With nowhere left to go, the app goes to the background, as Android apps
  * do — never quit from the middle of a screen.
+ *
+ * The system's bars (installSystemBars, which also runs on the web). The
+ * shells draw the page under the status bar, and the clock and battery are
+ * drawn in whatever colour the SYSTEM thinks fits: by default the phone's
+ * own light or dark setting. A seller with a dark phone who picked the
+ * light theme in the app got white status icons on a cream page — no clock
+ * at all — and the reverse in the other case. So the bars follow the app's
+ * theme instead, every time it changes. On the web the same colour goes in
+ * the theme-color meta, which tints Android Chrome's address bar and an
+ * installed web app's status bar.
  */
 import { isNative, nativePlatform, openExternal } from "@/lib/platform";
 import { handleBack } from "@/lib/back";
@@ -78,4 +88,52 @@ export function installNativeShell(win = window) {
     win.open = original;
     listener?.then((l) => l?.remove?.());
   };
+}
+
+// The page's own background in each theme (styles/tokens.css, --bg), for
+// a document whose stylesheet has not loaded yet.
+const PAGE = { light: "#f8f3e7", dark: "#101a2e" };
+
+/** Keep the system's bars on the app's theme: the theme-color meta on the
+ *  web and in the shells, and the bars' content style in the shells (dark
+ *  icons on the light theme, light icons on the dark one). Follows the
+ *  `dark` class on <html>, which is the theme. Call once, before the first
+ *  render. Returns an uninstaller (for tests). */
+export function installSystemBars(win = window) {
+  const doc = win.document;
+  const root = doc.documentElement;
+  let shown = null;
+  const apply = () => {
+    const dark = root.classList.contains("dark");
+    if (dark === shown) return;
+    shown = dark;
+    let colour = "";
+    try {
+      colour = win.getComputedStyle(root).getPropertyValue("--bg").trim();
+    } catch (e) { /* no styles yet: the constant below */ }
+    let meta = doc.querySelector('meta[name="theme-color"]');
+    if (!meta) {
+      meta = doc.createElement("meta");
+      meta.setAttribute("name", "theme-color");
+      doc.head.appendChild(meta);
+    }
+    meta.setAttribute("content", colour || (dark ? PAGE.dark : PAGE.light));
+    if (!isNative()) return;
+    // "DARK" is light content for a dark background (Capacitor's naming).
+    const style = dark ? "DARK" : "LIGHT";
+    const plugins = win.Capacitor?.Plugins || {};
+    // SystemBars is Capacitor 8's own; StatusBar is the older plugin, used
+    // if a build ever carries it. Neither may refuse the app its start.
+    for (const bars of [plugins.SystemBars, plugins.StatusBar]) {
+      try {
+        Promise.resolve(bars?.setStyle?.({ style })).catch(() => {});
+      } catch (e) { /* the system's default stays */ }
+    }
+  };
+  apply();
+  const Observer = win.MutationObserver;
+  if (!Observer) return () => {};
+  const watch = new Observer(apply);
+  watch.observe(root, { attributes: true, attributeFilter: ["class"] });
+  return () => watch.disconnect();
 }

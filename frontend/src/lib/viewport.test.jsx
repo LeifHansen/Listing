@@ -147,6 +147,27 @@ describe("keyboardState", () => {
     })).toEqual({ open: false, inset: 0 });
   });
 
+  it("a page zoomed in is not a keyboard, however much of it is out of view", () => {
+    // At 200% text on a 320px phone a word too long for its card makes the
+    // page 358px wide; the browser widens the layout to fit (358 x 636) and
+    // shows 320 x 568 of it. Pinch-zoom shows a smaller part still.
+    expect(keyboardState({
+      layoutHeight: 636, layoutWidth: 358, baseline: 636,
+      visual: { width: 320, height: 568, offsetTop: 0 }, typing: false,
+    })).toEqual({ open: false, inset: 0 });
+    expect(keyboardState({
+      layoutHeight: 844, layoutWidth: 390, baseline: 844,
+      visual: { width: 195, height: 422, offsetTop: 0 }, typing: true,
+    })).toEqual({ open: false, inset: 0 });
+  });
+
+  it("a keyboard over a zoomed-in page is still a keyboard", () => {
+    expect(keyboardState({
+      layoutHeight: 636, layoutWidth: 358, baseline: 636,
+      visual: { width: 320, height: 268, offsetTop: 0 }, typing: true,
+    })).toEqual({ open: true, inset: 368 });
+  });
+
   it("works without a visual viewport at all", () => {
     expect(keyboardState({ layoutHeight: 500, baseline: 800, visual: null, typing: true }))
       .toEqual({ open: true, inset: 0 });
@@ -207,6 +228,18 @@ describe("installViewport", () => {
     window.dispatchEvent(new Event("resize"));
     await frame();
     expect(open()).toBe(false);
+  });
+
+  it("keeps the tab bar when large text makes the page wider than the screen", async () => {
+    // What a 320px phone at 200% text reports once a word on Home is too
+    // long for its card: a layout widened to 358 x 636, a view of 320 x 568.
+    const visual = fakeVisual(568);
+    visual.width = 320;
+    screen({ height: 636, width: 358, visual });
+    uninstall = installViewport();
+    await frame();
+    expect(open()).toBe(false);
+    expect(inset()).toBe("0px");
   });
 
   it("believes the shell when it announces the keyboard first", async () => {
@@ -317,6 +350,20 @@ describe("a full-screen flow", () => {
     const view = render(<Flow open />);
     expect(root().getAttribute("data-nav")).toBe("hidden");
     view.unmount();
+    expect(root().hasAttribute("data-nav")).toBe(false);
+  });
+
+  it("keeps the bars aside until every flow that asked has closed", () => {
+    // The shell asks for the editor and a screen may ask for a flow of its
+    // own (a conversation): the first to close must not bring the bars back
+    // over the other.
+    const shell = render(<Flow open />);
+    const screen = render(<Flow open />);
+    shell.rerender(<Flow open={false} />);
+    expect(root().getAttribute("data-nav")).toBe("hidden");
+    screen.unmount();
+    expect(root().hasAttribute("data-nav")).toBe(false);
+    shell.unmount();
     expect(root().hasAttribute("data-nav")).toBe(false);
   });
 });

@@ -8,8 +8,10 @@ import { installAppLifecycle } from "@/lib/appLifecycle";
 import { installClientErrorReporting } from "@/lib/clientErrors";
 import { installConnectivity } from "@/lib/connectivity";
 import { installScreenHistory } from "@/lib/back";
-import { installNativeShell } from "@/lib/nativeShell";
+import { installScrollMemory } from "@/lib/scrollMemory";
+import { installNativeShell, installSystemBars } from "@/lib/nativeShell";
 import { installStaleBuildReload } from "@/lib/staleBuild";
+import { onlyPreloading } from "@/lib/lazyRoute";
 import { installTextScale } from "@/lib/textScale";
 import { installViewport } from "@/lib/viewport";
 
@@ -21,11 +23,18 @@ import { installViewport } from "@/lib/viewport";
 installClientErrorReporting();
 // Back goes to the previous screen, not out of the app (lib/back).
 installScreenHistory();
+// Each screen's scroll position, kept by the app rather than the browser
+// (lib/scrollMemory).
+installScrollMemory();
 // The shell's links and Android's back button (a no-op on the web; see
 // lib/nativeShell).
 installNativeShell();
-// A screen loaded on first use whose file a deploy replaced (lib/staleBuild).
-installStaleBuildReload();
+// The status bar's icons, and the browser's bar colour, on the app's theme
+// rather than the phone's (lib/nativeShell).
+installSystemBars();
+// A screen loaded on first use whose file a deploy replaced (lib/staleBuild);
+// not one fetched ahead of time that nobody is waiting for (lib/lazyRoute).
+installStaleBuildReload(window, { onlyPreloading });
 // The phone's text-size setting, before anything is drawn at the wrong size
 // (a no-op on the web; see lib/textScale).
 installTextScale();

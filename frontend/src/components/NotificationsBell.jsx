@@ -5,6 +5,7 @@ import { cn, timeAgo } from "@/lib/utils";
 import { useApp } from "@/store";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { useBackButton } from "@/lib/back";
 
 // The list itself, shared by the desktop dropdown and the phone's sheet.
 function NotificationList({ notifications, onPick, className }) {
@@ -21,42 +22,44 @@ function NotificationList({ notifications, onPick, className }) {
       </p>
     );
   }
+  // The whole row is the button. It used to be the title and body only, a
+  // box as tall as two lines of small text with the time and the icon
+  // outside it: on a phone, a tap on either half missed.
   return (
     <ul className={cn("divide-y divide-line", className)}>
       {items.map((n) => (
-        <li
-          key={n.id}
-          className={cn("flex gap-3 px-4 py-3", !n.read && "bg-blue-soft/40")}
-        >
-          <span className={cn(
-            "grid place-items-center size-9 rounded-[12px] shrink-0 mt-0.5",
-            n.kind === "sold" ? "bg-green-soft text-success-ink" : "bg-blue-soft text-blue-ink",
-          )}>
-            <PartyPopper size={17} aria-hidden />
-          </span>
-          <div className="min-w-0 flex-1">
-            <button
-              type="button"
-              className="block w-full text-left cursor-pointer"
-              onClick={() => onPick(n)}
-            >
+        <li key={n.id}>
+          <button
+            type="button"
+            className={cn(
+              "flex w-full min-h-14 gap-3 px-4 py-3 text-left cursor-pointer transition-colors",
+              "hover:bg-bg-sunken/60 focus-visible:outline-none focus-visible:bg-bg-sunken",
+              !n.read && "bg-blue-soft/40",
+            )}
+            onClick={() => onPick(n)}
+          >
+            <span aria-hidden className={cn(
+              "grid place-items-center size-9 rounded-[12px] shrink-0 mt-0.5",
+              n.kind === "sold" ? "bg-green-soft text-success-ink" : "bg-blue-soft text-blue-ink",
+            )}>
+              <PartyPopper size={17} aria-hidden />
+            </span>
+            <span className="min-w-0 flex-1">
               <span className="block font-semibold text-13 text-ink truncate bigtext:whitespace-normal">
                 {n.title}
               </span>
               <span className="block text-12 text-ink-secondary leading-snug mt-0.5">
                 {n.body}
               </span>
-            </button>
-            <div className="mt-1.5 flex items-center gap-2">
-              <span className="text-11 text-ink-faint"
+              <span className="block mt-1.5 text-11 text-ink-faint"
                 title={n.created_at || undefined}>
                 {timeAgo(n.created_at)}
               </span>
-            </div>
-          </div>
-          {!n.read && (
-            <span aria-hidden className="size-2 rounded-full bg-blue shrink-0 mt-2" />
-          )}
+            </span>
+            {!n.read && (
+              <span aria-hidden className="size-2 rounded-full bg-blue shrink-0 mt-2" />
+            )}
+          </button>
         </li>
       ))}
     </ul>
@@ -95,6 +98,16 @@ export function NotificationsBell({ sheet = false }) {
       window.removeEventListener("keydown", onKey);
     };
   }, [open, sheet]);
+
+  // Back puts the desktop dropdown away before it changes the screen under
+  // it (the panel used to stay open over the previous screen). Above the
+  // editor's own Back (10), like a menu. The phone's sheet is a dialog, and
+  // Back already closes dialogs first.
+  useBackButton(() => {
+    if (!open || sheet) return false;
+    setOpen(false);
+    return true;
+  }, 20);
 
   if (!user) return null;
   const { unread } = notifications;
