@@ -848,9 +848,11 @@ def _attempt_marks(outcome: PublishOutcome, attempt: Optional[dict],
 
 
 UNCONFIRMED_TITLE = "We could not confirm what eBay did"
-# No "Check again" here: no client has that button yet (there is no
-# reconcile route), and a sentence pointing at a control that is not on the
-# screen leaves the seller hunting for it instead of checking eBay.
+# No "Check again" here, though this build's clients draw that button beside
+# it (POST /api/listings/{id}/reconcile): the apps already installed show
+# this same sentence and have no such button, and a sentence pointing at a
+# control that is not on the screen leaves the seller hunting for it instead
+# of checking eBay.
 UNCONFIRMED_MESSAGE = (
     "We still can't confirm whether eBay listed this, so we haven't sent it "
     "again. Check for this item in your eBay listings before you try again.")
@@ -943,6 +945,194 @@ def _create_once(ctx: PublishContext, creds: dict, listing: Listing,
 
 def _settled(attempt: Optional[dict], state: str) -> Optional[dict]:
     return {**attempt, "state": state} if attempt else None
+
+
+def _promote_created(session_id: str, listing: Listing, creds: dict,
+                     uid: Optional[str], item_id: str,
+                     base: Optional[dict]) -> Optional[dict]:
+    """Promote a listing this app has just put on eBay, when the seller asked
+    for it (the editor's toggle) or the account auto-promotes; None when
+    neither. A first publish and a check that found a lost create on eBay
+    both end here, so a listing found later gets what the press of Publish
+    asked for, not a quieter version of it."""
+    auto_on, account_rate = auto_promote_settings(uid)
+    if not (listing.promote or auto_on):
+        return None
+    status = promote(
+        session_id, listing, creds,
+        # The listing's own rate when the seller set one; else the account
+        # rate from Settings for an auto-promoted listing; else None, and
+        # promote() asks eBay.
+        rate=(listing.ad_rate_percent
+              or (None if listing.promote else account_rate)),
+        ebay_listing_id=item_id,
+        # Read BEFORE promote() sets it: the per-listing toggle is the
+        # seller's own choice, made beside a rate slider and a fee preview.
+        # Without it, everything auto-promote touched would look like an
+        # explicit request.
+        chosen_by_seller=bool(listing.promote))
+    # promote() records the rate it actually used on the listing.
+    _write_changes(session_id, base, listing.model_dump(), "published", uid)
+    return status
+
+
+# What a check of a doubtful publish says. Each one names what the seller
+# can do next, and none of them says to publish again unless eBay has said
+# the listing is not there.
+CHECK_LIVE_MESSAGE = "Found it: this listing is live on eBay."
+CHECK_ABSENT_MESSAGE = (
+    "eBay doesn't have this listing, so the earlier publish didn't go "
+    "through. You can publish it again.")
+CHECK_EARLY_MESSAGE = (
+    "eBay doesn't show this listing yet, but a new listing can take a couple "
+    "of minutes to appear. Check again shortly — don't publish it again yet.")
+CHECK_FAILED_MESSAGE = (
+    "We couldn't get an answer from eBay just now. Check again in a minute, "
+    "or look for this item in your eBay listings.")
+CHECK_AUCTION_MESSAGE = (
+    "We can't look up an auction on eBay from here yet. Look for this item "
+    "in your eBay listings before you publish it again.")
+CHECK_NOT_CONNECTED_MESSAGE = (
+    "We couldn't reach your eBay account to check. Reconnect eBay in "
+    "Settings, then check again.")
+CHECK_NOTHING_OPEN_MESSAGE = "Nothing about this listing is waiting on eBay."
+
+
+def reconcile(session_id: str, uid: Optional[str],
+              creds: Optional[dict]) -> dict:
+    """Check a create whose outcome is in doubt, and send nothing.
+
+    What "Check again" asks, behind a publish that came back unconfirmed.
+    The ledger's open attempt for this listing is put to eBay by the SKU it
+    travelled under (publish_attempts.check_open, the same check a publish
+    makes before it may send), and the answer is what came of it:
+
+      confirmed  eBay has it. The record now names that item, exactly as a
+                 publish that found it would have written it.
+      failed     eBay says it is not there, and the create is old enough for
+                 that to be believed. Nothing was made; a publish may go.
+      unknown    still can't tell: too soon to believe an absence, eBay
+                 could not be asked, or it is an auction (no SKU).
+      pending    a create for this listing is still on its way out.
+      none       nothing was in doubt; `status` is the record's own.
+
+    Under the listing's publish lock, like a publish: the two cannot
+    interleave, so whichever goes second reads what the first settled. A
+    pending attempt seen here is therefore not this process's own.
+
+    RAISES db.StorageUnavailable when the record or the ledger cannot be
+    read: nothing was asked or written, and the route answers 503.
+    """
+    with publish_guard.session_lock(session_id):
+        return _reconcile_locked(session_id, uid, creds)
+
+
+def _check_body(state: str, message: str, **extra) -> dict:
+    return {"marketplace": "ebay", "state": state, "message": message,
+            "published": state == "confirmed", **extra}
+
+
+def _reconcile_locked(session_id: str, uid: Optional[str],
+                      creds: Optional[dict]) -> dict:
+    fresh = db.get_listing(session_id) if db.enabled() else None
+    if not fresh:
+        return _check_body("none", CHECK_NOTHING_OPEN_MESSAGE)
+    stored = fresh.get("listing") or {}
+    attempt = db.open_publish_attempt(session_id, "ebay")
+    if attempt is None:
+        return _nothing_open(session_id, fresh, uid)
+    listing = Listing(**stored)
+    key = attempt.get("remote_key") or publish_guard.idempotency_key(session_id)
+    if creds:
+        lookup = _ebay_lookup(creds["access_token"], listing, key)
+    else:
+        def lookup(_attempt: dict) -> tuple:
+            return ("error", "eBay is not connected.")
+    gate = publish_attempts.check_open(attempt, lookup, uid)
+    attempt_id = attempt.get("id") or ""
+    if gate.action == "adopt":
+        return _adopt_found(session_id, fresh, listing, creds, uid, gate)
+    if gate.action == "send":
+        # Absent, and old enough to believe: check_open settled it failed
+        # and took the mark off the record. Nothing is sent from here; the
+        # seller's next Publish is a new create.
+        log.info("reconcile: %s is not on eBay; the attempt is settled",
+                 session_id)
+        return _check_body("failed", CHECK_ABSENT_MESSAGE, lookup="absent",
+                           attempt_id=attempt_id)
+    if gate.state == "pending":
+        return _check_body("pending", STILL_SENDING_MESSAGE,
+                           attempt_id=attempt_id, retry_after=30)
+    if gate.lookup == "early":
+        wait = publish_attempts.SETTLE_WINDOW_S - publish_attempts._age_s(attempt)
+        return _check_body("unknown", CHECK_EARLY_MESSAGE, lookup="early",
+                           attempt_id=attempt_id,
+                           retry_after=int(max(10, min(wait, 120))))
+    if not creds:
+        message = CHECK_NOT_CONNECTED_MESSAGE
+    elif _is_auction(listing):
+        message = CHECK_AUCTION_MESSAGE
+    else:
+        message = CHECK_FAILED_MESSAGE
+    return _check_body("unknown", message, lookup=gate.lookup or "error",
+                       attempt_id=attempt_id, retry_after=60)
+
+
+def _nothing_open(session_id: str, fresh: dict, uid: Optional[str]) -> dict:
+    """The answer when no create is in doubt: what the record says, and the
+    last attempt's verdict when it was "not on eBay". A mark the record
+    still carries with nothing open behind it (a copy whose clearing write
+    did not land) is taken off, so the card stops saying "check first"."""
+    stored = fresh.get("listing") or {}
+    entry = ((stored.get("marketplaces") or {}).get("ebay") or {})
+    latest = next((a for a in db.publish_attempts_for(session_id, limit=10)
+                   if a.get("marketplace") == "ebay"), None)
+    if entry.get("attempt_state"):
+        publish_attempts.mark_listing(
+            session_id, "ebay",
+            {**(latest or {}), "state": (latest or {}).get("state") or "failed"},
+            uid)
+    item_id = publish_guard.stored_item_id(fresh)
+    status = fresh.get("status") or ""
+    if item_id and status in ("published", "live"):
+        return _check_body("confirmed", CHECK_LIVE_MESSAGE, listing_id=item_id,
+                           url=stored.get("view_url")
+                           or f"https://www.ebay.com/itm/{item_id}",
+                           status=status)
+    if latest and latest.get("state") == "failed" and not item_id:
+        return _check_body("failed", CHECK_ABSENT_MESSAGE,
+                           attempt_id=latest.get("id") or "", status=status)
+    return _check_body("none", CHECK_NOTHING_OPEN_MESSAGE, status=status)
+
+
+def _adopt_found(session_id: str, fresh: dict, listing: Listing,
+                 creds: Optional[dict], uid: Optional[str], gate) -> dict:
+    """eBay has the listing the lost create made: write it down the way a
+    publish that found it does (see _create_once and the create path), and
+    promote it if the publish would have."""
+    item_id = gate.item_id
+    view = f"https://www.ebay.com/itm/{item_id}"
+    listing_sync.adopt_created(listing, item_id, creds, view_url=view)
+    recorded = _record_published(session_id, listing.model_dump(),
+                                 "published", uid, base=fresh)
+    publish_attempts.mark_listing(session_id, "ebay", gate.attempt, uid)
+    try:
+        storage.save_listing(session_id, listing)
+    except Exception as exc:  # noqa: BLE001 - the row is the truth
+        log.warning("reconcile: disk mirror not updated for %s: %s",
+                    session_id, exc)
+    log.info("reconcile: %s found on eBay as %s; adopted", session_id, item_id)
+    body = _check_body("confirmed", CHECK_LIVE_MESSAGE, lookup="found",
+                       listing_id=item_id, url=_view_url(listing, item_id),
+                       attempt_id=(gate.attempt or {}).get("id") or "",
+                       adopted=True, status="published",
+                       **({} if recorded else {"record_warning": RECORD_WARNING}))
+    if creds:
+        promoted = _promote_created(session_id, listing, creds, uid, item_id,
+                                    fresh)
+        if promoted is not None:
+            body["promote_status"] = promoted
+    return body
 
 
 def _stamp_owner(listing: Listing, creds: Optional[dict]) -> None:
@@ -1481,24 +1671,10 @@ class EbayProvider:
                                   if not res.get("already_listed") else
                                   "This listing was already live on eBay — "
                                   "reusing it instead of posting a duplicate.")}
-            auto_on, account_rate = auto_promote_settings(ctx.uid)
-            if listing.promote or auto_on:
-                result["promote_status"] = promote(
-                    session_id, listing, creds,
-                    # The listing's own rate when the seller set one; else
-                    # the account rate from Settings for an auto-promoted
-                    # listing; else None, and promote() asks eBay.
-                    rate=(listing.ad_rate_percent
-                          or (None if listing.promote else account_rate)),
-                    ebay_listing_id=res["listing_id"],
-                    # Read BEFORE promote() sets it: the per-listing toggle is
-                    # the seller's own choice, made beside a rate slider and a
-                    # fee preview. Without it, everything auto-promote touched
-                    # would look like an explicit request.
-                    chosen_by_seller=bool(listing.promote))
-                # promote() records the rate it actually used on the listing.
-                _write_changes(session_id, prev_rec, listing.model_dump(),
-                               "published", ctx.uid)
+            promoted = _promote_created(session_id, listing, creds, ctx.uid,
+                                        str(res["listing_id"]), prev_rec)
+            if promoted is not None:
+                result["promote_status"] = promoted
             log.info("trading publish ok: session=%s item=%s adopted=%s",
                      session_id, res["listing_id"],
                      bool(res.get("already_listed")))

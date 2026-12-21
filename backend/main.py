@@ -15627,6 +15627,52 @@ def publish(req: PublishRequest, request: Request,
     return JSONResponse(_publish_body(outcomes, req.mode))
 
 
+@app.post("/api/listings/{listing_id}/reconcile")
+def reconcile_listing(listing_id: str, request: Request) -> dict:
+    """Check a publish whose outcome is in doubt, and send nothing.
+
+    The "Check again" behind a publish that came back unconfirmed: the open
+    attempt in the ledger is put to eBay by the SKU it travelled under, and
+    the answer says what came of it -- `state` "confirmed" (eBay has it, and
+    the record now names that item), "failed" (eBay says it isn't there; a
+    publish may go), "unknown" (still can't tell, `retry_after` says when to
+    ask again), "pending" (a create is still on its way) or "none" (nothing
+    was in doubt). See ebay_provider.reconcile.
+
+    Never creates, revises or ends anything on eBay. eBay only: Etsy and
+    Depop keep no attempt ledger yet (PB-06), and stay switched off in
+    production until they do.
+
+    The record as it is afterwards rides along (`listing`, `status`, `rev`,
+    `updated_at`), so the editor holding it can carry on from the new
+    revision instead of meeting its own check as a conflict.
+    """
+    _owned_listing(listing_id, request)
+    uid = deps.uid(request)
+    bucket = f"reconcile:{uid or deps.limit_client(request)}"
+    if not ratelimit.check(bucket, max_attempts=ratelimit.RECONCILE_MAX_CALLS):
+        raise deps.too_many(
+            "That's a lot of checks in a short time. Wait a few minutes, "
+            "then check again.",
+            ratelimit.retry_after(bucket,
+                                  max_attempts=ratelimit.RECONCILE_MAX_CALLS))
+    provider = marketplaces.get("ebay")
+    body = ebay_provider.reconcile(listing_id, uid, provider.creds_for(uid))
+    if body.get("adopted"):
+        # The publish this check settled is live after all: whatever refusal
+        # the listing still carries from an earlier press is history.
+        _record_publish_verdict(
+            listing_id, uid,
+            [PublishOutcome(ok=True, status="published",
+                            listing_id=body.get("listing_id") or "")], "live")
+    rec = db.get_listing(listing_id) or {}
+    if rec:
+        body.update(listing=rec.get("listing") or {},
+                    status=rec.get("status") or "",
+                    **listing_writes.revision_of_record(rec))
+    return body
+
+
 @app.post("/api/ebay/end-listing")
 def end_listing(req: SessionOnlyRequest, request: Request) -> dict:
     """End (withdraw) this session's live eBay listing, and settle the record.

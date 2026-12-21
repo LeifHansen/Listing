@@ -75,6 +75,12 @@ CUTOUT_APPLY_MAX_CALLS = 600
 # (/api/cutout/cloud). A paid call, per seller, on top of the token charge
 # and the monthly count -- the same ceiling as the studio's.
 CUTOUT_CLOUD_MAX_CALLS = 120
+# "Check again" on a publish eBay never confirmed
+# (/api/listings/{id}/reconcile): one GetItem on the seller's own token per
+# press. Per seller. A batch that lost its answers can leave a screenful of
+# listings to check, which this clears with room to spare; a client looping
+# on the button is stopped long before eBay's call allowance notices.
+RECONCILE_MAX_CALLS = 60
 # The card panel's routes (/api/cards/*): each may ask PSA, a catalogue or
 # eBay's comps. Per seller; far above a seller working through a binder, far
 # below a client looping on the certificate lookup -- PSA's own daily budget
