@@ -118,22 +118,34 @@ def charge_ai(request: Request, feature: str, units: int = 1):
 
 
 def client_ip(request: Request) -> str:
-    """The caller's IP. Fly puts the real client in Fly-Client-IP; uvicorn
-    runs with --proxy-headers so request.client is already the forwarded
-    address, but the explicit header is the one Fly guarantees."""
-    return (request.headers.get("Fly-Client-IP")
-            or (request.client.host if request.client else "?"))
+    """The caller's address, as the limits and the audit log know it.
+
+    On Fly the edge writes the real client into Fly-Client-IP. Anywhere else
+    nobody writes that header but the caller, so it is believed only when
+    config.ON_FLY says Fly is in front; otherwise every per-address limit was
+    one header away from meaning nothing (thirty logins, thirty "addresses").
+    request.client is not the answer on Fly either: uvicorn runs with
+    --forwarded-allow-ips='*' and fills it from the FIRST X-Forwarded-For
+    entry, which the client can send.
+    """
+    from .. import config
+
+    if config.ON_FLY:
+        forwarded = (request.headers.get("Fly-Client-IP") or "").strip()
+        if forwarded:
+            return forwarded
+    return request.client.host if request.client else "?"
 
 
 _TOO_MANY = "Too many attempts. Wait a few minutes and try again."
 
 
 def _limit_client(ip: str) -> str:
-    """The client an auth limit counts: the address, or for IPv6 its /64.
+    """The client a limit counts: the address, or for IPv6 its /64.
 
     One subscriber is handed a whole /64, so keyed per address an attacker
-    rotating through it was 2^64 clients with ten guesses each. Only the auth
-    buckets group this way; everything else keeps the exact address.
+    rotating through it was 2^64 clients with ten guesses each -- and 2^64
+    fresh keys for any limit keyed on the address (see limit_client).
     """
     try:
         addr = ipaddress.ip_address(ip)
@@ -144,12 +156,30 @@ def _limit_client(ip: str) -> str:
     return ip
 
 
-def rate_limit_auth(request: Request, bucket: str) -> None:
-    """429 when one client floods an auth endpoint (see backend/ratelimit)."""
-    ip = client_ip(request)
-    if not ratelimit.check(f"{bucket}:{_limit_client(ip)}"):
-        log.warning("auth: rate limited %s from %s", bucket, ip)
-        raise HTTPException(429, _TOO_MANY)
+def limit_client(request: Request) -> str:
+    """The caller, as every per-address limit must key it: client_ip with
+    IPv6 grouped by /64. A limit keyed on client_ip itself is a limit one
+    subscriber can step around (tests/test_every_address_limit_counts_a_v6_
+    block_as_one_client.py)."""
+    return _limit_client(client_ip(request))
+
+
+def too_many(message: str, retry_after: int) -> HTTPException:
+    """A 429 that says when to come back (Retry-After, whole seconds)."""
+    return HTTPException(429, message,
+                         headers={"Retry-After": str(max(1, retry_after))})
+
+
+def rate_limit_auth(request: Request, bucket: str,
+                    max_attempts: Optional[int] = None) -> None:
+    """429 when one client floods an auth endpoint (see backend/ratelimit).
+    `max_attempts`: the bucket's own ceiling, when not ratelimit's default."""
+    key = f"{bucket}:{limit_client(request)}"
+    if not ratelimit.check(key, max_attempts=max_attempts):
+        log.warning("auth: rate limited %s from %s", bucket,
+                    client_ip(request))
+        raise too_many(_TOO_MANY, ratelimit.retry_after(
+            key, max_attempts=max_attempts))
 
 
 def _account_key(bucket: str, account: str) -> str:
@@ -166,17 +196,25 @@ def refuse_if_account_resting(bucket: str, account: str) -> None:
     would answer the question the login error is careful never to answer.
     Checked BEFORE the password, so a resting account costs no bcrypt.
     """
-    if not ratelimit.allowed(_account_key(bucket, account),
-                             max_attempts=ratelimit.ACCOUNT_MAX_FAILURES):
+    key = _account_key(bucket, account)
+    if not ratelimit.allowed(key, max_attempts=ratelimit.ACCOUNT_MAX_FAILURES):
         log.warning("auth: %s resting for one account after repeated "
                     "failures", bucket)
-        raise HTTPException(429, _TOO_MANY)
+        raise too_many(_TOO_MANY, ratelimit.retry_after(
+            key, max_attempts=ratelimit.ACCOUNT_MAX_FAILURES))
 
 
 def note_account_failure(bucket: str, account: str) -> None:
     """Count one failed attempt against `account` (see the function above)."""
     ratelimit.check(_account_key(bucket, account),
                     max_attempts=ratelimit.ACCOUNT_MAX_FAILURES)
+
+
+def forgive_account(bucket: str, account: str) -> None:
+    """Forget the failures counted against `account`: for when its owner has
+    just proved who they are some other way (a reset link from its mail),
+    so a stranger's guessing at the old password does not keep them out."""
+    ratelimit.forget(_account_key(bucket, account))
 
 
 def page_cursor(stamp: Optional[str], row_id: Optional[str]) -> Optional[str]:
@@ -283,3 +321,62 @@ def support_reference() -> str:
 # share it; handlers call it by this name, which is the one a test patches
 # to keep that work from starting.
 in_background = background.run_in_background
+
+
+# --- ai-guard: the AI gate ---------------------------------------------------
+# One gate in front of every route that sends a seller's photos or words to an
+# AI provider (Anthropic, Google's Gemini, Google Search through SerpApi). It
+# holds whatever TOKENS_ENABLED says: billing is the price, this is who may
+# ask at all and how much. The refusals are BACKEND section 4's contract:
+#   401 {"code": "login_required"}
+#   503 {"code": "ai_paused"}             (operator switch or monthly budget)
+#   428 {"code": "ai_consent_required", "consent": {version, recipients, ...}}
+#   429 {"code": "ai_rate_limited"}       with Retry-After
+# each with a `detail` sentence a seller can act on, which is all an app built
+# before the codes existed reads. The token charge (charge_ai) still follows
+# the gate where a route bills.
+
+def ai_gate(request: Request, cls: str, units: int = 1) -> Optional[str]:
+    """Admit `units` of `cls` work (config.AI_LIMITS) for this caller, or
+    raise the refusal. Returns the seller's id: None only on a server with
+    no accounts where the local-development switch lets AI run anyway.
+
+    Order: signed in, not paused, a current AI agreement, within the
+    address's and the seller's limits and the providers' queues. A route
+    whose units are known only after reading its body (a pile of photos)
+    calls this once it knows them; services/body_limit has already run the
+    first three steps before the body was read."""
+    from ..services import ai_guard
+
+    user_id = uid(request)
+    ai_guard.admit_caller(user_id, limit_client(request), cls, units)
+    return user_id
+
+
+def ai_allowed(user_id: Optional[str]) -> bool:
+    """For work running outside a request (a job thread): whether this
+    seller's content may still go to a provider now -- not paused, agreement
+    still current. A revoke or a pause seen here stops the job at its next
+    item instead of after the whole batch."""
+    from ..services import ai_guard
+
+    return ai_guard.may_send(user_id)
+
+
+async def ai_screen(request: Request, photos: int) -> bool:
+    """For a plain upload, which asks nothing of AI and is never refused for
+    it: whether its photo pass may still show the photos to the orientation
+    screen (a seller who has agreed, within the photo_pass limit). On yes,
+    the rest of this request's photo pass may screen. Awaited by the async
+    handler itself, so the permission lands in the handler's own context,
+    which the threadpool then copies into the pass."""
+    from starlette.concurrency import run_in_threadpool
+
+    from ..services import ai_guard
+
+    user_id = await run_in_threadpool(uid, request)
+    allowed = await run_in_threadpool(ai_guard.may_screen, user_id,
+                                      limit_client(request), photos)
+    if allowed:
+        ai_guard.let_the_photo_pass_screen(user_id)
+    return allowed

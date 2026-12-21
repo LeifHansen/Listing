@@ -85,6 +85,9 @@ from .routers import (admin as admin_routes, auth as auth_routes, deps,
 from .routers import connect as connect_routes
 from .services import connect_result
 
+from .routers import ai_consent as ai_consent_routes
+from .services import ai_guard, body_limit
+
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
@@ -170,30 +173,42 @@ async def _lifespan(_app: FastAPI):
 app = FastAPI(title="Thryft Shop", lifespan=_lifespan,
               docs_url=None, redoc_url=None, openapi_url=None)
 
+# The response headers the app shells may READ. X-Request-Id first: without
+# it a crash reported from the native app would carry no reference and could
+# not be joined to the request that caused it. The three that follow are the
+# CSV export's: the filename it should be saved under, and whether the store
+# was bigger than one download may carry — a warning the native app would
+# otherwise be unable to see, leaving a short file looking like a whole one.
+#
+# X-Source-Sha256 is the photo studio's: which exact bytes a background mask
+# was computed from, so a cutout made on the device is never pasted onto a
+# photo that changed in the meantime (see /api/image/file).
+#
+# Retry-After is on every refusal that says when to come back (the AI gate,
+# the upload throttle, the login limiter); the app waits that long.
+#
+# _unhandled below sends the same list on a crash, which no middleware sees.
+_EXPOSED_HEADERS = ("X-Request-Id", "Content-Disposition", "X-Export-Total",
+                    "X-Export-Truncated", "X-Source-Sha256", "X-Photo-Kind",
+                    "Retry-After")
+
 # The iOS/Android shell bundles the web build (guideline 4.2 forbids a bare
 # remote-webview app), so its pages live on capacitor://localhost and call
 # this API cross-origin with a Bearer token. Only those app origins are
-# allowed; no credentials mode, since the shell never uses the cookie.
+# allowed (auth.native_origins); no credentials mode, since the shell never
+# uses the cookie.
+#
+# Request intake first (services/body_limit): the body ceilings, the upload
+# throttles and the header-only half of the AI gate, decided before a body is
+# read. Added before CORS so it sits inside it: its refusals carry the CORS,
+# security and request-id headers like every other answer.
+app.add_middleware(body_limit.BodyLimit, deps=deps)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[config.NATIVE_APP_ORIGIN, "capacitor://localhost",
-                   "https://localhost", "http://localhost"],
+    allow_origins=list(auth.native_origins()),
     allow_methods=["*"],
     allow_headers=["*"],
-    # Without this the Capacitor shell cannot READ the header, so a crash
-    # reported from the native app would carry no reference and could not be
-    # joined to the request that caused it. The three that follow are the CSV
-    # export's: the filename it should be saved under, and whether the store
-    # was bigger than one download may carry — a warning the native app would
-    # otherwise be unable to see, leaving a short file looking like a whole
-    # one.
-    #
-    # X-Source-Sha256 is the photo studio's: which exact bytes a background
-    # mask was computed from, so a cutout made on the device is never pasted
-    # onto a photo that changed in the meantime (see /api/image/file).
-    expose_headers=["X-Request-Id", "Content-Disposition",
-                    "X-Export-Total", "X-Export-Truncated", "X-Source-Sha256",
-                    "X-Photo-Kind"],
+    expose_headers=list(_EXPOSED_HEADERS),
     max_age=86400,
 )
 
@@ -323,6 +338,59 @@ _SECURITY_HEADERS = {
     "Permissions-Policy": ("camera=(self), microphone=(), geolocation=(), "
                            "payment=(), usb=(), interest-cohort=()"),
 }
+
+
+# Methods that change nothing here. Every marketplace's OAuth callback is one
+# of them (a top-level GET navigation back from the marketplace), and so is
+# every CORS preflight.
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+CROSS_SITE_REFUSED = ("This request came from a page that isn't Thryft Shop, "
+                      "so it was refused. Reload Thryft Shop and try again.")
+
+
+def _from_this_app(request: Request, origin: str) -> bool:
+    """Is `origin` one of this app's own pages?
+
+    The request's own host (whatever it was addressed to, on http or https:
+    a page served by this server, the Vite dev proxy, a self-hosted domain),
+    APP_ORIGINS (production's two hostnames) or an app shell. A browser sets
+    Origin and Host itself; a page cannot claim another site's."""
+    if origin in config.APP_ORIGINS or origin in auth.native_origins():
+        return True
+    scheme, _, host = origin.partition("://")
+    return (scheme in ("http", "https") and bool(host)
+            and host.lower() == request.headers.get("host", "").lower())
+
+
+@app.middleware("http")
+async def _refuse_cross_site_writes(request: Request, call_next):
+    """A write carried by the session cookie must come from this app's pages.
+
+    SameSite=Lax keeps an unrelated site's POST from carrying the cookie, but
+    a page on any host under the same registrable domain is the same SITE and
+    its POST does carry it -- the marketing site is on thryftshop.com. A form
+    or a body-less fetch from there could sign the seller out everywhere or
+    spend a connect ticket. So: a request with a method that can change
+    something, carrying the cookie and an Origin header, must come from
+    _from_this_app, or it is refused before any route runs.
+
+    Untouched, each pinned by test_a_cross_site_post_is_refused.py:
+    - GET, HEAD and OPTIONS: reads, preflights, OAuth callbacks;
+    - no session cookie: Bearer sessions (the app shells), the Stripe and
+      eBay webhooks (server to server), anonymous calls;
+    - no Origin header: not a browser, which sends one on every POST.
+
+    Registered before _security_headers, so that middleware wraps this one
+    and the refusal carries the same headers as every other answer."""
+    if (request.method not in _SAFE_METHODS
+            and auth.COOKIE_NAME in request.cookies):
+        origin = request.headers.get("origin")
+        if origin is not None and not _from_this_app(request, origin):
+            log.info("refused a cross-site %s %s from origin %.80r",
+                     request.method, request.url.path, origin)
+            return JSONResponse(status_code=403,
+                                content={"detail": CROSS_SITE_REFUSED})
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -498,6 +566,15 @@ async def _unhandled(request: Request, exc: Exception):
     for name, value in _SECURITY_HEADERS.items():
         response.headers.setdefault(name, value)
     response.headers.setdefault("X-Request-Id", reference)
+    # And the CORS ones, for the same reason. The app shells are this API's
+    # only cross-origin callers; without these the WebView reports the crash
+    # as a network failure and the reference above never reaches the seller
+    # it was written for.
+    origin = request.headers.get("origin")
+    if origin and origin in auth.native_origins():
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Expose-Headers"] = ", ".join(_EXPOSED_HEADERS)
+        response.headers.add_vary_header("Origin")
     return response
 
 
@@ -1006,6 +1083,10 @@ async def health() -> dict:
         "identify_provider": config.identify_provider(),
         "ebay_configured": config.ebay_ready(),
         "taxonomy_configured": config.taxonomy_ready(),
+        # Whether "Forgot password?" can mail a link, so the login screen
+        # offers only what works. Capability; the reasons stay in the admin
+        # diagnostics (mail_missing).
+        "account_recovery": config.mail_status()["configured"],
         # How long a listing of the seller's own is kept after it ends
         # without selling, before the sweep removes it. In the same category
         # as the booleans above -- something the app DOES, which the UI reads
@@ -1081,7 +1162,7 @@ async def client_error(request: Request) -> dict:
     except (TypeError, ValueError):
         return ok
 
-    ip = deps.client_ip(request)
+    ip = deps.limit_client(request)
     if not ratelimit.check(f"clienterr:{ip}",
                            max_attempts=config.CLIENT_ERROR_MAX_PER_WINDOW):
         return ok
@@ -4032,6 +4113,9 @@ def add_expert_knowledge(request: Request, payload: dict) -> dict:
             400, "Add a line about what this reference is for — it is the "
                  "part the AI treats as your instruction.")
 
+    # The page and the note go to the AI to be distilled: the AI gate.
+    deps.ai_gate(request, "fetch")
+
     # The scope is the server's to decide. See the note above this section.
     user = auth.current_user(request)
     wants_global = str(payload.get("scope") or "").strip().lower() == "global"
@@ -4093,9 +4177,10 @@ def refresh_expert_knowledge(request: Request, record_id: str) -> dict:
     else pays for."""
     uid = deps.uid(request)
     _owned_knowledge(record_id, uid)
-    if not ratelimit.check(f"reference:{deps.client_ip(request)}"):
+    if not ratelimit.check(f"reference:{deps.limit_client(request)}"):
         raise HTTPException(429, "Too many refreshes. Try again in a few "
                                  "minutes.")
+    deps.ai_gate(request, "fetch")
     run_in_background(_distill_reference_row, record_id)
     return {"ok": True, "status": "fetching"}
 
@@ -6338,6 +6423,7 @@ async def upload(
     pipeline: str = Form("false"),
     notes: str = Form(""),
     cutout: str = Form(""),
+    ai: str = Form(""),
 ) -> dict:
     """Accept images, optimize them, and return a session id.
 
@@ -6370,6 +6456,16 @@ async def upload(
     run_pipeline = _truthy(pipeline)
     if run_pipeline and not config.vision_ready():
         raise HTTPException(400, NO_VISION_BACKEND)
+    # The AI gate (deps.ai_gate). A pipeline upload is AI drafting and passes
+    # all of it (services/body_limit ran its first three steps before the
+    # body, when the query string asked for the pipeline). A plain upload
+    # asks nothing of AI and is never refused for it: its photo pass shows
+    # the photos to the orientation screen only for a seller who has agreed,
+    # within the photo_pass limit, and never with ai=off (the manual path).
+    if run_pipeline:
+        await run_in_threadpool(deps.ai_gate, request, "draft")
+    elif not ai_guard.manual(ai):
+        await deps.ai_screen(request, len(files))
     strip_bg = _truthy(remove_bg)
     device = _wants_device(cutout, strip_bg)
     # Uploading + optimizing stays free; background removal is switched on
@@ -6876,7 +6972,7 @@ def _studio_guard(request: Request) -> None:
     Photoroom request on the app's account, and the token charge and the
     monthly count both key on a seller, so a per-IP ceiling is what stops one
     client hammering it."""
-    ip = deps.client_ip(request)
+    ip = deps.limit_client(request)
     if not ratelimit.check(f"studio:{ip}", max_attempts=ratelimit.STUDIO_MAX_CALLS):
         log.warning("studio: rate limited %s", ip)
         raise HTTPException(
@@ -7272,7 +7368,7 @@ async def cutout_apply(
         raise HTTPException(400, "Lost track of which photo this is — reopen it.")
     await run_in_threadpool(deps.assert_session_owner, session_id, request)
     uid = await run_in_threadpool(deps.uid, request)
-    if not ratelimit.check(f"cutout-apply:{uid or deps.client_ip(request)}",
+    if not ratelimit.check(f"cutout-apply:{uid or deps.limit_client(request)}",
                            max_attempts=ratelimit.CUTOUT_APPLY_MAX_CALLS):
         raise HTTPException(429, "Too many cutouts at once — wait a moment "
                                  "and the rest will follow.")
@@ -7417,7 +7513,7 @@ async def cutout_cloud(
         raise HTTPException(400, "Lost track of which photo this is — reopen it.")
     await run_in_threadpool(deps.assert_session_owner, session_id, request)
     uid = await run_in_threadpool(deps.uid, request)
-    if not ratelimit.check(f"cutout-cloud:{uid or deps.client_ip(request)}",
+    if not ratelimit.check(f"cutout-cloud:{uid or deps.limit_client(request)}",
                            max_attempts=ratelimit.CUTOUT_CLOUD_MAX_CALLS):
         raise HTTPException(429, "Too many photo operations at once. Wait a "
                                  "moment and retry.")
@@ -7526,6 +7622,7 @@ def identify(session_id: str, request: Request) -> dict:
     names = storage.list_optimized(session_id)
     if not names:
         raise HTTPException(404, "No optimized images found for this session.")
+    deps.ai_gate(request, "draft")
     paths = [opt_dir / n for n in names]
     spent = deps.charge_ai(request, "identify")
     # Once per scan, as the identify job does: strategy, defaults and the
@@ -7608,6 +7705,7 @@ def autofill_specifics(session_id: str, req: PublishRequest, request: Request) -
         raise HTTPException(400, "Pick an eBay category first — specifics are per category.")
     if not config.taxonomy_ready():
         raise HTTPException(400, "eBay taxonomy not configured (need EBAY_CLIENT_ID/SECRET).")
+    deps.ai_gate(request, "text")
     try:
         aspects = taxonomy.item_aspects(listing.category_id).get("aspects", [])
     except Exception as exc:  # noqa: BLE001
@@ -7703,7 +7801,7 @@ def _taxonomy_guard(request: Request) -> None:
     ONE budget across all three: they draw on the same eBay allowance, so
     metering them separately would let a caller spend it three times over.
     """
-    ip = deps.client_ip(request)
+    ip = deps.limit_client(request)
     if not ratelimit.check(f"taxonomy:{ip}",
                            max_attempts=ratelimit.TAXONOMY_MAX_CALLS):
         log.warning("taxonomy: rate limited %s", ip)
@@ -7880,6 +7978,7 @@ def refine(req: RefineRequest, request: Request) -> dict:
         raise HTTPException(400, "ANTHROPIC_API_KEY not configured.")
     # Authorize before billing: never charge for a request we're about to 404.
     deps.assert_session_owner(req.session_id, request)
+    deps.ai_gate(request, "text")
     spent = deps.charge_ai(request, "refine")
     try:
         updated = claude_ai.refine(req.listing, req.prompt)
@@ -10322,11 +10421,11 @@ async def bulk_upload(
     batch re-reads it from disk exactly like the first run did."""
     if not config.vision_ready():
         raise HTTPException(400, NO_VISION_BACKEND)
-    # The worker thread can't return a 401, so the login requirement (billing
-    # is per-account) is enforced before the upload is accepted.
-    if tokens.enabled() and await run_in_threadpool(deps.uid, request) is None:
-        raise HTTPException(
-            401, "Log in to use AI features — your token balance is per account.")
+    # The AI gate (deps.ai_gate), whatever billing says: the pile is sorted
+    # and drafted by AI, and the worker thread can't return a refusal, so it
+    # is answered here. services/body_limit already ran its first three
+    # steps (signed in, not paused, agreed) before the body was read.
+    await run_in_threadpool(deps.ai_gate, request, "group")
     if not files:
         raise HTTPException(400, "No files uploaded")
     # Same reason for background removal: the worker counts the cutouts
@@ -10687,6 +10786,7 @@ def ask_google_again(job_id: str, req: PendingLookupRequest,
         raise HTTPException(
             400, "Image search isn't set up on this server — approve "
                  "the item and your note goes to the AI with the photos.")
+    deps.ai_gate(request, "search")
     photo = (req.photo or "").strip()
     row = next((r for r in seen.get("pending_items") or []
                 if r.get("gi") == req.gi), None)
@@ -10736,6 +10836,12 @@ def bulk_notes(job_id: str, req: ItemNotesRequest, request: Request) -> dict:
     seen = jobstore.internal(job_id, uid)
     if seen is None:
         raise HTTPException(404, "Unknown job.")
+    # The AI gate: this answer starts the drafting. A batch's items are
+    # counted here, a draft each; a single upload's one item was counted when
+    # it was uploaded, so it is checked again but not counted twice.
+    deps.ai_gate(request, "draft",
+                 0 if seen.get("kind") == "pipeline"
+                 else len(seen.get("_groups") or [{}]))
     # The seller's text, per item, scrubbed and clamped before it goes near a
     # prompt or the volume. An index this job has no item for is dropped: the
     # client builds its boxes from `pending_items`, so anything else is a
@@ -10896,6 +11002,8 @@ def delete_pending_photo(job_id: str, req: PendingPhotoRequest,
         raise HTTPException(
             409, "This job isn't waiting for notes — it has already moved on. "
                  "Reload to see where it got to.")
+    # Google is asked again about the item it changes: the AI gate.
+    deps.ai_gate(request, "search")
     rev = seen.get("_rev")
     photo = (req.photo or "").strip()
 
@@ -11154,6 +11262,8 @@ def merge_pending_items(job_id: str, req: PendingMergeRequest,
         raise HTTPException(
             400, "A single upload is already one item — there's nothing to "
                  "merge it with.")
+    # Google is asked again about the merged item: the AI gate.
+    deps.ai_gate(request, "search")
     rev = seen.get("_rev")
 
     staging = str(seen.get("_staging_id") or "")
@@ -11257,6 +11367,8 @@ def split_pending_upload(job_id: str, req: PendingSplitRequest,
         raise HTTPException(
             400, "These photos are already sorted into items — tick Same item "
                  "to merge two, or remove one.")
+    # The pile is sorted by AI again: the AI gate.
+    deps.ai_gate(request, "group")
     session_id = str(seen.get("_session_id") or "")
     names = storage.list_optimized(session_id) if session_id else []
     if not names:
@@ -11629,6 +11741,7 @@ def identify_async(session_id: str, request: Request) -> dict:
     deps.assert_session_owner(session_id, request)
     if not storage.list_optimized(session_id):
         raise HTTPException(404, "No optimized images found for this session.")
+    deps.ai_gate(request, "draft")
     uid = deps.uid(request)
     spent = deps.charge_ai(request, "identify")  # up front: a broke caller 402s here
     return {"job_id": _start_identify_job(session_id, uid, spent)}
@@ -11664,10 +11777,15 @@ async def shelf_scan(request: Request, files: list[UploadFile] = File(...)) -> d
         raise HTTPException(400, "ANTHROPIC_API_KEY not configured.")
     if not files:
         raise HTTPException(400, "No frames provided.")
+    # Bounds before a frame is read (audit AI-11): no more than a frame needs
+    # to be. services/body_limit stopped anything larger while it arrived.
+    if any((f.size or 0) > config.SHELF_SCAN_FRAME_BYTES for f in files[:8]):
+        raise HTTPException(400, "A frame was too large.")
+    await run_in_threadpool(deps.ai_gate, request, "scan")
     frames: list[bytes] = []
     for f in files[:8]:
         data = await f.read()
-        if len(data) > MAX_UPLOAD_BYTES:
+        if len(data) > config.SHELF_SCAN_FRAME_BYTES:
             raise HTTPException(400, "A frame was too large.")
         if data:
             frames.append(data)
@@ -13369,6 +13487,7 @@ def enrich_listings(payload: dict, request: Request) -> dict:
     if not config.anthropic_ready():
         raise HTTPException(400, "ANTHROPIC_API_KEY not configured.")
     ids = _ticked_ids(payload, "Pick at least one listing to fill in.")
+    deps.ai_gate(request, "draft", min(len(ids), BULK_ENRICH_CAP))
     uid = user["id"]
     # Check AND reserve in one critical section, the way the import route
     # does. Releasing the lock between the two let a double tap pass the
@@ -13595,6 +13714,7 @@ def finish_all(request: Request) -> dict:
     user = deps.signed_in_user(request)
     if not config.anthropic_ready():
         raise HTTPException(400, "ANTHROPIC_API_KEY not configured.")
+    deps.ai_gate(request, "draft")
     uid = user["id"]
     # Check AND reserve in one critical section, sharing the enrich route's
     # reservation: both spend AI credits on the same listings, and two of them
@@ -14067,6 +14187,7 @@ def split_listing(listing_id: str, req: SplitListingRequest,
     # Charged before anything moves, like every identify: a 402 here costs
     # nothing, where one after the photos had moved would leave the seller
     # with a draft nobody is going to write.
+    deps.ai_gate(request, "draft", 2 if req.redraft else 1)
     spent_new = deps.charge_ai(request, "identify")
     spent_old = None
     if req.redraft:
@@ -15006,6 +15127,7 @@ def end_and_relist(payload: dict, request: Request) -> dict:
             400, "The fresh copy is written by the AI, which isn't set up on "
                  "this server (ANTHROPIC_API_KEY).")
     ids = _ticked_ids(payload, "Pick at least one listing to end and relist.")
+    deps.ai_gate(request, "text", len(ids))
     uid = user["id"]
     # Check AND reserve in one critical section: a double tap that passed the
     # check twice would end, and copy, the same listings twice.
@@ -15410,6 +15532,7 @@ def import_status(job_id: str, request: Request) -> Response:
 # defined so they keep their place in the route order.
 
 app.include_router(inbox_routes.router)
+app.include_router(ai_consent_routes.router)
 
 
 # --- sale events: eBay markdown sales, both ways ---------------------------
@@ -15733,6 +15856,8 @@ def etsy_suggest_taxonomy(session_id: str, request: Request, payload: dict) -> d
         raise HTTPException(
             429, "Too many category lookups at once. Wait a moment and try again.")
     deps.assert_session_owner(session_id, request)
+    if config.anthropic_ready():
+        deps.ai_gate(request, "text")
     listing = Listing(**(payload.get("listing") or {}))
     try:
         return etsy_service.suggest_taxonomy(listing)
@@ -15822,6 +15947,9 @@ def crosspost_etsy_review(request: Request, payload: dict) -> dict:
                            max_attempts=ratelimit.ETSY_SUGGEST_MAX_CALLS):
         raise HTTPException(
             429, "Too many crosspost reviews at once. Wait a moment and try again.")
+    # Each listing's category may be an AI pick: the AI gate, a text each.
+    if config.anthropic_ready():
+        deps.ai_gate(request, "text", len(ids))
     mode = "live" if payload.get("mode") == "live" else "draft"
     batch = payload.get("defaults") or {}
     settings = creds.get("settings") or {}

@@ -33,7 +33,7 @@ def seller(dbmod, monkeypatch):
     client = TestClient(main.app)
     assert client.post("/api/auth/signup",
                        json={"email": "offerticked@example.com",
-                             "password": "password123"}).status_code < 400
+                             "password": "a-long-passphrase"}).status_code < 400
     uid = dbmod.get_user_by_email("offerticked@example.com")["id"]
     return client, dbmod, uid
 

@@ -27,7 +27,7 @@ from fastapi.testclient import TestClient
 
 from backend import errors, main, ratelimit
 
-PASSWORD = "password123"
+PASSWORD = "a-long-passphrase"
 
 
 def _leaf_routes(routes):

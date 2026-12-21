@@ -98,7 +98,7 @@ def seller(dbmod, monkeypatch):
     client = TestClient(main.app)
     assert client.post("/api/auth/signup",
                        json={"email": "prices@example.com",
-                             "password": "password123"}).status_code < 400
+                             "password": "a-long-passphrase"}).status_code < 400
     uid = dbmod.get_user_by_email("prices@example.com")["id"]
     assert dbmod.upsert_listing(
         "L1", {"title": "Vintage bowling trophy", "price": 40.0,

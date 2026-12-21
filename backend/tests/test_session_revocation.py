@@ -167,6 +167,95 @@ def test_no_revocation_means_no_extra_checking(signed_in, store):
     assert auth.current_user(_request(token))["id"] == "u1"
 
 
+# ------------------------------------- a token names its generation (AU-04)
+#
+# Whole-second stamps meant a session could not be started in the second its
+# account's sessions were revoked: a login right after "Sign out everywhere"
+# handed back a token the next request refused, and a password change -- which
+# revokes and signs in again in one request -- could not work at all. A token
+# minted now carries `rv`, the revocation stamp it was minted under, and is
+# good exactly while that is still the account's stamp. Tokens minted before
+# this change carry no `rv` and keep the inclusive `iat` rule above.
+
+def _mint_under_current_generation(auth, store, uid="u1"):
+    user = store.get_user_by_id(uid)
+    return auth.make_token(uid, user["sessions_valid_from"])
+
+
+def test_a_session_started_in_the_revocation_second_works(signed_in, store):
+    auth, old = signed_in
+    store.revoke_sessions("u1")
+    new = _mint_under_current_generation(auth, store)
+
+    assert auth.current_user(_request(new))["id"] == "u1"
+    assert auth.current_user(_request(old)) is None
+
+
+def test_a_token_from_an_older_generation_is_refused(signed_in, store):
+    auth, _ = signed_in
+    earlier = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(seconds=30)
+    store.revoke_sessions("u1", at=earlier)
+    under_first = _mint_under_current_generation(auth, store)
+    assert auth.current_user(_request(under_first)) is not None
+
+    store.revoke_sessions("u1")
+
+    assert auth.current_user(_request(under_first)) is None
+
+
+def test_two_revocations_in_one_second_are_two_generations(signed_in, store):
+    auth, _ = signed_in
+    now = _dt.datetime.now(_dt.timezone.utc)
+    first = store.revoke_sessions("u1", at=now)
+    between = _mint_under_current_generation(auth, store)
+    second = store.revoke_sessions("u1", at=now)
+
+    assert second > first
+    assert auth.current_user(_request(between)) is None
+    assert auth.current_user(
+        _request(_mint_under_current_generation(auth, store))) is not None
+
+
+def test_the_stamp_survives_the_round_trip_the_login_route_makes(signed_in, store):
+    """The login route mints from the row get_user_by_email read; SQLite
+    hands the stamp back naive, Postgres aware. Both must name the same
+    generation the next request compares against."""
+    auth, _ = signed_in
+    store.revoke_sessions("u1")
+    row = store.get_user_by_email("a@b.c")
+    token = auth.make_token("u1", row["sessions_valid_from"])
+
+    assert auth.current_user(_request(token))["id"] == "u1"
+    naive = row["sessions_valid_from"].replace(tzinfo=None)
+    assert auth.current_user(_request(auth.make_token("u1", naive))) is not None
+
+
+def test_a_sign_in_right_after_signing_out_everywhere_works(dbmod, monkeypatch):
+    """The measured case, through the routes. The stamp is put one second
+    ahead, which is where a second revocation in the same second leaves it."""
+    pytest.importorskip("fastapi")
+    pytest.importorskip("PIL")
+    from fastapi.testclient import TestClient
+
+    from backend import main, ratelimit
+
+    monkeypatch.setattr(main, "db", dbmod)
+    ratelimit.reset()
+    client = TestClient(main.app)
+    res = client.post("/api/auth/signup", json={"email": "gen@example.com",
+                                                "password": "a-long-passphrase"})
+    uid = res.json()["user"]["id"]
+    dbmod.revoke_sessions(uid, at=_dt.datetime.now(_dt.timezone.utc)
+                          + _dt.timedelta(seconds=1))
+    client.cookies.clear()
+    res = client.post("/api/auth/login", json={"email": "gen@example.com",
+                                               "password": "a-long-passphrase"})
+    assert res.status_code == 200
+    me = client.get("/api/auth/me")
+    assert me.json()["user"] and me.json()["user"]["id"] == uid
+    ratelimit.reset()
+
+
 # ------------------------------------------- the column the migration adds
 
 def test_every_added_column_matches_the_type_create_all_would_emit():

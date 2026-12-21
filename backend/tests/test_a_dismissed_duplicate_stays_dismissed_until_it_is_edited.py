@@ -40,7 +40,7 @@ def seller(dbmod, monkeypatch):
     client = TestClient(main.app)
     assert client.post("/api/auth/signup",
                        json={"email": "dupes@example.com",
-                             "password": "password123"}).status_code < 400
+                             "password": "a-long-passphrase"}).status_code < 400
     uid = dbmod.get_user_by_email("dupes@example.com")["id"]
     return client, dbmod, uid
 
@@ -194,7 +194,7 @@ def test_one_seller_dismissal_does_not_reach_another_seller(seller, dbmod):
     other = TestClient(main.app)
     assert other.post("/api/auth/signup",
                       json={"email": "other@example.com",
-                            "password": "password123"}).status_code < 400
+                            "password": "a-long-passphrase"}).status_code < 400
     other_uid = dbmod.get_user_by_email("other@example.com")["id"]
     # Different rows, same items and price, so the same fingerprint.
     _pair(dbmod, other_uid, rows=("sess-b", "ebay-b"))

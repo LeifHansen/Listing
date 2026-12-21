@@ -21,6 +21,7 @@ from typing import Optional, Sequence
 from sqlalchemy import (DateTime, Float, Index, JSON, String, UniqueConstraint,
                         and_, create_engine, delete, func, or_, select, text,
                         update)
+from sqlalchemy import BigInteger  # ai-guard: AiUsage.micros
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
@@ -97,6 +98,14 @@ class User(Base):
     # reason as sessions_valid_from.
     disabled_at: Mapped[Optional[_dt.datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True)
+    # Sessions this account logged out of, as [sid, until] pairs: the
+    # session's id (auth.session_id) and the epoch second after which no
+    # token of it can be valid anyway. On this row because the row is
+    # already read on every authenticated request, for the same reason as
+    # sessions_valid_from. Kept short (revoke_session): past
+    # REVOKED_SESSIONS_KEPT the account's generation moves on instead, and a
+    # new generation empties it. NULL = none.
+    revoked_sids: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
     created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
 
 
@@ -712,6 +721,79 @@ class SpentConnectResult(Base):
 
 # --- end of package oauth's models -------------------------------------------
 
+# --- account recovery --------------------------------------------------------
+
+class PasswordReset(Base):
+    """One emailed reset link. The link carries a random 256-bit token; only
+    its SHA-256 is stored, so a copy of this table opens no account. Good
+    once, for PASSWORD_RESET_TTL_MINUTES; spent when used, and every other
+    outstanding link of the account is spent with it. Counted per account,
+    which is the cap on how many a stranger can make anyone's inbox receive.
+    No foreign key, like every table here: delete_user removes the rows."""
+    __tablename__ = "password_resets"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[Optional[_dt.datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+
+
+class SpentTicket(Base):
+    """A single-use ticket that has been used (auth.verify_ticket), kept
+    until the moment it would have expired anyway; a copy of its URL then
+    finds it here. Holds the ticket's random id and that moment, nothing
+    else, so it names no account and needs no cascade."""
+    __tablename__ = "spent_tickets"
+
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True),
+                                                     index=True)
+
+
+# --- ai-guard: AI consent and the AI usage meter ------------------------------
+
+class AiConsentEvent(Base):
+    """One answer a seller gave about AI processing: "grant" or "revoke",
+    with the version they were shown, the recipients that version named, the
+    platform and build that asked, and when. Append-only: the account's
+    current state is its latest row, and the rows before it are the record
+    of what was agreed to and when (services/ai_consent). No foreign key,
+    like every table here: ai_forget_account removes an account's rows."""
+    __tablename__ = "ai_consent_events"
+    __table_args__ = (
+        Index("ix_ai_consent_events_user_created", "user_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(8))
+    version: Mapped[str] = mapped_column(String(40))
+    policy_rev: Mapped[str] = mapped_column(String(16))
+    recipients: Mapped[list] = mapped_column(JSON, default=list)
+    platform: Mapped[str] = mapped_column(String(16), default="")
+    build: Mapped[str] = mapped_column(String(40), default="")
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AiUsage(Base):
+    """AI work counted per (scope, period, kind). Scope "app" is the whole
+    app's provider bill for a month ("YYYY-MM"), kind the provider, with the
+    estimated cost in millionths of a dollar -- what AI_MONTHLY_BUDGET_USD
+    is held to. Scope "u:<user id>" is one seller's work for a day
+    ("YYYY-MM-DD"), kind the cost class -- the daily quota. Counted whether
+    or not token billing is on (services/ai_guard)."""
+    __tablename__ = "ai_usage"
+
+    scope: Mapped[str] = mapped_column(String(80), primary_key=True)
+    period: Mapped[str] = mapped_column(String(10), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(24), primary_key=True)
+    units: Mapped[int] = mapped_column(default=0)
+    micros: Mapped[int] = mapped_column(BigInteger, default=0)
+    updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+
 
 # Lightweight migrations for databases created before a column existed. Each
 # statement is guarded separately in _get_engine so an already-applied one does
@@ -799,6 +881,9 @@ _MIGRATIONS = (
     # store to hand back twenty rows. See ListingRecord.__table_args__.
     "CREATE INDEX IF NOT EXISTS ix_listings_user_updated "
     "ON listings (user_id, updated_at, id)",
+    # The sessions an account logged out of (User.revoked_sids). NULL means
+    # none, which is every existing row.
+    "ALTER TABLE users ADD COLUMN revoked_sids JSON",
 )
 
 
@@ -1320,6 +1405,10 @@ def _user_to_dict(u: User) -> dict:
             # effect on the next request — no JWT claim to wait out.
             "role": getattr(u, "role", None) or "user",
             "disabled_at": getattr(u, "disabled_at", None),
+            # The sessions logged out of, for auth.current_user, which drops
+            # this key before any handler sees the dict.
+            "revoked_sids": [list(e) for e in (getattr(u, "revoked_sids", None)
+                                               or [])],
             "created_at": u.created_at.isoformat()}
 
 
@@ -1524,7 +1613,19 @@ def create_user(user_id: str, email: str, password_hash: str):
                 return EMAIL_TAKEN
             u = User(id=user_id, email=email, password_hash=password_hash, created_at=_now())
             s.add(u)
-            s.commit()
+            try:
+                s.commit()
+            except IntegrityError as refused:
+                # Two sign-ups for one address at once both passed the
+                # check above; the unique index decided. That is a taken
+                # address (409), not an outage (503) -- when the address is
+                # what collided. Anything else a constraint refused (an id
+                # collision) is a failure, reported like any other.
+                s.rollback()
+                if s.execute(select(User.id).where(User.email == email)).first():
+                    return EMAIL_TAKEN
+                log.warning(f"db: create_user failed: {refused}")
+                return None
             return _user_to_dict(u)
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: create_user failed: {exc}")
@@ -1577,6 +1678,84 @@ def get_user_by_id(user_id: str) -> Optional[dict]:
             "moment.") from exc
 
 
+def _next_session_stamp(u: "User",
+                        at: Optional[_dt.datetime] = None) -> _dt.datetime:
+    """Move the account to a new session generation; returns its stamp.
+
+    Whole seconds (a token's `iat` is), and strictly later than the stamp it
+    replaces: two revocations inside one second are two generations, so a
+    token minted between them (auth.make_token's `rv`) is still refused by
+    the second. Every writer of sessions_valid_from goes through here."""
+    stamp = (at or _dt.datetime.now(_dt.timezone.utc)).replace(microsecond=0)
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=_dt.timezone.utc)
+    previous = getattr(u, "sessions_valid_from", None)
+    if previous is not None:
+        if previous.tzinfo is None:
+            previous = previous.replace(tzinfo=_dt.timezone.utc)
+        stamp = max(stamp, previous.replace(microsecond=0)
+                    + _dt.timedelta(seconds=1))
+    u.sessions_valid_from = stamp
+    # Every token of an older generation is refused already, so the single
+    # sessions logged out of before it need no remembering.
+    u.revoked_sids = None
+    return stamp
+
+
+# How many logged-out sessions an account's row remembers (revoke_session).
+REVOKED_SESSIONS_KEPT = 50
+
+
+def revoke_session(user_id: str, sid: str, until: int) -> None:
+    """End ONE session of an account: the one a logout came from.
+
+    Records [sid, until] on the row, where `until` is the epoch second after
+    which no token of the session can be valid anyway
+    (auth.logged_out_until), and drops entries already past theirs. A session already listed keeps
+    the later of its two ends. When the list would pass
+    REVOKED_SESSIONS_KEPT, the account moves to a new generation instead,
+    which ends EVERY session -- failing closed, so the row read on every
+    request stays small. An unknown account is a no-op: it has no sessions.
+
+    RAISES on a storage failure. The logout route catches it: an ordinary
+    sign-out still clears the device, and "Sign out everywhere" remains the
+    strict control."""
+    now = int(_now().timestamp())
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise StorageUnavailable(
+                "Couldn't record the sign-out just now (database error).")
+        with Session(eng) as s:
+            u = s.get(User, user_id, with_for_update=True)
+            if u is None:
+                return
+            ends: dict[str, int] = {}
+            for entry in u.revoked_sids or []:
+                if (isinstance(entry, (list, tuple)) and len(entry) == 2
+                        and isinstance(entry[0], str)):
+                    try:
+                        ends[entry[0]] = max(int(entry[1]),
+                                             ends.get(entry[0], 0))
+                    except (TypeError, ValueError):
+                        continue
+            ends[sid] = max(int(until), ends.get(sid, 0))
+            live = [[k, v] for k, v in ends.items() if v > now]
+            if len(live) > REVOKED_SESSIONS_KEPT:
+                _next_session_stamp(u)
+            else:
+                # A new list, not an edit of the old one: the JSON column
+                # notices assignment, not mutation.
+                u.revoked_sids = live
+            s.commit()
+    except StorageUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+        log.warning(f"db: revoke_session failed: {exc}")
+        raise StorageUnavailable(
+            "Couldn't record the sign-out just now (database error).") from exc
+
+
 def revoke_sessions(user_id: str,
                     at: Optional[_dt.datetime] = None) -> _dt.datetime:
     """End every session issued before now. Returns the instant recorded.
@@ -1587,7 +1766,6 @@ def revoke_sessions(user_id: str,
     An unknown user raises for the same reason -- there is no version of
     "nothing to revoke" that is safe to report as "revoked".
     """
-    stamp = (at or _dt.datetime.now(_dt.timezone.utc)).replace(microsecond=0)
     try:
         eng = _get_engine()
         if eng is None:
@@ -1600,7 +1778,7 @@ def revoke_sessions(user_id: str,
                 raise StorageUnavailable(
                     "Couldn't sign out your other sessions just now. Try "
                     "again in a moment.")
-            u.sessions_valid_from = stamp
+            stamp = _next_session_stamp(u, at)
             s.commit()
             return stamp
     except StorageUnavailable:
@@ -1610,6 +1788,214 @@ def revoke_sessions(user_id: str,
         raise StorageUnavailable(
             "Couldn't sign out your other sessions just now. Try again in a "
             "moment.") from exc
+
+
+_TICKET_UNAVAILABLE = ("Couldn't check that link just now (database error). "
+                       "Try again in a moment.")
+
+
+def spend_ticket(jti: str, expires_at: int) -> bool:
+    """Record a single-use ticket as used. True the first time; False when
+    it was spent already. `expires_at` is the ticket's own end (epoch
+    seconds): the row is pruned after it, when the ticket is refused for its
+    age anyway. Two uses at once cannot both win: the id is the primary key.
+
+    RAISES on a storage failure, and with no database: an unrecorded spend
+    is no spend, and a ticket must not be honoured twice for want of one."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise StorageUnavailable(_TICKET_UNAVAILABLE)
+        ends = _dt.datetime.fromtimestamp(int(expires_at), _dt.timezone.utc)
+        with Session(eng) as s:
+            s.execute(delete(SpentTicket).where(SpentTicket.expires_at < _now()))
+            s.add(SpentTicket(jti=jti, expires_at=ends))
+            try:
+                s.commit()
+            except IntegrityError:
+                s.rollback()
+                return False
+        return True
+    except StorageUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+        log.warning(f"db: spend_ticket failed: {exc}")
+        raise StorageUnavailable(_TICKET_UNAVAILABLE) from exc
+
+
+# --- password reset and change ------------------------------------------------
+#
+# All strict: each RAISES StorageUnavailable rather than answering for a write
+# or read that did not happen. A link must never be mailed for a token that
+# was not stored, and "password updated" has to be true when it says so.
+
+# How many links one account may be sent: in 15 minutes, and in a day.
+RESET_LINKS_PER_15_MINUTES = 3
+RESET_LINKS_PER_DAY = 8
+# Spent and expired rows are kept this long (for the counts above, and for
+# an operator asking "was a link sent?"), then pruned.
+_RESET_ROWS_KEPT = _dt.timedelta(days=7)
+
+_RESET_UNAVAILABLE = ("Account recovery is temporarily unavailable (database "
+                      "error). Please try again shortly.")
+_CHANGE_UNAVAILABLE = ("Couldn't change your password just now (database "
+                       "error). Try again in a moment.")
+
+
+def _recovery_failed(what: str, exc: Exception,
+                     message: str = _RESET_UNAVAILABLE) -> StorageUnavailable:
+    log.warning(f"db: {what} failed: {exc}")
+    return StorageUnavailable(message)
+
+
+def create_password_reset(user_id: str, token_hash: str,
+                          ttl_minutes: int) -> bool:
+    """Store a reset link's digest. False when the account has been sent its
+    share of links (RESET_LINKS_PER_15_MINUTES, RESET_LINKS_PER_DAY): the
+    caller then sends nothing, and says nothing different -- a refusal by
+    address would let anyone block someone else's recovery. Also prunes
+    rows long past their expiry. RAISES on a storage failure."""
+    now = _now()
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise StorageUnavailable(_RESET_UNAVAILABLE)
+        with Session(eng) as s:
+            # The account's row, locked: two requests for one account at the
+            # same moment are counted one after the other (Postgres; SQLite
+            # serialises writers anyway).
+            if s.get(User, user_id, with_for_update=True) is None:
+                return False
+            s.execute(delete(PasswordReset).where(
+                PasswordReset.expires_at < now - _RESET_ROWS_KEPT))
+            recent = s.execute(select(func.count()).select_from(PasswordReset)
+                               .where(PasswordReset.user_id == user_id,
+                                      PasswordReset.created_at
+                                      > now - _dt.timedelta(minutes=15))
+                               ).scalar_one()
+            today = s.execute(select(func.count()).select_from(PasswordReset)
+                              .where(PasswordReset.user_id == user_id,
+                                     PasswordReset.created_at
+                                     > now - _dt.timedelta(days=1))
+                              ).scalar_one()
+            if recent >= RESET_LINKS_PER_15_MINUTES or today >= RESET_LINKS_PER_DAY:
+                s.commit()      # keep the prune
+                return False
+            s.add(PasswordReset(
+                id=_uuid.uuid4().hex, user_id=user_id, token_hash=token_hash,
+                created_at=now,
+                expires_at=now + _dt.timedelta(minutes=max(1, int(ttl_minutes)))))
+            s.commit()
+            return True
+    except StorageUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+        raise _recovery_failed("create_password_reset", exc) from exc
+
+
+def password_reset_account(token_hash: str) -> Optional[dict]:
+    """{"id", "email"} of the account a LIVE link belongs to; None for a link
+    that is unknown, spent, expired, or for a missing or disabled account --
+    one answer for all of them. Reads only: lets the route check the new
+    password against the address, and skip bcrypt for a dead link, before
+    anything is spent. RAISES on a storage failure."""
+    now = _now()
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise StorageUnavailable(_RESET_UNAVAILABLE)
+        with Session(eng) as s:
+            row = s.execute(select(PasswordReset).where(
+                PasswordReset.token_hash == token_hash,
+                PasswordReset.used_at.is_(None),
+                PasswordReset.expires_at > now)).scalar_one_or_none()
+            if row is None:
+                return None
+            u = s.get(User, row.user_id)
+            if u is None or u.disabled_at is not None:
+                return None
+            return {"id": u.id, "email": u.email}
+    except StorageUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+        raise _recovery_failed("password_reset_account", exc) from exc
+
+
+def reset_password(token_hash: str, password_hash: str) -> Optional[dict]:
+    """Spend a live link and set the account's password, in one transaction.
+
+    None when the link is not live, or its account is missing or disabled
+    (nothing is written then). Otherwise the hash is replaced, every session
+    of the account is revoked (a new generation, see _next_session_stamp),
+    and every other outstanding link of the account is spent too. Returns
+    the account's row as get_user_by_id does, under its new generation, for
+    the session the route starts.
+
+    The spend is a guarded UPDATE whose row count decides: two requests
+    racing with one link cannot both see it live. RAISES on a storage
+    failure, so "password updated" is never said of a write that did not
+    land."""
+    now = _now()
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise StorageUnavailable(_RESET_UNAVAILABLE)
+        with Session(eng) as s:
+            row = s.execute(select(PasswordReset.user_id).where(
+                PasswordReset.token_hash == token_hash)).first()
+            if row is None:
+                return None
+            spent = s.execute(update(PasswordReset).where(
+                PasswordReset.token_hash == token_hash,
+                PasswordReset.used_at.is_(None),
+                PasswordReset.expires_at > now).values(used_at=now))
+            if spent.rowcount != 1:
+                s.rollback()
+                return None
+            u = s.get(User, row.user_id, with_for_update=True)
+            if u is None or u.disabled_at is not None:
+                s.rollback()
+                return None
+            u.password_hash = password_hash
+            _next_session_stamp(u)
+            account = _user_to_dict(u)
+            s.execute(update(PasswordReset).where(
+                PasswordReset.user_id == u.id,
+                PasswordReset.used_at.is_(None)).values(used_at=now))
+            s.commit()
+            return account
+    except StorageUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+        raise _recovery_failed("reset_password", exc) from exc
+
+
+def set_password(user_id: str, password_hash: str) -> _dt.datetime:
+    """A signed-in seller's new password: the hash, a new session generation
+    (every other session ends) and every outstanding reset link spent, in
+    one transaction. Returns the new stamp, which the caller's fresh session
+    is minted under. RAISES on a storage failure or an unknown account."""
+    now = _now()
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise StorageUnavailable(_CHANGE_UNAVAILABLE)
+        with Session(eng) as s:
+            u = s.get(User, user_id, with_for_update=True)
+            if u is None:
+                raise StorageUnavailable(_CHANGE_UNAVAILABLE)
+            u.password_hash = password_hash
+            stamp = _next_session_stamp(u)
+            s.execute(update(PasswordReset).where(
+                PasswordReset.user_id == user_id,
+                PasswordReset.used_at.is_(None)).values(used_at=now))
+            s.commit()
+            return stamp
+    except StorageUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+        raise _recovery_failed("set_password", exc,
+                               _CHANGE_UNAVAILABLE) from exc
 
 
 def set_user_role(user_id: str, role: str) -> Optional[dict]:
@@ -1805,6 +2191,7 @@ def delete_user(user_id: str) -> Optional[list[str]]:
             s.execute(delete(ExpertKnowledge).where(
                 ExpertKnowledge.scope == "account",
                 ExpertKnowledge.account_id == user_id))
+            s.execute(delete(PasswordReset).where(PasswordReset.user_id == user_id))
             s.execute(delete(User).where(User.id == user_id))  # prefs ride along
             # In THIS transaction, before the commit: the rows that name these
             # photos are about to stop existing, so the obligation to erase
@@ -4772,3 +5159,204 @@ def spend_connect_result(jti: str, expires_at: _dt.datetime) -> bool:
         log.warning(f"db: spend_connect_result failed: {exc}")
         raise StorageUnavailable(
             "Couldn't check that sign-in just now. Try again in a moment.") from exc
+
+# --- ai-guard: AI consent and the AI usage meter (functions) ------------------
+
+def _consent_dict(row) -> dict:
+    return {
+        "id": row.id,
+        "user_id": row.user_id,
+        "action": row.action,
+        "version": row.version,
+        "policy_rev": row.policy_rev,
+        "recipients": list(row.recipients or []),
+        "platform": row.platform or "",
+        "build": row.build or "",
+        "created_at": row.created_at.isoformat() if row.created_at else "",
+    }
+
+
+def _latest_consent_row(s, user_id: str):
+    return s.execute(
+        select(AiConsentEvent)
+        .where(AiConsentEvent.user_id == user_id)
+        .order_by(AiConsentEvent.created_at.desc(), AiConsentEvent.id.desc())
+        .limit(1)).scalars().first()
+
+
+def ai_consent_latest(user_id: str):
+    """The account's latest AI consent event as a dict; None when it has
+    none (or no database is configured); UNAVAILABLE when a database is
+    configured but the read failed. Every gated request reads this, and the
+    gate fails CLOSED on UNAVAILABLE: a blip must not read as consent."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return None
+        with Session(eng) as s:
+            row = _latest_consent_row(s, str(user_id or ""))
+            return _consent_dict(row) if row is not None else None
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: ai_consent_latest failed: {exc}")
+        return UNAVAILABLE
+
+
+def ai_consent_add(user_id: str, action: str, version: str, policy_rev: str,
+                   recipients: Sequence[str], platform: str = "",
+                   build: str = "") -> Optional[dict]:
+    """Append one consent event for the account and return the account's
+    latest event afterwards.
+
+    Idempotent: when the latest event already says the same action for the
+    same version and recipients, nothing is written and that event is
+    returned. Serialised on the user's row, so two grants sent at once write
+    one event. None when no database is configured. Raises
+    StorageUnavailable when the event could not be written -- the seller
+    must not be told an agreement or a withdrawal was recorded when it was
+    not."""
+    if action not in ("grant", "revoke"):
+        raise ValueError(f"unknown consent action {action!r}")
+    recipients = sorted({str(r)[:40] for r in recipients or ()})
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return None
+        with Session(eng) as s:
+            s.get(User, str(user_id), with_for_update=True)
+            latest = _latest_consent_row(s, str(user_id))
+            if (latest is not None and latest.action == action
+                    and latest.version == version
+                    and sorted(latest.recipients or []) == recipients):
+                out = _consent_dict(latest)
+                s.commit()
+                return out
+            row = AiConsentEvent(
+                id=_uuid.uuid4().hex, user_id=str(user_id), action=action,
+                version=str(version)[:40], policy_rev=str(policy_rev)[:16],
+                recipients=recipients, platform=str(platform or "")[:16],
+                build=str(build or "")[:40], created_at=_now())
+            # Two events in the same instant would sort by id; keep the
+            # newest strictly later than whatever stands now.
+            if latest is not None and latest.created_at is not None:
+                prior = latest.created_at
+                if prior.tzinfo is None:
+                    prior = prior.replace(tzinfo=_dt.timezone.utc)
+                if row.created_at <= prior:
+                    row.created_at = prior + _dt.timedelta(microseconds=1)
+            s.add(row)
+            s.commit()
+            return _consent_dict(row)
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: ai_consent_add failed: {exc}")
+        raise StorageUnavailable(
+            "Couldn't save your AI choice just now. Try again in a moment."
+        ) from exc
+
+
+def ai_consent_history(user_id: str, limit: int = 20) -> list[dict]:
+    """The account's consent events, newest first. [] on any failure."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return []
+        with Session(eng) as s:
+            rows = s.execute(
+                select(AiConsentEvent)
+                .where(AiConsentEvent.user_id == str(user_id or ""))
+                .order_by(AiConsentEvent.created_at.desc(),
+                          AiConsentEvent.id.desc())
+                .limit(max(1, int(limit)))).scalars().all()
+            return [_consent_dict(r) for r in rows]
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: ai_consent_history failed: {exc}")
+        return []
+
+
+def _ai_forget_account(s, user_id: str) -> None:
+    """In the caller's open transaction: delete the account's AI consent
+    events and its own usage counters. For delete_user, which must erase
+    everything keyed to the person in one commit."""
+    s.execute(delete(AiConsentEvent).where(
+        AiConsentEvent.user_id == str(user_id)))
+    s.execute(delete(AiUsage).where(AiUsage.scope == f"u:{user_id}"))
+
+
+def ai_forget_account(user_id: str) -> bool:
+    """_ai_forget_account in a transaction of its own. False on failure."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return True
+        with Session(eng) as s:
+            _ai_forget_account(s, str(user_id))
+            s.commit()
+            return True
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: ai_forget_account failed: {exc}")
+        return False
+
+
+def ai_usage_add(scope: str, period: str, kind: str, units: int = 0,
+                 micros: int = 0, cap_units: Optional[int] = None,
+                 cap_micros: Optional[int] = None) -> Optional[dict]:
+    """Count `units` (and `micros`, millionths of a dollar) on one row,
+    atomically: {"ok", "units", "micros"} after the change.
+
+    With `cap_units` or `cap_micros` the row may not pass it: {"ok": False}
+    and nothing counted when this would. Row-locked, so two callers cannot
+    both squeeze under a cap. {"ok": True, ...zeros} when no database is
+    configured; None on a database error (the caller decides whether that
+    fails open)."""
+    key = (str(scope)[:80], str(period)[:10], str(kind)[:24])
+    units, micros = int(units or 0), int(micros or 0)
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return {"ok": True, "units": 0, "micros": 0}
+        with Session(eng) as s:
+            row = s.get(AiUsage, key, with_for_update=True)
+            if row is None:
+                row = AiUsage(scope=key[0], period=key[1], kind=key[2],
+                              units=0, micros=0, updated_at=_now())
+                s.add(row)
+                try:
+                    s.flush()
+                except IntegrityError:
+                    s.rollback()
+                    row = s.get(AiUsage, key, with_for_update=True)
+                    if row is None:
+                        raise
+            have_units, have_micros = int(row.units or 0), int(row.micros or 0)
+            if ((cap_units is not None and units > 0
+                 and have_units + units > cap_units)
+                    or (cap_micros is not None and micros > 0
+                        and have_micros + micros > cap_micros)):
+                s.commit()
+                return {"ok": False, "units": have_units, "micros": have_micros}
+            row.units = max(0, have_units + units)
+            row.micros = max(0, have_micros + micros)
+            row.updated_at = _now()
+            s.commit()
+            return {"ok": True, "units": int(row.units),
+                    "micros": int(row.micros)}
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: ai_usage_add failed: {exc}")
+        return None
+
+
+def ai_usage(period: str, scope: str = "app") -> Optional[list[dict]]:
+    """Every kind counted for (scope, period): [{kind, units, micros}].
+    [] with no database; None on a database error."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return []
+        with Session(eng) as s:
+            rows = s.execute(select(AiUsage).where(
+                AiUsage.scope == str(scope), AiUsage.period == str(period))
+                .order_by(AiUsage.kind)).scalars().all()
+            return [{"kind": r.kind, "units": int(r.units or 0),
+                     "micros": int(r.micros or 0)} for r in rows]
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: ai_usage failed: {exc}")
+        return None

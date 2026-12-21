@@ -60,10 +60,12 @@ def test_a_connect_on_the_unregistered_host_moves_to_the_registered_one(two_orig
     assert "return_to=https%3A%2F%2Fapp.thryftshop.com" in out.headers["location"]
 
 
-def test_the_ticket_on_the_hop_is_a_connect_ticket_and_nothing_more():
+def test_the_ticket_on_the_hop_is_a_connect_ticket_and_nothing_more(dbmod):
+    # A ticket is honoured only for an account that exists (OA-09).
+    dbmod.create_user("user-1", "hop@example.com", "x")
     ticket = auth.make_ticket("user-1", "connect")
-    assert auth.verify_ticket(ticket, "connect") == "user-1"
     assert auth.verify_ticket(ticket, "delete-account") is None
+    assert auth.verify_ticket(ticket, "connect") == "user-1"
 
 
 def test_a_flow_already_on_the_registered_host_is_left_alone(two_origins):

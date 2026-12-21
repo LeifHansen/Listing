@@ -48,7 +48,7 @@ def app(dbmod, monkeypatch):
     signup = TestClient(main.app)
     assert signup.post("/api/auth/signup", json={
         "email": "connector@example.com",
-        "password": "password123"}).status_code < 400
+        "password": "a-long-passphrase"}).status_code < 400
     uid = dbmod.get_user_by_email("connector@example.com")["id"]
     # A browser with no session here: the native shell's own navigation, or
     # someone who was sent the link.
@@ -148,7 +148,7 @@ def test_a_session_still_goes_straight_to_ebay(app):
     b = browser()
     assert b.post("/api/auth/login", json={
         "email": "connector@example.com",
-        "password": "password123"}).status_code == 200
+        "password": "a-long-passphrase"}).status_code == 200
 
     res = b.get("/api/ebay/connect")
 
