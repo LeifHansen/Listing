@@ -201,11 +201,13 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
   const [saving, setSaving] = useState(false);
   const [aiBusy, setAiBusy] = useState(null); // destructive op running (locks Save)
   const [restoring, setRestoring] = useState(false);
-  // One lock for everything that is out: a cut, a Save, a Restore. The lock
-  // used to look at the cut alone, so with a Save in flight Cancel, Escape
-  // and every tool stayed live: strokes painted after tapping Save were not
-  // in the picture sent and vanished when it closed the studio.
-  const busy = !!aiBusy || saving || restoring;
+  const [resetting, setResetting] = useState(false);
+  // One lock for everything that is out: a cut, a Save, a Restore, a reset
+  // bringing the photo back. The lock used to look at the cut alone, so with
+  // a Save in flight Cancel, Escape and every tool stayed live: strokes
+  // painted after tapping Save were not in the picture sent and vanished
+  // when it closed the studio.
+  const busy = !!aiBusy || saving || restoring || resetting;
   const busyRef = useRef(false);
   useEffect(() => { busyRef.current = busy; }, [busy]);
   // Big operations that have landed and not been undone. With the strokes,
@@ -943,7 +945,16 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
     forgetCut();
     setCutFailure(null);
     if (toolRef.current === "crop") cancelCrop();
-    load();
+    // Held still until the photo is back, as Restore original is. The canvas
+    // shows the edits while the photo downloads, and nothing was locked: a
+    // Save pressed then wrote the very edits the seller had just reset, and
+    // a stroke made then vanished when the photo landed.
+    setResetting(true);
+    try {
+      await load();
+    } finally {
+      setResetting(false);
+    }
   };
 
   const save = async () => {
@@ -1382,7 +1393,7 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
                 title="Put back the photo exactly as you uploaded it, before background removal and any edits">
                 <History aria-hidden /> Restore original
               </Button>
-              <Button variant="ghost" onClick={revert} disabled={busy || !dirty}
+              <Button variant="ghost" onClick={revert} loading={resetting} disabled={busy || !dirty}
                 title="Discard every edit and reload the saved photo">
                 <RotateCcw aria-hidden /> Revert
               </Button>
