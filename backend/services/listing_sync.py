@@ -1928,9 +1928,10 @@ def create_on_ebay(token: str, listing: Listing, image_urls: list[str],
         # twin: eBay names the item in the 488 message most of the time, and a
         # GetItem by SKU finds it the rest of the time. (That lookup used to
         # query a field GetItem does not accept, so this arm never actually
-        # recovered anything; see ebay_trading.item_id_for_sku.)
-        item_id = exc.item_id or ebay_trading.item_id_for_sku(
-            token, idempotency_key)
+        # recovered anything; see ebay_trading.item_id_for_sku.) An auction
+        # is looked for among the seller's newest active listings instead.
+        item_id = exc.item_id or ebay_trading.item_id_for_created(
+            token, listing, idempotency_key)
         if not item_id:
             # Nothing to adopt and nothing created. Re-raising as an ordinary
             # failure is the honest outcome — but never retry the create here,
@@ -1957,7 +1958,11 @@ def create_on_ebay(token: str, listing: Listing, image_urls: list[str],
         # from titles -- and is what item_id_for_sku was written for, though
         # until now it was only ever reached from eBay's explicit "you already
         # sent this" rejection, the one case where eBay does answer.
-        item_id = ebay_trading.item_id_for_sku(token, idempotency_key)
+        # (An auction can't be found by GetItem; item_id_for_created looks
+        # for it among the newest active listings, back to just now.)
+        item_id = ebay_trading.item_id_for_created(
+            token, listing, idempotency_key,
+            since=datetime.now(timezone.utc))
         if not item_id:
             # Still unknown, and deliberately not downgraded to a failure:
             # item_id_for_sku answers "" both when eBay has no such listing and

@@ -68,6 +68,9 @@ class _Ebay:
         self.calls: list[tuple[str, str]] = []
         self.add = "lost"          # "lost" | "ok" | "refused"
         self.lookup = "error"      # "error" | "absent" | "found"
+        # The seller's active list, newest first, for an auction lookup:
+        # (item_id, sku, started) rows; None and eBay can't be reached.
+        self.selling: list[tuple[str, str, _dt.datetime]] | None = None
 
     def __call__(self, call, token, body, *a, **k):
         self.calls.append((call, body))
@@ -96,6 +99,20 @@ class _Ebay:
             return ET.fromstring(
                 f"<{call}Response {_NS}><Ack>Success</Ack>"
                 f"<ItemID>{ITEM}</ItemID></{call}Response>")
+        if call == "GetMyeBaySelling":
+            if self.selling is None:
+                raise ebay_trading.Unreachable("We couldn't reach eBay.")
+            rows = "".join(
+                f"<Item><ItemID>{item}</ItemID><SKU>{sku}</SKU>"
+                "<ListingType>Chinese</ListingType><ListingDetails><StartTime>"
+                f"{started.strftime('%Y-%m-%dT%H:%M:%S.000Z')}</StartTime>"
+                "</ListingDetails></Item>"
+                for item, sku, started in self.selling)
+            return ET.fromstring(
+                f"<GetMyeBaySellingResponse {_NS}><Ack>Success</Ack>"
+                f"<ActiveList><ItemArray>{rows}</ItemArray><PaginationResult>"
+                "<TotalNumberOfPages>1</TotalNumberOfPages></PaginationResult>"
+                "</ActiveList></GetMyeBaySellingResponse>")
         raise AssertionError(f"unexpected Trading call {call}")
 
     def creates(self) -> int:
@@ -103,6 +120,9 @@ class _Ebay:
 
     def lookups(self) -> int:
         return sum(1 for c, _ in self.calls if c == "GetItem")
+
+    def list_reads(self) -> int:
+        return sum(1 for c, _ in self.calls if c == "GetMyeBaySelling")
 
 
 @pytest.fixture()

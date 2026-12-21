@@ -105,13 +105,21 @@ class Gate:
     reason: str = ""
 
 
-def _age_s(attempt: dict) -> float:
+def started_at(attempt: dict) -> Optional[_dt.datetime]:
+    """When the attempt's create was sent (aware UTC), or None when the row
+    doesn't say. A lookup that walks the seller's newest listings stops at
+    this moment (ebay_trading.find_recent_by_sku)."""
     try:
         started = _dt.datetime.fromisoformat(str(attempt.get("started_at") or ""))
     except ValueError:
+        return None
+    return started if started.tzinfo else started.replace(tzinfo=_dt.timezone.utc)
+
+
+def _age_s(attempt: dict) -> float:
+    started = started_at(attempt)
+    if started is None:
         return float("inf")
-    if started.tzinfo is None:
-        started = started.replace(tzinfo=_dt.timezone.utc)
     return (_dt.datetime.now(_dt.timezone.utc) - started).total_seconds()
 
 

@@ -879,19 +879,20 @@ def _not_sent(gate, mode: str) -> PublishOutcome:
     return _attempt_marks(outcome, gate.attempt, gate.state or "unknown")
 
 
-def _is_auction(listing: Listing) -> bool:
-    return str(listing.listing_format or "FIXED_PRICE").upper() != "FIXED_PRICE"
-
-
 def _ebay_lookup(token: str, listing: Listing, key: str):
     """How the ledger asks eBay about an earlier create of this listing: by
-    the SKU it travelled under. An auction carries no SKU (see
-    ebay_trading.build_add_item), so for one the answer is "can't tell"
-    until the auction lookup is proven against the sandbox."""
+    the SKU it travelled under. GetItem by SKU for fixed price; for an
+    auction, the seller's newest active listings back to when the create
+    was sent (ebay_trading.find_created). Either way nothing is sent.
+
+    The format is the listing's as it stands. If the seller switched it
+    since, the wrong lookup can only answer "can't tell" or "absent", and a
+    create sent after "absent" goes out under the same UUID, which eBay
+    refuses as a duplicate naming the item it made -- adopted, not doubled."""
     def _lookup(attempt: dict) -> tuple:
-        if _is_auction(listing):
-            return ("error", "An auction carries no SKU to look it up by.")
-        return ebay_trading.find_by_sku(token, attempt.get("remote_key") or key)
+        return ebay_trading.find_created(
+            token, listing, attempt.get("remote_key") or key,
+            since=publish_attempts.started_at(attempt))
     return _lookup
 
 
@@ -989,9 +990,6 @@ CHECK_EARLY_MESSAGE = (
 CHECK_FAILED_MESSAGE = (
     "We couldn't get an answer from eBay just now. Check again in a minute, "
     "or look for this item in your eBay listings.")
-CHECK_AUCTION_MESSAGE = (
-    "We can't look up an auction on eBay from here yet. Look for this item "
-    "in your eBay listings before you publish it again.")
 CHECK_NOT_CONNECTED_MESSAGE = (
     "We couldn't reach your eBay account to check. Reconnect eBay in "
     "Settings, then check again.")
@@ -1011,8 +1009,9 @@ def reconcile(session_id: str, uid: Optional[str],
                  publish that found it would have written it.
       failed     eBay says it is not there, and the create is old enough for
                  that to be believed. Nothing was made; a publish may go.
-      unknown    still can't tell: too soon to believe an absence, eBay
-                 could not be asked, or it is an auction (no SKU).
+      unknown    still can't tell: too soon to believe an absence, or eBay
+                 could not be asked (an auction is looked for among the
+                 seller's newest active listings; see _ebay_lookup).
       pending    a create for this listing is still on its way out.
       none       nothing was in doubt; `status` is the record's own.
 
@@ -1068,12 +1067,7 @@ def _reconcile_locked(session_id: str, uid: Optional[str],
         return _check_body("unknown", CHECK_EARLY_MESSAGE, lookup="early",
                            attempt_id=attempt_id,
                            retry_after=int(max(10, min(wait, 120))))
-    if not creds:
-        message = CHECK_NOT_CONNECTED_MESSAGE
-    elif _is_auction(listing):
-        message = CHECK_AUCTION_MESSAGE
-    else:
-        message = CHECK_FAILED_MESSAGE
+    message = CHECK_FAILED_MESSAGE if creds else CHECK_NOT_CONNECTED_MESSAGE
     return _check_body("unknown", message, lookup=gate.lookup or "error",
                        attempt_id=attempt_id, retry_after=60)
 

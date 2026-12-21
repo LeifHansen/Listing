@@ -19,6 +19,9 @@ stranger's listing cannot be checked.
 """
 from __future__ import annotations
 
+import datetime as _dt
+import re
+
 import pytest
 
 pytest.importorskip("fastapi")
@@ -186,17 +189,127 @@ def test_with_ebay_disconnected_it_says_to_reconnect(ebay, monkeypatch):
     assert ebay.lookups() == lookups
 
 
-def test_an_auction_says_it_cannot_be_looked_up(ebay):
-    def _auction(data):
-        data["listing_format"] = "AUCTION"
-        return data
-    _publish(ebay)
-    ebay.db.mutate_listing_data(SID, _auction, user_id=UID)
+# --------------------------------------------- auctions (PB-03)
+#
+# GetItem can't find an auction by SKU, so an auction is looked for among
+# the seller's newest active listings (ebay_trading.find_recent_by_sku).
+
+def _now(minutes_ago: float = 0.0) -> _dt.datetime:
+    return _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(minutes=minutes_ago)
+
+
+def _lost_auction(ebay) -> dict:
+    """An auction publish whose create lost its answer; the attempt it left.
+    The create carried the SKU the lookup finds it by."""
+    res = _publish(ebay, listing=_listing(listing_format="AUCTION",
+                                          auction_start_price=1.0))
+    assert res.json()["state"] == "unknown", res.json()
+    adds = [body for call, body in ebay.calls if call == "AddItem"]
+    attempt = ebay.db.open_publish_attempt(SID, "ebay")
+    assert len(adds) == 1 and f"<SKU>{attempt['remote_key']}</SKU>" in adds[0]
+    return attempt
+
+
+def test_a_lost_auction_is_found_among_the_newest_listings(ebay):
+    attempt = _lost_auction(ebay)
+    ebay.selling = [("110000000999", "qf-someone-else", _now()),
+                    (ITEM, attempt["remote_key"], _now())]
+    writes, reads = _writes(ebay), ebay.list_reads()
+
+    body = _check(ebay).json()
+
+    assert body["state"] == "confirmed" and body["adopted"] is True
+    assert body["listing_id"] == ITEM
+    assert _writes(ebay) == writes, "a check sent something to eBay"
+    assert ebay.lookups() == 0 and ebay.list_reads() == reads + 1
+    assert ebay.db.get_listing(SID)["status"] == "published"
+    assert ebay.db.open_publish_attempt(SID, "ebay") is None
+
+
+def test_a_lost_answer_ebay_already_lists_is_recovered_at_once(ebay):
+    """Right after the answer is lost, the publish itself asks (the same
+    walk, back to just now): an auction eBay already lists is no doubt."""
+    ebay.selling = [(ITEM, "qf-" + SID[:47], _now())]
+
+    res = _publish(ebay, listing=_listing(listing_format="AUCTION",
+                                          auction_start_price=1.0))
+
+    assert res.json().get("published") is True, res.json()
+    assert ebay.db.get_listing(SID)["listing"]["ebay_listing_id"] == ITEM
+    assert ebay.db.open_publish_attempt(SID, "ebay") is None
+
+
+def test_an_auction_ebay_does_not_have_is_settled_past_the_window(ebay):
+    attempt = _lost_auction(ebay)
+    _backdate(ebay.db, attempt["id"], 600)
+    ebay.selling = [("110000000999", "qf-older", _now(120))]
+
+    body = _check(ebay).json()
+
+    assert body["state"] == "failed" and body["lookup"] == "absent"
+    assert body["message"] == ebay_provider.CHECK_ABSENT_MESSAGE
+    # ...and the next press sends, under the same UUID as the lost one.
+    ebay.add = "ok"
+    res = _publish(ebay, listing=_listing(listing_format="AUCTION",
+                                          auction_start_price=1.0))
+    adds = [b for c, b in ebay.calls if c == "AddItem"]
+    assert res.json().get("published") is True and len(adds) == 2
+    uuid = re.search(r"<UUID>(\w+)</UUID>", adds[0]).group(1)
+    assert f"<UUID>{uuid}</UUID>" in adds[1]
+
+
+def test_an_auction_not_listed_yet_is_not_believed_absent_too_soon(ebay):
+    _lost_auction(ebay)
+    ebay.selling = []
+
+    body = _check(ebay).json()
+
+    assert body["state"] == "unknown" and body["lookup"] == "early"
+    assert body["message"] == ebay_provider.CHECK_EARLY_MESSAGE
+
+
+def test_an_auction_ebay_cannot_be_asked_about_stays_unknown(ebay):
+    _lost_auction(ebay)
+    ebay.selling = None
+    writes = _writes(ebay)
 
     body = _check(ebay).json()
 
     assert body["state"] == "unknown"
-    assert body["message"] == ebay_provider.CHECK_AUCTION_MESSAGE
+    assert body["message"] == ebay_provider.CHECK_FAILED_MESSAGE
+    assert _writes(ebay) == writes
+
+
+def test_publish_pressed_again_on_a_lost_auction_adopts_it(ebay):
+    """The publish gate asks the same question before it may send."""
+    attempt = _lost_auction(ebay)
+    ebay.selling = [(ITEM, attempt["remote_key"], _now())]
+    ebay.add = "ok"
+
+    res = _publish(ebay, listing=_listing(listing_format="AUCTION",
+                                          auction_start_price=1.0))
+
+    assert res.json().get("published") is True
+    assert sum(1 for c, _ in ebay.calls if c == "AddItem") == 1
+    assert ebay.db.get_listing(SID)["listing"]["ebay_listing_id"] == ITEM
+
+
+def test_a_lost_listing_since_switched_to_auction_is_still_found(ebay):
+    """The lookup follows the listing's format as it stands; the active list
+    carries every format's SKU, so a fixed-price create is found there too."""
+    _publish(ebay)
+    attempt = ebay.db.open_publish_attempt(SID, "ebay")
+
+    def _to_auction(data):
+        data["listing_format"] = "AUCTION"
+        data["auction_start_price"] = 1.0
+        return data
+    ebay.db.mutate_listing_data(SID, _to_auction, user_id=UID)
+    ebay.selling = [(ITEM, attempt["remote_key"], _now())]
+
+    body = _check(ebay).json()
+
+    assert body["state"] == "confirmed" and body["listing_id"] == ITEM
 
 
 def test_a_create_still_on_its_way_is_not_looked_up(ebay):

@@ -21,6 +21,7 @@ message on failure — no XML leaks past this module.
 """
 from __future__ import annotations
 
+import datetime as _dt
 import hashlib
 import html
 import logging
@@ -847,14 +848,15 @@ _PAGE_SIZE = 100
 _MAX_PAGES = 25
 
 
-def _my_ebay_pages(token: str, container: str, sort: str, max_pages: int):
+def _my_ebay_pages(token: str, container: str, sort: str, max_pages: int,
+                   page_size: int = _PAGE_SIZE):
     """Yield one GetMyeBaySelling container element per page, following eBay's
     own PaginationResult. Callers `break` out early when they have enough."""
     page = 1
     while page <= max_pages:
         body = (
             f"<{container}><Include>true</Include>"
-            f"<Pagination><EntriesPerPage>{_PAGE_SIZE}</EntriesPerPage>"
+            f"<Pagination><EntriesPerPage>{page_size}</EntriesPerPage>"
             f"<PageNumber>{page}</PageNumber></Pagination>"
             + (f"<Sort>{sort}</Sort>" if sort else "")
             + f"</{container}>"
@@ -1351,6 +1353,131 @@ def find_by_sku(token: str, sku: str) -> tuple:
     return ("found", item_id)
 
 
+# --- finding a lost auction ---------------------------------------------------
+#
+# GetItem looks a SKU up only for a listing made with AddFixedPriceItem (or
+# RelistFixedPriceItem) and InventoryTrackingMethod=SKU, which an auction
+# cannot be. The seller's active list can find one: GetMyeBaySelling hands
+# back each listing's SKU and start time, sorted newest first
+# (StartTimeDescending), so a walk from the top reaches everything that went
+# up since a create was sent and can stop there. GetSellerList's SKU filter
+# would ask the same question more directly, but eBay deprecated it on
+# November 30, 2026 (decommissioned June 30, 2027); GetMyeBaySelling carries
+# no such notice and the store sync already depends on it.
+#
+# Small pages: the answer is almost always in the first few rows.
+_RECENT_PAGE_SIZE = 25
+_RECENT_MAX_PAGES = 8
+# eBay stamps StartTime by its clock, the attempt was stamped by ours. Reading
+# a little further back than the attempt costs a few rows; stopping short of
+# it would call a listing absent that is merely a minute older than our clock.
+_RECENT_CLOCK_SLACK = _dt.timedelta(minutes=15)
+
+
+def _utc(raw: str) -> Optional[_dt.datetime]:
+    """eBay's ISO-8601 instant ("2026-12-21T19:04:11.000Z") as an aware UTC
+    datetime; None for anything else."""
+    if not raw:
+        return None
+    try:
+        when = _dt.datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=_dt.timezone.utc)
+
+
+def find_recent_by_sku(token: str, sku: str,
+                       since: Optional[_dt.datetime] = None) -> tuple:
+    """Whether a listing the seller has active on eBay carries this SKU,
+    read from the active list newest first. The same three answers as
+    find_by_sku:
+
+      ("found", item_id)  a listing carries it;
+      ("absent",)         the walk passed every listing that started since
+                          `since` (less _RECENT_CLOCK_SLACK), or read the
+                          whole active list, and none carries it;
+      ("error", reason)   anything short of that: eBay could not be asked,
+                          the list did not come back newest first, or more
+                          listings went up since then than the walk reads.
+
+    With no `since` there is nothing to stop at, so it never answers
+    "absent": only "found" or "error". Sends nothing."""
+    sku = (sku or "")[:50]
+    if not sku:
+        return ("error", "There is no key to look this listing up by.")
+    floor = None
+    if since is not None:
+        if since.tzinfo is None:
+            since = since.replace(tzinfo=_dt.timezone.utc)
+        floor = since - _RECENT_CLOCK_SLACK
+    previous: Optional[_dt.datetime] = None
+    pages = 0
+    total_pages = 1
+    try:
+        for cont in _my_ebay_pages(token, "ActiveList", "StartTimeDescending",
+                                   _RECENT_MAX_PAGES,
+                                   page_size=_RECENT_PAGE_SIZE):
+            pages += 1
+            total_pages = max(1, _int(cont, "PaginationResult/TotalNumberOfPages", 1))
+            # Past the floor, the rest of the page (already in hand) is still
+            # read: "absent" rests on the order, and a list that came back in
+            # some other order shows it within a page. Only a page that holds
+            # up end to end lets the walk stop.
+            crossed = False
+            for item in _findall(cont, "ItemArray/Item"):
+                if _text(item, "SKU") == sku:
+                    item_id = _text(item, "ItemID")
+                    if not item_id:
+                        return ("error", "eBay answered without naming a listing.")
+                    return ("found", item_id)
+                started = _utc(_text(item, "ListingDetails/StartTime"))
+                if started is None:
+                    continue
+                if previous is not None and started > previous:
+                    log.warning("trading: active list not newest first "
+                                "(%s after %s); can't tell about sku %s",
+                                started.isoformat(), previous.isoformat(), sku)
+                    return ("error", "eBay's list of your listings didn't come "
+                                     "back in order.")
+                previous = started
+                if floor is not None and started < floor:
+                    crossed = True
+            if crossed:
+                return ("absent",)
+    except TradingError as exc:
+        log.info("trading: recent lookup by sku %s could not tell (%s)", sku, exc)
+        return ("error", str(exc))
+    if floor is None:
+        return ("error", "No listing on the first pages carries this key.")
+    if pages == 0 or pages >= total_pages:
+        # eBay answered and there is no further page: every active listing has
+        # been read (none at all when it sent no list), and none carries it.
+        return ("absent",)
+    return ("error", "More listings went up since then than this reads.")
+
+
+def find_created(token: str, listing: Listing, sku: str,
+                 since: Optional[_dt.datetime] = None) -> tuple:
+    """found / absent / error for a create of `listing` sent under `sku`:
+    GetItem by SKU for fixed price (tracked by SKU since the create), the
+    active list for an auction (find_recent_by_sku). `since` is when that
+    create was sent; only the auction walk uses it."""
+    if _is_auction_listing(listing):
+        return find_recent_by_sku(token, sku, since)
+    return find_by_sku(token, sku)
+
+
+def item_id_for_created(token: str, listing: Listing, sku: str,
+                        since: Optional[_dt.datetime] = None) -> str:
+    """item_id_for_sku for either format: the item id of the listing a
+    create of `listing` under `sku` made, or "" (not found, or couldn't
+    tell). Never raises."""
+    if not _is_auction_listing(listing):
+        return item_id_for_sku(token, sku)
+    found = find_recent_by_sku(token, sku, since)
+    return found[1] if found[0] == "found" else ""
+
+
 def _item_fields(listing: Listing, image_urls: Optional[list[str]] = None,
                  only: Optional[set[str]] = None) -> list[str]:
     """The <Item> children shared by create and revise: the listing's content.
@@ -1817,10 +1944,17 @@ def build_add_item(listing: Listing, image_urls: list[str],
         # never succeed. SKU + InventoryTrackingMethod=SKU is the real
         # pairing, and BOTH must be set on the create — ReviseFixedPriceItem
         # drops InventoryTrackingMethod, so it cannot be retrofitted later.
-        # Fixed-price only; auctions keep UUID alone.
         # https://developer.ebay.com/support/kb-article?KBid=1462
+        #
+        # An auction carries the SKU too, as the plain seller label it is in
+        # Seller Hub ("Custom label (SKU)"), without the tracking method, which
+        # eBay documents for the fixed-price calls only. GetItem cannot look
+        # an auction up by it; the seller's active list can, and that is how a
+        # lost auction is found (find_recent_by_sku). The store sync reads it
+        # off GetItem as well, so a lost auction comes home to its draft there
+        # instead of importing as a second card.
+        parts.append(f"<SKU>{_esc(idempotency_key[:50])}</SKU>")
         if not is_auction:
-            parts.append(f"<SKU>{_esc(idempotency_key[:50])}</SKU>")
             parts.append("<InventoryTrackingMethod>SKU"
                          "</InventoryTrackingMethod>")
         parts.append(f"<UUID>{_esc(_uuid_form(idempotency_key))}</UUID>")
