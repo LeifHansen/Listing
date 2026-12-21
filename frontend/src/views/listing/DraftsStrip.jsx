@@ -372,6 +372,17 @@ export function DraftsStrip({ search = "", only = null, publishAll = false, empt
     return { item: saved };
   };
 
+  // A draft as saved, for counting what a run can send. The grid's own copy
+  // when the read fails, which only ever makes the count more cautious.
+  const savedCopy = async (d) => {
+    try {
+      const rec = await api(`/api/listings/${d.id}`);
+      return rec && isDraft(rec) ? { ...d, status: rec.status, listing: rec.listing || {} } : d;
+    } catch {
+      return d;
+    }
+  };
+
   const unsavedWords = (unsaved) => {
     const names = unsaved.map((u) => u.shown);
     const joined = names.length > 1
@@ -675,7 +686,15 @@ export function DraftsStrip({ search = "", only = null, publishAll = false, empt
       // counted.
       const settled = await Promise.all(free.map((d) => settleDraftPatches(d.id)));
       const unsavedIds = new Set(free.filter((d, i) => settled[i].length).map((d) => d.id));
-      const candidates = free.filter((d) => !unsavedIds.has(d.id));
+      // The grid's copy can be a step behind an edit that landed in this
+      // very tap: a price typed into a blocked card is saved by the blur on
+      // the way to this button, and the listings refresh comes after. So a
+      // draft this copy calls blocked is asked about as saved, before the
+      // question calls it "still blocked" and leaves it out. (Every draft is
+      // read again at its own turn; this is only about the count.)
+      const candidates = await Promise.all(free
+        .filter((d) => !unsavedIds.has(d.id))
+        .map((d) => (blockersOf(d).length ? savedCopy(d) : d)));
       const ready = candidates.filter((d) => blockersOf(d).length === 0);
       const notReady = candidates.length - ready.length;
       const these = all ? "drafts" : "selected drafts";

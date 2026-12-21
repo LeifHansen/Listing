@@ -264,6 +264,32 @@ describe("publishing from a draft card", () => {
     expect(page()).toContain("isn't a draft any more");
   });
 
+  // The run counts its drafts before it asks, and the grid's copy of a card
+  // whose blocker was fixed in the same tap is still the blocked one: the
+  // question said "still blocked by a field eBay requires" about a price
+  // the seller had just typed, and left that draft out.
+  it("counts a price typed into a blocked card in the same tap as Publish selected", async () => {
+    const srv = makeServer([
+      draft("d1", "Levi's 501 Jeans"),
+      draft("d2", "Pyrex Butterprint Bowl", { price: null }),
+    ]);
+    await mount(srv);
+    for (const box of host.querySelectorAll('input[aria-label^="Select "]')) await click(box);
+
+    type(priceBox("d2"), "30");
+    await click([...host.querySelectorAll("button")]
+      .find((b) => (b.textContent || "").startsWith("Publish selected (2)")));
+
+    expect(srv.patches).toEqual([{ price: 30 }]);
+    expect(dialogText()).toContain("Publish 2 drafts live?");
+    expect(dialogText()).not.toContain("still blocked");
+    await click(dialogButton("Publish live"));
+    await settle(6);
+
+    expect(srv.publishes.map((p) => [p.session_id, p.listing.price]).sort())
+      .toEqual([["d1", 45], ["d2", 30]]);
+  });
+
   it("sends each draft of a run as it stands at its turn", async () => {
     const srv = makeServer([
       draft("d1", "Levi's 501 Jeans"),
