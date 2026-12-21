@@ -138,6 +138,9 @@ def ai_error_message(exc: Exception) -> tuple[int, str]:
     refusal = ai_guard.as_refusal(exc)
     if refusal is not None:
         return refusal.status_code, str(refusal.detail)
+    if isinstance(exc, UnreadableFrame):
+        return 400, ("One of those frames isn't a picture the scan can read. "
+                     "Try scanning again.")
     google = google_ai.error_message(exc)
     if google is not None:
         return google
@@ -1529,12 +1532,52 @@ Rules:
 """
 
 
+class UnreadableFrame(ValueError):
+    """A shelf-scan frame that does not decode as a picture."""
+
+
+# A frame bigger than this many pixels is refused rather than decoded: the
+# client samples video frames, which are a few megapixels at most.
+_SHELF_MAX_PIXELS = 50_000_000
+
+
+def _shelf_frame(data: bytes) -> bytes:
+    """One shelf-scan frame as the AI is shown it (audit AI-11): decoded,
+    turned upright, at most config.SHELF_SCAN_SIDE pixels on its longer side
+    and re-encoded as a plain JPEG -- so what leaves the server is a picture
+    and only a picture, without the EXIF (a phone's location) it may have
+    carried. Raises UnreadableFrame for anything that does not decode."""
+    from io import BytesIO
+
+    from PIL import Image, ImageOps
+
+    side = max(256, int(config.SHELF_SCAN_SIDE))
+    try:
+        with Image.open(BytesIO(data)) as img:
+            width, height = img.size
+            if width * height > _SHELF_MAX_PIXELS:
+                raise UnreadableFrame("frame has too many pixels")
+            img.draft("RGB", (side, side))
+            upright = ImageOps.exif_transpose(img).convert("RGB")
+        upright.thumbnail((side, side))
+        upright.info.clear()        # no EXIF, ICC or comment rides along
+        out = BytesIO()
+        upright.save(out, "JPEG", quality=85)
+        return out.getvalue()
+    except UnreadableFrame:
+        raise
+    except Exception as exc:  # noqa: BLE001 - Pillow raises many kinds
+        raise UnreadableFrame(type(exc).__name__) from exc
+
+
 def scan_shelf(images: list[bytes]) -> dict:
     """Triage a shelf: look across sampled video frames and flag items that
-    might be worth reselling. No pricing — just narrows where to look."""
+    might be worth reselling. No pricing — just narrows where to look.
+    Every frame is re-encoded (_shelf_frame) before any is sent."""
+    frames = [_shelf_frame(data) for data in images[:8]]
     client = _client()
     content: list[dict] = []
-    for data in images[:8]:
+    for data in frames:
         b64 = base64.standard_b64encode(data).decode("ascii")
         content.append({"type": "image", "source": {
             "type": "base64", "media_type": "image/jpeg", "data": b64}})
