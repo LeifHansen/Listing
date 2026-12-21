@@ -101,18 +101,35 @@ async function everyScreen(page, ask, arg) {
   return [...seen.values()];
 }
 
-/** The same walk inside an open dialog, which scrolls its own scrim. */
+/** Scroll an open dialog to `to` (a number, or "end"), and answer how far
+ *  it can scroll. What scrolls is the dialog's body, under a header that
+ *  stays put (components/ui/Dialog), or the backdrop around a panel taller
+ *  than the screen -- which one depends on the screen and the text size, so
+ *  every element that can scroll is moved. Scrolling only the backdrop moved
+ *  nothing once the body scrolled itself, and the legs below read the first
+ *  screen of the dialog as if it were all of it. */
+async function scrollDialog(page, to) {
+  return page.evaluate((top) => {
+    const d = document.querySelector("[role=dialog]");
+    const scrolls = (el) => el && el.scrollHeight > el.clientHeight + 1
+      && /auto|scroll/.test(getComputedStyle(el).overflowY);
+    const els = [...d.querySelectorAll("*"), d, d.parentElement].filter(scrolls);
+    for (const el of els) el.scrollTop = top === "end" ? el.scrollHeight : top;
+    return Math.max(0, ...els.map((el) => el.scrollHeight));
+  }, to);
+}
+
+/** The same walk inside an open dialog. */
 async function everyDialogScreen(page, ask, arg) {
   const seen = new Map();
-  const scrim = page.locator("[role=dialog]").locator("xpath=..");
-  const total = await scrim.evaluate((el) => el.scrollHeight);
+  const total = await scrollDialog(page, 0);
   const step = await page.evaluate(() => Math.round(innerHeight * 0.6));
   for (let y = 0; y <= total; y += step) {
-    await scrim.evaluate((el, top) => { el.scrollTop = top; }, y);
+    await scrollDialog(page, y);
     await page.waitForTimeout(60);
     for (const p of await page.evaluate(ask, arg)) seen.set(JSON.stringify(p), p);
   }
-  await scrim.evaluate((el) => { el.scrollTop = 0; });
+  await scrollDialog(page, 0);
   return [...seen.values()];
 }
 
@@ -489,8 +506,7 @@ export const legs = [
       await page.waitForTimeout(400);
       t.expect(await page.evaluate(() => document.documentElement.getAttribute("data-keyboard")) === "open",
         "the app did not notice the keyboard");
-      const scrim = dialog.locator("xpath=..");
-      await scrim.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      await scrollDialog(page, "end");
       await page.waitForTimeout(150);
       const resized = await page.evaluate(() => window.__phone.reachable("[role=dialog] button[type=submit]"));
       t.expect(resized.ok, `with the window shrunk the log-in button cannot be reached: ${resized.why}`);
@@ -504,7 +520,7 @@ export const legs = [
         document.documentElement.style.setProperty("--keyboard-inset", "300px");
       });
       await page.waitForTimeout(150);
-      await scrim.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      await scrollDialog(page, "end");
       await page.waitForTimeout(150);
       const covered = await page.evaluate(() => {
         const b = document.querySelector("[role=dialog] button[type=submit]").getBoundingClientRect();
@@ -558,8 +574,11 @@ export const legs = [
       await page.waitForTimeout(400);
       t.expect(await page.evaluate(() => document.documentElement.getAttribute("data-keyboard")) === "open",
         "the app did not notice the keyboard");
-      const scrim = dialog.locator("xpath=..");
-      await scrim.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      // At 200% on a 320x308 window the dialog's own title takes half of
+      // it, and the terms line sits under the button: scrolled to the very
+      // end, the button is under the title. A seller scrolls it into view;
+      // what matters is that it then shows whole and nothing covers it.
+      await centre(dialog.locator("button[type=submit]"));
       await page.waitForTimeout(150);
       const resized = await page.evaluate(() => window.__phone.reachable("[role=dialog] button[type=submit]"));
       t.expect(resized.ok, `at 200% with the window shrunk the log-in button cannot be reached: ${resized.why}`);
@@ -573,7 +592,7 @@ export const legs = [
         document.documentElement.style.setProperty("--keyboard-inset", "300px");
       });
       await page.waitForTimeout(150);
-      await scrim.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      await scrollDialog(page, "end");
       await page.waitForTimeout(150);
       const covered = await page.evaluate(() => {
         const b = document.querySelector("[role=dialog] button[type=submit]").getBoundingClientRect();

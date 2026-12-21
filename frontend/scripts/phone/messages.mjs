@@ -411,11 +411,26 @@ async function openWizard(page) {
   if (await direct.count() && await direct.first().isVisible()) {
     await press(direct);
   } else {
+    // On a phone the bar's overflow is a sheet of buttons, on a desktop a
+    // menu: the action is found by its name in either.
     await press(page.getByRole("button", { name: /More bulk actions/ }));
-    await page.waitForTimeout(300);
-    await press(page.getByRole("menuitem", { name: /Crosspost to Etsy/ }));
+    await page.waitForTimeout(700);
+    const inSheet = page.locator('[role="dialog"] button', { hasText: /Crosspost to Etsy/ });
+    await press(await inSheet.count() ? inSheet
+      : page.getByRole("menuitem", { name: /Crosspost to Etsy/ }));
   }
   await page.waitForTimeout(900);
+}
+
+// Account → Returns & payment, where "Create my policies" is. The row starts
+// folded on a phone, so it is opened first.
+async function openPolicyTerms(page) {
+  const row = page.getByRole("button", { name: /^Returns & payment/ }).first();
+  if (await row.getAttribute("aria-expanded") === "false") {
+    await row.click();
+    await page.waitForTimeout(500);
+  }
+  await press(page.getByRole("button", { name: /Create my policies/ }));
 }
 
 // Measure a dialog on its own. The screen behind a modal is inert, and in
@@ -582,7 +597,7 @@ legs.push(
     async run(t) {
       const { page } = await t.open({ api: t.makeApi({ extra: { "/api/ebay/policy-preview": POLICY_PREVIEW } }) });
       await t.tab(page, "Account");
-      await press(page.getByRole("button", { name: /Create my policies/ }));
+      await openPolicyTerms(page);
       await page.waitForTimeout(900);
       await alone(page, t);
       const f = await fills(page);
@@ -627,7 +642,7 @@ legs.push(
 
       const terms = (await t.open({ api: t.makeApi({ extra: { "/api/ebay/policy-preview": POLICY_PREVIEW } }), textScale: 2 })).page;
       await t.tab(terms, "Account");
-      await press(terms.getByRole("button", { name: /Create my policies/ }));
+      await openPolicyTerms(terms);
       await terms.waitForTimeout(900);
       await alone(terms, t);
       t.expect(!(await terms.evaluate(() => window.__phone.overflow())), "the policy terms scroll sideways at 200%");

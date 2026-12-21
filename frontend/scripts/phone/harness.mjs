@@ -289,6 +289,23 @@ function pageHelpers() {
     return scrollY > 0;
   };
 
+  // A point of `el` that one of its scrolling ancestors has scrolled out of
+  // its own box: not on screen, however it sits against the window. A dialog
+  // scrolls its body under a header that stays put, so the controls scrolled
+  // up past the header are hidden by the body's edge -- and the point the
+  // checks probe lands on the header, which read as the header covering them.
+  const clippedAt = (el, x, y) => {
+    for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      const scrolls = (/auto|scroll/.test(cs.overflowY) && a.scrollHeight > a.clientHeight + 1)
+        || (/auto|scroll/.test(cs.overflowX) && a.scrollWidth > a.clientWidth + 1);
+      if (!scrolls) continue;
+      const r = a.getBoundingClientRect();
+      if (x < r.left || x > r.right || y < r.top || y > r.bottom) return true;
+    }
+    return false;
+  };
+
   const controls = (scope) => {
     const root = typeof scope === "string" ? document.querySelector(scope) : document;
     if (!root) return [];
@@ -324,6 +341,7 @@ function pageHelpers() {
         const cx = r.left + r.width / 2;
         const cy = r.top + r.height / 2;
         if (cx < 0 || cx > innerWidth || cy < 0 || cy > innerHeight) continue;
+        if (clippedAt(el, cx, cy)) continue;
         const centre = reaches(el, cx, cy);
         if (!centre.ok && scrollsClear(el, centre.hit)) continue;
         if (!centre.ok) {
@@ -336,6 +354,7 @@ function pageHelpers() {
           const x = cx + dx;
           const y = cy + dy;
           if (x < 0 || x >= innerWidth || y < 0 || y >= innerHeight) continue;   // the screen's edge is not a neighbour
+          if (clippedAt(el, x, y)) continue;   // nor is the edge of what scrolls it
           const at = reaches(el, x, y);
           if (!at.ok && !scrollsClear(el, at.hit)) missed.push(`${side}: ${describe(at.hit)}`);
         }

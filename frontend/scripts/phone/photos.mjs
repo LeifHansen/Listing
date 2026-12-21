@@ -72,12 +72,17 @@ async function checkTile(page, i) {
     if (!tile) return { missing: true };
     // What the header above and the publish bar below leave of the screen.
     // Sticky bars move with the scroll, so it is measured again after each.
+    // A layer taps go through is not a bar: the toaster's frame is fixed
+    // over the whole screen (Toaster.jsx), and counted as one it left no
+    // band at all, so every tile was "centred" under the header.
     const band = () => {
       let top = 0;
       let bottom = innerHeight;
       for (const el of document.querySelectorAll("body *")) {
-        const pos = getComputedStyle(el).position;
+        const cs = getComputedStyle(el);
+        const pos = cs.position;
         if (pos !== "fixed" && pos !== "sticky") continue;
+        if (cs.pointerEvents === "none") continue;
         const r = el.getBoundingClientRect();
         if (r.width < 2 || r.height < 2 || r.bottom <= 0 || r.top >= innerHeight || el.contains(tile)) continue;
         if (r.top + r.height / 2 < innerHeight / 2) top = Math.max(top, r.bottom);

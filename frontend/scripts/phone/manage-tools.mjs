@@ -221,6 +221,10 @@ async function openSold(t, opts = {}) {
    time, top to bottom. */
 async function pageTargets(page, scope) {
   const found = new Map();
+  // The emulator's pointer is a mouse left where the last click was: as the
+  // page scrolls under it, an ⓘ passing beneath "hovers" open a bubble over
+  // the controls below, which no finger does. Park it in the corner first.
+  await page.mouse.move(1, 1);
   const height = await page.evaluate((sel) => {
     for (const el of document.querySelectorAll(`${sel}, ${sel} *`)) {
       if (getComputedStyle(el).position === "sticky") {
@@ -406,24 +410,30 @@ export const legs = [
   },
   {
     // The grid / list switch was two 32px circles 2px apart (audit MG-10).
-    name: "the grid and list switch is two thumb-sized buttons",
+    // On a phone the grid/list choice is two items in the ⋯ menu at the end
+    // of the Listings / Sales row (the desktop's switch is hidden there: see
+    // ManageView's ManageMenu). Each is still a finger tall and on screen.
+    name: "the grid and list choice is two thumb-sized items in a phone's ⋯ menu",
     devices: ["se", "iphone"],
     async run(t) {
       const { page } = await manage(t);
-      const layout = '[role="group"][aria-label="Listing layout"]';
-      const boxes = await page.evaluate((sel) => [...document.querySelectorAll(`${sel} button`)]
+      const menu = page.locator('button[aria-haspopup="menu"][aria-label$="layout"]');
+      if (!t.expect(await menu.count() === 1, "no ⋯ menu offering the layout")) return;
+      await menu.click();
+      await page.waitForTimeout(200);
+      const boxes = await page.evaluate(() => [...document.querySelectorAll('[role="menu"] [role="menuitemradio"]')]
         .map((b) => {
           const r = b.getBoundingClientRect();
-          return { name: b.getAttribute("aria-label"), w: r.width, h: r.height, left: r.left, right: r.right };
-        }), layout);
-      t.expect(boxes.length === 2, `the layout switch has ${boxes.length} buttons`);
+          return { name: b.textContent.trim(), w: r.width, h: r.height, left: r.left, right: r.right };
+        }));
+      t.expect(boxes.length === 2, `the menu offers ${boxes.length} layouts`);
       for (const b of boxes) {
-        t.expect(b.w >= 47.5 && b.h >= 47.5, `${b.name} is ${Math.round(b.w)}x${Math.round(b.h)}`);
+        t.expect(b.h >= 47.5, `${b.name} is ${Math.round(b.h)}px tall`);
         t.expect(b.left >= 0 && b.right <= t.screen.width,
           `${b.name} spans ${Math.round(b.left)}-${Math.round(b.right)} on a ${t.screen.width}px screen`);
       }
-      t.none(await page.evaluate((sel) => window.__phone.tapTargets({ scope: sel }), layout),
-        "layout switch too small to tap");
+      t.none(await page.evaluate(() => window.__phone.tapTargets({ scope: '[role="menu"]' })),
+        "layout items too small to tap");
     },
   },
   {
@@ -760,7 +770,8 @@ export const legs = [
       const box = page.locator('input[type=checkbox][aria-label^="Select \\"Vintage item number 1 "]').first();
       if (!t.expect(await box.count(), "no draft to tick on the List tab")) return;
       await box.check();
-      await page.getByRole("button", { name: /Merge into one/ }).first().click();
+      // "Merge into one" on a desktop; on a phone the bar says "Merge".
+      await page.getByRole("button", { name: /^Merge( into one)?$/ }).first().click();
       await settle(page);
       const rows = () => page.evaluate(() => [...document.querySelectorAll('[role="dialog"] label')]
         .map((l) => Math.round(l.getBoundingClientRect().height)));
