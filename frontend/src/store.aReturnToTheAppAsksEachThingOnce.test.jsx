@@ -9,8 +9,14 @@
  * app installs it, one return asked for the bell, the inbox and the token
  * balance twice and for the listings page (up to a few MB) three times. The
  * store's other tests never installed the lifecycle, which is how it passed.
+ *
+ * And the one return that must ask even inside the freshness window: back
+ * from paying for tokens in the system browser, which a wallet payment makes
+ * in seconds. The buy dialog read the balance as it opened, so the half
+ * minute that keeps a flick between apps quiet used to keep the old balance
+ * on screen, after a toast saying the tokens appear here on their own.
  */
-import { act } from "react";
+import { act, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProvider, useApp } from "@/store";
@@ -21,7 +27,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const SELLER = { id: 7, email: "lahey@example.com", display_name: "Jim", role: "user" };
 
-const TABLE = {
+const BASE = {
   "/api/auth/me": { user: SELLER },
   "/api/health": { anthropic_configured: true },
   "/api/ebay/status": { connected: true, messaging_enabled: true },
@@ -38,6 +44,8 @@ const TABLE = {
 
 const WATCHED = ["/api/notifications", "/api/messages", "/api/tokens", "/api/listings"];
 
+// What the server answers, fresh for each test.
+let table;
 // Paths that fail the way a dropped connection does.
 let unreachable;
 
@@ -47,9 +55,9 @@ const LATENCY_MS = 120;
 
 function respond(path) {
   const failed = unreachable.some((p) => path.startsWith(p));
-  const key = Object.keys(TABLE).sort((a, b) => b.length - a.length)
+  const key = Object.keys(table).sort((a, b) => b.length - a.length)
     .find((k) => path.startsWith(k));
-  const body = key ? TABLE[key] : null;
+  const body = key ? table[key] : null;
   return new Promise((resolve, reject) => {
     setTimeout(() => {
       if (failed) {
@@ -67,8 +75,9 @@ function respond(path) {
 }
 
 // A reader of the store, as every screen is.
-function Probe() {
-  useApp();
+function Probe({ onValue }) {
+  const app = useApp();
+  useEffect(() => { onValue(app); });
   return null;
 }
 
@@ -106,11 +115,17 @@ async function mount() {
   const host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
+  let app = null;
   await act(async () => {
-    root.render(<ToastProvider><AppProvider><Probe /></AppProvider></ToastProvider>);
+    root.render(
+      <ToastProvider>
+        <AppProvider><Probe onValue={(v) => { app = v; }} /></AppProvider>
+      </ToastProvider>,
+    );
   });
   // The launch's reads, and the ones its answers lead to, all land.
   await wait(2000);
+  return () => app;
 }
 
 // What a browser (and the webview) sends when the seller switches away and
@@ -130,6 +145,7 @@ async function comeBackToThePage() {
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+  table = { ...BASE };
   unreachable = [];
   vi.stubGlobal("fetch", vi.fn((url) => respond(String(url))));
   localStorage.clear();
@@ -228,5 +244,37 @@ describe("coming back to the app in the native shell", () => {
     await act(async () => { shell.appStateChange({ isActive: true }); });
     await wait(2000);
     expect(since(before)).toEqual(ONCE_EACH);
+  });
+});
+
+describe("coming back from buying tokens", () => {
+  it("re-reads the balance however recently the buy dialog read it", async () => {
+    uninstall = installAppLifecycle();
+    const app = await mount();
+    // The dialog opens and reads the balance, as TokensDialog does.
+    await act(async () => { app().setTokensOpen(true); });
+    await act(async () => { app().loadTokens(); });
+    await wait(2000);
+    expect(app().tokens.total).toBe(250);
+    // The seller picks a pack; the purchase goes to the system browser and
+    // the dialog closes. The payment lands while the app is away.
+    await act(async () => { app().setTokensOpen(false); });
+    table["/api/tokens"] = { ...table["/api/tokens"], total: 350 };
+    const before = asked("/api/tokens");
+    await leaveThePage();
+    await wait(10000);
+    await comeBackToThePage();
+    expect(asked("/api/tokens")).toBe(before + 1);
+    expect(app().tokens.total).toBe(350);
+  });
+
+  it("does not re-read it for a flick between apps with the dialog never opened", async () => {
+    uninstall = installAppLifecycle();
+    await mount();
+    const before = asked("/api/tokens");
+    await leaveThePage();
+    await wait(10000);
+    await comeBackToThePage();
+    expect(asked("/api/tokens")).toBe(before);
   });
 });

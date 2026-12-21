@@ -1141,6 +1141,13 @@ export function AppProvider({ children }) {
   // When the balance was last read, so a return to the app re-reads it only
   // once it could have changed (see the refresh at the bottom of the file).
   const tokensReadAt = useRef(0);
+  // Closing the buy dialog may mean a purchase went to the system browser
+  // (TokensDialog sends a native one there), so the balance read while it
+  // was open is not trusted past it: the next return re-reads it however
+  // recently the dialog did. A wallet payment brings the seller back well
+  // inside the half minute that keeps a flick between apps from asking,
+  // and the toast has told them the tokens appear here on their own.
+  useEffect(() => { if (!tokensOpen) tokensReadAt.current = 0; }, [tokensOpen]);
   // Resolves true when the balance landed (the boot read is waited on, not
   // repeated -- see bootReads).
   const loadTokens = useCallback(async () => {
