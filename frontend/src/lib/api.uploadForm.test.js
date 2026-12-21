@@ -218,6 +218,11 @@ describe("before an upload starts", () => {
   it("asks for the seller's OK before photos go to the AI", async () => {
     forgetAiConsentForTests();
     vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
+    // The account has not agreed, and nothing is listening to ask the seller.
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({
+      ok: true, status: 200, headers: { get: () => null },
+      json: () => Promise.resolve({ required: true, granted: false, version: "v1", recipients: [] }),
+    })));
 
     await expect(uploadForm("/api/upload", new FormData())).rejects.toThrow(/without your OK/);
     expect(FakeXHR.made).toHaveLength(0);

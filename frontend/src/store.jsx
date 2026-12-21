@@ -21,6 +21,7 @@ import { useToast } from "@/components/ui/Toaster";
 import { configureLocal } from "@/lib/bgRemoval/service";
 import { createCutoutQueue } from "@/lib/bgRemoval/queue";
 import { useLocalCutout } from "@/lib/bgRemoval/useLocalCutout";
+import { forgetAiConsent } from "@/lib/aiConsent";
 
 /* Central app state, ported from the original app.js:
    auth session, eBay connection, server health, theme, navigation, the
@@ -2503,6 +2504,10 @@ export function AppProvider({ children }) {
     // can vouch for): what the last one left under device keys goes, and so
     // does everything under any other account.
     if (!before || before.id !== confirmedId) forgetUnscopedAccountData();
+    // The device's note of an AI yes was the last seller's, not this one's
+    // (lib/aiConsent; the account's own answer is on the server). Only on a
+    // known different seller: a first launch has no one else to have said it.
+    if (before && before.id !== confirmedId) forgetAiConsent();
     forgetOtherAccounts(confirmedId);
     throughSeam(() => editJournalSeam.accountConfirmed(confirmedId, {
       isOpen: (listingId) => sessionNow.current?.sessionId === listingId,
@@ -2787,6 +2792,7 @@ export function AppProvider({ children }) {
       throughSeam(() => editJournalSeam.signedOut(id));
       if (id !== null) forgetAccount(id);
       forgetUnscopedAccountData();
+      forgetAiConsent();
       clearLocal(ACCOUNT_RECORD);
     }
     const reason = expired ? "expired" : switched ? "switched" : "signed-out";

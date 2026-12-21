@@ -1,7 +1,7 @@
 import { useState } from "react";
 import {
   BookOpen, Copy, Eraser, ExternalLink, FileText, Info, Link2, LogOut, Mail, Moon,
-  ShieldCheck, UserRound,
+  ShieldCheck, Sparkles, UserRound,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { postJson } from "@/lib/api";
@@ -17,6 +17,7 @@ import { ProfileCard } from "./ProfileCard";
 import { BackgroundRemovalCard } from "./BackgroundRemovalCard";
 import { MarketplaceConnections } from "./MarketplaceConnections";
 import { ExpertKnowledge } from "./ExpertKnowledge";
+import { AiConsentCard } from "./AiConsentCard";
 
 /* The rows of the Account screen that are not whole sections: the folded
  * ones (closed until pressed), the links out to the policies, and the
@@ -130,6 +131,22 @@ export function TeachAiRow({ openRow }) {
       defaultOpen={openRow === "teach-ai"} expand={openRow === "teach-ai"}
     >
       <ExpertKnowledge />
+    </Disclosure>
+  );
+}
+
+// The account's OK for AI: who receives what, and Allow or Withdraw. The
+// server's own refusal sends sellers here ("Open Thryft Shop's Account
+// settings to allow AI drafting"). Folded, so the standing is read only
+// when the row is opened.
+export function AiPrivacyRow({ openRow }) {
+  return (
+    <Disclosure
+      id="ai-privacy" icon={Sparkles} title="AI & privacy"
+      summary="Who the AI services are, and your OK"
+      defaultOpen={openRow === "ai-privacy"} expand={openRow === "ai-privacy"}
+    >
+      <AiConsentCard />
     </Disclosure>
   );
 }

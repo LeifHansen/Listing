@@ -19,8 +19,8 @@ import { ReturnsPaymentSection } from "./ReturnsPaymentSection";
 import { SellingDefaultsSection } from "./SellingDefaultsSection";
 import { DeleteAccountCard } from "./DeleteAccountCard";
 import {
-  AppearanceRow, BackgroundRemovalRow, CrossPostingRow, HelpRow, LegalRows, ProfileRow,
-  SignInRows, TeachAiRow,
+  AiPrivacyRow, AppearanceRow, BackgroundRemovalRow, CrossPostingRow, HelpRow, LegalRows,
+  ProfileRow, SignInRows, TeachAiRow,
 } from "./rows";
 
 // The groups, top to bottom. The desktop jump nav lists them; on a phone
@@ -40,7 +40,7 @@ const GROUPS = [
 // app already uses; "account" and "danger" are groups, always open.
 export const ROW_IDS = [
   "selling-defaults", "shipping", "returns-payment", "ebay-account", "marketplaces",
-  "bg-removal", "teach-ai", "profile", "appearance", "help",
+  "bg-removal", "teach-ai", "ai-privacy", "profile", "appearance", "help",
 ];
 
 /**
@@ -195,9 +195,7 @@ export function SettingsView() {
           <SettingsSection id="photos-ai" title="Photos & AI" cardClassName={ROWS_CARD}>
             <BackgroundRemovalRow openRow={openRow} />
             <TeachAiRow openRow={openRow} />
-            {/* DA-02 (next wave): the "AI & privacy" row mounts here, once
-                the consent it shows can be read and changed from the
-                account. No row until then. */}
+            <AiPrivacyRow openRow={openRow} />
           </SettingsSection>
 
           <SettingsSection id="you" title="Profile & appearance" cardClassName={ROWS_CARD}>

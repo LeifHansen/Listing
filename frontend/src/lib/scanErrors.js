@@ -102,7 +102,7 @@ export function describeScanFailure(err, { stage = "identify", what = "item",
       `Scans are saved to your account. ${kept} Sign in and it goes straight on.`,
       { action: "signin" });
   }
-  if (status === 428 || code === "ai_consent_required"
+  if (status === 428 || code === "ai_consent_required" || code === "ai_consent_declined"
       || (!consented && status == null && !lost)) {
     return out("consent", "Photos aren't analyzed without your OK",
       `Shop Mode needs your OK before it sends a ${thing} to be identified. ${kept} Try again to see the question.`);

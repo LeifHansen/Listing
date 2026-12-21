@@ -81,9 +81,6 @@ const DEVICE_KEYS = new Map([
   // A timestamp per account and nothing else, kept so signing out and back
   // in does not spend another whole eBay import on a store synced an hour ago.
   ["thryft-last-store-sync:7", "eBay quota throttle"],
-  // Owner decision 7: AI-consent logic is not changed in this wave. Listed so
-  // this test says out loud that it survives; the next wave scopes it.
-  ["thryft-ai-consent", "not this wave (decision 7)"],
 ]);
 
 let table;

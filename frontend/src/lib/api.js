@@ -82,7 +82,7 @@
  *                          shell=ios|android, see connectUrl)
  */
 import {
-  ensureAiConsent, grantAiConsent, hasAiConsent,
+  ensureAiConsent, grantAiConsent, hasAiConsent, setConsentServer,
 } from "@/lib/aiConsent";
 import {
   API_BASE, apiUrl, forgetToken, isNative, nativePlatform, storedToken,
@@ -140,8 +140,35 @@ export function connectUrl(path, ticket) {
 // rewrites both drafts from theirs, a draft that may have been made on
 // another phone. (The specifics fill and the guidance step's bulk/notes
 // routes only ever follow an identify or upload in this tab, which asked.)
-const AI_PHOTO_RE = new RegExp("^/api/(upload|upload-more|bulk/upload|shelf-scan"
+//
+// "Add photos" (upload-more) is not on the list: its photo pass never shows
+// a photo to any model (the server's job runs outside every drafting
+// context), so asking first was a question about nothing -- and on a draft
+// written without the AI, a question the seller had already answered no to.
+const AI_PHOTO_RE = new RegExp("^/api/(upload(?![\\w-])|bulk/upload|shelf-scan"
   + "|identify|listings/(finish-all|enrich|[^/]+/split))");
+
+// The server's words for "no AI on this upload" (services/ai_guard
+// _MANUAL_WORDS) and for a yes (main._truthy). A plain /api/upload marked
+// ai=off is the manual path: never refused for AI, never shown to a model.
+const MANUAL_WORDS = new Set(["off", "false", "0", "no", "manual", "none"]);
+const YES_WORDS = new Set(["1", "true", "yes", "on"]);
+
+function formWord(body, name) {
+  return String(body.get(name) ?? "").trim().toLowerCase();
+}
+
+// Whether this request would send the seller's photos to an AI service.
+// The manual upload is the one exception on a listed route: asking a seller
+// who chose to write the listing themselves would make "no" a dead end.
+function sendsPhotosToAi(path, body) {
+  if (!AI_PHOTO_RE.test(path)) return false;
+  const form = typeof FormData !== "undefined" && body instanceof FormData;
+  const manual = form && /^\/api\/upload(\?|$)/.test(path)
+    && MANUAL_WORDS.has(formWord(body, "ai"))
+    && !YES_WORDS.has(formWord(body, "pipeline"));
+  return !manual;
+}
 
 // Endpoints that CHECK A PASSWORD. Their 401 means "wrong password", not
 // "your session is gone", and the two must not be confused: signing the
@@ -153,7 +180,7 @@ const AI_PHOTO_RE = new RegExp("^/api/(upload|upload-more|bulk/upload|shelf-scan
 // so the list is the set of routes that take one — sign-in, sign-up, and the
 // re-authentication that guards account deletion.
 const PASSWORD_CHECK_RE =
-  /^\/api\/(auth\/(login|signup)|account\/delete)/;
+  /^\/api\/(auth\/(login|signup|password\/change)|account\/delete)/;
 
 // The one route that answers "nobody is signed in" with a 200: an expired,
 // garbled or revoked token reads as `{ user: null }` there, not as a 401.
@@ -362,8 +389,10 @@ async function readAnswer(res, { path, opts, method, sentToken, lost }) {
     // only information available.
     let detail = res.statusText;
     let served = false;
+    let answer = null;
     try {
-      const sent = (await res.json()).detail;
+      answer = await res.json();
+      const sent = answer?.detail;
       if (sent) { detail = sent; served = true; }
     } catch (e) { /* non-JSON error body */ }
     // Out of AI tokens (402 mentioning tokens — distinct from the unrelated
@@ -409,6 +438,11 @@ async function readAnswer(res, { path, opts, method, sentToken, lost }) {
     // where the code that branches on it already looks.
     const err = requestError(served ? detail : `(${res.status}) ${detail}`,
                              { kind: "http", status: res.status });
+    // What the server's refusal is, for code that branches on it (the AI
+    // gate's login_required / ai_paused / ai_consent_required /
+    // ai_rate_limited), and the AI disclosure a consent refusal carries.
+    if (answer && typeof answer.code === "string") err.code = answer.code;
+    if (answer?.consent && typeof answer.consent === "object") err.consent = answer.consent;
     const wait = retryAfterMs(res);
     if (wait != null) err.retryAfterMs = wait;
     throw err;
@@ -543,13 +577,36 @@ function pause(ms, signal, method) {
   });
 }
 
-export async function api(path, opts = {}) {
+// The server refused an AI request because this account has not agreed to
+// the current list of AI providers (services/ai_guard, 428). Refused before
+// any work, so asking the seller and sending the same request again is safe.
+function consentRefusal(e) {
+  return e?.status === 428 && e.code === "ai_consent_required";
+}
+
+// Ask, then send it once more. A decline rejects with lib/aiConsent's own
+// error; a second refusal is thrown as it is (never a loop of questions).
+async function askingOnRefusal(send) {
+  try {
+    return await send();
+  } catch (e) {
+    if (!consentRefusal(e)) throw e;
+    await ensureAiConsent({ refused: true, disclosure: e.consent || null });
+    return send();
+  }
+}
+
+export function api(path, opts = {}) {
+  return askingOnRefusal(() => apiOnce(path, opts));
+}
+
+async function apiOnce(path, opts = {}) {
   const method = String(opts.method || "GET").toUpperCase();
   // Asked first so nothing — not the consent question, not the token read —
   // stands between a cancelled or offline request and saying so.
   if (opts.signal?.aborted) throw cancelled(method, { sent: false });
   if (connectivity() === "offline") throw offlineRefusal(method);
-  if (AI_PHOTO_RE.test(path)) await ensureAiConsent();
+  if (sendsPhotosToAi(path, opts.body)) await ensureAiConsent();
   // Native shell: same-origin cookies never travel, so authenticate with the
   // stored bearer token instead (no-op on the web build). tokenReady settles
   // once — reading the Keychain is asynchronous, and without waiting for it
@@ -622,7 +679,11 @@ function uploadLost(e, { method, idleTimeoutMs, answerTimeoutMs, interrupted }) 
   return err;
 }
 
-export async function uploadForm(path, body, {
+export function uploadForm(path, body, options = {}) {
+  return askingOnRefusal(() => uploadOnce(path, body, options));
+}
+
+async function uploadOnce(path, body, {
   method = "POST", headers, signal, onProgress,
   idleTimeoutMs = UPLOAD_IDLE_TIMEOUT_MS, answerTimeoutMs = UPLOAD_ANSWER_TIMEOUT_MS,
 } = {}) {
@@ -632,7 +693,7 @@ export async function uploadForm(path, body, {
   // shell's session rides as a bearer token once the Keychain has been read.
   if (signal?.aborted) throw cancelled(verb, { sent: false });
   if (connectivity() === "offline") throw offlineRefusal(verb);
-  if (AI_PHOTO_RE.test(path)) await ensureAiConsent();
+  if (sendsPhotosToAi(path, body)) await ensureAiConsent();
   await tokenReady();
   if (signal?.aborted) throw cancelled(verb, { sent: false });
   if (connectivity() === "offline") throw offlineRefusal(verb);
@@ -668,6 +729,24 @@ export function postJson(path, body, opts = {}) {
     ...opts,
   });
 }
+
+// The account's AI agreement lives on the server (lib/aiConsent). Its three
+// requests go through api() like any other; none of them is an AI route, so
+// none can be refused for want of the agreement it is recording.
+const CONSENT_TIMEOUT_MS = 20000;
+function consentNote() {
+  return {
+    platform: nativePlatform(),
+    build: String(import.meta.env.VITE_BUILD_SHA || "").slice(0, 40),
+  };
+}
+setConsentServer({
+  status: () => api("/api/ai-consent", { timeoutMs: CONSENT_TIMEOUT_MS }),
+  grant: (version) => postJson("/api/ai-consent", { version, ...consentNote() },
+                               { timeoutMs: CONSENT_TIMEOUT_MS }),
+  revoke: () => postJson("/api/ai-consent/revoke", consentNote(),
+                         { timeoutMs: CONSENT_TIMEOUT_MS }),
+});
 
 // PATCH sends only what changed. Use it wherever a control changes one field
 // on a record the caller is holding a possibly-stale copy of — spreading that
