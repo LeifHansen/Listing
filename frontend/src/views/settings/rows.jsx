@@ -1,6 +1,6 @@
 import { useState } from "react";
 import {
-  BookOpen, Copy, Eraser, ExternalLink, FileText, Info, Link2, LogOut, Mail, Moon,
+  BookOpen, Copy, Eraser, ExternalLink, FileText, Info, KeyRound, Link2, LogOut, Mail, Moon,
   ShieldCheck, Sparkles, UserRound,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -18,6 +18,7 @@ import { BackgroundRemovalCard } from "./BackgroundRemovalCard";
 import { MarketplaceConnections } from "./MarketplaceConnections";
 import { ExpertKnowledge } from "./ExpertKnowledge";
 import { AiConsentCard } from "./AiConsentCard";
+import { ChangePasswordCard } from "./ChangePasswordCard";
 
 /* The rows of the Account screen that are not whole sections: the folded
  * ones (closed until pressed), the links out to the policies, and the
@@ -253,9 +254,11 @@ export function SignInRows() {
   };
   return (
     <>
-      {/* DA-01 (next wave): the "Change password" row mounts here, above Log
-          out, once the server can change a password. No row until then: a
-          button that cannot work is worse than none. */}
+      {/* Above Log out: the one row here that keeps this device signed in. */}
+      <Disclosure id="password" icon={KeyRound} title="Change password"
+        summary="Signs your other devices out">
+        <ChangePasswordCard />
+      </Disclosure>
       <ActionRow
         icon={LogOut} title="Log out"
         summary={user?.email ? `Sign ${user.email} out of this device` : "Sign out of this device"}

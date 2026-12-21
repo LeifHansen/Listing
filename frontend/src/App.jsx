@@ -11,6 +11,7 @@ import { TopBar } from "@/components/shell/TopBar";
 import { MobileHeader } from "@/components/shell/MobileHeader";
 import { useReopenListing } from "@/components/shell/useReopenListing";
 import { AuthDialog } from "@/components/AuthDialog";
+import { PasswordResetDialog } from "@/components/PasswordResetDialog";
 import { BulkBanner } from "@/components/BulkBanner";
 import { CutoutQueueBanner } from "@/components/CutoutQueueBanner";
 import { OfflineBanner } from "@/components/OfflineBanner";
@@ -228,6 +229,7 @@ function Main() {
       </div>
       <BottomNav />
       <AuthDialog />
+      <PasswordResetDialog />
       <TokensDialog />
       <AiConsentDialog />
     </div>

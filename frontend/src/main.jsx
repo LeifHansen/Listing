@@ -14,6 +14,12 @@ import { installStaleBuildReload } from "@/lib/staleBuild";
 import { onlyPreloading } from "@/lib/lazyRoute";
 import { installTextScale } from "@/lib/textScale";
 import { installViewport } from "@/lib/viewport";
+import { captureResetLink } from "@/lib/resetLink";
+
+// A password-reset link's token out of the address bar first of all, before
+// the screen history copies the address into its entries or anything that
+// reports errors can read it (lib/resetLink).
+captureResetLink();
 
 // Before createRoot, so a throw during the very first render is caught by the
 // window handler even though the boundary below is not mounted yet. Installed

@@ -90,6 +90,32 @@ export function authFailure(err, mode) {
   return { field: null, message: said || "That didn't work. Try again." };
 }
 
+/** Where a refused "email me a reset link" goes and what it says. The
+ *  server answers the same words whether or not the address has an account,
+ *  so nothing here can say either; what it refuses is the request itself. */
+export function forgotFailure(err) {
+  const status = err?.status;
+  const said = String(err?.message || "").trim();
+  if (status == null) {
+    return { field: null,
+      message: "We couldn't reach Thryft Shop. Check your connection and try again." };
+  }
+  if (status === 429) {
+    return { field: null, message: "Too many tries. Wait a few minutes, then try again." };
+  }
+  // Mail is not set up on this server: its answer names where to write
+  // instead, which is the one useful thing to say.
+  if (err?.code === "mail_not_configured" && said) return { field: null, message: said };
+  if (status >= 500 || /DATABASE_URL|database/i.test(said)) {
+    return { field: null,
+      message: "Resetting passwords isn't working right now. Try again in a few minutes." };
+  }
+  if ((status === 400 || status === 422) && /e-?mail/i.test(said)) {
+    return { field: "email", message: said };
+  }
+  return { field: null, message: said || "That didn't work. Try again." };
+}
+
 // Log in / sign up. On success, resumes whatever action prompted the login
 // (e.g. Shop-mode "Buy").
 //
@@ -114,6 +140,9 @@ export function AuthDialog() {
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  // What the server said after "Email me a link" -- the same words whether
+  // or not the address has an account.
+  const [sent, setSent] = useState("");
   // The busy flag is state, so it lands a render late: a tap on the button
   // and an Enter in a field in the same moment would both get past it. This
   // one is set before anything else happens.
@@ -131,6 +160,8 @@ export function AuthDialog() {
   const panelId = `${id}-panel`;
   const tabId = (m) => `${id}-tab-${m}`;
   const signup = mode === "signup";
+  // "Forgot password?": not a tab, a step off Log in with its own way back.
+  const forgot = mode === "forgot";
 
   useEffect(() => {
     const field = focusNext.current;
@@ -149,12 +180,58 @@ export function AuthDialog() {
     }
   }, [errors]);
 
-  const close = () => { setAuthOpen(false); setErrors({}); setShowPassword(false); };
+  const close = () => {
+    setAuthOpen(false);
+    setErrors({});
+    setShowPassword(false);
+    setSent("");
+    // The next time the dialog opens it is to log in, not halfway through
+    // a reset from last time.
+    if (forgot) setMode("login");
+  };
 
   const switchMode = (next, focus = false) => {
     if (inFlight.current) return;
-    if (next !== mode) { setMode(next); setErrors({}); }
+    if (next !== mode) { setMode(next); setErrors({}); setSent(""); }
     if (focus) tabRefs.current[next]?.focus();
+  };
+
+  // Into the reset step with the address already typed, and back out of it.
+  const toForgot = () => {
+    switchMode("forgot");
+    focusNext.current = "email";
+    setErrors({});
+  };
+  const backToLogin = () => {
+    switchMode("login");
+    focusNext.current = "email";
+    setErrors({});
+  };
+
+  const askForLink = async (e) => {
+    e.preventDefault();
+    if (inFlight.current) return;
+    const found = checkAuthForm({ mode: "login", email, password: "-" });
+    if (found.email) {
+      focusNext.current = "email";
+      setErrors({ email: found.email });
+      return;
+    }
+    inFlight.current = true;
+    setBusy(true);
+    setErrors({});
+    setSent("");
+    try {
+      const res = await postJson("/api/auth/password/forgot", { email: email.trim() });
+      setSent(res.message || "If there's an account for that address, we've emailed a link.");
+    } catch (err) {
+      const { field, message } = forgotFailure(err);
+      focusNext.current = field || "button";
+      setErrors(field ? { [field]: message } : { form: message });
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
   };
 
   // The two tabs are one stop for Tab; the arrows move between them.
@@ -243,6 +320,67 @@ export function AuthDialog() {
     ? (signup ? "Creating account…" : "Logging in…")
     : (signup ? "Create account" : "Log in");
 
+  const formError = errors.form && (
+    <p
+      role="alert"
+      className="flex items-start gap-2 rounded-input bg-error-soft px-3.5 py-3 text-sm leading-snug font-medium text-error-ink"
+    >
+      <AlertCircle size={18} className="shrink-0 mt-[0.1em]" aria-hidden />
+      <span className="min-w-0">{errors.form}</span>
+    </p>
+  );
+
+  const emailField = (next) => (
+    <Field label="Email" error={errors.email}>
+      <Input
+        ref={emailRef}
+        name="email"
+        type="email"
+        autoComplete="email"
+        inputMode="email"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        enterKeyHint={next}
+        placeholder="you@email.com"
+        value={email}
+        onChange={(e) => { setEmail(e.target.value); edited("email"); setSent(""); }}
+      />
+    </Field>
+  );
+
+  if (forgot) {
+    return (
+      <Dialog
+        open={authOpen}
+        onClose={close}
+        title="Reset your password"
+      >
+        <form method="post" noValidate onSubmit={askForLink}
+          className="flex flex-col gap-4 keyboard:gap-3">
+          <p className="text-15 text-ink-secondary">
+            Enter the email you signed up with. If it has an account, we&apos;ll
+            email it a link to choose a new password.
+          </p>
+          {emailField("send")}
+          {formError}
+          {sent && (
+            <p role="status"
+              className="rounded-input bg-success-soft px-3.5 py-3 text-15 leading-snug font-medium text-success-ink">
+              {sent}
+            </p>
+          )}
+          <Button ref={submitRef} type="submit" variant="primary" size="lg" className="w-full" loading={busy}>
+            {busy ? "Sending…" : sent ? "Send it again" : "Email me a link"}
+          </Button>
+          <Button type="button" variant="ghost" size="lg" className="w-full" onClick={backToLogin}>
+            Back to log in
+          </Button>
+        </form>
+      </Dialog>
+    );
+  }
+
   return (
     <Dialog
       open={authOpen}
@@ -290,22 +428,7 @@ export function AuthDialog() {
             handler could never put a password in an address. */}
         <form method="post" noValidate onSubmit={submit} onKeyDown={onReturn}
           className="flex flex-col gap-4 keyboard:gap-3">
-          <Field label="Email" error={errors.email}>
-            <Input
-              ref={emailRef}
-              name="email"
-              type="email"
-              autoComplete="email"
-              inputMode="email"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              enterKeyHint="next"
-              placeholder="you@email.com"
-              value={email}
-              onChange={(e) => { setEmail(e.target.value); edited("email"); }}
-            />
-          </Field>
+          {emailField("next")}
           <Field
             label="Password"
             note={signup ? `At least ${MIN_PASSWORD} characters.` : undefined}
@@ -352,18 +475,15 @@ export function AuthDialog() {
               </button>
             </span>
           </Field>
-          {errors.form && (
-            <p
-              role="alert"
-              className="flex items-start gap-2 rounded-input bg-error-soft px-3.5 py-3 text-sm leading-snug font-medium text-error-ink"
-            >
-              <AlertCircle size={18} className="shrink-0 mt-[0.1em]" aria-hidden />
-              <span className="min-w-0">{errors.form}</span>
-            </p>
-          )}
+          {formError}
           <Button ref={submitRef} type="submit" variant="primary" size="lg" className="w-full" loading={busy}>
             {submitLabel}
           </Button>
+          {!signup && (
+            <Button type="button" variant="ghost" size="lg" className="w-full" onClick={toForgot}>
+              Forgot password?
+            </Button>
+          )}
           {/* Shown in both modes: these links are the only way to reach the
               policies from the native app, which has no address bar. */}
           <p className="text-13 text-ink-secondary text-center text-balance">
