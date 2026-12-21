@@ -273,8 +273,10 @@ function ItemRow({ item, index, thumb, entry, googleOn, note, open, collapsible,
         {/* Two lines each, not one: on a phone "Pyrex Butterprint 403…" is
             not enough to check an identification by. (line-clamp is its own
             display; a `block` here would switch the clamp off.) The mark goes
-            first so a clamp can never cut it off. */}
-        <span className="text-sm font-bold text-ink leading-snug line-clamp-2">
+            first so a clamp can never cut it off -- and takes most of the
+            first line on a small phone, so a marked name gets a third. */}
+        <span className={cn("text-sm font-bold text-ink leading-snug",
+          mark ? "line-clamp-3" : "line-clamp-2")}>
           {mark && <Mark kind={mark} className="mr-1.5" />}
           {title}
         </span>

@@ -189,6 +189,11 @@ export const legs = [
           reach: window.__phone.reachable('[data-probe="approve"]'),
           marks: r.marks(),
           bar: getComputedStyle(document.documentElement).getPropertyValue("--actionbar-space").trim(),
+          // Each line's name, after its mark: cut short, it is not enough
+          // to check the identification by.
+          clamped: [...document.querySelectorAll("main .sr-only + span")]
+            .filter((el) => el.scrollHeight > el.clientHeight + 1)
+            .map((el) => el.textContent.trim()),
         };
       });
       t.expect(top.reach.ok, `Approve and Continue, at the top of the pile: ${top.reach.why}`);
@@ -199,6 +204,7 @@ export const legs = [
       t.expect(kinds === "matched,matched,unsure,matched,suggested,matched,missing,matched",
         `the lines' marks are ${kinds}`);
       t.expect(top.marks.every((m) => m[2]), "a mark drawn without its shape");
+      t.expect(top.clamped.length === 0, `names cut short: ${top.clamped.join(" | ")}`);
       await t.shot(page, "top");
 
       await page.evaluate(() => window.__review.openAll());
