@@ -206,6 +206,12 @@ async function runItemScan({ attempt, signal }, { file, session = null, checkFir
     if (!patchAttempt(attempt, { stage: "identifying" })) return;
     let found = checkFirst ? await answerOnServer(id, signal) : null;
     if (!found) {
+      // From here the server may finish (and charge for) an identify whose
+      // answer never reaches the phone. Remembered on the scan itself, not
+      // only on the failure that follows: a Try again that meets no signal
+      // fails again with no answer to read, and the Try again after that
+      // must still look for the stored answer before paying twice.
+      if (!patchAttempt(attempt, { asked: true })) return;
       // A synchronous vision call on a phone in a store. Without its own
       // deadline it inherited api()'s 90s default and gave up on work the
       // server was still doing.
@@ -479,7 +485,7 @@ export function ShopMode() {
     }
     runItemScan(run, {
       file: s.file, session: s.session || null,
-      checkFirst: !!s.failure?.checkFirst, pricing,
+      checkFirst: !!s.failure?.checkFirst || !!s.asked, pricing,
     });
   }
 

@@ -480,6 +480,35 @@ describe("when a scan does not finish", () => {
        expect(calls.some((c) => c.path === "/api/listings/sess42")).toBe(true);
      });
 
+  it("a lost identify is still looked for first after a Try again that met no signal",
+     async () => {
+       // The answer dropped on the way back, the seller tapped Try again
+       // while the phone was still offline, and again once it had signal.
+       // The offline retry must not forget that identify had already been
+       // asked: running it blind is a second charge for one photo.
+       const calls = [];
+       let identifies = 0;
+       await mount(calls, {
+         identify: () => (++identifies === 1 ? dropped()
+           : json({ listing: { ...LISTING }, confidence: "high" })),
+         row: true,
+       });
+       await pick("image/*", photo());
+       expect(text()).toContain("The connection dropped");
+
+       await act(async () => { reportDevice(false); });
+       await flush();
+       await press("Try again");
+       expect(text()).toContain("You're offline");
+
+       await act(async () => { reportDevice(true); });
+       await flush();
+       await press("Try again");
+       expect(text()).toContain("Pyrex Spring Blossom bowl");
+       expect(calls.filter((c) => c.path === "/api/identify")).toHaveLength(1);
+       expect(calls.some((c) => c.path === "/api/listings/sess42")).toBe(true);
+     });
+
   it("offline, sends nothing, keeps the photo, and scans it once there is signal", async () => {
     const calls = [];
     await mount(calls);
