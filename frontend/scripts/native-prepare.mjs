@@ -319,7 +319,14 @@ export function buildNumber(now = Date.now()) {
 // app nothing can reach a file the bundle does not reference, so it is only
 // download size. The brand master (1254x1254, 574 KB) was more than a quarter
 // of the whole 2 MB bundle -- more than the app's own JavaScript.
-export const NOT_IN_THE_APP = ["thryft-shop-logo-final.png"];
+//
+// The three legal pages (about, privacy policy, terms) are the server's: the
+// app opens them there (components/ui/SiteLink.jsx), so the copies the web
+// build carries are never loaded inside the app -- and a stale one would be a
+// second, unreviewed version of the policy inside the binary.
+export const NOT_IN_THE_APP = [
+  "thryft-shop-logo-final.png", "about.html", "privacy-policy.html", "terms.html",
+];
 
 /** Remove NOT_IN_THE_APP from a built bundle; returns the bytes saved. A file
     that is not there is not an error (it may have been deleted from public/). */
@@ -369,10 +376,59 @@ export function addDeepLinkFilter(manifest, { scheme, host }) {
   return `${manifest.slice(0, lineStart)}${filter}${manifest.slice(lineStart)}`;
 }
 
+// Android backs an app up to the seller's Google account, and copies it to a
+// new phone, unless told not to -- the template says allowBackup="true". For
+// this app that is the signed-in session (secure storage's encrypted token,
+// which falls back to plain text where the Keystore will not open), the
+// webview's own storage, and every photo the camera took for a listing.
+// None of it belongs in a backup: the session is not worth restoring (the
+// key that decrypts it stays on the old phone) and the rest is the server's.
+// So backup is off (Android 11 and before) and both of Android 12+'s routes,
+// cloud backup and device-to-device transfer, exclude every domain.
+export const DATA_EXTRACTION_RULES = `<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/native-prepare.mjs: nothing of this app is backed up
+     or carried to a new phone. The seller signs in again; their listings and
+     photos are on the server. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+    </device-transfer>
+</data-extraction-rules>
+`;
+
+/** The manifest with backup switched off and the extraction rules named on
+    <application>. Idempotent; refuses a manifest with no <application>. */
+export function disableBackup(manifest) {
+  const app = manifest.match(/<application\b[^>]*>/);
+  if (!app) throw new Error("AndroidManifest.xml has no <application> (is this Capacitor's template?)");
+  let tag = app[0];
+  const set = (attr, value) => {
+    const re = new RegExp(`\\s${attr.replace(":", "\\:")}="[^"]*"`);
+    tag = re.test(tag)
+      ? tag.replace(re, ` ${attr}="${value}"`)
+      : tag.replace(/<application\b/, `<application\n        ${attr}="${value}"`);
+  };
+  set("android:allowBackup", "false");
+  set("android:dataExtractionRules", "@xml/data_extraction_rules");
+  return manifest.replace(app[0], tag);
+}
+
 // The environment the web bundle is built with. Purchases are off unless
 // THIS build was asked for them: THRYFT_NATIVE_PURCHASES=1 sets
-// VITE_NATIVE_PURCHASES=1 (and, until the app reads that, the Android flag
-// lib/platform.js reads today). A purchase flag that merely happens to be in
+// VITE_NATIVE_PURCHASES=1, which lib/platform.js tokenPurchasesAllowed reads
+// (and the older Android flag beside it, which it also still honours). A
+// purchase flag that merely happens to be in
 // the build machine's environment is overridden, never passed on: the whole
 // environment used to go into the build, so one stray
 // VITE_ANDROID_EXTERNAL_PURCHASES=1 switched purchases on in a store binary.
@@ -455,8 +511,12 @@ function bundleAndroid() {
 function prepareAndroid({ version, build }, { bundle }) {
   edit(path.join(ROOT, "android/app/build.gradle"), (g) => configureGradle(g, { version, build }));
   edit(path.join(ROOT, "android/app/src/main/AndroidManifest.xml"),
-    (xml) => addDeepLinkFilter(xml, { scheme: URL_SCHEME, host: CONNECT_HOST }));
+    (xml) => disableBackup(addDeepLinkFilter(xml, { scheme: URL_SCHEME, host: CONNECT_HOST })));
   console.log(`==> Opens links: ${URL_SCHEME}://${CONNECT_HOST}`);
+  const rules = path.join(ROOT, "android/app/src/main/res/xml/data_extraction_rules.xml");
+  mkdirSync(path.dirname(rules), { recursive: true });
+  writeFileSync(rules, DATA_EXTRACTION_RULES);
+  console.log("==> Backup off: nothing is backed up or moved to a new phone");
   if (bundle) {
     bundleAndroid();
   } else {

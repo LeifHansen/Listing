@@ -14,9 +14,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  CONNECT_HOST, IOS_PLIST, NOT_IN_THE_APP, URL_SCHEME, addDeepLinkFilter,
-  addPrivacyManifestToProject, buildNumber, bundleEnv, configureGradle,
-  configureProject, privacyManifest, pruneBundle, setPlistValue, setUrlScheme,
+  CONNECT_HOST, DATA_EXTRACTION_RULES, IOS_PLIST, NOT_IN_THE_APP, URL_SCHEME,
+  addDeepLinkFilter, addPrivacyManifestToProject, buildNumber, bundleEnv,
+  configureGradle, configureProject, disableBackup, privacyManifest, pruneBundle,
+  setPlistValue, setUrlScheme,
 } from "./native-prepare.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -168,12 +169,60 @@ test("everything left out of the app is something the app does not reference", (
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (/\.(jsx?|css|html)$/.test(entry.name)) texts.push(readFileSync(full, "utf8"));
+      // A test is not the app: it may name any file to say it is NOT loaded.
+      else if (/\.(jsx?|css|html)$/.test(entry.name) && !/\.test\./.test(entry.name)) {
+        texts.push(readFileSync(full, "utf8"));
+      }
     }
   };
   walk(src);
+  // A comment that names a file loads nothing (SiteLink.jsx explains why the
+  // legal pages are opened on the server by naming them). A URL's "//" follows
+  // its scheme, never a space, so only real comments go.
+  const code = (t) => t.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1")
+    .replace(/<!--[\s\S]*?-->/g, "");
   for (const name of NOT_IN_THE_APP) {
-    assert.ok(!texts.some((t) => t.includes(name)), `${name} is still referenced by the app`);
+    assert.ok(!texts.some((t) => code(t).includes(name)), `${name} is still referenced by the app`);
+  }
+});
+
+test("the legal pages are left out of the app, which opens them on the server", () => {
+  for (const page of ["about.html", "privacy-policy.html", "terms.html"]) {
+    assert.ok(NOT_IN_THE_APP.includes(page), `${page} would ship inside the app`);
+  }
+  const siteLink = read(ROOT, "src/components/ui/SiteLink.jsx");
+  assert.match(siteLink, /apiUrl|API_BASE|SITE|https:/, "SiteLink no longer says where the pages are");
+});
+
+
+// --- backup -------------------------------------------------------------------
+
+test("Android backs up nothing and moves nothing to a new phone", () => {
+  const manifest = read(android, "app/src/main/AndroidManifest.xml");
+  assert.match(manifest, /android:allowBackup="true"/, "the template is not what this test expects");
+  const out = disableBackup(manifest);
+  const app = out.match(/<application\b[^>]*>/)[0];
+  assert.equal(count(app, 'android:allowBackup="false"'), 1);
+  assert.equal(count(out, "android:allowBackup="), 1);
+  assert.equal(count(app, 'android:dataExtractionRules="@xml/data_extraction_rules"'), 1);
+  assert.equal(disableBackup(out), out, "a second run changes nothing");
+  // With the deep link added too, in the order the build runs them.
+  const both = disableBackup(addDeepLinkFilter(manifest, { scheme: URL_SCHEME, host: CONNECT_HOST }));
+  assert.equal(count(both, "<intent-filter>"), count(manifest, "<intent-filter>") + 1);
+  assert.equal(both.replace(/<application\b[^>]*>/, ""), addDeepLinkFilter(manifest,
+    { scheme: URL_SCHEME, host: CONNECT_HOST }).replace(/<application\b[^>]*>/, ""),
+  "nothing outside <application>'s own tag changes");
+  assert.throws(() => disableBackup("<manifest></manifest>"), /no <application>/);
+});
+
+test("the extraction rules exclude every domain from backup and from transfer", () => {
+  for (const section of ["cloud-backup", "device-transfer"]) {
+    const body = DATA_EXTRACTION_RULES.match(new RegExp(`<${section}>([\\s\\S]*?)</${section}>`))?.[1];
+    assert.ok(body, `no <${section}>`);
+    for (const domain of ["root", "file", "database", "sharedpref", "external"]) {
+      assert.match(body, new RegExp(`<exclude domain="${domain}" />`), `${section} keeps ${domain}`);
+    }
+    assert.doesNotMatch(body, /<include/, `${section} includes something`);
   }
 });
 
