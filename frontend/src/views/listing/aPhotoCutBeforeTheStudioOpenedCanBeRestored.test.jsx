@@ -10,7 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  button, click, mountStudio, settle, studio as dialog, stubWorld, until,
+  button, click, mountStudio, settle, studio as dialog, stubPhone, stubWorld, until,
 } from "./studio/studioHarness";
 
 vi.mock("@/store", () => ({
@@ -63,6 +63,18 @@ describe("a photo cut before the studio opened", () => {
     await click("Restore item");
     expect(hint()).toContain("bring it back");
   });
+
+  it("can be compared on a phone with the photo as shot before anything is changed", async () => {
+    stubPhone();
+    world("as-shot-sha");
+    await studio.render({ name: "img_000.jpg" });
+    await until(() => pairs.length > 0);
+    await settle(20);
+    const compare = () => button("Compare with the photo before retouching");
+    expect(compare().disabled).toBe(false);
+    await click("Compare with the photo before retouching");
+    expect(compare().getAttribute("aria-pressed")).toBe("true");
+  });
 });
 
 describe("a photo that was never cut", () => {
@@ -74,5 +86,13 @@ describe("a photo that was never cut", () => {
     await click("Restore item");
     expect(hint()).toContain("nothing to bring back");
     expect(button("Restore item").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("has nothing to compare on a phone until something is changed", async () => {
+    stubPhone();
+    world("working-sha");
+    await studio.render({ name: "img_000.jpg" });
+    await settle(50);
+    expect(button("Compare with the photo before retouching").disabled).toBe(true);
   });
 });

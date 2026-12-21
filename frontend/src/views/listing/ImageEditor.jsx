@@ -1345,8 +1345,10 @@ export function ImageEditor({ sessionId, name, onClose, onSaved }) {
     <>
       <IconAction icon={Undo2} label="Undo" onClick={undo} disabled={!canUndo || busy || tool === "crop"} />
       <IconAction icon={Redo2} label="Redo" onClick={redo} disabled={!canRedo || busy || tool === "crop"} />
+      {/* Something to compare: an edit made here, or a cut made before the
+          studio opened, whose photo as shot lies under it. */}
       <IconAction icon={Eye} label="Compare with the photo before retouching" pressed={comparing}
-        onClick={() => setComparing((c) => !c)} disabled={busy || !dirty} />
+        onClick={() => setComparing((c) => !c)} disabled={busy || !(dirty || restorable)} />
       <span className="flex-1" aria-hidden />
       <IconAction icon={ZoomOut} label="Zoom out" onClick={() => view.zoomBy(1 / 1.5)}
         disabled={view.zoom <= 1} />
