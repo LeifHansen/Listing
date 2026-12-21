@@ -71,6 +71,9 @@ MAX_DAYS = 45
 MAX_LISTINGS = 500
 # VERIFY — the promotion name's length limit.
 NAME_MAX = 90
+# VERIFY — the buyer-facing tag line ("description") is required on a
+# markdown, and eBay caps it at 50 characters.
+DESCRIPTION_MAX = 50
 # A sale "starting now" is scheduled this far ahead: eBay refuses a start
 # date in the past, and the request takes a moment to arrive.
 START_BUFFER = timedelta(minutes=2)
@@ -172,6 +175,12 @@ def validate_window(start=None, end=None, days=None,
     return begin, finish
 
 
+def describe(percent) -> str:
+    """The tag line eBay shows buyers under the sale's name. eBay refuses a
+    markdown without one ("A valid entry is required for 'description'")."""
+    return f"{int(float(percent))}% off selected items"[:DESCRIPTION_MAX]
+
+
 def _ebay_date(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
@@ -185,6 +194,7 @@ def build_body(*, name: str, percent: float, start: datetime, end: datetime,
     one percentage off one explicit list of listings, scheduled to run."""
     body = {
         "name": str(name)[:NAME_MAX],
+        "description": describe(percent),
         "marketplaceId": marketplace or config.EBAY_MARKETPLACE_ID,
         "startDate": _ebay_date(start),
         "endDate": _ebay_date(end),
@@ -233,8 +243,17 @@ def patch_body(detail: dict, *, name: Optional[str] = None,
     if (percent is not None or item_ids is not None) and len(tiers) != 1:
         raise ValueError("This sale has more than one discount level — edit it "
                          "in Seller Hub.")
+    old_pct = _percent_of(tiers[0]) if len(tiers) == 1 else None
     if tiers and percent is not None:
         tiers[0]["discountBenefit"] = {"percentageOffItem": f"{int(percent)}"}
+    # eBay requires a tag line. Fill one in when the sale has none, and
+    # follow a new percentage when the old line was this app's own wording —
+    # a line the seller wrote in Seller Hub is left alone.
+    desc = str(body.get("description") or "").strip()
+    now_pct = percent if percent is not None else old_pct
+    if now_pct is not None and (
+            not desc or (old_pct is not None and desc == describe(old_pct))):
+        body["description"] = describe(now_pct)
     if tiers and item_ids is not None:
         crit = dict(tiers[0].get("inventoryCriterion") or {})
         crit["inventoryCriterionType"] = "INVENTORY_BY_VALUE"
