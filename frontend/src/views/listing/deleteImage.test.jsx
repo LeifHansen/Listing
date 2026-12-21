@@ -114,19 +114,19 @@ async function mountEditor() {
 
 /** The editor as the app mounts it (Workflow): only while a listing is open,
  *  so closing one unmounts it and opening the next mounts a fresh one. */
-function Editor({ out }) {
+function Editor({ onForm }) {
   const form = useListingForm();
   useEffect(() => {
-    out.form = form;
-    return () => { out.form = null; };
+    onForm(form);
+    return () => onForm(null);
   });
   return null;
 }
 
-function Shell({ out }) {
+function Shell({ onApp, onForm }) {
   const app = useApp();
-  useEffect(() => { out.app = app; });
-  return app.session ? <Editor out={out} /> : null;
+  useEffect(() => { onApp(app); });
+  return app.session ? <Editor onForm={onForm} /> : null;
 }
 
 async function mountShell() {
@@ -138,7 +138,7 @@ async function mountShell() {
     root.render(
       <ToastProvider>
         <AppProvider>
-          <Shell out={out} />
+          <Shell onApp={(app) => { out.app = app; }} onForm={(form) => { out.form = form; }} />
         </AppProvider>
       </ToastProvider>,
     );
