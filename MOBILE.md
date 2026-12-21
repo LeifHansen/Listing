@@ -22,8 +22,13 @@ What makes the bundled shell work, all already in the code:
 - **Links out** open in the in-app browser (Safari view / Custom Tab), not in
   the app's own webview. On Android a link to an allowed host such as
   `ebay.com` would otherwise replace the app.
-- **Token purchases** open in the **system browser**, never inside the app, and
-  only where the store allows it — see [Purchases](#purchases-and-store-rules).
+- **Token purchases** are not in a store build unless it was **built to sell**
+  (`THRYFT_NATIVE_PURCHASES=1`); then they open in the **system browser**,
+  never inside the app, and only where the store allows it — see
+  [Purchases](#purchases-and-store-rules).
+- **What may load inside the app** is `server.allowNavigation` in
+  `frontend/capacitor.config.json`: the API, eBay's sign-in and Etsy's
+  sign-in page — see [What loads inside the app](#what-loads-inside-the-app).
 
 Store listing copy, privacy answers and review notes live in
 [`docs/APP_STORE.md`](docs/APP_STORE.md). This file is how to build and ship.
@@ -54,8 +59,16 @@ does everything, on every run, idempotently:
    into `Info.plist`; writes the privacy manifest (`PrivacyInfo.xcprivacy`)
    and adds it to the App target; sets the version, build number, device
    family (iPhone only, by default) and, if given, the signing team;
-5. **Android:** sets `versionName` / `versionCode`, and with `--bundle` builds
-   the release App Bundle (signed when a key is configured).
+5. **Android:** sets `versionName` / `versionCode`; lets the app open its
+   connect link (`com.thryftshop.app://connect`); **turns backup off**
+   (`allowBackup="false"` and `res/xml/data_extraction_rules.xml`, which
+   excludes every domain from cloud backup and from device-to-device
+   transfer: the stored session, the webview's storage and camera captures
+   stay on the phone, and a new phone signs in again); and with `--bundle`
+   builds the release App Bundle (signed when a key is configured);
+6. leaves out of the bundle what the app never loads (`NOT_IN_THE_APP`): the
+   brand master and the three legal pages, which the app opens on the server
+   so there is one reviewed copy of each.
 
 | `Info.plist` key | Why |
 |---|---|
@@ -103,8 +116,10 @@ PNGs; the build script only fans them out into sizes.
 
 **CI.** `.github/workflows/native.yml` runs both builds whenever an input to
 them changes (the Capacitor packages, `capacitor.config.json`, the art, the
-build script) and on demand from the Actions tab: a compiled iOS simulator
-build, and an Android App Bundle uploaded as a workflow artifact.
+build script) and on demand from the Actions tab: an unsigned iOS **device**
+build, compiled with the newest released Xcode on the runner (and failing if
+that is older than Xcode 26), and an Android App Bundle uploaded as a workflow
+artifact.
 `.github/workflows/testflight.yml` makes the signed iOS build and uploads it
 to TestFlight, on demand ([From GitHub Actions](#from-github-actions)).
 
@@ -116,9 +131,11 @@ Two ways to make the App Store build, from the same build script:
 
 - **[From GitHub Actions](#from-github-actions)**, with no Mac at all: the
   **iOS → TestFlight** workflow archives a signed build and uploads it.
-- **[On a Mac](#on-a-mac)** with Xcode (the newest release — App Store
-  Connect only takes uploads built with a current SDK). CocoaPods is no
-  longer needed: Capacitor 8 uses Swift Package Manager.
+- **[On a Mac](#on-a-mac)** with **Xcode 26 or later** (the iOS 26 SDK):
+  App Store Connect does not take uploads built with an older SDK, and both
+  workflows stop with that sentence on a runner without it. A beta Xcode's
+  build is refused too. CocoaPods is no longer needed: Capacitor 8 uses
+  Swift Package Manager.
 
 ### One-time setup
 
@@ -193,7 +210,8 @@ upload keeps the `.ipa` as the `ios-app-store-ipa` artifact, which Apple's
 
 ### On a Mac
 
-- [ ] Node 22 (`node -v`) and Xcode opened once (licence accepted)
+- [ ] Node 22 (`node -v`) and **Xcode 26 or later** opened once (licence
+      accepted)
 - [ ] **An `ios/` folder from before Capacitor 8** (it has a `Podfile`) can't be
       upgraded in place. It is generated — delete `frontend/ios` and the script
       makes a fresh one. The script stops and says so if it finds one.
@@ -319,10 +337,17 @@ Run on both platforms before promoting a build.
 - [ ] Nothing under the notch / status bar; bottom nav clear of the home bar
       or gesture bar (Android draws edge to edge)
 - [ ] Log in works and **stays** logged in after killing and reopening
-- [ ] Camera opens from New Listing and Shop Mode; **Scan a shelf** records
+- [ ] Camera opens from **List** and **Shop**; **Scan a shelf** records
       video without the app dying (iOS: that is the microphone string)
-- [ ] The **AI consent dialog** appears once before the first upload; Agree
-      proceeds, "Not now" cancels cleanly and asks again next time
+- [ ] The **AI consent dialog** appears before the first photo goes to an AI
+      service, listing the services by name; **Agree** proceeds (the answer
+      is saved to the account, so a second phone signed in to it does not
+      ask again), **Not now** sends nothing and says so
+- [ ] **Write it myself** (beside **Identify with AI**) opens a blank draft
+      with the photos and sends nothing to an AI service — the path for a
+      seller who said no
+- [ ] Account → Photos & AI → **AI & privacy** shows the agreement and its
+      date; **Withdraw** works, and the next AI action asks again
 - [ ] Photo upload → AI identify → draft appears
 - [ ] **Scan cards**: one card, front then back, opens the camera each time
       and lands as one draft with a **Card details** section; a stack of two
@@ -333,8 +358,18 @@ Run on both platforms before promoting a build.
 - [ ] **View on eBay** and the Seller Hub links open in the in-app browser and
       closing it returns to the app — the app itself never turns into eBay
 - [ ] Publish a test listing and end it — the full loop
-- [ ] Settings → **Delete account** shows the confirm dialog; the privacy
-      policy and terms links open
+- [ ] Log in → **Forgot password?** sends the link (the same message whether
+      or not the address has an account); the link opens the website's
+      **Choose a new password**, and the new password then signs in on the
+      phone. Account → Sign-in and security → **Change password** signs the
+      other devices out
+- [ ] Account → **Delete account** → **Delete my account** shows the confirm
+      dialog; Help & legal's privacy policy and terms open in the in-app
+      browser
+- [ ] **Log out**, then sign in as a different seller: nothing of the first
+      (drafts, the AI answer, a half-made listing) is on screen
+- [ ] **Android:** `adb shell dumpsys package com.thryftshop.app` lists no
+      `ALLOW_BACKUP` among the package's flags (backup is off)
 - [ ] **Android back button**: closes an open dialog first, then an open
       listing, then goes to the previous screen (the same chain as the
       browser's Back on the web; `frontend/src/lib/back.js`), and on the
@@ -342,7 +377,8 @@ Run on both platforms before promoting a build.
       from the middle of a screen
 - [ ] Airplane mode: launching shows *something*, not an endless spinner
 - [ ] **Background removal on the device** (with `BG_LOCAL_PROVIDERS`
-      including the platform): Settings → Background removal says "Ready"
+      including the platform): Account → Photos & AI → Background removal
+      says "Ready"
       (Android may first say it is downloading — Play services fetches ML
       Kit's model). Upload two photos with **Remove background** ticked and
       cloud removal **off**: the banner counts them, each tile turns to the
@@ -356,11 +392,12 @@ Run on both platforms before promoting a build.
       link does nothing inside the app, so both are left out rather than
       shown doing nothing (the web app has both).
 - [ ] Background removal on a device that can't (an iPhone on iOS 16, an
-      Android phone without Play services): Settings says why, and with cloud
+      Android phone without Play services): Account says why, and with cloud
       removal on, photos go to Photoroom instead
-- [ ] If billing is on (`TOKENS_ENABLED`): on iOS, **Buy tokens** opens Safari
-      (not in-app) and the balance updates on return (needs
-      `STRIPE_WEBHOOK_SECRET`); on Android there is no buy button at all
+- [ ] In a build **made to sell** (`THRYFT_NATIVE_PURCHASES=1`) with billing
+      on (`TOKENS_ENABLED`): on iOS, **Buy tokens** opens Safari (not in-app)
+      and the balance updates on return (needs `STRIPE_WEBHOOK_SECRET`). In
+      any other build, on either platform, there is no buy button at all
 
 ## Iterating
 
@@ -370,24 +407,49 @@ Backend changes deploy on merge and reach the apps at once, since the bundled
 UI talks to the deployed API — which also means an API change must keep
 working for the app builds already installed.
 
+## What loads inside the app
+
+`server.allowNavigation` in `frontend/capacitor.config.json` is the list of
+hosts whose pages may load **inside** the app's own webview, where the native
+bridge — and through it the stored sign-in — is within reach of the page's
+scripts. Every other host opens in the system browser. The list is kept to
+what the app needs, and `frontend/scripts/capacitor-config.test.mjs` fails on
+anything not reviewed:
+
+| Host | Why |
+|---|---|
+| `app.thryftshop.com`, `listing-lfwjrg.fly.dev` | the API, under both names: a marketplace connect starts here |
+| `auth.ebay.com`, `signin.ebay.com`, `*.ebay.com` | eBay's sign-in, which runs in the webview today. `*.ebay.com` is the one wildcard left: narrow it to the hosts a real sign-in visits (2-step verification and captcha included) after watching one on a phone — a host left out strands the connect in the browser |
+| `www.etsy.com` | Etsy's sign-in page, exactly (the `*.etsy.com` wildcard is gone). Etsy is off in production, but switching it on is the server's call, and an installed app must be able to connect it that day |
+
+The server can already finish a connect that ran in the **system browser** and
+return by the app's link (`return=link`, `com.thryftshop.app://connect`); the
+app does not ask for that yet. Once it does, every marketplace host can leave
+this list.
+
 ## Purchases and store rules
 
 Tokens are digital goods consumed in the app, which both stores normally
 require to be sold through their own billing. The app sells them through
-Stripe on the web instead, which is allowed only in narrow cases:
+Stripe on the web instead, which is allowed only in narrow cases — so a store
+build sells **nothing** unless it was made to (`THRYFT_NATIVE_PURCHASES=1`,
+which the build script turns into `VITE_NATIVE_PURCHASES=1`; a purchase flag
+that merely sits in the build machine's environment or an `.env` file is
+overridden). In a build made to sell:
 
 - **App Store, United States storefront:** since May 2025 apps may link out
   to an external purchase with no entitlement. Not elsewhere — so set the
-  App Store availability to **the United States only** while billing is on.
-  The checkout opens in Safari (`openExternal` in `platform.js`), never in
-  the app.
+  App Store availability to **the United States only** for that build, and
+  describe the link-out in the review notes. The checkout opens in Safari
+  (`openExternal` in `platform.js`), never in the app.
 - **Google Play:** linking out (even in the US) requires enrolling in Play's
-  external-content-links program, with its fees and reporting. Until that is
-  a decision, the **Android build has no purchase button** and doesn't say
-  where tokens are sold; buyers top up on the web. Enrolling later is a
-  build-time switch (`VITE_ANDROID_EXTERNAL_PURCHASES=1`), not a code change.
+  external-content-links program, with its fees and reporting. Make an
+  Android build to sell only once enrolled.
 
-Billing is a server flag (`TOKENS_ENABLED`), which is why these guards live
-in the app binary: switching billing on must not change what an approved
-Android build shows. With billing off, as today, no purchase UI exists on
-any platform.
+Billing is a server flag (`TOKENS_ENABLED`), which is why the gate lives in
+the app binary (`tokenPurchasesAllowed` in `frontend/src/lib/platform.js`):
+switching billing on must not change what an approved build shows. A build
+reviewed with nothing to buy keeps nothing to buy, whatever the server does;
+selling in the app takes a build made to sell, and its review. The web is
+unaffected. With billing off, as today, no purchase UI exists on any
+platform.
