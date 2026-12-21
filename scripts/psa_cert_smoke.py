@@ -2,7 +2,7 @@
 you choose, through the same adapter the app uses, and print what came back.
 
     # On the server, where the token already is (recommended):
-    fly ssh console -C "python3 scripts/psa_cert_smoke.py 12345678"
+    fly ssh console -C "python3 /app/scripts/psa_cert_smoke.py 12345678"
 
     # Anywhere else, with the token in the environment (never on the
     # command line, where it lands in shell history):
