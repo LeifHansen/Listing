@@ -169,6 +169,28 @@ function outOfCards() {
   return [...new Set(out)];
 }
 
+/** The page is wider than the phone's screen, so it scrolls sideways.
+ *  Measured against screen.width: a phone browser widens its layout
+ *  viewport to take in a page that sticks out, so innerWidth grows with
+ *  the page and a check against it (the harness's overflow()) sees
+ *  nothing wrong. A 400px row added to Home on a 320px phone made
+ *  innerWidth 416 and overflow() say nothing; this names the row. */
+function widerThanScreen() {
+  const edge = screen.width;
+  const doc = document.documentElement;
+  if (innerWidth <= edge && doc.scrollWidth <= edge) return null;
+  const out = [...document.querySelectorAll("body *")]
+    .filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && r.right > edge + 0.5;
+    })
+    .sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right)
+    .slice(0, 4)
+    .map((el) => `${el.tagName.toLowerCase()} "${(el.textContent || "").trim().slice(0, 30)}" ends at ${
+      Math.round(el.getBoundingClientRect().right)}`);
+  return { screen: edge, innerWidth, scrollWidth: doc.scrollWidth, culprits: out };
+}
+
 /** Small controls (56px tall or less) whose label is under 16px. */
 function smallChipText() {
   return [...document.querySelectorAll("main button, main a[href], main select")]
@@ -209,6 +231,8 @@ async function everythingOpen(t, textScale) {
     "the traffic strip's top listing is not on the page");
   const over = await page.evaluate(() => window.__phone.overflow());
   t.expect(!over, `Home with the folds open is wider than the screen${at}: ${JSON.stringify(over)}`);
+  const wide = await page.evaluate(widerThanScreen);
+  t.expect(!wide, `Home with the folds open is wider than the phone${at}: ${JSON.stringify(wide)}`);
   await sweep(t, page, async (y) => {
     t.none(await page.evaluate(() => window.__phone.tapTargets({ scope: "main" })),
       `controls too small or covered with the folds open${at}, scroll ${y}`);
@@ -231,6 +255,8 @@ export const legs = [
         const { page } = app;
         const over = await page.evaluate(() => window.__phone.overflow());
         t.expect(!over, `${state}: Home is wider than the screen: ${JSON.stringify(over)}`);
+        const wide = await page.evaluate(widerThanScreen);
+        t.expect(!wide, `${state}: Home is wider than the phone: ${JSON.stringify(wide)}`);
         await sweep(t, page, async (y) => {
           t.none(await page.evaluate(() => window.__phone.tapTargets({ scope: "main" })),
             `${state}: controls too small or covered at scroll ${y}`);
@@ -350,6 +376,8 @@ export const legs = [
         const { page } = await t.open({ api: api(t), textScale: 2 });
         const over = await page.evaluate(() => window.__phone.overflow());
         t.expect(!over, `${state}: Home is wider than the screen at 200%: ${JSON.stringify(over)}`);
+        const wide = await page.evaluate(widerThanScreen);
+        t.expect(!wide, `${state}: Home is wider than the phone at 200%: ${JSON.stringify(wide)}`);
         const clipped = await nextButton(page, next).evaluate((b) => {
           const label = b.querySelector("span") || b;
           return label.scrollWidth > label.clientWidth + 1;
