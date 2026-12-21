@@ -89,9 +89,16 @@ function Tool({ icon: Icon, label, active, className, ...props }) {
 // Sized by the screen (dvw, dvh) rather than by the backdrop: a page behind
 // that is wider than the phone (at large text, say) widens what a fixed
 // backdrop fills, and the studio grew with it until Save was off the edge.
+//
+// Whatever holds the studio under that header gets the whole panel: no
+// padding and no scroll of its own (the trays scroll themselves). Here that
+// is the studio's own root; a Dialog that wraps its children in a padded,
+// scrolling body (as the ui package's does) framed the studio in 16 px and,
+// at 200% text on a 320 px phone, squeezed the photo to nothing.
 const PHONE_PANEL = [
   "max-sm:w-dvw max-sm:h-dvh max-sm:min-h-0 max-sm:p-0 flex flex-col overflow-hidden",
   "[&>div:first-child]:sr-only [&>div:first-child>button]:hidden",
+  "[&>div:nth-child(2)]:p-0 [&>div:nth-child(2)]:overflow-hidden",
 ];
 // On its side the phone is wider than the Dialog's full-screen breakpoint,
 // so the panel fills the frame the scrim keeps clear of the notch and the

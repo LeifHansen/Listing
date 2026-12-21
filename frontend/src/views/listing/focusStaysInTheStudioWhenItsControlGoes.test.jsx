@@ -33,8 +33,11 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-/** A control used from the keyboard: focused, then pressed. */
+/** A control used from the keyboard: focused, then pressed -- once the
+    dialog has settled (a Dialog may move focus to its panel on its first
+    frame, long before anyone presses a key). */
 async function press(label) {
+  await settle(50);
   const b = button(label);
   if (!b) throw new Error(`No button "${label}" in the studio`);
   await act(async () => { b.focus(); });
