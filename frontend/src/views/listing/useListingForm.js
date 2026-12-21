@@ -7,6 +7,7 @@ import { useApp } from "@/store";
 import { useToast } from "@/components/ui/Toaster";
 import { once } from "@/lib/utils";
 import { turnedUprightMessage } from "@/lib/turnedUpright";
+import { createPhotoSync, sameList } from "./photoSync";
 import {
   descriptorsFor, fitDescriptors, nearestCondition, sameDescriptors,
 } from "@/lib/conditions";
@@ -595,68 +596,99 @@ export function useListingForm() {
     setSession((s) => (s ? { ...s, listing: { ...(s.listing || {}), images: imgs } } : s));
   }, [setSession]);
 
-  // One-click by default; pass a confirmFn to gate it behind a dialog.
-  // Optimistic: the tile disappears immediately and comes back only if the
-  // server delete fails.
-  //
-  // The SESSION is updated alongside the form (setImages), and the server's
-  // remaining list is applied on top. Both matter beyond tidiness: the delete
-  // is now persisted server-side (see /api/delete-image), so its answer is
-  // the list the next reorder is checked against.
-  const deleteImage = useCallback(async (name, confirmFn) => {
-    const prev = form.images || [];
-    if (prev.length <= 1) {
+  // ---------- the photo list's writes: in turn, and deletes with Undo ----------
+  // One queue per editor (photoSync): an order save never overtakes another,
+  // and a delete is held for its Undo before it is sent. `photoIo` is the
+  // editor as the queue sees it -- written after each render (React's refs
+  // rule) and by the queue itself when it changes the list, so two taps
+  // between renders do not both start from the same stale list.
+  const photoIo = useRef(null);
+  const photoSyncRef = useRef(null);
+  const photoSync = useCallback(() => {
+    photoSyncRef.current ??= createPhotoSync({
+      session: () => photoIo.current?.sessionId ?? null,
+      visible: () => photoIo.current?.images ?? [],
+      show: (images) => {
+        if (!photoIo.current) return;
+        photoIo.current.images = images;
+        photoIo.current.setImages(images);
+      },
+      saveOrder: (sid, images) => patchJson(`/api/listings/${sid}/images/order`, { images }),
+      // keepalive: a delete sent as the editor closes or the app leaves the
+      // screen has to outlive the page that sent it.
+      remove: (sid, name) => postJson("/api/delete-image",
+        { session_id: sid, name }, { keepalive: true }),
+      say: (message, opts) => photoIo.current?.toast(message, opts),
+      changed: () => photoIo.current?.invalidateListings(),
+    });
+    return photoSyncRef.current;
+  }, []);
+  useEffect(() => {
+    const was = photoIo.current;
+    const images = form.images || [];
+    photoIo.current = { sessionId, images, setImages, toast, invalidateListings };
+    const sync = photoSync();
+    if (!was || was.sessionId !== sessionId) {
+      // Another listing: the one left behind lets go of its held deletes,
+      // and this one starts from the photos the server gave it.
+      if (was) sync.commitAll(was.sessionId);
+      sync.opened(sessionId, session?.listing?.images || []);
+    } else if (was.images !== images && !sameList(was.images, images)) {
+      // Changed without the queue: photos were added (a save of the whole
+      // listing, held photos left out).
+      sync.changedUnder(sessionId);
+    }
+  });
+  // A publish, a draft save or an AI pass works from the listing as it is
+  // now: a photo held for Undo is deleted before it can be published.
+  useEffect(() => {
+    if (aiBusy) photoSync().commitAll(sessionId);
+  }, [aiBusy, sessionId, photoSync]);
+  // Closing the editor, or the app leaving the screen, ends every Undo.
+  // What closing sends is answered after this editor is gone, so the queue
+  // is told first that no listing is open here any more: a late failure is
+  // still said, but never put on screen. Its `show` writes the session, and
+  // by then the session may be the next listing the seller opened.
+  useEffect(() => {
+    const sync = photoSync();
+    const stop = sync.whenAppLeaves();
+    return () => {
+      stop();
+      if (photoIo.current) photoIo.current = { ...photoIo.current, sessionId: null };
+      sync.commitAll();
+    };
+  }, [photoSync]);
+
+  // Delete a photo, with Undo. It leaves the grid (and the session) at once;
+  // the server is asked to delete it only when the Undo is over -- see
+  // photoSync for when that is. A removal that can be taken back needs no
+  // confirm (D5), so a second argument (a confirm) is no longer asked.
+  const deleteImage = useCallback((name) => {
+    const sync = photoSync();
+    const visible = sync.visible();
+    if (!visible.includes(name)) return;
+    if (visible.length <= 1) {
       toast("A listing needs at least one photo — add another before deleting this one.", { kind: "warning" });
       return;
     }
-    if (confirmFn && !(await confirmFn({
-      title: "Delete this photo?",
-      message: "This can't be undone.",
-      confirmLabel: "Delete",
-      danger: true,
-    }))) return;
-    const next = prev.filter((n) => n !== name);
-    setImages(next);
-    try {
-      const res = await postJson("/api/delete-image", { session_id: sessionId, name });
-      const saved = Array.isArray(res?.images) && res.images.length ? res.images : next;
-      if (saved.join("|") !== next.join("|")) setImages(saved);
-      // Deleting the FIRST photo changes the thumbnail every card renders.
-      invalidateListings();
-    } catch (e) {
-      setImages(prev);
-      toast(`Couldn't delete the photo: ${e.message}`, { kind: "error" });
-    }
-  }, [form.images, sessionId, setImages, invalidateListings, toast]);
+    const n = visible.indexOf(name) + 1;
+    const sid = sync.remove(name);
+    if (sid == null) return;
+    toast(`Photo ${n} deleted.`, {
+      action: { label: "Undo", onClick: () => sync.undo(sid, name) },
+    });
+  }, [photoSync, toast]);
 
   // Persist a new photo order. The FIRST image is the eBay gallery/hero photo,
-  // so order matters — it must survive a reload and be what we publish. Update
-  // the form + session immediately (optimistic) and save in the background.
-  // Persist a new photo order. Two things this deliberately does NOT do any
-  // more: send the whole listing (a drag could overwrite a title being edited
-  // in another tab with a stale copy), and swallow the failure. It used to end
-  // in `.catch(() => {})`, so a rejected save left the new order on screen,
-  // saved nowhere, until a reload quietly put it back — which is the seller
-  // dragging their main photo into place and finding it moved again later.
-  const reorderImages = useCallback(async (nextImages) => {
-    const imgs = [...nextImages];
-    const previous = form.images || [];
-    setImages(imgs);
-    if (!sessionId) return;
-    try {
-      const res = await patchJson(`/api/listings/${sessionId}/images/order`,
-        { images: imgs });
-      // The server's answer wins — it is what eBay will be handed.
-      const saved = res.images || imgs;
-      if (saved.join("|") !== imgs.join("|")) setImages(saved);
-      // The first image is the card's thumbnail, so a reorder can change what
-      // every listing card is showing.
-      invalidateListings();
-    } catch (e) {
-      setImages(previous);
-      toast(`Photo order not saved: ${e.message}`, { kind: "error" });
-    }
-  }, [form.images, sessionId, setImages, invalidateListings, toast]);
+  // so order matters — it must survive a reload and be what we publish. The
+  // grid shows it at once and the save goes in turn (photoSync): one PATCH in
+  // flight, the latest waiting move after it, and a failure back to the order
+  // the server last confirmed, with the error said. It sends the photo order
+  // and nothing else -- never the whole listing, which could overwrite a title
+  // being edited in another tab with a stale copy. Resolves when the queue
+  // has been answered.
+  const reorderImages = useCallback(
+    (nextImages) => photoSync().reorder([...nextImages]), [photoSync]);
 
   // Upload more photos onto this listing: optimize server-side, append the new
   // files to the image order, and persist.

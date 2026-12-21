@@ -17,13 +17,35 @@
 
    It also stays out of the seller's way: it pauses while the app is in the
    background (the OS would freeze it anyway), skips past the photo open in
-   the studio, and stops on sign-out. */
+   the studio, and stops on sign-out.
+
+   And it says what it did. A cutout is judged by eye and nowhere else (the
+   only automatic check is "found nothing"), so the run keeps a record, for
+   this app session, of which photos it cut and which it kept as shot and
+   why (`outcomes`, read by the photo grid to mark cut tiles), and when a run
+   ends -- finished, stopped, or ended by a device that cannot cut -- the
+   state says so until the seller dismisses it (`finished`, with the counts
+   and reasons), rather than the banner vanishing the moment it is over.
+
+   Stop stops: the photo in hand is cancelled through an AbortSignal, so no
+   new matte is made and nothing new is saved. A save that had already gone
+   out is not called back (it may have reached the server), and when it
+   comes back the screen is told like any other -- the queue used to drop
+   that answer on the floor, leaving the tile showing the photo as shot over
+   a server copy that was the cutout. */
 import { api } from "@/lib/api";
 import { DEVICE_CODES, LocalCutoutError } from "./errors";
 import { checkLocal, cutPhoto, localUsable } from "./service";
 
+// `run` numbers the run the counts belong to; `finished` is a run that has
+// ended and not been dismissed; `notStarted` the photos it never reached
+// (after Stop, or a device that could not cut); `kept` the photos it gave up
+// on, with the reason; `firstCut` where Review goes; `outcomes` every photo
+// the queue has dealt with this session, "sid/name" -> {state, provider,
+// reason}, state being "cut" or "kept".
 const IDLE = { running: false, total: 0, done: 0, failed: 0, current: null,
-               stopped: false, message: "" };
+               stopped: false, message: "", run: 0, finished: false,
+               notStarted: 0, kept: [], firstCut: null, outcomes: {} };
 
 export function createCutoutQueue({ onPhotoDone, onFinished, cloudAllowed } = {}) {
   let state = { ...IDLE };
@@ -33,6 +55,9 @@ export function createCutoutQueue({ onPhotoDone, onFinished, cloudAllowed } = {}
   let paused = false;
   let wake = null;
   let cloudOff = false;       // tokens ran out mid-run: no more cloud tries
+  let controller = null;      // aborts the photo in hand on Stop
+  let runs = 0;               // numbers each run, for whose counts are whose
+  let forgottenBefore = 0;    // runs older than this were forgotten (sign-out)
   // Photos already taken in hand this session, done or given up on. The
   // server's pending list can lag a photo that was just cut (or still list
   // one being cut); without this a refresh in that moment cut it twice.
@@ -57,7 +82,10 @@ export function createCutoutQueue({ onPhotoDone, onFinished, cloudAllowed } = {}
   }
 
   async function run(gen) {
-    emit({ running: true, stopped: false, message: "" });
+    const id = ++runs;
+    controller = new AbortController();
+    const { signal } = controller;
+    emit({ running: true, stopped: false, message: "", run: id });
     while (gen === generation && pending.length) {
       await waitWhilePaused(gen);
       if (gen !== generation) return;
@@ -74,12 +102,31 @@ export function createCutoutQueue({ onPhotoDone, onFinished, cloudAllowed } = {}
       try {
         const allowCloud = !cloudOff && !!cloudAllowed?.();
         const saved = await cutPhoto({ sessionId: photo.session_id, name: photo.name,
-                                       origin: "queue", allowCloud });
-        if (gen !== generation) return;
-        emit({ done: state.done + 1 });
+                                       origin: "queue", allowCloud, signal });
+        // Saved -- even when Stop was pressed while it was in hand: the
+        // server holds the cutout now, so the screen has to hear of it. Only
+        // a sign-out (reset) forgets it.
+        if (gen < forgottenBefore) return;
+        const outcomes = { ...state.outcomes,
+          [key(photo)]: { state: "cut", provider: saved?.provider || "", reason: "" } };
+        if (state.run === id) {
+          emit({ done: state.done + 1, outcomes, firstCut: state.firstCut || photo });
+        } else {
+          emit({ outcomes });
+        }
         try { onPhotoDone?.(photo, saved); } catch (e) { /* display only */ }
-      } catch (e) {
         if (gen !== generation) return;
+      } catch (e) {
+        if (gen !== generation) {
+          // Stopped with this one in hand, and it was not saved: it waits
+          // with the rest for next time (counted as not started, unless a
+          // newer run has taken over the counts).
+          if (gen >= forgottenBefore) {
+            handled.delete(key(photo));
+            if (state.run === id) emit({ notStarted: state.notStarted + 1 });
+          }
+          return;
+        }
         if (e?.status === 402) cloudOff = true;
         // What the device said -- directly, or carried on the cloud's error
         // when the cloud was tried after it (see cutPhoto).
@@ -98,10 +145,16 @@ export function createCutoutQueue({ onPhotoDone, onFinished, cloudAllowed } = {}
         if (code && DEVICE_CODES.has(code) && (local || e?.status !== 422)) {
           pending.unshift(photo);
           handled.delete(key(photo));
-          emit({ running: false, current: null, message: e.message });
+          emit({ running: false, current: null, message: e.message,
+                 finished: true, notStarted: pending.length });
           return;
         }
-        emit({ failed: state.failed + 1, message: e?.message || "" });
+        const reason = e?.message || "";
+        emit({
+          failed: state.failed + 1, message: reason,
+          kept: [...state.kept, { session_id: photo.session_id, name: photo.name, reason }],
+          outcomes: { ...state.outcomes, [key(photo)]: { state: "kept", provider: "", reason } },
+        });
         // Given up on this photo: say so, so it is not offered again. A 409
         // already moved the row (photo changed, listing live) server side;
         // a 404 is a photo that is gone.
@@ -117,7 +170,7 @@ export function createCutoutQueue({ onPhotoDone, onFinished, cloudAllowed } = {}
       }
     }
     if (gen !== generation) return;
-    emit({ running: false, current: null });
+    emit({ running: false, current: null, finished: true });
     try { onFinished?.(state); } catch (e) { /* display only */ }
   }
 
@@ -131,7 +184,8 @@ export function createCutoutQueue({ onPhotoDone, onFinished, cloudAllowed } = {}
       emit({ total: state.total + fresh.length });
     } else {
       cloudOff = false;
-      emit({ done: 0, failed: 0, total: pending.length });
+      emit({ done: 0, failed: 0, total: pending.length, finished: false,
+             notStarted: 0, kept: [], firstCut: null, stopped: false, message: "" });
       run(generation);
     }
   }
@@ -162,25 +216,54 @@ export function createCutoutQueue({ onPhotoDone, onFinished, cloudAllowed } = {}
       enqueue(photos);
     },
 
-    /** The seller pressed Stop: finish nothing more this time. What is left
-        stays pending on the server for the next open. */
+    /** The seller pressed Stop: finish nothing more this time, and cancel
+        the photo in hand. What is left stays pending on the server for the
+        next open. */
     stop() {
+      if (!state.running) return;
+      const left = pending.length;
+      const inHand = state.current;
       generation += 1;
+      controller?.abort();
       pending = [];
       handled.clear();
+      // Its save may still come back; until it does it is not offered again.
+      if (inHand) handled.add(key(inHand));
       if (wake) wake();
-      emit({ running: false, current: null, stopped: true });
+      emit({ running: false, current: null, stopped: true, finished: true, notStarted: left });
     },
 
     /** Sign-out: forget everything. */
     reset() {
       generation += 1;
+      forgottenBefore = generation;
+      controller?.abort();
       pending = [];
       handled.clear();
       editing = null;
       if (wake) wake();
       state = { ...IDLE };
       emit({});
+    },
+
+    /** The seller has read the end-of-run summary. */
+    dismiss() {
+      if (state.finished) emit({ finished: false });
+    },
+
+    /** What the queue did to this photo this session: {state, provider,
+        reason} with state "cut" or "kept", or undefined. */
+    outcomeOf(sessionId, name) {
+      return state.outcomes[`${sessionId}/${name}`];
+    },
+
+    /** The photo is back as shot ("Use the photo as shot"): no longer cut. */
+    noteRestored(sessionId, name) {
+      const k = `${sessionId}/${name}`;
+      if (!state.outcomes[k]) return;
+      const outcomes = { ...state.outcomes };
+      delete outcomes[k];
+      emit({ outcomes });
     },
 
     setPaused(value) {

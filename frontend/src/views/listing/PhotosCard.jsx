@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
-import { Plus, X, Loader2, Video as VideoIcon } from "lucide-react";
+import { Plus, X, Loader2, Scissors, Video as VideoIcon } from "lucide-react";
 import { cn, mediaUrl } from "@/lib/utils";
-import { isPhotoFile, isVideoFile, PHOTO_ACCEPT, VIDEO_ACCEPT } from "@/lib/api";
+import { api, isPhotoFile, isVideoFile, PHOTO_ACCEPT, VIDEO_ACCEPT } from "@/lib/api";
+import { useApp } from "@/store";
 import { useToast } from "@/components/ui/Toaster";
 import { Button } from "@/components/ui/Button";
 import { Section } from "./Section";
 import { PhotoTile } from "./PhotoTile";
+import { PhotoOptionsDialog } from "./PhotoOptionsDialog";
 import { useDragReorder, moved } from "./useDragReorder";
 import { MAX_PHOTOS, MAX_VIDEOS } from "./blockers";
 
@@ -40,18 +42,47 @@ function EbayPhotos({ urls }) {
 // would be two bugs.
 const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes("Files");
 
+const NO_QUEUE = () => () => {};
+const NO_OUTCOMES = {};
+
+// What a move says, to a screen reader and in the options dialog. A move
+// nobody announces is, for someone who cannot see the grid, a button that
+// did nothing.
+const movedMessage = (to, total) => (to === 0
+  ? `Moved to position 1 of ${total}: it's the main photo now.`
+  : `Moved to position ${to + 1} of ${total}.`);
 
 export function PhotosCard({ w, onEdit, onDelete, onRemoveVideo }) {
   const formImages = w.form.images || [];
   const { toast } = useToast();
+  // Which photos the device queue cut this session (lib/bgRemoval/queue). A
+  // cutout is only ever judged by eye, so the cut ones carry a mark and
+  // their options offer the photo as shot. Only cuts made by this app since
+  // it opened are known: the server does not say which stored photos are
+  // cutouts (yet).
+  const { cutoutQueue } = useApp() || {};
+  const outcomes = useSyncExternalStore(
+    cutoutQueue?.subscribe || NO_QUEUE,
+    () => cutoutQueue?.getState?.().outcomes || NO_OUTCOMES,
+    () => NO_OUTCOMES,
+  );
+  const isCut = (name) => outcomes[`${w.sessionId}/${name}`]?.state === "cut";
 
-  // Carry a photo from one slot to another — a drop, or an arrow key on a
-  // focused tile. Goes through reorderImages, which persists the order and
-  // rolls the card back if the server refuses.
+  // What the last move (or the options dialog) said. Saying the same words
+  // twice in a row has to change the text, or a live region stays silent.
+  const [said, setSaid] = useState("");
+  const say = (msg) => setSaid((s) => (s === msg ? `${msg}\u00a0` : msg));
+
+  // Carry a photo from one slot to another — a drop, an arrow key on a
+  // focused tile, or a button in the options dialog. Goes through
+  // reorderImages, which persists the order and rolls the card back if the
+  // server refuses.
   const moveTo = (from, to) => {
     const imgs = w.form.images || [];
     const next = moved(imgs, from, to);
-    if (next !== imgs) w.reorderImages(next);
+    if (next === imgs) return;
+    w.reorderImages(next);
+    say(movedMessage(to, imgs.length));
   };
   const { drag, tileProps, wasDrag } = useDragReorder({
     count: formImages.length, onMove: moveTo,
@@ -60,6 +91,56 @@ export function PhotosCard({ w, onEdit, onDelete, onRemoveVideo }) {
   // were dropped here, and the lifted photo itself rides under the pointer
   // as a ghost. The slots stay put; the tiles animate between them.
   const shownImages = drag ? moved(formImages, drag.from, drag.over) : formImages;
+
+  // ---------- one photo's options ----------
+  // Held by name, with the listing it belongs to: the dialog follows the
+  // photo as it moves, and closes if the photo is gone. Photo names repeat
+  // from one listing to the next (img_000.jpg), so a name alone could
+  // reopen the dialog on another listing's photo.
+  const [options, setOptions] = useState(null);
+  const optionsAt = options && options.sessionId === w.sessionId
+    ? formImages.indexOf(options.name) : -1;
+  const [restoring, setRestoring] = useState(false);
+  const grid = useRef(null);
+  const openOptions = (name) => {
+    setSaid("");
+    setOptions({ name, sessionId: w.sessionId });
+  };
+  // What the dialog last said goes with it: left in the grid's live region
+  // it would be read out a second time as the dialog closed.
+  const closeOptions = () => { setOptions(null); setSaid(""); };
+
+  // After a delete the photo's buttons are gone, and the focus with them.
+  // It goes to the photo that took the slot (or the new last one), so a
+  // keyboard or screen-reader user is not left at the top of the page.
+  const focusSlotSoon = (slot) => requestAnimationFrame(() => {
+    const photos = grid.current?.querySelectorAll("[data-photo-tile] > button:first-child");
+    if (photos?.length) photos[Math.min(slot, photos.length - 1)].focus();
+  });
+  const deleteAt = (name, slot) => {
+    onDelete(name);
+    focusSlotSoon(slot);
+  };
+
+  // "Use the photo as shot": the server puts back the upload as it came off
+  // the camera (or the copy taken before the first edit), the same route as
+  // the studio's Restore original.
+  const restoreAsShot = async (name) => {
+    setRestoring(true);
+    try {
+      const fd = new FormData();
+      fd.append("session_id", w.sessionId);
+      fd.append("name", name);
+      await api("/api/image/restore-original", { method: "POST", body: fd });
+      w.bumpImageVersion?.(name);
+      cutoutQueue?.noteRestored?.(w.sessionId, name);
+      say("Back to the photo as shot.");
+    } catch (e) {
+      say(`Couldn't go back to the photo as shot: ${e.message}`);
+    } finally {
+      setRestoring(false);
+    }
+  };
 
   // ---------- drop photos straight onto the grid ----------
   // Files dragged from the desktop land here. Gated on the "Files" type so an
@@ -150,13 +231,25 @@ export function PhotosCard({ w, onEdit, onDelete, onRemoveVideo }) {
       id="photos" title="Photos"
       hint={fromEbay
         ? "The photos on your live eBay listing"
-        : "Drop more photos anywhere in here. The first photo is your eBay main image — drag any photo to reorder (press and hold on a phone). Tap a photo to clean up, crop or rotate it; the bin removes it"}
+        : "Drop more photos anywhere in here. The first photo is your eBay main image. Tap a photo to clean up, crop or rotate it; the bin removes it, and ⋯ moves it or makes it the main photo"}
       state={w.completion.photos} flagged={w.fixTarget === "photos"}
     >
       {fromEbay ? <EbayPhotos urls={ebayUrls} /> : (
       <div
+        ref={grid}
         className={cn(
-          "grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4 gap-3 rounded-tile",
+          // Two across on a phone narrower than 26rem: each tile carries two
+          // corner buttons with a 48px tap each, and below about 100px a
+          // tile has no room left between them for the photo's own tap.
+          // From there up the grid is what it was -- except under a finger
+          // on a wide screen (a tablet on its side, a 13-inch one upright).
+          // There the editor's photo column is narrow, the tiles came out
+          // 68-90px, and the two finger-sized buttons ran into each other
+          // (on the 13-inch one upright, drawn over each other). One column
+          // fewer gives them their room back.
+          "grid grid-cols-2 min-[26rem]:grid-cols-3 sm:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4",
+          "touch:lg:grid-cols-2 touch:xl:grid-cols-3",
+          "gap-3 rounded-tile",
           // The whole grid takes the drop, not just the tile at the end — a
           // seller aiming at their photos shouldn't have to hit a small target.
           fileDrag && "outline outline-2 outline-blue outline-offset-4 bg-blue-soft/40",
@@ -182,13 +275,15 @@ export function PhotosCard({ w, onEdit, onDelete, onRemoveVideo }) {
               total={formImages.length}
               version={w.imageVersions[name] || w.imageBase}
               onEdit={() => onEdit(name)}
-              onDelete={() => onDelete(name)}
+              onDelete={() => deleteAt(name, slot)}
+              onOptions={() => openOptions(name)}
               // The handlers belong to the SLOT, not the photo: the gesture
               // began on slot N and keeps reporting there, whichever photo
               // the preview has since put in it.
               dragProps={tileProps(slot)}
               lifted={!!drag && name === formImages[drag.from]}
               wasDrag={wasDrag}
+              cut={isCut(name)}
             />
           </motion.div>
         ))}
@@ -242,7 +337,47 @@ export function PhotosCard({ w, onEdit, onDelete, onRemoveVideo }) {
         <VideoTile w={w} />
       </div>
       )}
+      {!fromEbay && formImages.length > 0 && (
+        // Said where it can be read. The same words used to be in the
+        // card's hover tip only, which a phone never shows.
+        <p className="mt-3 text-13 text-ink-secondary">
+          Tap a photo to edit it. Press and hold to drag it, or use ⋯ to move it.
+          {formImages.some(isCut) && (
+            <>
+              {" "}
+              <Scissors size={13} className="inline -mt-0.5" aria-hidden />
+              {" "}marks a photo whose background was removed on this device: check
+              it, and use ⋯ to go back to the photo as shot.
+            </>
+          )}
+        </p>
+      )}
       {!fromEbay && <VideoCaption w={w} onRemove={onRemoveVideo} />}
+      {/* Drag and arrow-key moves, read out. The options dialog has a line
+          of its own: while it is open this one is behind it, inert. */}
+      <p className="sr-only" aria-live="polite" aria-atomic="true">
+        {optionsAt >= 0 ? "" : said}
+      </p>
+      <PhotoOptionsDialog
+        open={optionsAt >= 0}
+        onClose={closeOptions}
+        sessionId={w.sessionId}
+        name={optionsAt >= 0 ? options.name : null}
+        version={optionsAt >= 0 ? (w.imageVersions[options.name] || w.imageBase) : 0}
+        index={Math.max(0, optionsAt)}
+        total={formImages.length}
+        status={said}
+        cut={optionsAt >= 0 && isCut(options.name)}
+        restoring={restoring}
+        onMove={(to) => moveTo(optionsAt, to)}
+        onEdit={() => { const { name } = options; closeOptions(); onEdit(name); }}
+        onDelete={() => {
+          const { name } = options;
+          closeOptions();
+          deleteAt(name, optionsAt);
+        }}
+        onUseAsShot={() => restoreAsShot(options.name)}
+      />
     </Section>
   );
 }
