@@ -149,6 +149,11 @@ const isUnsure = (item) => item.listing?.ai_confidence === "low";
 const UNSURE_ONE = "The AI wasn't sure what this item is — check the title, "
   + "brand and price before it goes live.";
 
+// A card's own Publish while a run is going: one publish at a time, and a
+// tap that does nothing at all reads as a broken button.
+const RUN_BUSY = "A run is publishing right now, one listing at a time. "
+  + "Publish this one when it's done.";
+
 // Which control ON THE CARD fixes a blocker, or null when the fix lives in
 // the editor. A blocked price is the price box (or, on an auction, the
 // starting bid); a missing category is the category line; Etsy's "no
@@ -507,7 +512,8 @@ export function DraftsStrip({ search = "", only = null, publishAll = false, empt
   const publishOne = async (item) => {
     // One publish per card at a time: a second tap while the first is still
     // reading, asking or sending does nothing.
-    if (draftHold(item.id) || publishRunState()) return false;
+    if (draftHold(item.id)) return false;
+    if (publishRunState()) { toast(RUN_BUSY, { kind: "info" }); return false; }
     commitTypedEdit();
     // Held from the tap: nothing on this card changes between the read below
     // and the publish, so what the dialog shows is what is sent.
@@ -566,7 +572,8 @@ export function DraftsStrip({ search = "", only = null, publishAll = false, empt
   // already says, in so many words, that it publishes. The listing it rides
   // in is the fresh one, like every other publish here.
   const publishWithFix = async (item, action) => {
-    if (draftHold(item.id) || publishRunState()) return false;
+    if (draftHold(item.id)) return false;
+    if (publishRunState()) { toast(RUN_BUSY, { kind: "info" }); return false; }
     commitTypedEdit();
     holdDrafts([item.id], "reading");
     try {

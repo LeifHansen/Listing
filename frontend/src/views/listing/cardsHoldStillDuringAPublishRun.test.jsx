@@ -210,6 +210,29 @@ describe("a card being published holds still", () => {
     await settle(8);
   });
 
+  // One publish at a time, so a free card's Publish waits for the run: but a
+  // tap that did nothing at all, with nothing said, read as a broken button.
+  it("says why a card outside the run has to wait, instead of doing nothing", async () => {
+    const srv = makeServer([draft("d1", "Levi's 501 Jeans"),
+      draft("d2", "Pyrex Butterprint Bowl"), draft("d3", "Brass Candlesticks")]);
+    await mount(srv);
+    await click(card("d1").querySelector('input[aria-label^="Select "]'));
+    await click(card("d2").querySelector('input[aria-label^="Select "]'));
+    const first = deferred();
+    srv.publishGates.push(first);
+    await click(barButton("Publish selected (2)"));
+    await click(dialogButton("Publish live"));
+
+    await click(inCard("d3", "Publish"));
+
+    expect(document.body.textContent).toContain("A run is publishing right now");
+    expect(document.body.textContent).not.toContain("Publish this draft live?");
+    expect(srv.publishes).toHaveLength(1);
+
+    await act(async () => { first.resolve(); });
+    await settle(8);
+  });
+
   it("holds a card from the tap on its own Publish to the end of the send", async () => {
     const srv = makeServer([draft("d1", "Levi's 501 Jeans")]);
     await mount(srv);
