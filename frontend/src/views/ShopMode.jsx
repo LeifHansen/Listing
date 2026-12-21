@@ -1179,8 +1179,10 @@ function TripRow({ entry, note, onOpen, onCheck, onRemove }) {
           <div className="min-w-0 flex-1">
             <p className="font-semibold text-15 text-ink">This scan was interrupted</p>
             <p className="text-15 text-ink-secondary">
+              {/* Not "the app closed": as often the seller scanned the next
+                  item over a failed one, and the app never closed at all. */}
               {note?.error?.message
-                || "The app closed before the answer came back. It may be waiting on the server."}
+                || "The answer didn't come back. It may be waiting on the server."}
             </p>
           </div>
           <Button variant="ghost" size="iconSm" aria-label="Remove this scan"

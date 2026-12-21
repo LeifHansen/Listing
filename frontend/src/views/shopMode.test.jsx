@@ -515,6 +515,36 @@ describe("when a scan does not finish", () => {
        expect(calls.some((c) => c.path === "/api/listings/sess42")).toBe(true);
      });
 
+  it("a lost answer the seller moved on from stays in the trip, and Check again finds it",
+     async () => {
+       // Nobody waits in an aisle for a lost answer: they scan the next
+       // item. The first scan has to stay findable, say only what is true
+       // (the app did not close), and be checked for without a second
+       // identify.
+       const calls = [];
+       let uploads = 0;
+       let identifies = 0;
+       await mount(calls, {
+         upload: () => json({ session_id: ++uploads === 1 ? "sess42" : "sess43" }),
+         identify: () => (++identifies === 1 ? dropped()
+           : json({ listing: { ...LISTING, title: "Fire-King jadeite mug" }, confidence: "high" })),
+         row: true,
+       });
+       await pick("image/*", photo());
+       expect(text()).toContain("The connection dropped");
+
+       await pick("image/*", photo());
+       expect(text()).toContain("Fire-King jadeite mug");
+       expect(text()).toContain("This scan was interrupted");
+       expect(text()).toContain("The answer didn't come back.");
+       expect(text()).not.toContain("The app closed");
+
+       await press("Check again");
+       expect(text()).toContain("Pyrex Spring Blossom bowl");
+       expect(text()).not.toContain("This scan was interrupted");
+       expect(calls.filter((c) => c.path === "/api/identify")).toHaveLength(2);
+     });
+
   it("offline, sends nothing, keeps the photo, and scans it once there is signal", async () => {
     const calls = [];
     await mount(calls);
