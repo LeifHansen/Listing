@@ -428,7 +428,8 @@ Ordered by what it costs a seller.
   that publish, edit, end, sync and read offers. The replacement (the
   Listing API) needs new OAuth scopes, so every seller reconnects once. The
   plan and the owner's part are in the audit, "Plan: moving off eBay's
-  Trading API" (PB-13). Nothing is built yet.
+  Trading API" (PB-13). The replacement client is built and tested but
+  not wired in; switching over waits on the owner's part.
 - `EbayAccount` vs `MarketplaceAccount` (merging them is a schema change;
   the other duplicate helpers and the dormant `IDENTIFY_CHAIN=v1` went in the
   2026-11-15 review, and `RESEARCH_PASS` turned out to be live: it defaults
