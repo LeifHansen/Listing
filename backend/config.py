@@ -837,6 +837,13 @@ EBAY_AUTH_BASE = "https://auth.sandbox.ebay.com" if _SANDBOX else "https://auth.
 EBAY_MEDIA_BASE = ("https://apim.sandbox.ebay.com/commerce/media/v1_beta"
                    if _SANDBOX else
                    "https://apim.ebay.com/commerce/media/v1_beta")
+# eBay's GraphQL endpoint, where the Listing API lives (services/
+# ebay_listing_api.py, PB-13). eBay documents the production host. It does
+# not say where its sandbox serves the Listing API, so the sandbox has no
+# default: the client refuses, sending nothing, until EBAY_GRAPHQL_URL names
+# one. A guessed host would turn "not set up" into a confusing 404.
+EBAY_GRAPHQL_URL = (os.getenv("EBAY_GRAPHQL_URL", "").strip()
+                    or ("" if _SANDBOX else "https://graphqlapi.ebay.com/graphql"))
 
 # The commit this image was built from, stamped in by the Dockerfile's
 # GIT_SHA build arg. Empty for a local run or a build that didn't pass it.

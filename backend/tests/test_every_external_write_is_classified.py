@@ -54,6 +54,12 @@ CHANGES_SOMETHING = {
     "backend.services.depop._request":
         "the single choke point for Depop; classified by HTTP method, so a "
         "new call cannot slip past unclassified.",
+    "backend.services.ebay_listing_api._graphql":
+        "createListing/updateListing/endListing — the Trading calls' "
+        "replacements (PB-13), with the same duplicate at stake. Every "
+        "request is a POST, so it is classified per operation by the "
+        "caller's `write` argument; the sellerListingSearch lookup and the "
+        "VALIDATE dry run pass write=False.",
     "backend.services.ebay_messages._request":
         "send_message puts words in a buyer's inbox — a repeat is the same "
         "message twice. The one choke point for eBay messaging, classified "
