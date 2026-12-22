@@ -507,6 +507,10 @@ Rules:
     my other items at …", "visit our store", "check our website", "Google the
     model number", "more photos at …". eBay already puts Contact Seller and
     Visit Store on the page, so the closing asks for questions and stops there.
+  * Never mention a website at all, not even as a source: no "retails on the
+    brand's website", "sold online for", "listed on Etsy", "per the online
+    catalogue". State the fact alone ("original retail price $79.50") or leave
+    it out.
   * The ban follows the FACT, not where the fact came from. A web address is
     still one when it was in the seller's notes, in a reference page or a
     research source you read, printed on the box, tag or label, or sitting in a
@@ -688,7 +692,8 @@ REFINE_ORDER_RULE = (
     "trimming the description is only ever what the seller asked for. "
     "A rewritten description must carry NO link and nothing standing in for "
     "one — no URL, no bare or spelled-out domain, no email address, phone "
-    "number, social handle or QR code, and no invitation to visit a shop, "
+    "number, social handle or QR code, no mention of any website or online "
+    "store even as a source, and no invitation to visit a shop, "
     "site or search off eBay — and it must DROP any the draft already "
     "carries, in the description and in the title, subtitle and "
     "condition_description alike. This one is not the seller's to waive: "
