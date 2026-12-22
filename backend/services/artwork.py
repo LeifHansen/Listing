@@ -365,9 +365,9 @@ def quad(size: tuple[int, int], corners: Quad) -> Image.Image:
 # from passing for one:
 #
 #   * four corners that fit it closely both ways — the shape fills the
-#     four-cornered outline and the outline covers the shape (_MIN_FIT). The
-#     best four corners of a circle cover 0.64 of it, of a head-and-shoulders
-#     far less; a framed picture is well above 0.95 both ways.
+#     four-cornered outline and the outline covers the shape (_MIN_FIT). A
+#     circle fills 0.77 of the four corners round it and a head-and-shoulders
+#     0.89; a framed picture is above 0.95 both ways.
 #   * corners a photograph of a rectangle can have. A hand-held shot tilts it
 #     and a shot from above or below tapers it, but no photograph of a
 #     rectangle makes one side much shorter than the side opposite it
@@ -384,7 +384,8 @@ def quad(size: tuple[int, int], corners: Quad) -> Image.Image:
 #     The outline is grown out to that edge rather than cut to the mount.
 #
 # And two things are not refusals any more. A second picture beside the first
-# is kept too (_COMPANION), rather than cut away. And an outline that runs a
+# is kept too (_COMPANION), rather than cut away -- judged on the sides that fit
+# it best, since it has no rung of its own to climb to. And an outline that runs a
 # little past the edge of the photo is clipped to it: the matte only ever keeps
 # what is inside the outline, so clipping it keeps everything of the piece that
 # is in the photo. Only an outline that is the whole photo is refused, because
@@ -634,63 +635,153 @@ def _moved(q, by: list[float]) -> list[tuple[float, float]]:
     return out
 
 
-def _fit_quad(matte: Image.Image) -> Optional[list[tuple[float, float]]]:
-    """Four corners for a region: each side a straight line along the
-    region's own boundary, set at the outside of it, and the corners where
+def _fit_quad(matte: Image.Image) -> Optional[tuple[
+        list[tuple[float, float]], list[tuple[float, float]]]]:
+    """Four corners for a region, twice over: (cut, judged). Each side a
+    straight line along the region's own boundary, and the corners where
     those lines meet.
 
     The hull's four most important corners are only a first guess. With a
     shadow along two sides they sit at the shadow's corners rather than the
     frame's, and joining them cuts across the frame's other two corners. So
     each side is re-fitted to the boundary pixels along the middle of it,
-    where the edge is the frame's own, and set at the outside of them. The
-    fitted direction is only taken when it agrees with the first guess to
-    within _REFIT_DEG: a few ragged pixels — a frame standing on a skirting
-    board, with a shadow notched into it — can tilt a fitted line well off
-    the frame it belongs to, and a tilted side clips a corner."""
+    where the edge is the frame's own (_side_lines).
+
+    CUT is where the outline may go: every side at the outside of every pixel
+    of its own edge, so it is never inside the piece. JUDGED is the same four
+    sides set along most of that edge instead -- how well four straight sides
+    fit the region at all, which is what a companion is decided on
+    (_picture_shaped)."""
     rim = _boundary(matte)
     hull = _hull([c for x, y in rim
                   for c in ((x - 0.5, y - 0.5), (x + 0.5, y - 0.5),
                             (x - 0.5, y + 0.5), (x + 0.5, y + 0.5))])
     if len(hull) < 4:
         return None
-    lines = []
-    for a, b, n in _sides(_clockwise(_four(hull))):
-        length = math.hypot(b[0] - a[0], b[1] - a[1]) or 1.0
-        d = ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
-        middle = [(px, py) for px, py in rim
-                  if 0.15 * length <= (px - a[0]) * d[0] + (py - a[1]) * d[1]
-                  <= 0.85 * length
-                  and abs((px - a[0]) * n[0] + (py - a[1]) * n[1]) <= 4]
-        if len(middle) >= 5:
-            # Total least squares: the direction the points spread along most.
-            mx = sum(p[0] for p in middle) / len(middle)
-            my = sum(p[1] for p in middle) / len(middle)
-            sxx = sum((p[0] - mx) ** 2 for p in middle)
-            syy = sum((p[1] - my) ** 2 for p in middle)
-            sxy = sum((p[0] - mx) * (p[1] - my) for p in middle)
-            ang = 0.5 * math.atan2(2 * sxy, sxx - syy)
-            fitted = (math.cos(ang), math.sin(ang))
-            if abs(fitted[0] * d[0] + fitted[1] * d[1]) >= \
-                    math.cos(math.radians(_REFIT_DEG)):
-                d = fitted
-        out = (d[1], -d[0])
-        if out[0] * n[0] + out[1] * n[1] < 0:
-            out = (-out[0], -out[1])
-        # Out to the outermost of the side's own pixels, so the line runs along
-        # the outside of the region rather than through the middle of its edge.
-        push = max([(px - a[0]) * out[0] + (py - a[1]) * out[1]
-                    for px, py in middle], default=0.0)
-        lines.append(((a[0] + out[0] * (push + 0.5),
-                       a[1] + out[1] * (push + 0.5)), d))
-    corners = []
-    for i in range(4):
-        (p, d), (r, e) = lines[i - 1], lines[i]
-        at = _meet(p, d, r, e)
-        if at is None:
-            return None
-        corners.append(at)
-    return _clockwise(corners)
+    lines = [_side_lines(rim, a, b, n)
+             for a, b, n in _sides(_clockwise(_four(hull)))]
+    found = []
+    for which in (0, 1):
+        corners = []
+        for i in range(4):
+            (p, d), (r, e) = lines[i - 1][which], lines[i][which]
+            at = _meet(p, d, r, e)
+            if at is None:
+                return None
+            corners.append(at)
+        found.append(_clockwise(corners))
+    return found[0], found[1]
+
+
+# A side is judged at the outside of this share of its own edge, so a pocket
+# proud of it along less than the rest is left out of the question.
+_JUDGE_SHARE = 0.8
+
+
+def _spread(points) -> Optional[tuple[float, float]]:
+    """The direction `points` spread along most (total least squares), or
+    None when there are too few of them to say."""
+    if len(points) < 5:
+        return None
+    mx = sum(p[0] for p in points) / len(points)
+    my = sum(p[1] for p in points) / len(points)
+    sxx = sum((p[0] - mx) ** 2 for p in points)
+    syy = sum((p[1] - my) ** 2 for p in points)
+    sxy = sum((p[0] - mx) * (p[1] - my) for p in points)
+    ang = 0.5 * math.atan2(2 * sxy, sxx - syy)
+    return math.cos(ang), math.sin(ang)
+
+
+def _edge(points, a, direction, n) -> tuple[tuple[float, float], list[float]]:
+    """The outward normal of a line through `a` along `direction` (on the
+    side `n` points to), and how far out `points` reach across it, step by
+    step along it: the outermost at each cell's step, sorted."""
+    out = (direction[1], -direction[0])
+    if out[0] * n[0] + out[1] * n[1] < 0:
+        out = (-out[0], -out[1])
+    outermost: dict[int, float] = {}
+    for px, py in points:
+        at = round((px - a[0]) * direction[0] + (py - a[1]) * direction[1])
+        u = (px - a[0]) * out[0] + (py - a[1]) * out[1]
+        outermost[at] = max(outermost.get(at, u), u)
+    return out, sorted(outermost.values())
+
+
+def _direction(points, a, d, n) -> tuple[float, float]:
+    """Which way a side runs: the way its own pixels run when that agrees
+    with the first guess `d` to within _REFIT_DEG.
+
+    When the two disagree by more, one of them has been pulled off the side.
+    A few ragged pixels — a frame standing on a skirting board, with a shadow
+    notched into it — can tilt the fitted line well off the frame it belongs
+    to, and a tilted side clips a corner. But a ROUNDED corner — a frame's
+    blurred shadow, read at a low bar — leaves the hull's corners on its
+    curve, and then it is the first guess that is tilted, and the fit that is
+    right. Which is which is in the edge itself: a notch is INSIDE the side
+    and does not move its outer edge, so the side takes whichever of the two
+    directions that outer edge lies flatter against."""
+    fitted = _spread(points)
+    if fitted is None:
+        return d
+    if abs(fitted[0] * d[0] + fitted[1] * d[1]) >= \
+            math.cos(math.radians(_REFIT_DEG)):
+        return fitted
+
+    def standoff(direction):
+        _, steps = _edge(points, a, direction, n)
+        return steps[-1] - sum(steps) / len(steps)
+    return fitted if standoff(fitted) < standoff(d) else d
+
+
+def _side_lines(rim, a, b, n):
+    """One side of _fit_quad's outline, as (cut, judged), each a line given
+    as (a point on it, its direction): the first guess a-b, with outward
+    normal n, re-fitted to the region's own edge along the middle of it.
+
+    Fitted to the boundary pixels within four cells of where that edge runs
+    along most of the side: the median, step by step along a-b, of its
+    outermost pixel. It used to be four cells either side of a-b itself,
+    which is the same thing whenever the first guess lies on the edge, and it
+    usually does. But a rounded corner -- a frame's blurred shadow, read at a
+    low bar -- can leave two of the hull's four most important corners on its
+    curve, and the side between them is then a chord, with the region's real
+    edge several cells outside it all along its middle. Four cells either
+    side of the chord found none of that edge, kept the chord, and put the
+    outline through the region and through the frame: 0.97 of a gilt frame
+    kept on a lamp-lit wall, and nothing after this ever moves a side outward
+    to give it back. A median moves out with an edge that runs outside the
+    chord all along it, and does not move for a pocket of wall that grain
+    sealed in against PART of the side, which stays out of the fit, and out
+    of the cut, as it always did.
+
+    Both lines run the same way (_direction). The CUT is set at the outermost
+    of the side's pixels, so it runs along the outside of the region rather
+    than through the middle of its edge. JUDGED is set at the outside of
+    _JUDGE_SHARE of the steps along it: a pocket a few cells proud of one
+    side rightly carries the cut out over it, and says nothing about whether
+    the region is a rectangle. Nor can that make anything a picture that is
+    not one -- whatever four sides are judged, the region still has to fill
+    them, and lie within them, to _MIN_FIT, at corners and sides a
+    photographed rectangle can have."""
+    length = math.hypot(b[0] - a[0], b[1] - a[1]) or 1.0
+    d = ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
+    middle = [(px, py, (px - a[0]) * n[0] + (py - a[1]) * n[1])
+              for px, py in rim
+              if 0.15 * length <= (px - a[0]) * d[0] + (py - a[1]) * d[1]
+              <= 0.85 * length]
+    _, steps = _edge([(px, py) for px, py, u in middle if u >= -4], a, d, n)
+    runs = steps[len(steps) // 2] if steps else 0.0
+    own = [(px, py) for px, py, u in middle if abs(u - runs) <= 4]
+    toward = _direction(own, a, d, n)
+    normal, steps = _edge(own, a, toward, n)
+
+    def at(push):
+        return (a[0] + normal[0] * (push + 0.5),
+                a[1] + normal[1] * (push + 0.5)), toward
+    if not steps:
+        return at(0.0), at(0.0)
+    return at(steps[-1]), \
+        at(steps[min(len(steps) - 1, int(_JUDGE_SHARE * len(steps)))])
 
 
 def _boundary(matte: Image.Image) -> list[tuple[float, float]]:
@@ -720,16 +811,38 @@ def _fit(quad, matte: Image.Image, cells: int) -> tuple[float, float]:
     return both / cells, both / max(1, drawn.histogram()[255])
 
 
-def _picture_shaped(region: _Region, size: tuple[int, int]
+def _picture_shaped(region: _Region, size: tuple[int, int],
+                    companion: bool = False
                     ) -> tuple[Optional[list[tuple[float, float]]], str]:
     """The region's four corners if it is shaped like a photographed picture,
     else None — and, either way, why. Its size is asked later, of the outline
     once it has been settled onto the piece's edge: this one still carries a
-    rim of that edge, and would flatter a piece just under the floor."""
+    rim of that edge, and would flatter a piece just under the floor.
+
+    The answer is always the four corners that are safe to cut to. What they
+    are judged on depends on what the region is for (_fit_quad).
+
+    The FIRST region decides how far up _LADDER to climb, so it is judged on
+    those same four corners, every pixel of its edge counted. A shape that
+    only fits once a few cells of something are let off is a shape the next
+    rung may well free cleanly -- a canvas on planks, with the seams still
+    joined to it at a low bar, is cut to snugly a rung or two higher, where
+    letting it off at the first kept up to a third as much floor again as
+    there was canvas.
+
+    A COMPANION has no rung of its own to climb to: it is judged at the bar
+    the first came free at, and if it is not a picture there the whole photo
+    is kept as shot. So it is judged on the sides that fit it best, set along
+    most of its edge, and a pocket of wall that grain sealed in against it at
+    that bar does not decide it. Judged like the first, a pair on a wall was
+    refused about half the time, the second frame filling 0.92 to 0.95 of
+    four corners pushed out over a pocket a few cells across."""
     matte = region.matte(size)
-    q = _fit_quad(matte)
-    if q is None:
+    fitted = _fit_quad(matte)
+    if fitted is None:
         return None, "no four corners"
+    cut, judged = fitted
+    q = judged if companion else cut
     corners = []
     for i in range(4):
         a, b, c = q[i - 1], q[i], q[(i + 1) % 4]
@@ -749,7 +862,7 @@ def _picture_shaped(region: _Region, size: tuple[int, int]
     covered, filled = _fit(q, matte, region.cells)
     if covered < _MIN_FIT or filled < _MIN_FIT:
         return None, f"four corners fit it {covered:.2f}/{filled:.2f}"
-    return q, ""
+    return cut, ""
 
 
 def _profile(edges: Image.Image, a, b, n, offsets) -> list[
@@ -985,7 +1098,7 @@ def outline(rgb: Image.Image) -> Optional[tuple[Quad, ...]]:
         for region in free[1:]:
             if region.cells < _COMPANION * free[0].cells:
                 break
-            other, why = _picture_shaped(region, size)
+            other, why = _picture_shaped(region, size, companion=True)
             if other is None:
                 log.info("art border: a picture, and beside it something that "
                          "is not one (%s) — keeping the photo as shot", why)
