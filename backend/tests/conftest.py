@@ -117,6 +117,9 @@ def fresh_config(monkeypatch, tmp_path):
 
         cfg = fresh_config(R2_ACCOUNT_ID="abc", ...)
     """
+    # What _reload pins, as it was, so the teardown below can put it back.
+    pinned = {name: os.environ.get(name) for name in ("DATA_DIR", "SECRET_KEY")}
+
     def _reload(**env: str):
         monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
         monkeypatch.setenv("SECRET_KEY", "test-secret")
@@ -142,6 +145,16 @@ def fresh_config(monkeypatch, tmp_path):
     # timeout and a test that polls a background job for ten timed out.
     for name in _SCRUBBED:
         monkeypatch.delenv(name, raising=False)
+    # DATA_DIR and SECRET_KEY the same way, for the same reason. Reloading
+    # with this test's DATA_DIR still set pointed every later test on the
+    # worker at this test's tmp_path, and at whatever it left there:
+    # test_the_offload_pass_stops_asking_a_failing_bucket's twenty
+    # ten-day-old photos were then pushed by the next reclaim pass anyone ran.
+    for name, value in pinned.items():
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
     importlib.reload(config)
     _reset_objstore()
 
