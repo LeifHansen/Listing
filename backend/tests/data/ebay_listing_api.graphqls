@@ -7,9 +7,9 @@
 #         (eBay's published schema), downloaded 2026-12-21.
 # Cut:    the Query and Mutation types keep only the fields the client calls
 #         (createListing, updateListing, endListing, sellerListings,
-#         sellerListingSearch), every type those reach is kept whole, and
-#         so is every object type implementing a kept interface (an answer
-#         names one of them). Descriptions are removed. Nothing else is
+#         sellerListingSearch, sellerNegotiationHistory, orders), every type
+#         those reach is kept whole, and so is every object type
+#         implementing a kept interface (an answer names one of them). Descriptions are removed. Nothing else is
 #         changed, so the @authorize scopes below are eBay's own.
 #
 # To refresh: download the source again and cut it the same way. A field
@@ -2488,6 +2488,11 @@ type ItemMiscategorized implements ReturnReason {
   displayText: String!
 }
 
+type ItemNegotiation {
+  item: Item!
+  negotiations: [Negotiation!]!
+}
+
 type ItemNotEligibleForOffer implements OfferBusinessRuleViolation {
   ruleDescription: String!
 }
@@ -4124,6 +4129,17 @@ input OrdersInput {
   ordersPage: PageInfoInput
 }
 
+type OrdersOutput {
+  buyerOrders(input: OrdersInput!): PaginatedOrders! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.order.read"
+    "https://api.ebay.com/oauth/api_scope/buy.order"
+  ])
+  sellerOrders(input: OrdersInput!): PaginatedOrders! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.order.read"
+    "https://api.ebay.com/oauth/api_scope/sell.order"
+  ])
+}
+
 enum OrdersSortField {
   CONFIRMED_AT
   UPDATED_AT
@@ -5098,6 +5114,16 @@ type Query {
   sellerListingSearch: SellerListingSearchOutput! @authorize(scopes: [
     "https://api.ebay.com/oauth/api_scope/sell.listing.read"
     "https://api.ebay.com/oauth/api_scope/sell.listing"
+  ])
+  sellerNegotiationHistory(input: SellerNegotiationHistoryInput!): SellerNegotiationHistoryOutput! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.offer"
+    "https://api.ebay.com/oauth/api_scope/sell.offer.read"
+  ])
+  orders: OrdersOutput! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.order.read"
+    "https://api.ebay.com/oauth/api_scope/buy.order"
+    "https://api.ebay.com/oauth/api_scope/sell.order.read"
+    "https://api.ebay.com/oauth/api_scope/sell.order"
   ])
   sellerListings(input: SellerListingsInput!): SellerListingsOutput @authorize(scopes: [
     "https://api.ebay.com/oauth/api_scope/sell.listing.read"
@@ -6277,6 +6303,17 @@ enum SellerListingSortFieldEnum {
 }
 
 union SellerListingsOutput = ListingIdsMaxLimitError | ListingsSuccess
+
+input SellerNegotiationHistoryInput {
+  filters: NegotiationHistoryFilters
+}
+
+union SellerNegotiationHistoryOutput = SellerNegotiationHistorySuccess
+
+type SellerNegotiationHistorySuccess {
+  itemNegotiations: [ItemNegotiation!]!
+  pagination: Pagination!
+}
 
 type SellerPaymentAccount implements FundAccount {
   domain: ID!

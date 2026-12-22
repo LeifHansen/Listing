@@ -60,18 +60,38 @@ def _no_network(monkeypatch):
 
 # --- documents ----------------------------------------------------------------------
 
-@pytest.mark.parametrize("root", sorted(api.OPERATIONS))
-def test_the_document_is_valid_against_ebays_schema(root):
-    errors = validate(SCHEMA, parse(api.OPERATIONS[root]))
+# The root each document calls: the writes are mutations, the reads queries.
+ROOT_OF = {
+    "CreateListing": ("mutation", "createListing"),
+    "UpdateListing": ("mutation", "updateListing"),
+    "EndListing": ("mutation", "endListing"),
+    "FindListingsBySku": ("query", "sellerListingSearch"),
+    "ActiveListingIds": ("query", "sellerListingSearch"),
+    "EndedListings": ("query", "sellerListingSearch"),
+    "SellerListing": ("query", "sellerListings"),
+    "SellerOrders": ("query", "orders"),
+    "SellerOffers": ("query", "sellerNegotiationHistory"),
+}
+
+
+def test_every_document_is_accounted_for():
+    assert set(api.OPERATIONS) == set(ROOT_OF)
+
+
+@pytest.mark.parametrize("name", sorted(api.OPERATIONS))
+def test_the_document_is_valid_against_ebays_schema(name):
+    errors = validate(SCHEMA, parse(api.OPERATIONS[name]))
     assert errors == [], [e.message for e in errors]
 
 
-@pytest.mark.parametrize("root", sorted(api.OPERATIONS))
-def test_each_document_is_one_named_operation_calling_its_root(root):
-    doc = parse(api.OPERATIONS[root])
+@pytest.mark.parametrize("name", sorted(api.OPERATIONS))
+def test_each_document_is_one_named_operation_calling_its_root(name):
+    doc = parse(api.OPERATIONS[name])
     ops = [d for d in doc.definitions if isinstance(d, OperationDefinitionNode)]
     assert len(ops) == 1 and ops[0].name is not None
-    assert api._operation_name(api.OPERATIONS[root]) == ops[0].name.value
+    assert api._operation_name(api.OPERATIONS[name]) == ops[0].name.value == name
+    kind, root = ROOT_OF[name]
+    assert ops[0].operation.value == kind
     fields = [s.name.value for s in ops[0].selection_set.selections]
     assert fields == [root]
 
@@ -347,3 +367,220 @@ def test_every_write_takes_the_listing_scope(root):
 def test_the_lookup_takes_either_listing_scope():
     assert _scopes("Query", "sellerListingSearch") == {
         api.LISTING_SCOPE, api.LISTING_READ_SCOPE}
+
+
+# --- the reads (PB-13 step 3) -------------------------------------------------------
+
+def _money(value, currency="USD"):
+    return {"original": {"value": value, "currency": currency}}
+
+
+def _single(listing_id="111", **over):
+    """A single-SKU listing with every field the client selects."""
+    out = {
+        "__typename": "SingleSkuListing", "listingId": listing_id,
+        "items": [{"itemId": "9001", "sku": KEY, "userNotes": [], "itemTerms": {
+            "availability": {"quantityAvailable": 2, "quantitySold": 1},
+            "pricingTerms": {"fixedPrice": _money("25.00"),
+                             "auctionPrice": None}}}],
+        "listingTerms": {
+            "listingFormat": "FIXED_PRICE",
+            "lifecycleTerms": {"createdAt": "2026-12-01T10:00:00.000Z",
+                               "startAt": "2026-12-01T10:00:00.000Z",
+                               "listingStatus": "ACTIVE"},
+            "visualEnhancements": {"subtitle": "Signed"},
+            "fulfillmentTerms": {"__typename": "BusinessPolicy",
+                                 "businessPolicyId": "F1"},
+            "listingFulfillmentTerms": {"packageSpecifications": {
+                "packageWeight": {"majorUnit": 2, "minorUnit": 3, "unit": "POUND"},
+                "packageDimensions": {"length": 12.0, "width": 9.0,
+                                      "height": 4.0, "unit": "INCH"}}}},
+        "sellerProduct": {
+            "title": "Brass lamp", "description": "<p>Works.</p>",
+            "aspects": [{"name": "Brand", "values": ["Stiffel"]},
+                        {"name": "Color", "values": ["Gold", "Brass"]}],
+            "categories": {
+                "primaryCategory": {"categoryId": "112581", "id": "112581",
+                                    "name": "Lamps", "level": 3,
+                                    "leafCategory": True, "ancestors": [],
+                                    "children": []},
+                "storePrimaryCategory": {"id": "77"}},
+            "itemCondition": {
+                "itemConditionId": "3000", "displayName": "Used",
+                "descriptors": [], "conditionDescription": "Light wear",
+                "category": {"categoryId": "112581", "id": "112581",
+                             "name": "Lamps", "level": 3, "leafCategory": True,
+                             "ancestors": [], "children": []},
+                "conditionDescriptors": []},
+            "images": [{"ebayImageUrl": "https://i.ebayimg.com/b.jpg", "order": 2},
+                       {"ebayImageUrl": "https://i.ebayimg.com/a.jpg", "order": 1}],
+            "videos": []}}
+    out.update(over)
+    return out
+
+
+def test_one_listing_reads_back(monkeypatch):
+    fake = _schema_fake(monkeypatch, {"sellerListings": {
+        "__typename": "ListingsSuccess", "listings": [{
+            "__typename": "ListingSuccess", "listingId": "111",
+            "listing": _single()}]}})
+    out = api.get_listing("t", "111")
+    _check(api.SELLER_LISTING, fake.sent[0]["variables"])
+    assert fake.sent[0]["variables"] == {"input": {"listings": [{"listingId": "111"}]}}
+    assert out["title"] == "Brass lamp" and out["subtitle"] == "Signed"
+    assert out["price"] == 25.0 and out["currency"] == "USD"
+    assert out["quantity"] == 2 and out["sold_quantity"] == 1
+    assert out["listing_format"] == "FIXED_PRICE"
+    assert out["category_id"] == "112581" and out["store_category_id"] == "77"
+    assert out["condition"] == trading._CONDITION_BY_ID["3000"]
+    assert out["brand"] == "Stiffel"
+    assert {"name": "Color", "value": "Brass"} in out["item_specifics"]
+    assert out["image_urls"] == ["https://i.ebayimg.com/a.jpg",
+                                 "https://i.ebayimg.com/b.jpg"]
+    assert (out["package_weight_lb"], out["package_weight_oz"]) == (2.0, 3.0)
+    assert out["package_length_in"] == 12.0
+    assert out["sku"] == KEY and out["has_variations"] is False
+    assert out[trading.ITEM_STATE_KEY] == "published"
+
+
+def test_the_listing_document_names_every_field_the_dict_carries():
+    """The dict the Listing API read builds has every key the Trading read's
+    has, so the comparison has a value for each."""
+    keys = set(api.listing_to_dict(_single()))
+    root = trading.ET.fromstring(
+        "<Item><ItemID>1</ItemID><ListingType>FixedPriceItem</ListingType>"
+        "<SellingStatus><ListingStatus>Active</ListingStatus></SellingStatus>"
+        "</Item>")
+    assert keys == set(trading._item_to_listing(root))
+
+
+def test_a_variation_listing_reads_back(monkeypatch):
+    listing = _single("222", __typename="VariationListing", sku="parent-sku")
+    listing["items"].append({**listing["items"][0], "itemId": "9002", "sku": "child-b"})
+    _schema_fake(monkeypatch, {"sellerListings": {
+        "__typename": "ListingsSuccess", "listings": [{
+            "__typename": "ListingSuccess", "listingId": "222",
+            "listing": listing}]}})
+    out = api.get_listing("t", "222")
+    assert out["has_variations"] is True and out["sku"] == "parent-sku"
+    assert out["quantity"] == 4 and out["sold_quantity"] == 2
+
+
+def test_an_ended_listing_status_reads_back(monkeypatch):
+    listing = _single("333")
+    listing["listingTerms"]["lifecycleTerms"]["listingStatus"] = "ENDED"
+    _schema_fake(monkeypatch, {"sellerListings": {
+        "__typename": "ListingsSuccess", "listings": [{
+            "__typename": "ListingSuccess", "listingId": "333",
+            "listing": listing}]}})
+    assert api.listing_status("t", "333") == ("sold", 1, 0)
+
+
+def _ids_page(ids, cursor=None, ended=False):
+    rows = []
+    for i, sold in ids:
+        row = {"listingId": i}
+        if ended:
+            row["listing"] = {"__typename": "SingleSkuListing", "listingId": i,
+                              "items": [{"itemId": i, "userNotes": [], "itemTerms": {
+                                  "availability": {"quantitySold": sold}}}]}
+        rows.append(row)
+    return {"__typename": "SellerListings", "listings": rows,
+            "pagination": {"nextCursor": cursor, "totalPages": 2,
+                           "totalElements": len(rows)}}
+
+
+def test_the_active_list_reads_back_across_pages(monkeypatch):
+    fake = _schema_fake(
+        monkeypatch,
+        {"sellerListingSearch": {"activeListings": _ids_page([("1", 0), ("2", 0)], "2")}},
+        {"sellerListingSearch": {"activeListings": _ids_page([("3", 0)])}})
+    assert api.active_listing_ids("t") == ["1", "2", "3"]
+    for body in fake.sent:
+        _check(api.ACTIVE_LISTING_IDS, body["variables"])
+    assert fake.sent[0]["variables"]["active"]["pagination"] == {"maxPageSize": 200}
+    assert fake.sent[1]["variables"]["active"]["pagination"] == {
+        "pageCursor": "2", "pageIndex": 1}
+
+
+def test_the_unsold_list_keeps_only_what_sold_nothing(monkeypatch):
+    fake = _schema_fake(monkeypatch, {"sellerListingSearch": {
+        "endedListings": _ids_page([("4", 0), ("5", 2), ("6", 0)], ended=True)}})
+    assert api.unsold_listing_ids("t") == ["4", "6"]
+    _check(api.ENDED_LISTINGS, fake.sent[0]["variables"])
+
+
+def _order(listing_id, qty, subtotal, at):
+    return {"orderId": f"o-{listing_id}-{at[-6:-4]}", "orderLineItems": [{
+        "createdAt": at,
+        "lineItem": {"__typename": "ContractListingItem", "quantity": qty,
+                     "item": {"itemId": "x", "userNotes": [],
+                              "itemIdRestReference": f"v1|{listing_id}|0"}},
+        "lineItemTotals": {"subtotal": _money(subtotal)}}]}
+
+
+def test_sales_read_back_from_the_seller_orders(monkeypatch):
+    fake = _schema_fake(
+        monkeypatch,
+        {"orders": {"sellerOrders": {"orders": [
+            _order("700", 2, "50.00", "2026-12-10T10:00:00.000Z")],
+            "pagination": {"nextCursor": "c2"}}}},
+        {"orders": {"sellerOrders": {"orders": [
+            _order("700", 1, "30.00", "2026-12-12T10:00:00.000Z"),
+            _order("701", 1, "76.50", "2026-12-11T10:00:00.000Z")],
+            "pagination": {"nextCursor": None}}}})
+    out = api.sold_sales("t")
+    for body in fake.sent:
+        _check(api.SELLER_ORDERS, body["variables"])
+    assert out["700"] == {"price": 30.0, "currency": "USD", "quantity": 3,
+                          "sold_at": "2026-12-12T10:00:00Z"}
+    assert out["701"]["price"] == 76.5
+    assert fake.sent[1]["variables"] == {"input": {"ordersPage": {
+        "maxPageSize": 100, "pageCursor": "c2"}}}
+
+
+def _negotiation(status, role, price, expires):
+    return {"latestOffer": {"status": status, "offerCreatorRole": role,
+                            "expiresAt": expires, "offerPrice": _money(price)}}
+
+
+def test_pending_offers_read_back(monkeypatch):
+    fake = _schema_fake(monkeypatch, {"sellerNegotiationHistory": {
+        "__typename": "SellerNegotiationHistorySuccess",
+        "itemNegotiations": [
+            {"item": {"itemId": "a", "userNotes": [],
+                      "itemIdRestReference": "v1|800|0"},
+             "negotiations": [
+                 _negotiation("PENDING", "BUYER", "40.00", "2026-12-23T10:00:00Z"),
+                 _negotiation("PENDING", "BUYER", "45.00", "2026-12-22T10:00:00Z"),
+                 _negotiation("PENDING", "SELLER", "60.00", "2026-12-21T10:00:00Z"),
+                 _negotiation("DECLINED", "BUYER", "99.00", "2026-12-21T10:00:00Z")]},
+            {"item": {"itemId": "b", "userNotes": [],
+                      "itemIdRestReference": "v1|801|0"},
+             "negotiations": [
+                 _negotiation("EXPIRED", "BUYER", "10.00", "2026-12-20T10:00:00Z")]}],
+        "pagination": {"nextCursor": None}}})
+    status: dict = {}
+    out = api.all_pending_offers("t", status=status)
+    _check(api.SELLER_OFFERS, fake.sent[0]["variables"])
+    assert out == {"800": {"count": 2, "top": 45.0, "currency": "USD",
+                           "expires_at": "2026-12-22T10:00:00Z"}}
+    assert status == {"answered": True, "complete": True}
+
+
+READ_ROOTS = {"find": "sellerListingSearch", "listing": "sellerListings",
+              "active": "sellerListingSearch", "unsold": "sellerListingSearch",
+              "sold": "orders", "offers": "sellerNegotiationHistory"}
+
+
+@pytest.mark.parametrize("read", sorted(READ_ROOTS))
+def test_each_read_asks_for_scopes_ebay_puts_on_its_root(read):
+    ebay = _scopes("Query", READ_ROOTS[read])
+    assert api.READ_SCOPES[read] and api.READ_SCOPES[read] <= ebay
+
+
+def test_every_read_has_a_scope_the_connect_flow_can_ask_for():
+    asked = set(config.EBAY_LISTING_API_SCOPE_LIST)
+    for read, scopes in api.READ_SCOPES.items():
+        assert scopes & asked, read
+    assert api.STORES_SCOPE in asked

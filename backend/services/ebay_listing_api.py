@@ -1,20 +1,26 @@
-"""eBay Listing API (GraphQL): publish, check, edit, end and find a listing.
+"""eBay Listing API (GraphQL), and the Stores API: the Trading calls' replacements.
 
 eBay is retiring the Trading API by June 30, 2027 (audit PB-13, and the plan
 in MOBILE_RELEASE_AUDIT.md, "Plan: moving off eBay's Trading API"). This is
-the replacement for the Trading calls the publish path makes:
+the replacement for the Trading calls the app makes:
 
   AddItem, AddFixedPriceItem       -> createListing
   VerifyAddItem, VerifyAdd...      -> createListing, options.operationMode VALIDATE
   ReviseItem, ReviseFixedPriceItem -> updateListing
   EndItem                          -> endListing
   GetItem by SKU, the PB-03 walk   -> sellerListingSearch, skus filter
+  GetItem by item id               -> sellerListings
+  GetMyeBaySelling Active, Unsold  -> sellerListingSearch, active and ended
+  GetMyeBaySelling SoldList        -> orders, sellerOrders
+  GetBestOffers                    -> sellerNegotiationHistory
+  GetStore                         -> the Stores API, getStoreCategories (REST)
 
-**Not wired in.** Nothing calls this module yet. Every call site still goes
-through services/ebay_trading, and the per-operation switch that moves them
-is the next step of the plan. Every request shape here is checked against
-eBay's published schema in the tests (tests/fixtures/ebay_listing_api
-.graphqls); none has been sent to eBay.
+**Reads in shadow, writes not wired in.** The reads run beside the Trading
+reads through services/listing_shadow, when config.EBAY_LISTING_API_SHADOW
+names them: Trading's answer is used and this module's is only compared
+with it. Nothing calls the writes yet. Every GraphQL document here is
+checked against eBay's published schema in the tests
+(tests/data/ebay_listing_api.graphqls); none has been sent to eBay.
 
 **The same contract as ebay_trading.** Same function names and arguments,
 the same return dicts, and the same errors (TradingError, UnknownOutcome,
@@ -61,8 +67,9 @@ import httpx
 
 from .. import config
 from ..config import log
-from ..models import SUBTITLE_MAX_CHARS, TITLE_MAX_CHARS, Listing
+from ..models import MAX_VIDEOS, SUBTITLE_MAX_CHARS, TITLE_MAX_CHARS, Listing
 from . import ebay_trading as trading
+from . import ebay_video
 from .ebay import NEVER_SENT, is_scope_error
 from .ebay_trading import (AlreadyListedError, RateLimited, TradingError,
                            UnknownOutcome, Unreachable)
@@ -197,14 +204,8 @@ query FindListingsBySku(
 }
 """ % {"r": _SEARCH_RESULT}
 
-# Every document this module can send, by the root field it calls. The tests
-# validate each against eBay's schema and read the scope eBay puts on it.
-OPERATIONS = {
-    "createListing": CREATE_LISTING,
-    "updateListing": UPDATE_LISTING,
-    "endListing": END_LISTING,
-    "sellerListingSearch": FIND_BY_SKU,
-}
+# Every document this module can send is listed in OPERATIONS, at the end of
+# the module, once the reads below have been defined.
 
 
 # --- transport ---------------------------------------------------------------
@@ -1023,3 +1024,722 @@ def item_id_for_created(token: str, listing: Listing, sku: str,
                         since: Optional[_dt.datetime] = None) -> str:
     answer = find_created(token, listing, sku, since=since)
     return answer[1] if answer[0] == "found" else ""
+
+
+# --- reading (PB-13 step 3) ----------------------------------------------------------
+#
+# The reads ebay_trading makes, asked of eBay's newer APIs. Each returns
+# what its ebay_trading namesake returns, so services/listing_shadow can lay
+# the two answers side by side. They run beside the Trading reads, never in
+# place of them: Trading's answer is the one the app uses.
+#
+# Where eBay's schema has no field for something the Trading answer carries,
+# the value here is the Trading default and the field is named in
+# NOT_ON_THE_LISTING_API, which the comparison leaves out.
+
+OFFER_SCOPE = "https://api.ebay.com/oauth/api_scope/sell.offer"
+OFFER_READ_SCOPE = "https://api.ebay.com/oauth/api_scope/sell.offer.read"
+ORDER_SCOPE = "https://api.ebay.com/oauth/api_scope/sell.order"
+ORDER_READ_SCOPE = "https://api.ebay.com/oauth/api_scope/sell.order.read"
+# Store shelves come from the Stores API, which is REST. eBay's contract for
+# it (sell_stores_v1_oas3.json) puts sell.stores, the read-write scope, on
+# every operation, the read of the category tree included.
+STORES_SCOPE = "https://api.ebay.com/oauth/api_scope/sell.stores"
+
+# Each read, and the scopes any one of which lets a token make it: the
+# @authorize eBay puts on the root it calls. The schema test reads them back.
+READ_SCOPES = {
+    "find": frozenset({LISTING_SCOPE, LISTING_READ_SCOPE}),
+    "listing": frozenset({LISTING_SCOPE, LISTING_READ_SCOPE}),
+    "active": frozenset({LISTING_SCOPE, LISTING_READ_SCOPE}),
+    "unsold": frozenset({LISTING_SCOPE, LISTING_READ_SCOPE}),
+    "sold": frozenset({ORDER_SCOPE, ORDER_READ_SCOPE}),
+    "offers": frozenset({OFFER_SCOPE, OFFER_READ_SCOPE}),
+    "shelves": frozenset({STORES_SCOPE}),
+}
+
+# Fields of the Trading listing dict this API has no field for. Their values
+# here are the Trading defaults, and the comparison leaves them out:
+#   watch_count          the schema sorts listings by watch count but returns none
+#   store_category_name  StoreCategory carries an id only
+#   view_url             no listing link in the schema
+NOT_ON_THE_LISTING_API = ("watch_count", "store_category_name", "view_url")
+
+_AMOUNT = "original { value currency }"
+
+_PACKAGE = """packageSpecifications {
+          packageWeight { majorUnit minorUnit unit }
+          packageDimensions { length width height unit }
+        }"""
+
+SELLER_LISTING = """
+query SellerListing($input: SellerListingsInput!) {
+  sellerListings(input: $input) {
+    __typename
+    ... on ListingsSuccess {
+      listings {
+        __typename
+        ... on ListingSuccess {
+          listingId
+          listing { ...SellerListingFields }
+        }
+        ... on ListingPartialSuccess {
+          listingId
+          listing { ...SellerListingFields }
+          errors { errorCode errorMessage }
+        }
+      }
+    }
+    ... on ListingIdsMaxLimitError {
+      errorCode
+      errorMessage
+    }
+  }
+}
+
+fragment SellerListingFields on ListingV2 {
+  __typename
+  listingId
+  ... on VariationListing { sku }
+  items {
+    itemId
+    sku
+    itemTerms {
+      availability { quantityAvailable quantitySold }
+      pricingTerms {
+        fixedPrice { %(amount)s }
+        auctionPrice { startingBidPrice { %(amount)s } }
+      }
+    }
+  }
+  listingTerms {
+    listingFormat
+    lifecycleTerms { createdAt startAt listingStatus }
+    visualEnhancements { subtitle }
+    fulfillmentTerms {
+      __typename
+      ... on FulfillmentTerms {
+        %(package)s
+      }
+    }
+    listingFulfillmentTerms {
+        %(package)s
+    }
+  }
+  sellerProduct {
+    title
+    description
+    aspects { name values }
+    categories {
+      primaryCategory { categoryId name }
+      storePrimaryCategory { id }
+    }
+    itemCondition {
+      itemConditionId
+      conditionDescription
+      conditionDescriptors {
+        conditionDescriptor { conditionDescriptorId }
+        conditionDescriptorValues { conditionDescriptorValueId }
+        additionalInformation
+      }
+    }
+    images { ebayImageUrl order }
+    videos { videoId }
+  }
+}
+""" % {"amount": _AMOUNT, "package": _PACKAGE}
+
+_PAGE_INFO = "pagination { nextCursor totalPages totalElements }"
+_INVALID = """... on SellerListingSearchInvalidInput {
+        errorCode
+        errorMessage
+      }"""
+
+ACTIVE_LISTING_IDS = """
+query ActiveListingIds($active: SellerActiveListingSearchInput) {
+  sellerListingSearch {
+    activeListings(searchInput: $active) {
+      __typename
+      ... on SellerListings {
+        listings { listingId }
+        %(page)s
+      }
+      %(invalid)s
+    }
+  }
+}
+""" % {"page": _PAGE_INFO, "invalid": _INVALID}
+
+ENDED_LISTINGS = """
+query EndedListings($ended: SellerEndedListingSearchInput) {
+  sellerListingSearch {
+    endedListings(searchInput: $ended) {
+      __typename
+      ... on SellerListings {
+        listings {
+          listingId
+          listing { items { itemTerms { availability { quantitySold } } } }
+        }
+        %(page)s
+      }
+      %(invalid)s
+    }
+  }
+}
+""" % {"page": _PAGE_INFO, "invalid": _INVALID}
+
+# Only what a sale's amount needs. Nothing about the buyer is asked for.
+SELLER_ORDERS = """
+query SellerOrders($input: OrdersInput!) {
+  orders {
+    sellerOrders(input: $input) {
+      orders {
+        orderId
+        orderLineItems {
+          createdAt
+          lineItem {
+            __typename
+            ... on ContractListingItem {
+              quantity
+              item { itemId itemIdRestReference }
+            }
+          }
+          lineItemTotals { subtotal { %(amount)s } }
+        }
+      }
+      pagination { nextCursor }
+    }
+  }
+}
+""" % {"amount": _AMOUNT}
+
+# The latest offer of each thread: its state, its money and its deadline.
+# Nothing about the buyer is asked for.
+SELLER_OFFERS = """
+query SellerOffers($input: SellerNegotiationHistoryInput!) {
+  sellerNegotiationHistory(input: $input) {
+    __typename
+    ... on SellerNegotiationHistorySuccess {
+      itemNegotiations {
+        item { itemId itemIdRestReference }
+        negotiations {
+          latestOffer {
+            status
+            offerCreatorRole
+            expiresAt
+            offerPrice { %(amount)s }
+          }
+        }
+      }
+      pagination { nextCursor }
+    }
+  }
+}
+""" % {"amount": _AMOUNT}
+
+
+def _num(value: Any) -> Optional[float]:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _whole(value: Any) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _amount(node: Any) -> tuple[Optional[float], str]:
+    """(value, currency) of a ConvertedAmount or AmountSet: the amount in the
+    listing's own currency, never the converted one."""
+    original = (node or {}).get("original") if isinstance(node, dict) else None
+    if not isinstance(original, dict):
+        return None, ""
+    return _num(original.get("value")), str(original.get("currency") or "")
+
+
+def _listing_id_of(item: Any) -> str:
+    """The listing an Item belongs to. eBay's REST reference is
+    "v1|<listingId>|<variationId>" ("|0" for a single-SKU listing); itemId
+    alone names the purchasable item, which in a multi-SKU listing is not the
+    listing."""
+    if not isinstance(item, dict):
+        return ""
+    ref = str(item.get("itemIdRestReference") or "")
+    parts = ref.split("|")
+    if len(parts) >= 2 and parts[1].strip().isdigit():
+        return parts[1].strip()
+    return ""
+
+
+def _items_of(listing: dict) -> list[dict]:
+    return [i for i in listing.get("items") or [] if isinstance(i, dict)]
+
+
+def _availability(item: dict) -> dict:
+    return ((item.get("itemTerms") or {}).get("availability") or {})
+
+
+def _sold_of(listing: dict) -> int:
+    return sum(max(0, _whole(_availability(i).get("quantitySold")))
+               for i in _items_of(listing))
+
+
+def _state(listing: dict) -> Optional[str]:
+    """ebay_trading._state_of's answer, from the Listing API's lifecycle:
+    'published' | 'sold' | 'ended' | None (eBay didn't say; change nothing).
+    SCHEDULED has no word in this app, the same as on Trading."""
+    life = ((listing.get("listingTerms") or {}).get("lifecycleTerms") or {})
+    status = str(life.get("listingStatus") or "").upper()
+    if status == "ACTIVE":
+        return "published"
+    if status == "ENDED":
+        return "sold" if _sold_of(listing) > 0 else "ended"
+    return None
+
+
+def _package_spec(terms: dict) -> dict:
+    """The package specification, wherever this listing carries it: on its
+    own fulfillment terms, or on fulfillment terms given in place of a
+    business policy."""
+    for holder in (terms.get("listingFulfillmentTerms"), terms.get("fulfillmentTerms")):
+        spec = holder.get("packageSpecifications") if isinstance(holder, dict) else None
+        if isinstance(spec, dict) and (spec.get("packageWeight")
+                                       or spec.get("packageDimensions")):
+            return spec
+    return {}
+
+
+def listing_to_dict(listing: dict) -> dict:
+    """One ListingV2 in ebay_trading._item_to_listing's shape, with
+    ITEM_STATE_KEY. Fields in NOT_ON_THE_LISTING_API carry Trading's
+    defaults."""
+    product = listing.get("sellerProduct") or {}
+    terms = listing.get("listingTerms") or {}
+    items = _items_of(listing)
+    first = items[0] if items else {}
+    pricing = (first.get("itemTerms") or {}).get("pricingTerms") or {}
+    fixed, fixed_currency = _amount(pricing.get("fixedPrice"))
+    start, start_currency = _amount((pricing.get("auctionPrice") or {})
+                                    .get("startingBidPrice"))
+    auction = str(terms.get("listingFormat") or "").upper() == "AUCTION"
+    if auction:
+        fmt = "AUCTION_BIN" if fixed else "AUCTION"
+        price, auction_start = fixed, start
+    else:
+        fmt, price, auction_start = "FIXED_PRICE", fixed, None
+
+    specifics: list[dict] = []
+    for pair in product.get("aspects") or []:
+        if not isinstance(pair, dict):
+            continue
+        name = str(pair.get("name") or "")
+        for value in pair.get("values") or []:
+            value = str(value or "").strip()
+            if name and value:
+                specifics.append({"name": name[:40], "value": value[:65]})
+
+    condition = product.get("itemCondition") or {}
+    descriptors = []
+    for d in condition.get("conditionDescriptors") or []:
+        if not isinstance(d, dict):
+            continue
+        did = str(((d.get("conditionDescriptor") or {}).get("conditionDescriptorId")) or "")
+        if not did:
+            continue
+        descriptors.append({
+            "id": did,
+            "values": [str(v.get("conditionDescriptorValueId") or "")
+                       for v in d.get("conditionDescriptorValues") or []
+                       if isinstance(v, dict) and v.get("conditionDescriptorValueId")],
+            "text": str(d.get("additionalInformation") or "")})
+
+    categories = product.get("categories") or {}
+    primary = categories.get("primaryCategory") or {}
+    shelf = str((categories.get("storePrimaryCategory") or {}).get("id") or "")
+    images = sorted((i for i in product.get("images") or [] if isinstance(i, dict)
+                     and i.get("ebayImageUrl")),
+                    key=lambda i: (i.get("order") is None, _whole(i.get("order"))))
+    videos = [{"ebay_video_id": str(v.get("videoId")),
+               "status": ebay_video.STATUS_LIVE}
+              for v in product.get("videos") or []
+              if isinstance(v, dict) and v.get("videoId")][:MAX_VIDEOS]
+
+    spec = _package_spec(terms)
+    weight = spec.get("packageWeight") or {}
+    dims = spec.get("packageDimensions") or {}
+    life = terms.get("lifecycleTerms") or {}
+    variations = listing.get("__typename") == "VariationListing" or len(items) > 1
+    sku = (listing.get("sku") if variations else first.get("sku")) or ""
+
+    return {
+        "title": str(product.get("title") or "")[:TITLE_MAX_CHARS],
+        "subtitle": str((terms.get("visualEnhancements") or {}).get("subtitle") or ""),
+        "brand": next((s["value"] for s in specifics
+                       if s["name"].strip().lower() == "brand"), ""),
+        "condition": trading._CONDITION_BY_ID.get(
+            str(condition.get("itemConditionId") or ""), "USED_EXCELLENT"),
+        "condition_description": str(condition.get("conditionDescription") or ""),
+        "condition_descriptors": descriptors,
+        "category_id": str(primary.get("categoryId") or ""),
+        "category_suggestion": str(primary.get("name") or ""),
+        "store_category_id": "" if shelf in ("", "0") else shelf,
+        "store_category_name": "",
+        "description": str(product.get("description") or ""),
+        "price": round(price, 2) if price is not None else None,
+        "currency": fixed_currency or start_currency or config.EBAY_CURRENCY,
+        # eBay's "quantity available": what is still buyable, the number the
+        # Trading read works out as Quantity less QuantitySold.
+        "quantity": sum(max(0, _whole(_availability(i).get("quantityAvailable")))
+                        for i in items),
+        "listing_format": fmt,
+        "auction_start_price": round(auction_start, 2) if auction_start else None,
+        "package_weight_lb": float(_whole(weight.get("majorUnit"))),
+        "package_weight_oz": round(_num(weight.get("minorUnit")) or 0.0, 1),
+        "package_length_in": _num(dims.get("length")) or 0.0,
+        "package_width_in": _num(dims.get("width")) or 0.0,
+        "package_height_in": _num(dims.get("height")) or 0.0,
+        "item_specifics": specifics,
+        "images": [],
+        "image_urls": [str(i["ebayImageUrl"]) for i in images],
+        "videos": videos,
+        "ebay_listing_id": str(listing.get("listingId") or ""),
+        "has_variations": variations,
+        "sku": str(sku),
+        "source": "ebay",
+        "watch_count": 0,
+        "sold_quantity": _sold_of(listing),
+        "view_url": "",
+        "ebay_start_time": str(life.get("startAt") or life.get("createdAt") or ""),
+        trading.ITEM_STATE_KEY: _state(listing) or "",
+    }
+
+
+def _seller_listing(token: str, item_id: str) -> dict:
+    """The ListingV2 for one of the seller's listings, or TradingError."""
+    data = _graphql(token, "sellerListings", SELLER_LISTING,
+                    {"input": {"listings": [{"listingId": str(item_id)}]}},
+                    write=False)
+    out = data.get("sellerListings")
+    if not isinstance(out, dict) or out.get("__typename") != "ListingsSuccess":
+        why = (out or {}).get("errorMessage") if isinstance(out, dict) else ""
+        raise TradingError(f"eBay returned no details for listing {item_id}.",
+                           code=str((out or {}).get("errorCode") or "")
+                           if isinstance(out, dict) else "",
+                           detail=str(why or ""))
+    for row in out.get("listings") or []:
+        if not isinstance(row, dict) or str(row.get("listingId")) != str(item_id):
+            continue
+        if row.get("__typename") == "ListingPartialSuccess":
+            log.info("listing api: listing %s came back in part: %s", item_id,
+                     ", ".join(str((e or {}).get("errorCode") or "?")
+                               for e in row.get("errors") or []))
+        if isinstance(row.get("listing"), dict):
+            return row["listing"]
+    raise TradingError(f"eBay returned no details for listing {item_id}.")
+
+
+def get_listing(token: str, item_id: str) -> dict:
+    """ebay_trading.get_listing: one listing, in this app's Listing shape."""
+    return listing_to_dict(_seller_listing(token, item_id))
+
+
+def listing_status(token: str, item_id: str) -> tuple[Optional[str], int, int]:
+    """ebay_trading.listing_status: (status, sold, watch_count), with
+    (None, 0, 0) when eBay could not be asked. The watch count is always 0
+    here (NOT_ON_THE_LISTING_API)."""
+    try:
+        listing = _seller_listing(token, item_id)
+    except TradingError as exc:
+        log.info("listing api: status check failed for %s: %s", item_id, exc)
+        return None, 0, 0
+    return _state(listing), _sold_of(listing), 0
+
+
+# --- the store's lists ---------------------------------------------------------------
+
+# eBay's largest page for sellerListingSearch, and the same 25-page bound the
+# Trading walks have: 5,000 listings.
+_LIST_PAGE = 200
+_LIST_MAX_PAGES = 25
+# How far back the ended and sold lists reach: Trading's UnsoldList and
+# SoldList keep up to 60 days.
+_RECENT_DAYS = 60
+
+
+def _search_pages(token: str, document: str, bucket: str, variable: str,
+                  search_input: dict, max_pages: int):
+    """Each page of one of sellerListingSearch's lists, in order. Raises
+    TradingError when eBay refuses the search or answers in a shape this
+    can't read, so a list is never cut short in silence."""
+    cursor: Optional[str] = None
+    for index in range(max(1, max_pages)):
+        # eBay: maxPageSize "should only be used/included in the initial
+        # pagination query", and pageCursor and pageIndex together after it.
+        pagination = ({"maxPageSize": _LIST_PAGE} if cursor is None
+                      else {"pageCursor": cursor, "pageIndex": index})
+        data = _graphql(token, "sellerListingSearch", document,
+                        {variable: {**search_input, "pagination": pagination}},
+                        write=False)
+        result = (data.get("sellerListingSearch") or {}).get(bucket)
+        if not isinstance(result, dict) or result.get("__typename") != "SellerListings":
+            why = (result or {}).get("errorMessage") if isinstance(result, dict) else ""
+            raise TradingError(f"eBay couldn't list the seller's {bucket}: "
+                               f"{why or 'no answer'}")
+        yield result
+        cursor = str((result.get("pagination") or {}).get("nextCursor") or "") or None
+        if cursor is None or not result.get("listings"):
+            return
+
+
+def _listing_ids(pages, limit: Optional[int], keep=None) -> list[str]:
+    ids: list[str] = []
+    seen: set[str] = set()
+    for page in pages:
+        for row in page.get("listings") or []:
+            if not isinstance(row, dict) or not row.get("listingId"):
+                continue
+            if keep is not None and not keep(row):
+                continue
+            lid = str(row["listingId"])
+            if lid not in seen:
+                seen.add(lid)
+                ids.append(lid)
+        if limit is not None and len(ids) >= limit:
+            break
+    return ids[:limit] if limit is not None else ids
+
+
+def _window(days: int) -> dict:
+    now = _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0)
+    return {"startAt": (now - _dt.timedelta(days=days)).isoformat().replace("+00:00", "Z"),
+            "endAt": now.isoformat().replace("+00:00", "Z")}
+
+
+def active_listing_ids(token: str, limit: Optional[int] = None,
+                       max_pages: int = _LIST_MAX_PAGES) -> list[str]:
+    """ebay_trading.active_listing_ids: every active listing id, soonest to
+    end first (Trading's TimeLeft order)."""
+    return _listing_ids(_search_pages(
+        token, ACTIVE_LISTING_IDS, "activeListings", "active",
+        {"sort": {"field": "TIME_LEFT", "sortOrder": "ASC"}}, max_pages), limit)
+
+
+def unsold_listing_ids(token: str, limit: Optional[int] = None,
+                       max_pages: int = _LIST_MAX_PAGES) -> list[str]:
+    """ebay_trading.unsold_listing_ids: listings that ended in the last
+    _RECENT_DAYS with nothing sold."""
+    def unsold(row: dict) -> bool:
+        listing = row.get("listing")
+        return isinstance(listing, dict) and _sold_of(listing) == 0
+    return _listing_ids(_search_pages(
+        token, ENDED_LISTINGS, "endedListings", "ended",
+        {"filters": {"endAtRange": _window(_RECENT_DAYS)}}, max_pages),
+        limit, keep=unsold)
+
+
+_ORDERS_PAGE = 100
+
+
+def _iso(value: Any) -> str:
+    when = _utc(value)
+    return when.isoformat().replace("+00:00", "Z") if when else ""
+
+
+def sold_sales(token: str, limit: Optional[int] = None,
+               max_pages: int = _LIST_MAX_PAGES) -> dict[str, dict]:
+    """ebay_trading.sold_sales: {listing id: {"price", "currency",
+    "quantity", "sold_at"}} for what sold in the last _RECENT_DAYS, from the
+    seller's confirmed orders.
+
+    `price` is per unit: the line's subtotal over its quantity. Which of
+    eBay's order amounts is the price a buyer actually paid after an
+    accepted Best Offer is one of the plan's open questions (unknown 6); the
+    shadow comparison is what answers it.
+    """
+    window = _window(_RECENT_DAYS)
+    first = {"ordersFirstPage": {"maxPageSize": _ORDERS_PAGE, "filter": {
+        "dateRange": {"dateType": "CONFIRMED", "dateTimeRange": {
+            "startDateTime": window["startAt"], "endDateTime": window["endAt"]}},
+        "filter": {"includeAbandoned": False, "includeCancelled": False,
+                   "includeConfirmed": True, "includePlaced": False},
+        "sort": {"sortField": "CONFIRMED_AT", "sortOrder": "DESC"}}}}
+    out: dict[str, dict] = {}
+    variables = first
+    for _ in range(max(1, max_pages)):
+        data = _graphql(token, "orders", SELLER_ORDERS, {"input": variables},
+                        write=False)
+        page = ((data.get("orders") or {}).get("sellerOrders")
+                if isinstance(data.get("orders"), dict) else None)
+        if not isinstance(page, dict):
+            raise TradingError("eBay's answer about the seller's orders was unreadable.")
+        found = 0
+        for order in page.get("orders") or []:
+            for line in (order or {}).get("orderLineItems") or []:
+                source = (line or {}).get("lineItem") or {}
+                if source.get("__typename") != "ContractListingItem":
+                    continue
+                listing_id = _listing_id_of(source.get("item"))
+                if not listing_id:
+                    continue
+                found += 1
+                qty = max(1, _whole(source.get("quantity")))
+                total, currency = _amount((line.get("lineItemTotals") or {})
+                                          .get("subtotal"))
+                price = round(total / qty, 2) if total is not None else None
+                sold_at = _iso(line.get("createdAt"))
+                prior = out.get(listing_id)
+                if prior is None:
+                    out[listing_id] = {"price": price, "currency": currency,
+                                       "quantity": qty, "sold_at": sold_at}
+                    continue
+                prior["quantity"] += qty
+                if sold_at and sold_at > (prior.get("sold_at") or ""):
+                    prior["sold_at"] = sold_at
+                    if price is not None:
+                        prior["price"], prior["currency"] = price, currency
+        cursor = str((page.get("pagination") or {}).get("nextCursor") or "")
+        if not cursor or not found or (limit is not None and len(out) >= limit):
+            break
+        variables = {"ordersPage": {"maxPageSize": _ORDERS_PAGE,
+                                    "pageCursor": cursor}}
+    return out
+
+
+# --- Best Offers ---------------------------------------------------------------------
+
+_OFFERS_PAGE = 100
+_OFFERS_MAX_PAGES = 10
+
+
+def all_pending_offers(token: str, max_pages: int = _OFFERS_MAX_PAGES,
+                       status: Optional[dict] = None) -> dict[str, dict]:
+    """ebay_trading.all_pending_offers: {listing id: {"count", "top",
+    "currency", "expires_at"}} for every listing with a buyer's offer waiting
+    on the seller, and `status` {'answered', 'complete'} on the same terms.
+
+    One offer per negotiation thread, its latest: eBay returns "the latest
+    offer per negotiation thread". It is waiting on the seller when it is
+    PENDING and the buyer made it.
+    """
+    out: dict[str, dict] = {}
+    answered = complete = False
+    cursor: Optional[str] = None
+    for _ in range(max(1, max_pages)):
+        page_info: dict = {"maxPageSize": _OFFERS_PAGE}
+        if cursor:
+            page_info["pageCursor"] = cursor
+        data = _graphql(token, "sellerNegotiationHistory", SELLER_OFFERS, {
+            "input": {"filters": {"statusFilter": "PENDING",
+                                  "negotiationCreatorRole": "BUYER",
+                                  "pagination": page_info}}}, write=False)
+        result = data.get("sellerNegotiationHistory")
+        if not isinstance(result, dict) or \
+                result.get("__typename") != "SellerNegotiationHistorySuccess":
+            break
+        answered = True
+        buckets = [b for b in result.get("itemNegotiations") or [] if isinstance(b, dict)]
+        for bucket in buckets:
+            listing_id = _listing_id_of(bucket.get("item"))
+            if not listing_id:
+                continue
+            summary = out.get(listing_id) or {"count": 0, "top": None,
+                                              "currency": "", "expires_at": ""}
+            for thread in bucket.get("negotiations") or []:
+                offer = (thread or {}).get("latestOffer") or {}
+                if str(offer.get("status") or "").upper() != "PENDING" or \
+                        str(offer.get("offerCreatorRole") or "").upper() != "BUYER":
+                    continue
+                summary["count"] += 1
+                price, currency = _amount(offer.get("offerPrice"))
+                if price is not None and (summary["top"] is None or price > summary["top"]):
+                    summary["top"], summary["currency"] = price, currency
+                expires = _iso(offer.get("expiresAt"))
+                if expires and (not summary["expires_at"] or expires < summary["expires_at"]):
+                    summary["expires_at"] = expires
+            if summary["count"]:
+                out[listing_id] = summary
+        cursor = str((result.get("pagination") or {}).get("nextCursor") or "") or None
+        if cursor is None or not buckets:
+            complete = True
+            break
+    if status is not None:
+        status.update({"answered": answered, "complete": complete})
+    return out
+
+
+# --- store shelves (the Stores API, REST) ---------------------------------------------
+
+# eBay's error for a seller without a Store: "User must have an active store
+# subscription." (sell_stores_v1_oas3.json, getStoreCategories, 400).
+_NO_STORE_ERROR = "225002"
+
+
+def _stores_url() -> str:
+    return f"{config.EBAY_API_BASE}/sell/stores/v1/store/categories"
+
+
+def _shelves(nodes: Any, parent: str = "", level: int = 1) -> list[dict]:
+    """ebay_trading._custom_categories' flattening: each shelf with its full
+    path, most general first, in eBay's own order."""
+    out: list[dict] = []
+    rows = [n for n in nodes or [] if isinstance(n, dict)]
+    rows.sort(key=lambda n: (n.get("order") is None, _whole(n.get("order"))))
+    for node in rows:
+        cid = str(node.get("categoryId") or "").strip()
+        name = str(node.get("categoryName") or "").strip()
+        if not cid or not name:
+            continue
+        path = f"{parent} > {name}" if parent else name
+        out.append({"id": cid, "name": name, "path": path, "level": level})
+        out.extend(_shelves(node.get("childrenCategories"), path, level + 1))
+    return out
+
+
+def store_categories(token: str) -> list[dict]:
+    """ebay_trading.store_categories: the seller's store shelves, flattened.
+    Raises ebay_trading.NoStore for an account without an eBay Store."""
+    try:
+        resp = httpx.get(_stores_url(), headers={
+            "Authorization": f"Bearer {token}", "Accept": "application/json",
+            "X-EBAY-C-MARKETPLACE-ID": config.EBAY_MARKETPLACE_ID},
+            timeout=_TIMEOUT)
+    except Exception as exc:  # noqa: BLE001 - a read: unreachable either way
+        raise Unreachable(f"Couldn't reach eBay: {exc}") from exc
+    if resp.status_code == 429:
+        raise RateLimited(trading._RATE_LIMITED_MESSAGE,
+                          retry_after=_retry_after(resp))
+    if resp.status_code >= 500:
+        raise Unreachable(f"eBay returned {resp.status_code} for its store shelves.")
+    if resp.status_code != 200:
+        try:
+            errors = (resp.json() or {}).get("errors") or []
+        except ValueError:
+            errors = []
+        ids = {str((e or {}).get("errorId") or "") for e in errors if isinstance(e, dict)}
+        if _NO_STORE_ERROR in ids:
+            raise trading.NoStore(trading._NO_STORE_MESSAGE)
+        if is_scope_error(resp):
+            raise TradingError(_RECONNECT_MESSAGE, code=str(resp.status_code),
+                               detail=resp.text[:300])
+        raise TradingError(f"eBay returned {resp.status_code} for its store shelves.",
+                           code=str(resp.status_code), detail=resp.text[:300])
+    try:
+        body = resp.json()
+    except ValueError as exc:
+        raise TradingError("eBay sent an unreadable list of store shelves.") from exc
+    if not isinstance(body, dict):
+        raise TradingError("eBay sent an unreadable list of store shelves.")
+    return _shelves(body.get("storeCategories"))
+
+
+# Every GraphQL document this module can send, by operation name. The tests
+# validate each against eBay's schema and read the scope eBay puts on the
+# root it calls.
+OPERATIONS = {_operation_name(doc): doc for doc in (
+    CREATE_LISTING, UPDATE_LISTING, END_LISTING, FIND_BY_SKU,
+    SELLER_LISTING, ACTIVE_LISTING_IDS, ENDED_LISTINGS, SELLER_ORDERS,
+    SELLER_OFFERS)}

@@ -889,6 +889,62 @@ EBAY_MESSAGING_ENABLED = (os.getenv("EBAY_MESSAGING_ENABLED", "").strip().lower(
 if EBAY_MESSAGING_ENABLED:
     EBAY_OAUTH_SCOPES.append("https://api.ebay.com/oauth/api_scope/commerce.message")
 
+# The move off eBay's Trading API (PB-13; the plan is in
+# MOBILE_RELEASE_AUDIT.md). The scopes the newer APIs put on the reads and
+# writes that replace Trading's: the Listing API (sell.listing,
+# sell.listing.read), Best Offers (sell.offer.read), orders (sell.order.read)
+# and store shelves (sell.stores, the only scope eBay's Stores API contract
+# names).
+#
+# Off until the owner has added every one of them to the keyset in eBay's
+# developer portal: asking for a scope the keyset hasn't been granted fails
+# the WHOLE consent screen, so nobody could connect eBay at all. The same
+# rule as EBAY_MESSAGING_ENABLED, and the same rollback: an env change. Only
+# sellers who connect or reconnect after it is on are asked; the app records
+# what each connection asked for (ebay_accounts.granted_scopes), which is
+# how the shadow reads below know whose token can make them.
+EBAY_LISTING_API_SCOPE_LIST = (
+    "https://api.ebay.com/oauth/api_scope/sell.listing",
+    "https://api.ebay.com/oauth/api_scope/sell.listing.read",
+    "https://api.ebay.com/oauth/api_scope/sell.offer.read",
+    "https://api.ebay.com/oauth/api_scope/sell.order.read",
+    "https://api.ebay.com/oauth/api_scope/sell.stores",
+)
+EBAY_LISTING_API_SCOPES = (os.getenv("EBAY_LISTING_API_SCOPES", "").strip().lower()
+                           in ("1", "true", "yes", "on"))
+if EBAY_LISTING_API_SCOPES:
+    EBAY_OAUTH_SCOPES.extend(EBAY_LISTING_API_SCOPE_LIST)
+
+# Which reads also ask the newer APIs, in shadow (services/listing_shadow):
+# Trading's answer is still the one the app uses, and the second answer is
+# only compared with it, in the background, with the differences logged as
+# listing ids and field names. A comma list of find, listing, store_sync,
+# offers and shelves, or "all". Empty (the default) asks nothing. Only a
+# seller whose connection asked for the scope a read needs is shadowed, so
+# this does nothing until EBAY_LISTING_API_SCOPES is on and sellers have
+# reconnected.
+EBAY_LISTING_API_SHADOW_READS = ("find", "listing", "store_sync", "offers", "shelves")
+
+
+def _shadow_reads(raw: str) -> frozenset:
+    names = {w.strip().lower() for w in (raw or "").split(",") if w.strip()}
+    if "all" in names:
+        return frozenset(EBAY_LISTING_API_SHADOW_READS)
+    unknown = sorted(names - set(EBAY_LISTING_API_SHADOW_READS))
+    if unknown:
+        log.warning("EBAY_LISTING_API_SHADOW names reads this app doesn't have "
+                    "(%s); it knows %s", ", ".join(unknown),
+                    ", ".join(EBAY_LISTING_API_SHADOW_READS))
+    return frozenset(names & set(EBAY_LISTING_API_SHADOW_READS))
+
+
+EBAY_LISTING_API_SHADOW = _shadow_reads(os.getenv("EBAY_LISTING_API_SHADOW", ""))
+# How many shadow reads this process may send to eBay a minute, all reads
+# together. A store sync asks for every listing one by one, and eBay's call
+# limits for the newer APIs are not known yet (the plan's unknown 7): past
+# the cap a comparison is skipped and counted, never queued.
+EBAY_LISTING_API_SHADOW_PER_MINUTE = max(0, _env_int("EBAY_LISTING_API_SHADOW_PER_MINUTE", 30))
+
 
 # Whether the pre-publish checklist BLOCKS a revise of an already-live listing,
 # or only reports what it would have blocked. A relist is always blocked on —
