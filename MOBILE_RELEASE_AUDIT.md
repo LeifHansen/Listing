@@ -171,8 +171,8 @@ needs a real phone.
 | ESLint (`npm run lint`) | clean |
 | Production build (`npm run build`) | built |
 | Script tests (`node --test scripts/*.test.mjs`) | 44 passed, 0 failed |
-| Backend tests, full dependencies (`pytest backend/tests`) | 6,557 passed, 0 skipped, in 4 workers (the last one-process run, before the shadow reads, was 6,493 of 6,493) |
-| Backend tests, CI lint-job dependencies | 3,427 passed, 353 skipped (those suites run in the smoke job, which fails on any skip) |
+| Backend tests, full dependencies (`pytest backend/tests`) | 6,596 passed, 0 skipped, in 4 workers, after merging `main` at `ccc7dfc` (the last one-process run, before the shadow reads, was 6,493 of 6,493) |
+| Backend tests, CI lint-job dependencies | 3,465 passed, 354 skipped (those suites run in the smoke job, which fails on any skip) |
 | Picture cutouts under sensor grain (`test_a_painting_is_never_cut_into.py`, each room scene once per draw of grain) | Before the fixes: the two-pictures scene failed on 34 of 50 draws and the lamp-lit wall cut 1–3% off the frame in 15 of 450 runs; on 50 further draws, not looked at while fixing, 29 of 50 and 19 of 450. After: no failures in 9,700 runs (97 tests, both sets of 50 draws). The refusals, three of them new, never failed before or after. Test outcomes, not benchmarks. |
 | `ruff check backend` | clean |
 | Phone legs (`npm run phone`, every file) | 479 of 481 passed. account 35/35, drafts 55/55, editor-cards 23/23, home 38/38, manage 31/31, manage-tools 46/46, messages 37/37, photos 16/16, review 33/33, shop 41/41, studio 18/18, ui 36/36, shell 70/72. Both shell failures are one leg, listed under limitations. A third shell check was stale (it read the phone-hidden Account jump bar as "inside the status bar"); it was corrected and re-run. The full run was on the build before the last client fix (`8442a73`, which changes only the publish key); drafts and editor-cards, the only files that publish, were run again on the final build: 55/55 and 23/23. |
