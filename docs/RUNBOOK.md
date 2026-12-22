@@ -422,8 +422,8 @@ name.
 
 The boot still builds the schema itself, with `create_all` plus
 `_MIGRATIONS`. Alembic ships in the image but runs nowhere.
-`alembic/versions/` holds ten revisions: the initial schema and nine after
-it. `LAUNCH_CHECKLIST.md` says three.
+`alembic/versions/` holds seventeen revisions: the initial schema and
+sixteen after it. `LAUNCH_CHECKLIST.md` says three.
 
 The checklist's order, `alembic check` and then `stamp`, cannot work.
 **Verified here** on a PostgreSQL 16 copy that the boot built:
