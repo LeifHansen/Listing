@@ -44,6 +44,8 @@ from __future__ import annotations
 import io
 import math
 import random
+import zlib
+from statistics import NormalDist
 
 import pytest
 
@@ -713,10 +715,35 @@ def _lamp(size, at=(0.15, 0.1), fall=0.35, vignette=0.25):
     return light.resize(size, Image.BICUBIC)
 
 
-def _in_a_room(im, **lamp):
+# Sensor grain: Gaussian, centred on 128, sigma 4 -- what Image.effect_noise
+# draws, as a table from uniform bytes to the normal curve.
+_GRAIN = [max(0, min(255, round(128 + 4 * NormalDist().inv_cdf((i + 0.5) / 256))))
+          for i in range(256)]
+
+
+def _grain(im, draw=None):
+    """Grain for this photo, the same every time this photo is made.
+
+    Image.effect_noise draws from the C library's generator, which nothing
+    here can seed and which every earlier call in the process has moved on.
+    So a scene's grain depended on how many photos the tests before it had
+    made, and a scene near a decision passed or failed by test order alone.
+    Seeded from the photo itself, the grain is fixed per scene and
+    independent of which tests ran first.
+
+    `draw` picks another draw of grain for the same photo, for a test that
+    pins a draw which once broke a scene.
+    """
+    key = zlib.crc32(im.tobytes())
+    rnd = random.Random(key if draw is None else f"{draw}:{key}")
+    return Image.frombytes("L", im.size,
+                           rnd.randbytes(im.size[0] * im.size[1])).point(_GRAIN)
+
+
+def _in_a_room(im, draw=None, **lamp):
     """`im` lit by _lamp, with sensor grain, through a phone's JPEG."""
     im = ImageChops.multiply(im, Image.merge("RGB", [_lamp(im.size, **lamp)] * 3))
-    grain = Image.effect_noise(im.size, 4)
+    grain = _grain(im, draw)
     im = ImageChops.add(im, Image.merge("RGB", [grain] * 3), 1.0, -128)
     buf = io.BytesIO()
     im.save(buf, "JPEG", quality=85)
@@ -822,6 +849,34 @@ def test_a_framed_picture_on_a_lamp_lit_wall(frame, mount, deg, taper):
     assert spread <= 1.25, f"the outline kept {spread - 1:.0%} more than it"
 
 
+@pytest.mark.parametrize("draw,frame,mount,deg,taper", [
+    (19, FRAME, None, 0, 0),
+    (38, (176, 140, 70), MOUNT, 0, 0),
+    (4, FRAME, None, 4, 0.06),
+    (12, (176, 140, 70), MOUNT, -6, 0.1),
+    (0, (236, 234, 230), MOUNT, -6, 0.1),
+], ids=["black", "gold-mounted", "black-turned", "gold-mounted-turned",
+        "white-mounted-turned"])
+def test_a_side_is_set_on_the_frame_not_on_a_guess_inside_it(draw, frame,
+                                                              mount, deg,
+                                                              taper):
+    """The lamp-lit wall above, on five draws of grain that each cut 1-3% of
+    the frame away. Each side of the outline is fitted to the frame's own
+    edge pixels, looked for a few cells either side of a first guess at the
+    side. A halo of wall along one side, with the frame's shadow rounding the
+    corner below it, put that guess more than a few cells inside: the window
+    held none of the side's pixels, the side stayed on the guess, and nothing
+    after it ever moves a side out."""
+    corners = _outer((320, 140, 880, 760), deg, taper)
+    im = _in_a_room(_hung(Image.new("RGB", SIZE, PAINTED_WALL), corners,
+                          frame, mount), draw=draw)
+
+    kept, spread = _kept(im, corners)
+
+    assert kept >= 0.99, f"the outline cut {1 - kept:.1%} of the piece off"
+    assert spread <= 1.25, f"the outline kept {spread - 1:.0%} more than it"
+
+
 def test_a_picture_leaning_on_the_skirting_board():
     """How a picture is usually photographed to be sold: propped on the floor
     against the wall. Two backgrounds, a skirting board running across the
@@ -867,6 +922,46 @@ def test_two_pictures_side_by_side_are_both_kept():
 
     assert len(artwork.outline(im)) == 2
     assert kept >= 0.99
+
+
+def _vase(d):
+    d.ellipse((700, 360, 960, 700), fill=(50, 70, 120))          # a vase
+    d.rectangle((790, 260, 870, 400), fill=(50, 70, 120))        # and its neck
+
+
+def _bust(d):
+    d.ellipse((760, 230, 940, 430), fill=(240, 215, 195))        # a pale head
+    d.polygon([(700, 430), (1000, 430), (1040, 640), (660, 640)],
+              fill=(70, 90, 150))                                # on dark shoulders
+
+
+def _table_lamp(d):
+    d.polygon([(720, 220), (1000, 220), (1030, 480), (690, 480)],
+              fill=(60, 45, 40))                                 # a dark shade
+    d.rectangle((845, 480, 875, 600), fill=(236, 228, 214))      # a pale stem
+    d.rectangle((770, 600, 950, 670), fill=(236, 228, 214))      # and foot
+
+
+@pytest.mark.parametrize("beside", [_vase, _bust, _table_lamp],
+                         ids=["vase", "bust", "lamp"])
+def test_a_picture_with_something_else_beside_it_is_kept_as_shot(beside):
+    """The other half of the pair above. Beside the picture, something as big
+    as a second picture that is not one, and the photo is kept as shot.
+
+    The bust and the lamp are the two that matter. Each has a part on a
+    weaker edge than the rest — a pale face, a pale stand — and once that
+    has given way, what is left (shoulders, a shade) has four corners. The
+    second picture of a pair is looked for a rung or two higher when grain
+    leaves it ragged at the first one's; that must shed grain, never a face.
+    The picture alone is cut out, so it is the thing beside it that keeps
+    the photo as shot."""
+    left = _outer((120, 220, 540, 700), 2)
+    alone = _hung(Image.new("RGB", SIZE, PAINTED_WALL), left, FRAME, MOUNT)
+    paired = alone.copy()
+    beside(ImageDraw.Draw(paired))
+
+    assert artwork.outline(_in_a_room(alone)) is not None
+    assert artwork.outline(_in_a_room(paired)) is None
 
 
 def test_a_frame_that_melts_into_the_wall_keeps_its_frame():

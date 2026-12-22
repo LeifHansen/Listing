@@ -170,8 +170,9 @@ needs a real phone.
 | ESLint (`npm run lint`) | clean |
 | Production build (`npm run build`) | built |
 | Script tests (`node --test scripts/*.test.mjs`) | 44 passed, 0 failed |
-| Backend tests, full dependencies (`pytest backend/tests`) | 6,356 passed, 0 skipped |
-| Backend tests, CI lint-job dependencies | 3,235 passed, 353 skipped (those suites run in the smoke job, which fails on any skip) |
+| Backend tests, full dependencies (`pytest backend/tests`) | 6,493 passed, 0 skipped, in one process and in 4 workers |
+| Backend tests, CI lint-job dependencies | 3,364 passed, 353 skipped (those suites run in the smoke job, which fails on any skip) |
+| Picture cutouts under sensor grain (`test_a_painting_is_never_cut_into.py`, each room scene once per draw of grain) | Before the fixes: the two-pictures scene failed on 34 of 50 draws and the lamp-lit wall cut 1–3% off the frame in 15 of 450 runs; on 50 further draws, not looked at while fixing, 29 of 50 and 19 of 450. After: no failures in 9,700 runs (97 tests, both sets of 50 draws). The refusals, three of them new, never failed before or after. Test outcomes, not benchmarks. |
 | `ruff check backend` | clean |
 | Phone legs (`npm run phone`, every file) | 479 of 481 passed. account 35/35, drafts 55/55, editor-cards 23/23, home 38/38, manage 31/31, manage-tools 46/46, messages 37/37, photos 16/16, review 33/33, shop 41/41, studio 18/18, ui 36/36, shell 70/72. Both shell failures are one leg, listed under limitations. A third shell check was stale (it read the phone-hidden Account jump bar as "inside the status bar"); it was corrected and re-run. The full run was on the build before the last client fix (`8442a73`, which changes only the publish key); drafts and editor-cards, the only files that publish, were run again on the final build: 55/55 and 23/23. |
 | CI on the PR, at `9af01aa`, the last code commit | All 7 checks passed: Lint + unit tests, Cutout safety, Frontend build, App smoke test (full backend suite failing on any skip, `npm run reach`, `npm run smoke`), iOS compile, Android bundle, Build + link check |
@@ -198,6 +199,16 @@ Tests added in this work pin the specific failures they fix. A few examples:
   nothing about buying.
 - `test_every_ai_route_passes_the_gate.py` walks every route.
 - `test_two_sellers_cannot_reach_each_others_work.py` covers user isolation.
+- `test_a_painting_is_never_cut_into.py` draws each room scene's sensor
+  grain from the photo itself. It used Pillow's unseeded generator, so a
+  scene's grain, and whether the two-pictures test passed, depended on how
+  many photos earlier tests had made: that test failed in CI's 4-worker
+  run. Measured over many draws, it showed two real weaknesses in the art
+  border, both fixed. A second picture is now followed a few edge levels
+  higher when grain leaves it ragged. A side of the outline is no longer
+  left on a corner guess inside the frame (five pinned draws that cut 1–3%
+  off a frame). New refusals check that a vase, a bust or a table lamp
+  beside a picture still keeps the photo as shot.
 
 The tests added in the final pass were run against the code before each fix
 and fail there. The package reviews ran the same check on their packages'
@@ -206,7 +217,10 @@ four client files as they were before, 18 of the first 20 fail; the 2 that
 pass guard what was already right (no key for a guest or a draft save, no
 Check again on a live listing). The 21st, added when a reread found that a
 kept key could swallow a later edit, fails on the code before that fix.
-All 23 auction tests (PB-03) fail on the code before it. No performance
+All 23 auction tests (PB-03) fail on the code before it. Of the art-border
+tests added, the six that pin a fix (the two-pictures scene and the five
+pinned draws) fail on the code before it; the three refusals pass on both,
+which is what a refusal guard should do. No performance
 figures are claimed. Nothing was benchmarked on a device (CP-12 below).
 
 Marketplace safety: no real seller listing was created, changed or ended.
