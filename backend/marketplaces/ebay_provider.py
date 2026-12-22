@@ -23,7 +23,8 @@ from .. import config, db, ebay_auth, storage
 from ..config import log
 from ..models import Listing, MarketplaceState
 from ..services import (ebay, ebay_account, ebay_messages, ebay_trading,
-                        image_import, listing_sync, listing_writes, preflight,
+                        image_import, listing_shadow, listing_sync,
+                        listing_writes, preflight,
                         promotions, publish_attempts, publish_guard,
                         sync_merge, taxonomy)
 from ..services.background import run_in_background
@@ -198,6 +199,9 @@ def creds_for(uid: Optional[str]) -> Optional[dict]:
         log.warning(f"ebay: token refresh failed for user {uid}: {exc}")
         return None
     acct = _with_current_policies(uid, acct, access_token)
+    # Which of the newer APIs' reads this token can make, for the shadow
+    # comparison (PB-13). Kept by a hash of the token, never the token.
+    listing_shadow.note_token(access_token, acct.get("granted_scopes"))
     return {
         "access_token": access_token,
         # Which eBay account this token is for. Everything that reads or
@@ -388,6 +392,7 @@ def refresh_eps_urls(listing_id: str, token: str, item_id: str,
     local working copies remain the editable truth either way — these URLs
     only matter for unchanged-photo publishes and the read-only fallback."""
     fresh = ebay_trading.get_listing(token, item_id)
+    listing_shadow.listing(token, item_id, fresh)
     urls = fresh.get("image_urls") or []
     if not urls:
         return
@@ -890,9 +895,12 @@ def _ebay_lookup(token: str, listing: Listing, key: str):
     create sent after "absent" goes out under the same UUID, which eBay
     refuses as a duplicate naming the item it made -- adopted, not doubled."""
     def _lookup(attempt: dict) -> tuple:
-        return ebay_trading.find_created(
-            token, listing, attempt.get("remote_key") or key,
-            since=publish_attempts.started_at(attempt))
+        sku = attempt.get("remote_key") or key
+        since = publish_attempts.started_at(attempt)
+        answer = ebay_trading.find_created(token, listing, sku, since=since)
+        # Trading's answer decides; the Listing API's is only compared.
+        listing_shadow.found(token, listing, sku, since, answer)
+        return answer
     return _lookup
 
 

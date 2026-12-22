@@ -62,7 +62,7 @@ from .services import (barcodes, beanie, bg_removal, bulk_actions, claude_ai,
                        ebay_trading, ebay_video, google_lookup, image_import,
                        images, imagesearch, jobstore,
                        listing_export, listing_merge, listing_prompt,
-                       listing_sync, metrics, notifications,
+                       listing_shadow, listing_sync, metrics, notifications,
                        owed_refunds, preflight, pricing,
                        recommender, sale_events, store_category, sync_guard,
                        sync_merge,
@@ -1440,10 +1440,12 @@ def _store_categories(uid: str, token: str,
             return hit[1]
     try:
         cats = ebay_trading.store_categories(token)
-    except ebay_trading.NoStore:
+    except ebay_trading.NoStore as exc:
+        listing_shadow.shelves(token, exc)
         with _STORE_CATS_LOCK:
             _STORE_CATS[uid] = (now, None)
         raise
+    listing_shadow.shelves(token, cats)
     with _STORE_CATS_LOCK:
         if len(_STORE_CATS) > 500:      # tiny bound; a clear costs one call
             _STORE_CATS.clear()
@@ -3255,6 +3257,10 @@ def ebay_callback(request: Request, code: str = "", state: str = ""):
         new_user = (ident["username"] or "").strip()
         save_kwargs = {
             "refresh_token": grant["refresh_token"],
+            # What this connection asked eBay for. eBay grants the list whole
+            # or not at all, and says nothing about scopes in its answer, so
+            # the request is the record (read by services/listing_shadow).
+            "granted_scopes": list(config.EBAY_OAUTH_SCOPES),
         }
         # Only write identity we actually learned. The fetch above is
         # best-effort and 403s on connections made before the identity scope

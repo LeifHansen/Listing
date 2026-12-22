@@ -49,7 +49,7 @@ from ..errors import StorageUnavailable
 from ..models import Listing
 from .dirty_fields import TRACKED
 from . import (ebay_account, ebay_trading, ebay_video, inventory_mirror,
-               notifications,
+               listing_shadow, notifications,
                publish_guard, recommender, sync_merge, taxonomy)
 from .ebay_trading import (ITEM_STATE_KEY, AlreadyListedError, TradingError,
                            UnknownOutcome)
@@ -909,7 +909,9 @@ def recent_sales(token: str) -> dict[str, dict]:
     window — see ebay_trading.sold_sales. Best-effort: an unreadable list
     contributes nothing rather than sinking the sync that asked."""
     try:
-        return ebay_trading.sold_sales(token, limit=_INACTIVE_LIMIT)
+        sales = ebay_trading.sold_sales(token, limit=_INACTIVE_LIMIT)
+        listing_shadow.sold(token, _INACTIVE_LIMIT, sales)
+        return sales
     except Exception as exc:  # noqa: BLE001 - sale amounts are additive
         log.info("sync: couldn't read sold transactions: %s", exc)
         return {}
@@ -1019,7 +1021,9 @@ def import_active(token: str, user_id: str, limit: int = ACTIVE_LIMIT,
                 jobs.append((i, status))
 
     _tick("listing", 0, 0)
-    _add(ebay_trading.active_listing_ids(token, limit=limit), "published")
+    active = ebay_trading.active_listing_ids(token, limit=limit)
+    listing_shadow.active_ids(token, limit, active)
+    _add(active, "published")
     # Sold mirrors are additive — a failure there must not sink the main
     # active-store sync. The sold list is read through recent_sales (same one
     # paged call) because it carries the transaction amounts as well as the
@@ -1147,7 +1151,9 @@ def import_active(token: str, user_id: str, limit: int = ACTIVE_LIMIT,
         if limit_hit:
             return item_id, status, SKIPPED
         try:
-            return item_id, status, ebay_trading.get_listing(token, item_id)
+            detail = ebay_trading.get_listing(token, item_id)
+            listing_shadow.listing(token, item_id, detail)
+            return item_id, status, detail
         except ebay_trading.RateLimited as exc:
             # First one wins: the wait eBay quoted when it started refusing.
             limit_hit.setdefault("retry_after", exc.retry_after)
@@ -1457,7 +1463,9 @@ def refresh_statuses(token: str, user_id: str, records: list[dict],
         if not item_id or limited:
             return rec, None
         try:
-            return rec, ebay_trading.listing_status(token, item_id)
+            answer = ebay_trading.listing_status(token, item_id)
+            listing_shadow.status(token, item_id, answer)
+            return rec, answer
         except ebay_trading.RateLimited as exc:
             limited.append(1)
             log.info("sync: user=%s hit eBay's call limit mid-sweep, stopping "
@@ -1566,6 +1574,8 @@ def reconcile_recent(token: str, user_id: str, records: list[dict],
         except Exception as exc:  # noqa: BLE001 - reconcile is best-effort
             log.info("sync: couldn't list %s items: %s", what, exc)
             return set()
+        if what == "ended":
+            listing_shadow.unsold_ids(token, _INACTIVE_LIMIT, ids)
         _warn_if_capped(ids, what, user_id)
         return set(ids)
 
@@ -1930,8 +1940,12 @@ def create_on_ebay(token: str, listing: Listing, image_urls: list[str],
         # query a field GetItem does not accept, so this arm never actually
         # recovered anything; see ebay_trading.item_id_for_sku.) An auction
         # is looked for among the seller's newest active listings instead.
-        item_id = exc.item_id or ebay_trading.item_id_for_created(
-            token, listing, idempotency_key)
+        item_id = exc.item_id
+        if not item_id:
+            item_id = ebay_trading.item_id_for_created(
+                token, listing, idempotency_key)
+            listing_shadow.found_item(token, listing, idempotency_key, None,
+                                      item_id)
         if not item_id:
             # Nothing to adopt and nothing created. Re-raising as an ordinary
             # failure is the honest outcome — but never retry the create here,
@@ -1960,9 +1974,11 @@ def create_on_ebay(token: str, listing: Listing, image_urls: list[str],
         # sent this" rejection, the one case where eBay does answer.
         # (An auction can't be found by GetItem; item_id_for_created looks
         # for it among the newest active listings, back to just now.)
+        since = datetime.now(timezone.utc)
         item_id = ebay_trading.item_id_for_created(
-            token, listing, idempotency_key,
-            since=datetime.now(timezone.utc))
+            token, listing, idempotency_key, since=since)
+        listing_shadow.found_item(token, listing, idempotency_key, since,
+                                  item_id)
         if not item_id:
             # Still unknown, and deliberately not downgraded to a failure:
             # item_id_for_sku answers "" both when eBay has no such listing and
@@ -2039,8 +2055,9 @@ def end(token: str, listing: Listing) -> dict:
     except TradingError:
         status = None
         if listing.ebay_listing_id:
-            status, _sold, _watch = ebay_trading.listing_status(
-                token, listing.ebay_listing_id)
+            answer = ebay_trading.listing_status(token, listing.ebay_listing_id)
+            listing_shadow.status(token, listing.ebay_listing_id, answer)
+            status, _sold, _watch = answer
         if status in ("ended", "sold"):
             return {"ended": False, "not_live": True, "status": status,
                     "message": ("This one already sold on eBay — filing it "

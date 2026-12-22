@@ -160,3 +160,11 @@ def test_an_unknown_account_still_lands_cleanly(connect, monkeypatch):
                         lambda request, path: seen.setdefault("path", path))
     connect(identity_works=False, stored_username="")
     assert seen["path"] == "/?ebay=connected"
+
+
+def test_a_connect_records_the_scopes_it_asked_for(connect):
+    """eBay's token answer names no scopes, and grants the list asked for
+    whole or not at all, so what the connect asked for is the record of what
+    the connection can do (PB-13: services/listing_shadow reads it)."""
+    saved = connect(identity_works=True)
+    assert saved["granted_scopes"] == list(main.config.EBAY_OAUTH_SCOPES)

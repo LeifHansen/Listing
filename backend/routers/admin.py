@@ -23,7 +23,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from .. import config, crypto, db, errors, objstore, storage
 from ..services import cutout_api, deletion_queue, errorlog, owed_refunds
-from ..services import ai_guard
+from ..services import ai_guard, listing_shadow
 from ..services.cards import service as card_service
 from . import deps
 
@@ -125,6 +125,12 @@ def _diagnostics() -> dict:
         # provider calls and estimated cost; the calls in flight; and the
         # agreement version sellers are asked for. Counts only.
         "ai": ai_guard.diagnostics(),
+        # The move off eBay's Trading API (PB-13): which reads also ask the
+        # newer APIs in shadow, and since the last restart how many of those
+        # agreed with Trading, differed (with the field names of the latest
+        # difference), failed or were skipped by the per-minute cap. Counts
+        # and names only.
+        "listing_api_shadow": listing_shadow.health(),
         "tokens_enabled": config.tokens_enabled(),
         "tokens_missing": config.tokens_missing(),
         "stripe_live_mode": config.stripe_live_mode(),

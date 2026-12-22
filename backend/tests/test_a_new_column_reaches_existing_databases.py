@@ -63,7 +63,7 @@ SHIPPED = {
     ),
     "ebay_accounts": (
         "ebay_email", "ebay_user_id", "ebay_username",
-        "fulfillment_policy_id", "merchant_location_key",
+        "fulfillment_policy_id", "granted_scopes", "merchant_location_key",
         "payment_policy_id", "refresh_token", "return_policy_id",
         "ship_from_postal", "updated_at", "user_id",
     ),

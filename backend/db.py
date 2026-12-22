@@ -129,6 +129,13 @@ class EbayAccount(Base):
     return_policy_id: Mapped[str] = mapped_column(String(64), default="")
     merchant_location_key: Mapped[str] = mapped_column(String(64), default="")
     ship_from_postal: Mapped[str] = mapped_column(String(16), default="")
+    # The OAuth scopes the app asked for when this connection was made
+    # (config.EBAY_OAUTH_SCOPES at the callback). eBay grants the list whole
+    # or refuses the consent, and a token refresh keeps exactly what was first
+    # granted, so this is what the connection's tokens can do. NULL for a
+    # connection made before it was recorded, which asked for none of the
+    # newer APIs' scopes (PB-13). Read by services/listing_shadow.
+    granted_scopes: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
     updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
 
 
@@ -976,6 +983,10 @@ _MIGRATIONS = (
     "TIMESTAMP WITH TIME ZONE",
     "ALTER TABLE ebay_deletion_notices ADD COLUMN next_attempt_at "
     "TIMESTAMP WITH TIME ZONE",
+    # The scopes each eBay connection asked for (EbayAccount.granted_scopes).
+    # NULL means a connection made before it was recorded, which is every row
+    # on the day this ships.
+    "ALTER TABLE ebay_accounts ADD COLUMN granted_scopes JSON",
 )
 
 
@@ -2554,6 +2565,7 @@ _EBAY_FIELDS = (
     "refresh_token", "ebay_user_id", "ebay_username", "ebay_email",
     "fulfillment_policy_id", "payment_policy_id",
     "return_policy_id", "merchant_location_key", "ship_from_postal",
+    "granted_scopes",
 )
 
 
@@ -2938,6 +2950,8 @@ def disconnect_ebay_account(user_id: str) -> bool:
             if acct is None:
                 return True
             acct.refresh_token = ""  # 'connected' checks this; prefs stay
+            # The scopes went with the grant; the next connect records its own.
+            acct.granted_scopes = None
             acct.updated_at = _now()
             s.commit()
         return True
