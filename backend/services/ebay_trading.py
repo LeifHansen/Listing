@@ -1478,6 +1478,64 @@ def item_id_for_created(token: str, listing: Listing, sku: str,
     return found[1] if found[0] == "found" else ""
 
 
+def aspect_groups(listing: Listing, sending_specifics: bool
+                  ) -> list[tuple[str, list[str]]]:
+    """The listing's item specifics as (name, values) pairs, ready to send.
+
+    Shared by this client's <ItemSpecifics> and the Listing API's
+    `product.aspects` (services/ebay_listing_api.py), so the two can never
+    disagree about which aspects a listing carries. Plain strings: each
+    caller escapes for its own wire format.
+
+    `sending_specifics` is whether the request carries the specifics at all.
+    False returns nothing, brand included -- see the comment below.
+    """
+    specifics = ([s for s in listing.item_specifics
+                  if s.name.strip() and s.value.strip()]
+                 if sending_specifics else [])
+    # CRITICAL: identify, the maker double-check, and the editor's Brand field
+    # all write the brand to listing.brand — not to a specifics row. The old
+    # Inventory path seeded the Brand aspect from it (services/ebay.py); this
+    # Trading path must too, or every publish goes out brand-less: invisible
+    # to brand filters and rejected outright in Brand-required categories.
+    # First value only — Brand is a SINGLE-value aspect on eBay.
+    #
+    # Gated on `sending_specifics` with everything else. Outside the gate — as
+    # this was — a listing with a brand put a one-row <ItemSpecifics> into
+    # EVERY revise, however unrelated the edit: the gate above emptied the
+    # list and this filled it straight back in. Two harms, and the second
+    # locked sellers out of their own listings:
+    #
+    #   * <ItemSpecifics> on a revise REPLACES the aspect set. A price edit
+    #     was quietly overwriting the live listing's specifics with a
+    #     one-aspect snapshot — the clobber-by-omission that `only` exists to
+    #     prevent, arriving through the one field that skipped it.
+    #   * eBay freezes item specifics while a Best Offer is pending (or an
+    #     auction has a bid, or ends within 12 hours) and refuses any revise
+    #     carrying them. So on a listing with a brand and an offer waiting,
+    #     every save failed — a price, a title, anything — and the seller was
+    #     told an item specific was missing.
+    if sending_specifics and listing.brand and not any(
+            s.name.strip().lower() == "brand" for s in specifics):
+        specifics.insert(0, ItemSpecific(
+            name="Brand", value=listing.brand.split(",")[0].strip()[:65]))
+    # One entry PER NAME, with every value under it. A multi-select aspect
+    # (eBay's item-specifics checkboxes: Features, Style, Season...) holds
+    # several values and reaches us as several rows — sending those as
+    # separate names is a duplicate-name error that rejects the whole
+    # publish, so group them here instead.
+    grouped: dict[str, list[str]] = {}
+    for s in specifics:
+        # Cleaned the way _esc cleans (characters XML can't carry), so two
+        # names that would reach eBay as the same name are one name here.
+        values = grouped.setdefault(_xml_text(s.name.strip()[:40]), [])
+        value = _xml_text(s.value.strip()[:65])
+        # eBay caps an aspect at 30 values; exact repeats never earn a slot.
+        if value not in values and len(values) < 30:
+            values.append(value)
+    return list(grouped.items())[:60]
+
+
 def _item_fields(listing: Listing, image_urls: Optional[list[str]] = None,
                  only: Optional[set[str]] = None) -> list[str]:
     """The <Item> children shared by create and revise: the listing's content.
@@ -1542,55 +1600,13 @@ def _item_fields(listing: Listing, image_urls: Optional[list[str]] = None,
     # Is this request carrying the listing's specifics at all? A create always
     # does; a revise only when the seller edited them (`brand` counts — it is
     # emitted as the Brand aspect, so it lives in the same block).
-    sending_specifics = wanted("item_specifics") or wanted("brand")
-    specifics = ([s for s in listing.item_specifics
-                  if s.name.strip() and s.value.strip()]
-                 if sending_specifics else [])
-    # CRITICAL: identify, the maker double-check, and the editor's Brand field
-    # all write the brand to listing.brand — not to a specifics row. The old
-    # Inventory path seeded the Brand aspect from it (services/ebay.py); this
-    # Trading path must too, or every publish goes out brand-less: invisible
-    # to brand filters and rejected outright in Brand-required categories.
-    # First value only — Brand is a SINGLE-value aspect on eBay.
-    #
-    # Gated on `sending_specifics` with everything else. Outside the gate — as
-    # this was — a listing with a brand put a one-row <ItemSpecifics> into
-    # EVERY revise, however unrelated the edit: the gate above emptied the
-    # list and this filled it straight back in. Two harms, and the second
-    # locked sellers out of their own listings:
-    #
-    #   * <ItemSpecifics> on a revise REPLACES the aspect set. A price edit
-    #     was quietly overwriting the live listing's specifics with a
-    #     one-aspect snapshot — the clobber-by-omission that `only` exists to
-    #     prevent, arriving through the one field that skipped it.
-    #   * eBay freezes item specifics while a Best Offer is pending (or an
-    #     auction has a bid, or ends within 12 hours) and refuses any revise
-    #     carrying them. So on a listing with a brand and an offer waiting,
-    #     every save failed — a price, a title, anything — and the seller was
-    #     told an item specific was missing.
-    if sending_specifics and listing.brand and not any(
-            s.name.strip().lower() == "brand" for s in specifics):
-        specifics.insert(0, ItemSpecific(
-            name="Brand", value=listing.brand.split(",")[0].strip()[:65]))
-    if specifics:
-        # One NameValueList PER NAME, with a <Value> per value. A multi-select
-        # aspect (eBay's item-specifics checkboxes: Features, Style, Season...)
-        # holds several values and reaches us as several rows — emitting those
-        # as separate NameValueLists is a duplicate-name error that rejects the
-        # whole publish, so group them here instead.
-        grouped: dict[str, list[str]] = {}
-        for s in specifics:
-            name = _esc(s.name.strip()[:40])
-            value = _esc(s.value.strip()[:65])
-            values = grouped.setdefault(name, [])
-            # eBay caps an aspect at 30 values; exact repeats never earn a slot.
-            if value not in values and len(values) < 30:
-                values.append(value)
+    groups = aspect_groups(listing, wanted("item_specifics") or wanted("brand"))
+    if groups:
         rows = "".join(
-            f"<NameValueList><Name>{name}</Name>"
-            + "".join(f"<Value>{v}</Value>" for v in values)
+            f"<NameValueList><Name>{_esc(name)}</Name>"
+            + "".join(f"<Value>{_esc(v)}</Value>" for v in values)
             + "</NameValueList>"
-            for name, values in list(grouped.items())[:60])
+            for name, values in groups)
         parts.append(f"<ItemSpecifics>{rows}</ItemSpecifics>")
     # PictureDetails REPLACES the listing's whole photo set, so sending it on
     # an unrelated edit silently discards anything the seller added on eBay
@@ -1808,30 +1824,43 @@ def _best_offer_prices(listing: Listing, terms: Optional[dict]) -> str:
     pair sends the accept price alone rather than fail the whole publish on
     a pair the prefs route should already have refused.
     """
+    accept, decline = best_offer_amounts(listing, terms)
+    cur = _esc(listing.currency or config.EBAY_CURRENCY)
+    out = ""
+    if accept:
+        out += (f'<BestOfferAutoAcceptPrice currencyID="{cur}">{accept:.2f}'
+                "</BestOfferAutoAcceptPrice>")
+    if decline:
+        out += (f'<MinimumBestOfferPrice currencyID="{cur}">{decline:.2f}'
+                "</MinimumBestOfferPrice>")
+    return out
+
+
+def best_offer_amounts(listing: Listing, terms: Optional[dict]
+                       ) -> tuple[float, float]:
+    """(auto-accept, auto-decline) as amounts off this listing's price, each
+    0.0 when it is not to be sent. The rules are _best_offer_prices', and
+    the Listing API's bestOfferTerms (services/ebay_listing_api.py) asks the
+    same question, so both read the answer from here.
+    """
     t = terms or {}
     try:
         price = float(listing.price or 0)
         accept_pct = float(t.get("auto_accept_pct") or 0)
         decline_pct = float(t.get("auto_decline_pct") or 0)
     except (TypeError, ValueError):
-        return ""
+        return 0.0, 0.0
     if price <= 0:
-        return ""
-    cur = _esc(listing.currency or config.EBAY_CURRENCY)
+        return 0.0, 0.0
     accept = round(price * accept_pct / 100, 2) if 0 < accept_pct <= 100 else 0.0
     decline = round(price * decline_pct / 100, 2) if 0 < decline_pct <= 100 else 0.0
     if accept and decline and decline >= accept:
         log.warning("best offer: auto-decline %.2f is not below auto-accept "
                     "%.2f; sending the accept price alone", decline, accept)
         decline = 0.0
-    out = ""
-    if accept and accept < price:
-        out += (f'<BestOfferAutoAcceptPrice currencyID="{cur}">{accept:.2f}'
-                "</BestOfferAutoAcceptPrice>")
-    if decline and decline < price:
-        out += (f'<MinimumBestOfferPrice currencyID="{cur}">{decline:.2f}'
-                "</MinimumBestOfferPrice>")
-    return out
+    # A limit at or above the asking price is not a limit eBay will take.
+    return (accept if accept < price else 0.0,
+            decline if decline < price else 0.0)
 
 
 def build_add_item(listing: Listing, image_urls: list[str],
