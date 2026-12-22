@@ -482,7 +482,12 @@ def publish_block_issues(exc: Exception, creds: Optional[dict], *,
         if swap:
             found.append(_policy_swap_issue(swap))
         elif scope:
-            found.append(_scope_issue(scope))
+            issue = _scope_issue(scope)
+            if scope == "codes":
+                # By name, so the editor rings the row (see SpecificsCard).
+                issue["fields"] = [row.name.strip() for row
+                                   in listing.item_specifics if _is_code(row)]
+            found.append(issue)
 
     # A named cause leads; eBay's unexplained placeholder falls in behind it.
     if found and issues and issues[0].get("placeholder"):
@@ -641,7 +646,7 @@ def probe_block_scope(listing, verify: Optional[Callable[[Any], None]], *,
             # The ids are good (eBay took them on another listing, or the
             # account lists every one), so what eBay refuses is THIS listing
             # under them. Not an account-wide fact: never cached.
-            field = _probe_with_policies(listing, verify)
+            field = _probe_this_listing(listing, verify)
             log.warning("ebay: 240 probe — eBay refuses this listing under "
                         "policies it accepts elsewhere (%s)", field)
             return field
@@ -665,8 +670,11 @@ def probe_block_scope(listing, verify: Optional[Callable[[Any], None]], *,
     # cause. One more probe says whether the title alone carries it.
     titled = _refused(verify, _reworded(listing, listing.title,
                                         NEUTRAL_DESCRIPTION))
-    scope = "title" if titled else "wording"
-    log.warning("ebay: 240 probe — the listing's %s is what eBay refuses", scope)
+    # Before blaming the description, put the listing back whole: if eBay
+    # takes that too, nothing in it is being refused any more.
+    scope = ("title" if titled else
+             "passes_now" if _refused(verify, listing) is False else "wording")
+    log.warning("ebay: 240 probe — verdict on the listing itself: %s", scope)
     return scope
 
 
@@ -693,7 +701,8 @@ _PAYLOAD_PROBES: tuple[tuple[str, dict], ...] = (
 )
 
 
-def _probe_payload(listing, verify: Callable[..., None]) -> Optional[str]:
+def _probe_payload(listing, verify: Callable[..., None],
+                   probes: tuple = _PAYLOAD_PROBES) -> Optional[str]:
     """The first non-word part of the publish eBay stops refusing without.
 
     Three answers, and they must stay distinct — conflating the last two is
@@ -706,16 +715,20 @@ def _probe_payload(listing, verify: Callable[..., None]) -> Optional[str]:
                                    the payload is simply unknown
 
     An inconclusive answer (eBay replying with something other than a 240,
-    or a verifier too old to vary the field) ends the walk rather than moving
-    on: once eBay is saying something else, the comparison this rests on no
-    longer holds.
+    or a verifier too old to vary the field) leaves that one part unknown and
+    the walk goes on to the next.
     """
     plain = plain_wording(listing)
     unanswered = False
-    for field, how in _PAYLOAD_PROBES:
+    for field, how in probes:
         candidate = plain
         overrides = how.get("listing")
         if overrides:
+            overrides = overrides(plain) if callable(overrides) else overrides
+            if all(getattr(plain, k, None) == v for k, v in overrides.items()):
+                # Nothing there to drop. The same request again would answer
+                # nothing, and an acceptance would blame an empty field.
+                continue
             try:
                 candidate = plain.model_copy(update=dict(overrides))
             except Exception as exc:  # noqa: BLE001 - a diagnosis, never a blocker
@@ -737,18 +750,60 @@ def _probe_payload(listing, verify: Callable[..., None]) -> Optional[str]:
     return None if unanswered else ""
 
 
-def _probe_with_policies(listing, verify: Callable[..., None]) -> str:
-    """Which part of this listing eBay refuses once the (good) policies are on.
+# Product codes: item specifics eBay looks up in its own catalog.
+_CODE_NAMES = frozenset({"upc", "ean", "isbn", "gtin", "mpn"})
 
-    The one listing-side switch the shipping policy reacts to that the probe
-    can flip without leaving a hole for eBay to complain about is eBay
-    International Shipping: drop it and the request is still complete. Anything
-    else — weight, box size, a service the item can't travel by — is reported
-    together, because removing those makes eBay ask for them instead of
-    answering.
+
+def _is_code(row) -> bool:
+    name = str(getattr(row, "name", "") or "").strip().lower()
+    return name in _CODE_NAMES and bool(str(getattr(row, "value", "") or "").strip())
+
+
+def _without_codes(listing) -> dict:
+    return {"item_specifics": [row for row in listing.item_specifics
+                               if not _is_code(row)]}
+
+
+def _other_weight(listing) -> dict:
+    """The same package at an ordinary, different weight. Changed rather than
+    removed: with no weight at all eBay asks for one instead of answering."""
+    total = (float(getattr(listing, "package_weight_lb", 0) or 0) * 16
+             + float(getattr(listing, "package_weight_oz", 0) or 0))
+    if total <= 0:
+        return {}
+    return {"package_weight_lb": 1.0 if total > 24 else 2.0,
+            "package_weight_oz": 0.0}
+
+
+# What is asked once the policies are known to be good: each part of THIS
+# listing in turn, with the policies left on. "eBay takes it without the
+# policies" used to end the walk, so none of these was ever asked about and
+# the seller was told, as fact, that it was the package weight.
+#
+# Codes go ahead of the specifics as a whole: most categories require some
+# specifics, so dropping them all makes eBay ask for those instead of
+# answering, while the codes come off cleanly.
+_LISTING_PROBES: tuple[tuple[str, dict], ...] = (
+    ("international", {"with_international": False}),
+    ("codes", {"listing": _without_codes}),
+    ("photos", {"with_photos": False}),
+    ("specifics", {"listing": {"item_specifics": []}}),
+    ("condition", {"listing": {"condition_description": ""}}),
+    ("weight", {"listing": _other_weight}),
+)
+
+
+def _probe_this_listing(listing, verify: Callable[..., None]) -> str:
+    """Which part of this listing eBay refuses under policies it takes on
+    others: "passes_now", one of _LISTING_PROBES, or "policies_listing" when
+    none of them on its own makes the difference.
     """
-    refused = _refused(verify, plain_wording(listing), with_international=False)
-    return "international" if refused is False else "policies_listing"
+    # The control. Every verdict below reads an acceptance as "the part I
+    # changed was the cause", which is only true while eBay still refuses the
+    # listing unchanged.
+    if _refused(verify, listing) is False:
+        return "passes_now"
+    return _probe_payload(listing, verify, _LISTING_PROBES) or "policies_listing"
 
 
 def _reworded(listing, title: str, description: str):
@@ -896,10 +951,32 @@ def _scope_issue(scope: str) -> dict:
     if scope == "policies_listing":
         return {
             "target": "shipping", "level": "error",
-            "title": "eBay won't take this listing on its shipping or return policy",
-            "fix": ("Your policies work on other listings, so it's this item with "
-                    "them — usually its package weight or size. Check the Shipping "
-                    "card."),
+            "title": "eBay won't take this listing on its current policies",
+            "fix": ("The policies work on your other listings, and we couldn't "
+                    "pin it to one part of this one. Ask eBay Customer "
+                    "Service about error 240 on it."),
+        }
+    if scope == "passes_now":
+        return {
+            "target": "generic", "level": "error",
+            "title": "eBay refused this once, but its check passes now",
+            "fix": ("We put the same listing to eBay again (nothing was listed) "
+                    "and it was accepted. Publish again without changing "
+                    "anything."),
+        }
+    if scope == "codes":
+        return {
+            "target": "specifics", "level": "error",
+            "title": "eBay is refusing this listing's product code",
+            "fix": ("It went through without the UPC or part number. Check it "
+                    "against the tag, or clear it."),
+        }
+    if scope == "weight":
+        return {
+            "target": "shipping", "level": "error",
+            "title": "eBay won't take this package weight on its shipping policy",
+            "fix": ("It went through at a different weight. Check the weight, or "
+                    "pick a shipping policy that covers it."),
         }
     if scope == "photos":
         return {

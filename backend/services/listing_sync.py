@@ -49,7 +49,7 @@ from ..errors import StorageUnavailable
 from ..models import Listing
 from .dirty_fields import TRACKED
 from . import (ebay_account, ebay_trading, ebay_video, inventory_mirror,
-               listing_shadow, notifications,
+               listing_shadow, notifications, offsite,
                publish_guard, recommender, sync_merge, taxonomy)
 from .ebay_trading import (ITEM_STATE_KEY, AlreadyListedError, TradingError,
                            UnknownOutcome)
@@ -1905,6 +1905,8 @@ def create_on_ebay(token: str, listing: Listing, image_urls: list[str],
     # matched to eBay's wording. One chatty value ("Fabric Weight: Midweight")
     # otherwise rejects the whole listing.
     taxonomy.sanitize_specifics(listing)
+    # Nothing goes up pointing at a website, whoever wrote it and whenever.
+    offsite.scrub(listing)
     # eBay rejects a Trading listing that doesn't say where it ships from. Use
     # the saved ZIP, and when there isn't one, read it off the seller's eBay
     # location and remember it so the next publish doesn't pay for the lookup.
@@ -2034,6 +2036,7 @@ def push_edit(token: str, listing: Listing,
     EPS derivatives), and the existing ebayimg URLs when nothing changed (no
     re-upload churn). Default: the listing's current eBay-hosted URLs."""
     taxonomy.sanitize_specifics(listing)  # same guard as create_on_ebay
+    offsite.scrub(listing, only=set(listing.dirty_fields))
     return ebay_trading.revise_listing(
         token, listing.ebay_listing_id, listing,
         image_urls=image_urls or listing.image_urls or None)

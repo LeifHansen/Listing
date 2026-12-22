@@ -21,7 +21,7 @@ from anthropic import Anthropic
 
 from .. import config
 from ..config import log
-from . import barcodes, beanie, google_ai, taxonomy
+from . import barcodes, beanie, google_ai, offsite, taxonomy
 from .experts import knowledge
 from .experts import registry as _experts
 from .experts.base import Stage as _Stage
@@ -652,7 +652,7 @@ def _to_listing(data: dict, image_names: list[str]) -> Listing:
         total_oz = _f("package_weight_oz")
         weight_lb = int(total_oz // 16)
         weight_oz = round(total_oz - weight_lb * 16, 1)
-    return Listing(
+    listing = Listing(
         title=title,
         subtitle=_text(data.get("subtitle")),
         brand=_text(data.get("brand")),
@@ -680,6 +680,8 @@ def _to_listing(data: dict, image_names: list[str]) -> Listing:
         images=image_names,
         missing_info=_drop_account_level(raw_missing),
     )
+    offsite.scrub(listing)
+    return listing
 
 
 # The seller's account-level pricing strategy, folded into the identify
@@ -1802,8 +1804,11 @@ def fresh_copy(listing: Listing) -> dict:
         raise RuntimeError("the AI response was too long and got cut off")
     text = "".join(b.text for b in resp.content if b.type == "text")
     data = _extract_json(text)
-    title = _text(data.get("title")).strip()[:TITLE_MAX_CHARS]
-    description = _text(data.get("description")).strip()
+    title = offsite.clean_short(
+        _text(data.get("title")).strip())[:TITLE_MAX_CHARS]
+    description = offsite.clean_prose(
+        _text(data.get("description")).strip(),
+        f"{title} {listing.brand or ''}")
     if not title or not description:
         raise RuntimeError("the AI did not return a new title and description")
     # A Beanie Baby's title is its name and "Beanie Baby Ty" however fresh the

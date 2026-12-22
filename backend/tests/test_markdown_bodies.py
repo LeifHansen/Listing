@@ -32,6 +32,34 @@ def test_a_new_sale_is_one_percentage_over_an_explicit_list():
     assert body["promotionImageUrl"].startswith("https://")
 
 
+def test_a_new_sale_carries_the_tag_line_ebay_requires():
+    body = md.build_body(name="Winter clear-out", percent=30, start=NOW,
+                         end=NOW + timedelta(days=7), item_ids=["111"])
+    assert body["description"] == "30% off selected items"
+    assert len(body["description"]) <= md.DESCRIPTION_MAX
+
+
+def _one_tier(pct, **extra):
+    return {"selectedInventoryDiscounts": [{
+        "discountBenefit": {"percentageOffItem": str(pct)},
+        "inventoryCriterion": {"inventoryCriterionType": "INVENTORY_BY_VALUE",
+                               "listingIds": ["1"]}}], **extra}
+
+
+def test_an_edit_fills_in_a_missing_tag_line():
+    assert md.patch_body(_one_tier(20), item_ids=["1", "2"])["description"] == md.describe(20)
+
+
+def test_an_edit_keeps_the_tag_line_in_step_with_a_new_percentage():
+    body = md.patch_body(_one_tier(20, description=md.describe(20)), percent=35)
+    assert body["description"] == md.describe(35)
+
+
+def test_an_edit_leaves_a_sellers_own_tag_line_alone():
+    body = md.patch_body(_one_tier(20, description="Holiday deals"), percent=35)
+    assert body["description"] == "Holiday deals"
+
+
 def test_an_edit_sends_back_what_it_does_not_understand():
     detail = {"promotionId": "p1", "promotionHref": "x", "name": "Old",
               "someNewEbayField": {"keep": True}, "priority": "PRIORITY_1",

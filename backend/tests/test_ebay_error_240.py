@@ -15,6 +15,7 @@ from __future__ import annotations
 import pytest
 
 from backend import ebay_errors
+from backend.models import Listing
 from backend.services import ebay_account, ebay_trading
 
 NS = "urn:ebay:apis:eBLBaseComponents"
@@ -1073,7 +1074,91 @@ def test_every_verdict_is_short():
     finding is how a seller ended up with a wall of text and no idea what to
     press."""
     for scope in ("policies", "international", "policies_listing", "photos",
-                  "specifics", "condition", "account_words", "account",
+                  "passes_now", "codes", "weight", "specifics", "condition", "account_words", "account",
                   "title", "wording"):
         issue = ebay_account._scope_issue(scope)
         assert len(issue["fix"]) <= 200, (scope, issue["fix"])
+
+
+# --- good policies: which part of THIS listing? ------------------------------
+#
+# One polo out of a batch came back "won't take this listing on its shipping or
+# return policy ... usually its package weight", at a weight the rest of the
+# batch shipped at. Nothing had been asked about its photos, UPC, specifics or
+# weight: the walk stopped at the policies.
+
+def _polo(**over):
+    return Listing(**{
+        "title": "Slub Polo", "description": "A polo.",
+        "condition_description": "Tag attached.", "package_weight_oz": 10,
+        "item_specifics": [{"name": "Size", "value": "2XL"},
+                           {"name": "UPC", "value": "012345678905"}], **over})
+
+
+def _diagnose_polo(accepts, listing=None):
+    """`accepts(candidate, kwargs)` is eBay's yes; no policies is always one."""
+    asked = []
+
+    def verify(candidate, *, with_policies=True, with_photos=True,
+               with_international=True, use_policies=None):
+        asked.append(candidate)
+        if not with_policies or accepts(candidate, {
+                "photos": with_photos, "international": with_international}):
+            return
+        raise ebay_trading.TradingError(E240, code="240")
+    uid = "u-polo"
+    ebay_account.forget_verified(uid)
+    ebay_account.note_policies_accepted(uid, POLICIES)
+    issues = ebay_account.publish_block_issues(
+        _blocked(), {**CREDS, "_uid": uid}, listing=listing or _polo(),
+        verify=verify, payments=OK_PAYMENTS, privileges=HEALTHY_PRIV,
+        policies=POLICIES, catalog=lambda _t: {"fulfillment": []})
+    return issues[0], asked
+
+
+@pytest.mark.parametrize("accepts, target, says", [
+    (lambda c, k: not any(s.name == "UPC" for s in c.item_specifics),
+     "specifics", "product code"),
+    (lambda c, k: not k["photos"], "photos", "photos"),
+    (lambda c, k: not c.item_specifics, "specifics", "item specifics"),
+    (lambda c, k: not c.condition_description, "condition", "condition note"),
+    (lambda c, k: c.package_weight_lb >= 1, "shipping", "package weight"),
+])
+def test_good_policies_send_the_question_to_the_listing(accepts, target, says):
+    issue, _ = _diagnose_polo(accepts)
+    assert issue["target"] == target
+    assert says in issue["title"]
+
+
+def test_a_refused_product_code_names_its_row():
+    issue, _ = _diagnose_polo(
+        lambda c, k: not any(s.name == "UPC" for s in c.item_specifics))
+    assert issue["fields"] == ["UPC"]
+
+
+def test_nothing_is_guessed_when_no_single_part_is_the_cause():
+    issue, _ = _diagnose_polo(lambda c, k: False)
+    assert "weight" not in (issue["title"] + issue["fix"]).lower()
+
+
+def test_a_refusal_ebay_no_longer_repeats_blames_nothing():
+    polo = _polo()
+    issue, asked = _diagnose_polo(lambda c, k: c.title == polo.title, polo)
+    assert "passes now" in issue["title"]
+    assert issue["target"] == "generic"      # no field to send them to
+    # ...and the listing asked about was the seller's own, unchanged.
+    assert asked[-1] == polo
+
+
+def test_wording_is_not_blamed_when_ebay_takes_the_same_words():
+    issue, _ = _diagnose_polo(lambda c, k: True)
+    assert "passes now" in issue["title"]
+
+
+def test_an_empty_part_is_not_asked_about():
+    """Dropping nothing is the same request again; it can only mislead."""
+    bare = _polo(item_specifics=[], condition_description="",
+                 package_weight_oz=0)
+    _, asked = _diagnose_polo(lambda c, k: False, bare)
+    # plain, no policies, control, international, photos.
+    assert len(asked) == 5
