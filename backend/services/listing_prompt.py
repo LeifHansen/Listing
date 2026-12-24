@@ -269,6 +269,46 @@ RETAIL_TAG_RULE = """
 """
 
 
+# --- the four facts a Beanie Baby is titled with -----------------------------
+# Where each one is on the toy, and how to tell one generation of tag from the
+# next. Its own constant because two passes read tags: the first draft, off the
+# whole photos, and the specifics fill, off the zoomed crops -- and only that
+# second one can usually read a tush tag. claude_ai adds it to the fill for a
+# Beanie Baby and nothing else (see beanie.with_title_aspects, which is what
+# asks the fill for these four names).
+BEANIE_TAG_RULE = """
+- TY BEANIE BABY TAGS — only for a single Ty Beanie Baby. Return these four
+  item specifics under exactly these names (they are the seller's own, and the
+  one exception to using only eBay's names). The title is finished from them:
+  * Style Number — Ty's own four or five digits ("4300"). Printed inside
+    hang tags up to the 4th generation as "style 4300". On later tags it is in
+    the barcode on the back: the five digits after 08421, without the leading
+    zero (0 08421 04300 2 is style 4300).
+  * Hang Tag Generation — the paper heart on the ear, as "4th Generation".
+    1st: a single flat heart that does not open. 2nd: opens like a booklet,
+    thin "ty" lettering, no star. 3rd: opens, fat rounded "ty" lettering, no
+    star. 4th: a yellow star reading "Original Beanie Baby" in plain block
+    letters, and a birthday inside written in numbers ("4-19-96"). 5th: the
+    same yellow star in rounded handwriting-style letters, and the birthday
+    written out ("April 19, 1996"). 6th: a holographic star with "2000" in it.
+    Later ones differ in small ways: name one only when you can see which.
+  * Tush Tag Generation — the cloth label sewn into the seam, numbered
+    SEPARATELY from the hang tag, so the two are often different numbers. 1st:
+    black print on white, no red heart. 2nd: a red heart, no name under it.
+    3rd: a red heart with the Beanie's name under it. 4th: the same with a
+    small red star beside the heart. 5th and 6th: the star too, told apart
+    only by where the small trademark signs sit. 7th and later: a hologram.
+  * Release Year — the year Ty first released this Beanie Baby, which is
+    printed on neither tag: the birthday inside the hang tag and the copyright
+    year on the tush tag are different dates and are NOT it. Give it, at
+    "medium", when you know this Beanie Baby; leave it out when you do not.
+  A generation is a claim collectors pay for. Fill one in only from a tag you
+  can see well enough to tell from the generations beside it; when you cannot,
+  or that tag is not in the photos, leave the specific out and put its name in
+  missing_info ("Tush Tag Generation").
+"""
+
+
 LISTING_SCHEMA_HEAD = """
 Return ONLY a JSON object (no markdown fences) with this exact shape. In EVERY
 string -- title, specifics and description alike -- write a size in inches as
@@ -403,18 +443,23 @@ Rules:
   or style number, an MPN, a pattern number, a card number.
   TY BEANIE BABIES ARE TITLED DIFFERENTLY, and this outranks the order and
   the budget above: it is the seller's own format. A single Ty Beanie Baby's
-  title is its NAME, then the words Beanie Baby Ty, and nothing else —
-  "Princess Beanie Baby Ty", "Peace Beanie Baby Ty", "Garcia Beanie Baby Ty".
+  title is its NAME, then the words Beanie Baby Ty, then these four facts in
+  this order: the style number, the hang tag generation, the tush tag
+  generation, the release year. "Princess Beanie Baby Ty 4300 5th Gen Hang
+  Tag 5th Gen Tush Tag 1997" — and nothing else. A fact you do not know is
+  LEFT OUT and the rest close up ("Princess Beanie Baby Ty 4300 1997"): never
+  copy a number from that example, never write "unknown", never guess one.
   The name is the one Ty printed on the heart-shaped swing tag and the tush
   tag, spelled the way Ty spells it, without the trademark sign: just the
   name, never "Princess the Bear" or "Princess Purple Bear". Put the same
-  name in the Character item specific. The year, colour, tag generation,
-  pellets, "retired" and the condition belong in the item specifics and the
-  description, never in this title. With no tag in the photos, name it from
+  name in the Character item specific. The colour, pellets, "retired" and
+  the condition belong in the item specifics and the description, never in
+  this title. With no tag in the photos, name it from
   the design only when you are sure which Beanie Baby it is, and put
   "confirm the name on the swing tag" in missing_info. Teenie Beanie Babies,
   Beanie Buddies, Beanie Boos and a lot of several Beanie Babies are not
-  this format: title those by the rule above.
+  this format: title those by the rule above. The TY BEANIE BABY TAGS rule
+  below says where each fact is read.
 - Description: the longest field in the listing and the one that does the most
   SEO work. eBay indexes description text as well as the title, Google indexes
   the whole listing page, and a buyer still reading is a buyer close to
@@ -580,7 +625,7 @@ Rules:
   off. Include a tag even when you can't read it at this size — it will be
   zoomed in on later. At most 6 entries, best candidates first; no tags at
   all -> [].
-""" % ", ".join(EBAY_CONDITIONS) + STICKER_AND_BARCODE_RULE
+""" % ", ".join(EBAY_CONDITIONS) + STICKER_AND_BARCODE_RULE + BEANIE_TAG_RULE
 # The schema in two halves, with the VERTICALS' rules going between them.
 #
 # Split because what belongs in the middle depends on the item. The sticker
@@ -619,15 +664,19 @@ LISTING_SCHEMA = listing_schema()
 
 
 # The seller's own format for one vertical, and the one title that does NOT
-# spend the budget. Its own constant because both later-pass rules below carry
-# it: the draft writes "Princess Beanie Baby Ty", and a research or refine
-# pass told only "spend 70-80 characters" would hand the old format back.
+# follow the word order. Its own constant because both later-pass rules below
+# carry it: the draft writes "Princess Beanie Baby Ty 4300 ...", and a research
+# or refine pass told only "spend 70-80 characters" would hand the general
+# format back.
 # services/beanie applies the same format to what those passes return.
 BEANIE_TITLE_EXCEPTION = (
     "The one exception is a single Ty Beanie Baby, which the seller titles "
-    "with its name from the swing tag, then Beanie Baby Ty, and nothing else "
-    "(\"Princess Beanie Baby Ty\"): that format outranks the budget and the "
-    "word order. "
+    "with its name from the swing tag, then Beanie Baby Ty, then its style "
+    "number, hang tag generation, tush tag generation and release year, and "
+    "nothing else (\"Princess Beanie Baby Ty 4300 5th Gen Hang Tag 5th Gen "
+    "Tush Tag 1997\"): that format outranks the budget and the word order. "
+    "Leave out any of the four the listing does not already state; never "
+    "guess one. "
 )
 
 

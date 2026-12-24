@@ -1,4 +1,4 @@
-import { memo, useCallback, useState } from "react";
+import { Fragment, memo, useCallback, useState } from "react";
 import { motion } from "framer-motion";
 import {
   ImageOff, ArrowRight, Trash2, Eye, Heart, RotateCcw, RotateCw, Loader2,
@@ -10,6 +10,7 @@ import { auctionEndLabel, useAuctionCountdown } from "@/lib/auctionClock";
 import {
   ConfidenceChip, FormatBadge, OriginBadge, PriceBadge, StatusBadge,
 } from "@/components/ui/badges";
+import { cardFacts } from "@/lib/cardFacts";
 import { hasSalePrice, saleDiscount, salePrice } from "@/lib/sales";
 import { askingPrice, formatSummary, isAuctionFormat } from "@/lib/listingFormat";
 import { useOptimisticTurn } from "@/views/listing/useOptimisticTurn";
@@ -300,6 +301,27 @@ function SoldLines({ listing: l, soldFor, knownSale, discount, className }) {
   );
 }
 
+// What the listing is, one fact a line (lib/cardFacts). Spans, not a <dl>: the
+// whole tile is one button, and a button may only hold phrasing content. Each
+// value stays on its own line, with all of it in the tooltip, so nine facts
+// are nine lines whatever a seller typed into them.
+function FactRows({ item }) {
+  const rows = cardFacts(item);
+  if (!rows.length) return null;
+  return (
+    <span className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px] leading-4">
+      {rows.map(({ label, value, title }, i) => (
+        <Fragment key={i}>
+          <span className="text-ink-faint">{label}</span>
+          <span className="font-medium text-ink-secondary truncate" title={title || value}>
+            {value}
+          </span>
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
 // The one-line "what happens if you click this" for the card's status.
 // Sold says "View sale", never "Relist": it opens as an archive of a finished
 // sale, and selling another one is a fresh listing (the archive's own "Relist
@@ -385,6 +407,10 @@ const HOVER_RED = "hover:text-error hover:border-error/40 transition-colors";
 // currently ordered by when the card does not otherwise show it ("Listed
 // Mar 12" under a date sort; lib/listingSort.sortMeta). A string, so the memo
 // below still holds.
+// `details` lists what the item is on the tile: category, condition, the
+// specifics that matter, stock, and when it was listed (lib/cardFacts). For
+// the dashboard's strip, where a live card is stretched to the height of the
+// drafts beside it; the Manage grid is for scanning forty and leaves it off.
 // memo'd, and it earns it: the app context holds the 60s notification poll, so
 // every unread-count refresh re-rendered the whole tree -- one framer-motion
 // card per listing, reconciled once a minute for a bell badge, and once every
@@ -394,7 +420,7 @@ export const ListingCard = memo(function ListingCard({
   item, onOpen, onDelete, onEnd, ending, onStartOver, startingOver, onSkip, skipped,
   onDuplicate, onSplit, onRotate, stale, metrics, needsInfo, needsInfoWhy, selectable, selected, onSelect,
   onQuickEdit, quickEditOpen = false,
-  showEbayChip = false, meta = "", sale,
+  showEbayChip = false, meta = "", details = false, sale,
   layout = "grid", className,
 }) {
   const list = layout === "list";
@@ -912,6 +938,7 @@ export const ListingCard = memo(function ListingCard({
           {confidence && <ConfidenceChip level={confidence} />}
           <MarketplaceChips listing={l} status={item.status} showEbay={showEbayChip} />
         </div>
+        {details && <FactRows item={item} />}
         {sold && (
           <SoldLines listing={l} soldFor={soldFor} knownSale={knownSale} discount={discount}
             className="flex-col items-start" />
