@@ -1120,6 +1120,9 @@ export function Dashboard() {
               <div key={item.id} className="flex flex-col">
                 <ListingCard className="h-full" item={item} onOpen={openListing} onDelete={askDelete}
                   metrics={metricsById[item.id]}
+                  /* What it is, on the face of it. A draft says the same
+                     things in the controls under its card. */
+                  details={!isDraft(item)}
                   /* Rotate a draft's photo from here too — the same control
                      the drafts strip and the listings manager carry. */
                   onRotate={isDraft(item) ? rotateListingPhoto : undefined} />

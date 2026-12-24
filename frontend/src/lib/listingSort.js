@@ -127,7 +127,7 @@ export function sortListings(items, sortId, metricsById = {}) {
 
 /* ---------- saying why a card is where it is ---------- */
 
-const shortDate = (iso) => new Date(iso).toLocaleDateString(undefined, {
+export const shortDate = (iso) => new Date(iso).toLocaleDateString(undefined, {
   month: "short", day: "numeric",
   // A year only when it is not this one, so the line stays short for the
   // listings a seller is actually working on.
