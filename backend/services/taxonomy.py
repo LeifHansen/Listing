@@ -22,7 +22,7 @@ import httpx
 from .. import config
 from ..config import log
 from ..models import ItemSpecific
-from . import barcodes
+from . import barcodes, beanie
 
 # Simple in-process caches (token + per-marketplace tree id).
 _token_cache: dict = {"token": None, "expires_at": 0.0}
@@ -169,7 +169,9 @@ def suggest(query: str, marketplace_id: Optional[str] = None, limit: int = 5) ->
             "EBAY_CLIENT_ID / EBAY_CLIENT_SECRET not set; cannot use the "
             "Taxonomy API to resolve category IDs."
         )
-    query = (query or "").strip()
+    # Without the style number and tag generations a Beanie Baby's title ends
+    # in: they say which one it is, not what kind of thing.
+    query = beanie.search_words((query or "").strip())
     if not query:
         return {"query": query, "tree_id": None, "suggestions": []}
 
