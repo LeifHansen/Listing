@@ -353,6 +353,32 @@ counts per read and for the pre-publish check, the latest difference,
 `check_codes` (Trading's error codes against the Listing API's), and
 `check_stopped`, which should always be empty.
 
+`listing_api_writes` shows the writes moved to the Listing API, off unless
+`EBAY_LISTING_API_WRITES` names them (`end`, then `end,edit`). Per write
+since the last restart:
+
+- `listing_api`: made by the Listing API.
+- `fallback`: the Listing API didn't make it (refused, never sent, eBay
+  unreachable, asked to wait, token refused) and Trading did. The goal is
+  none for two weeks; then the Trading code can go.
+- `both_failed`: neither made it. Usually a seller's mistake eBay refuses
+  either way.
+- `unknown`: sent to the Listing API and the answer was lost. Not sent
+  again; a lost end is checked against eBay's status, as with Trading.
+- `trading`: kept on Trading, because the seller hasn't reconnected or the
+  edit changes a field the Listing API doesn't send.
+
+`fallback_codes` says what the Listing API answered each time Trading was
+asked instead, and `last_fallback` names the latest item id.
+
+To turn a write on: the `listing` read must already be in shadow, with
+`same` rising and `different` and `failed` near zero. It asks the Listing
+API for each listing by the item id the app stores, so agreement shows the
+two APIs number listings the same way. Add `end` and restart;
+watch `listing_api` rise and `fallback` stay near zero for a few days;
+then add `edit`. To turn one back, take it out and restart. Nothing is
+lost either way.
+
 ### When the alarm fires
 
 - **Erasures overdue.** An erasure is a legal obligation, so treat this as
@@ -581,6 +607,7 @@ All of them are optional. Left unset, the defaults below apply.
 | `EBAY_LISTING_API_SCOPES` | off | the connect flow asking eBay for the Listing API's scopes; on only once the keysets carry them |
 | `EBAY_LISTING_API_SHADOW` | none | which reads ask the Listing API too, in shadow: `all`, or names; add `check` for the pre-publish check |
 | `EBAY_LISTING_API_SHADOW_PER_MINUTE` | 30 | shadow calls a minute, reads and check together |
+| `EBAY_LISTING_API_WRITES` | none | which writes the Listing API makes instead of Trading: `end`, `edit` (no `all`); for reconnected sellers only, falling back to Trading |
 
 ## 13. Owner checklist
 
