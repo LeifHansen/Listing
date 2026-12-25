@@ -356,7 +356,7 @@ function FactRows({ item }) {
   const rows = cardFacts(item);
   if (!rows.length) return null;
   return (
-    <span className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px] leading-4">
+    <span className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-12 leading-4">
       {rows.map(({ label, value, title }, i) => (
         <Fragment key={i}>
           <span className="text-ink-faint">{label}</span>
