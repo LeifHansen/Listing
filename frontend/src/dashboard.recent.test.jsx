@@ -187,6 +187,30 @@ describe("the dashboard's Recent listings strip", () => {
     await act(async () => { root.unmount(); });
   });
 
+  it("says what a live listing is, and leaves a draft to its own controls", async () => {
+    // "Missing a lot of info on these cards": the live ones, stretched to the
+    // height of a draft and its controls with nothing in the space.
+    const princess = {
+      title: "Princess Beanie Baby Ty", price: 20, condition: "NEW",
+      quantity: 1, category_suggestion: "Toys & Hobbies > Beanbag Plush",
+      item_specifics: [{ name: "Style Number", value: "4300" },
+                       { name: "Hang Tag Generation", value: "5th" }],
+    };
+    const { root, cards } = await mount([
+      { ...listing("l1", "live", "", "2026-03-09T00:00:00Z"), listing: princess },
+      { ...listing("d1", "draft", "", "2026-03-08T00:00:00Z"), listing: princess },
+    ]);
+
+    const [live, draft] = cards();
+    for (const fact of ["Beanbag Plush", "Style no.4300", "Hang tag5th",
+                        "1 available", "Listed"]) {
+      expect(live).toContain(fact);
+    }
+    expect(draft).toContain("Princess Beanie Baby Ty");
+    expect(draft).not.toContain("Style no.");
+    await act(async () => { root.unmount(); });
+  });
+
   it("leaves the order alone when nobody has bid", async () => {
     // The lift is a bid, not eBay being connected: with the numbers read and
     // every count zero, the strip is the recency order it always was.

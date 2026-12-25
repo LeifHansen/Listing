@@ -1659,6 +1659,10 @@ def _fill_what_is_left(listing: Listing, image_paths: list,
         is spent twice.
       * Etsy's category and attribution, for a seller who sells there.
 
+    And one thing waits for all of it: a Beanie Baby's title ends in its style
+    number, tag generations and release year, which the first draft wrote before
+    the barcode and the tag close-ups had been read. See beanie.finish.
+
     Returns what the enrichment added (None when it did not run), so the
     caller can report whether the draft reached the editor filled in.
     NEVER raises: a draft that is merely incomplete must still be a draft.
@@ -1674,6 +1678,11 @@ def _fill_what_is_left(listing: Listing, image_paths: list,
                          "added=%d", listing.category_id, added)
     except Exception as exc:  # noqa: BLE001 - the draft matters, this does not
         log.warning("late enrich failed: %s", exc)
+    try:
+        if beanie.finish(listing):
+            log.info("beanie title: %r", listing.title)
+    except Exception as exc:  # noqa: BLE001 - ditto
+        log.warning("beanie title failed: %s", exc)
     try:
         _fill_etsy_fields(listing, uid)
     except Exception as exc:  # noqa: BLE001 - ditto
@@ -2016,8 +2025,13 @@ def _enrich_listing_v2(listing: Listing, image_paths: list, tags: list,
         # again once it held anything at all — and it rides the SAME call, so
         # a second reading of the one field the buyer searches on costs
         # nothing but the tail of a prompt.
+        # A Beanie Baby's title is finished with facts eBay has no aspect for,
+        # and these crops are where its tags are big enough to read. Asked of
+        # this pass alone: the coverage pass below fills blanks by inference,
+        # and a tag generation must never be inferred.
         filled, candidate = claude_ai.fill_aspects_combined(
-            paths, listing, aspects, tag_crop_blocks=crops,
+            paths, listing, beanie.with_title_aspects(listing, aspects),
+            tag_crop_blocks=crops,
             want_maker=brand_missing or bool(unfilled) or bool(crops))
     except Exception as exc:  # noqa: BLE001 - enrichment is optional
         log.info("specifics enrich skipped (cat=%s): %s", listing.category_id, exc)
@@ -7781,6 +7795,9 @@ def identify(session_id: str, request: Request) -> dict:
     # title gets it one now.
     _resolve_category_after_research(result.listing)
     card_service.finish(result.listing)
+    # The barcode was read after the title was written, and a Beanie Baby's
+    # style number is in it.
+    beanie.finish(result.listing)
     # Google's range, the eBay comps, then the item's own tag — each only
     # ever raising. See _price_draft.
     _price_draft(result.listing, google, uid, prefs, session_id=session_id)
@@ -7842,8 +7859,9 @@ def autofill_specifics(session_id: str, req: PublishRequest, request: Request) -
         raise HTTPException(400, _NO_PHOTOS)
     spent = deps.charge_ai(request, "specifics")
     try:
-        filled = claude_ai.fill_aspects(paths, listing, aspects,
-                                        tag_text=_tag_text_for(paths, aspects))
+        filled = claude_ai.fill_aspects(
+            paths, listing, beanie.with_title_aspects(listing, aspects),
+            tag_text=_tag_text_for(paths, aspects))
     except Exception as exc:  # noqa: BLE001
         tokens.refund(spent)
         code, message = claude_ai.ai_error_message(exc)

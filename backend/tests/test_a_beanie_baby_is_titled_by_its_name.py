@@ -1,12 +1,15 @@
-"""A Ty Beanie Baby is titled with its name, then "Beanie Baby Ty".
+"""A Ty Beanie Baby is titled with its name, "Beanie Baby Ty", then four facts.
 
 Asked for as: "for beanie baby listings, change the title formatting to Beanie
-name + 'Beanie Baby Ty'".
+name + 'Beanie Baby Ty'", and later: "make beanie baby title format as is +
+style number, Hang Tag Gen, Tush Tag Gen, release year".
 
-So "Princess Beanie Baby Ty", not "Ty Beanie Baby Princess the Bear 1997
-Retired PE Pellets Purple" -- the general title rule's answer, which leads with
-the brand and spends all 80 characters. The format is the seller's and it
-outranks that rule, for this one vertical and nothing else.
+So "Princess Beanie Baby Ty 4300 5th Gen Hang Tag 5th Gen Tush Tag 1997", not
+"Ty Beanie Baby Princess the Bear 1997 Retired PE Pellets Purple" -- the general
+title rule's answer, which leads with the brand and spends all 80 characters.
+The format is the seller's and it outranks that rule, for this one vertical and
+nothing else. A fact nobody has read is left out of the title and named in the
+draft's notes; it is never guessed.
 
 Two halves, pinned separately. The PROMPT tells every pass that writes a title
 (the draft, research, the art lookup, End & relist's fresh copy, a refine); the
@@ -36,11 +39,19 @@ MAIN = Path(__file__).resolve().parents[1] / "main.py"
 
 
 def _draft(title, brand="Ty", category="", specifics=(), missing=()):
-    """Just the fields the guard reads -- a Listing without pydantic."""
+    """Just the fields the guard reads -- a Listing without pydantic. A
+    specific is (name, value), or (name, value, confidence)."""
     return SimpleNamespace(
         title=title, brand=brand, category_suggestion=category,
-        item_specifics=[SimpleNamespace(name=n, value=v) for n, v in specifics],
+        item_specifics=[SimpleNamespace(name=n, value=v,
+                                        confidence=(c or ("high",))[0])
+                        for n, v, *c in specifics],
         missing_info=list(missing))
+
+
+FULL = (("Style Number", "4300"), ("Hang Tag Generation", "5th Generation"),
+        ("Tush Tag Generation", "6th Generation"), ("Release Year", "1997"))
+FULL_TITLE = "Princess Beanie Baby Ty 4300 5th Gen Hang Tag 6th Gen Tush Tag 1997"
 
 
 def _flat(text: str) -> str:
@@ -59,8 +70,9 @@ def _title_rule() -> str:
     # The general rule's answer, which is what the drafts used to say.
     ("Ty Beanie Baby Princess the Bear 1997 Retired PE Pellets Purple",
      "Princess Beanie Baby Ty"),
-    # The format, with words tacked on after it.
-    ("Princess Beanie Baby Ty Retired 1997", "Princess Beanie Baby Ty"),
+    # The format, with words tacked on after it. The year is one of the
+    # format's own facts and stays; "Retired" is not.
+    ("Princess Beanie Baby Ty Retired 1997", "Princess Beanie Baby Ty 1997"),
     # The collector's "the Bear" is not part of the name on the tag.
     ("Princess the Bear Beanie Baby Ty", "Princess Beanie Baby Ty"),
     # ...and the trademark sign off the swing tag is not either.
@@ -121,6 +133,159 @@ def test_the_category_alone_is_enough_to_know_it_is_one():
     assert draft.title == "Spot Beanie Baby Ty"
 
 
+# --- the four facts --------------------------------------------------------
+
+def test_the_four_facts_follow_the_name_in_the_sellers_order():
+    draft = _draft("Princess Beanie Baby Ty", specifics=FULL)
+    assert beanie.finish(draft) is True
+    assert draft.title == FULL_TITLE
+    assert not draft.missing_info
+
+
+def test_a_name_that_starts_with_a_year_keeps_it():
+    """"1997 Teddy" is the bear's name. Its year is not the release year, and
+    the release year after it is not a repeat to be tidied away."""
+    draft = _draft("1997 Teddy Beanie Baby Ty")
+    beanie.finish(draft)
+    assert draft.title == "1997 Teddy Beanie Baby Ty"
+    assert any(beanie.YEAR in note for note in draft.missing_info)
+    draft.item_specifics = _draft("", specifics=FULL).item_specifics
+    beanie.finish(draft)
+    assert draft.title == ("1997 Teddy Beanie Baby Ty 4300 5th Gen Hang Tag "
+                           "6th Gen Tush Tag 1997")
+
+
+@pytest.mark.parametrize("dropped, title", [
+    ("Style Number", "Princess Beanie Baby Ty 5th Gen Hang Tag 6th Gen Tush Tag 1997"),
+    ("Hang Tag Generation", "Princess Beanie Baby Ty 4300 6th Gen Tush Tag 1997"),
+    ("Tush Tag Generation", "Princess Beanie Baby Ty 4300 5th Gen Hang Tag 1997"),
+    ("Release Year", "Princess Beanie Baby Ty 4300 5th Gen Hang Tag 6th Gen Tush Tag"),
+])
+def test_an_unknown_fact_is_left_out_and_asked_for_once(dropped, title):
+    draft = _draft("Princess Beanie Baby Ty",
+                   specifics=[s for s in FULL if s[0] != dropped])
+    beanie.finish(draft)
+    beanie.finish(draft)
+    assert draft.title == title
+    assert len(draft.missing_info) == 1
+    assert dropped in draft.missing_info[0]
+
+
+def test_a_fact_the_ai_already_asked_about_is_not_asked_twice():
+    draft = _draft("Princess Beanie Baby Ty", specifics=FULL[:2] + FULL[3:],
+                   missing=["confirm the tush tag generation"])
+    beanie.finish(draft)
+    assert draft.missing_info == ["confirm the tush tag generation"]
+
+
+def test_no_hang_tag_is_an_answer_not_a_blank():
+    draft = _draft("Princess Beanie Baby Ty", specifics=(
+        FULL[0], ("Hang Tag Generation", "No hang tag"), *FULL[2:]))
+    beanie.finish(draft)
+    assert draft.title == "Princess Beanie Baby Ty 4300 6th Gen Tush Tag 1997"
+    assert not draft.missing_info
+
+
+@pytest.mark.parametrize("value, wanted", [
+    ("4th Generation", "4th"), ("4th", "4th"), ("Gen 4", "4th"), ("4", "4th"),
+    ("fourth", "4th"), ("4th Gen (1996-1997)", "4th"),
+    ("1st", "1st"), ("2nd", "2nd"), ("3", "3rd"), ("11", "11th"), ("13", "13th"),
+    # Two generations are a question, and none is not a number to print.
+    ("4th or 5th", ""), ("4th/5th", ""), ("Unknown", ""), ("0", ""),
+    ("1996", ""), ("42", ""), ("", ""),
+])
+def test_a_generation_is_one_number_or_nothing(value, wanted):
+    draft = _draft("Princess Beanie Baby Ty",
+                   specifics=[("Hang Tag Generation", value)])
+    assert beanie.facts_of(draft).get(beanie.HANG, "") == wanted
+
+
+def test_a_copyright_year_is_not_a_release_year():
+    """The tush tag's (c) year is on the toy and the release year is not, so
+    "Year Manufactured" is the easy wrong answer."""
+    draft = _draft("Princess Beanie Baby Ty",
+                   specifics=[("Year Manufactured", "1996"),
+                              ("Release Year", "1992")])
+    assert beanie.YEAR not in beanie.facts_of(draft)
+
+
+def test_the_barcode_settles_the_style_number():
+    """0 08421 04300 2: Ty's company number, then the style. Its check digit
+    was verified before it got here, so it beats what the AI wrote down and
+    yields only to what the seller typed (a specific with no confidence)."""
+    upc = ("UPC", "008421043002")
+    title = "Princess Beanie Baby Ty"
+    for specifics, style in (
+            ([upc], "4300"),
+            ([("EAN", "0008421043002")], "4300"),
+            ([upc, ("Style Number", "4301", "medium")], "4300"),
+            ([upc, ("Style Number", "4301", "")], "4301"),
+            ([("UPC", "012345678905")], "")):
+        got = beanie.facts_of(_draft(title, specifics=specifics))
+        assert got.get(beanie.STYLE, "") == style, specifics
+
+
+def test_a_year_or_a_name_is_not_a_style_number():
+    for value in ("1997", "Princess", "430", "430000", "PE pellets"):
+        draft = _draft("Princess Beanie Baby Ty", specifics=[("MPN", value)])
+        assert beanie.STYLE not in beanie.facts_of(draft), value
+
+
+def test_a_finished_title_is_left_alone_and_loses_nothing():
+    """End & relist and an import both hold a title whose facts may be in no
+    item specific. Rebuilding it must not strip them."""
+    draft = _draft(FULL_TITLE)
+    assert beanie.finish(draft) is False
+    assert draft.title == FULL_TITLE
+    assert not draft.missing_info
+    assert beanie.house_title(draft, "Princess Beanie Baby Ty") == FULL_TITLE
+
+
+def test_a_corrected_specific_wins_over_the_title():
+    draft = _draft(FULL_TITLE, specifics=[("Tush Tag Generation", "4th")])
+    beanie.retitle(draft)
+    assert "4th Gen Tush Tag" in draft.title
+    assert "6th Gen" not in draft.title
+
+
+@pytest.mark.parametrize("length, tail", [
+    (21, " 4300 5th Gen Hang Tag 6th Gen Tush Tag 1997"),
+    # "Tag" goes first...
+    (22, " 4300 5th Gen Hang 6th Gen Tush 1997"),
+    (29, " 4300 5th Gen Hang 6th Gen Tush 1997"),
+    # ...then whole facts, from the back.
+    (30, " 4300 5th Gen Hang 6th Gen Tush"),
+    (50, " 4300"),
+])
+def test_a_long_name_never_cuts_a_fact_in_half(length, tail):
+    name = "N" * length
+    title = beanie.house_title(_draft(f"{name} Beanie Baby Ty", specifics=FULL))
+    assert title == f"{name} Beanie Baby Ty{tail}"
+    assert len(title) <= beanie.TITLE_MAX
+
+
+def test_the_zoomed_fill_is_asked_for_the_four_facts():
+    ebays = [{"name": "Color"}, {"name": "release year", "values": []}]
+    asked = beanie.with_title_aspects(_draft("Princess Beanie Baby Ty"), ebays)
+    # eBay's own first and unchanged, and one it already has is not asked twice.
+    assert asked[:2] == ebays
+    assert [a["name"] for a in asked[2:]] == [beanie.STYLE, beanie.HANG,
+                                              beanie.TUSH]
+    jeans = _draft("Levi's 501 jeans", brand="Levi's")
+    assert beanie.with_title_aspects(jeans, ebays) is ebays
+
+
+def test_a_search_leaves_the_facts_out():
+    """Comparable prices and the category are looked up by the title, and
+    nobody else's title says "6th Gen Tush Tag"."""
+    assert beanie.search_words(FULL_TITLE) == "Princess Beanie Baby Ty"
+    assert (beanie.search_words(f"Ty {FULL_TITLE} Toys & Hobbies > Ty")
+            == "Ty Princess Beanie Baby Ty Toys & Hobbies > Ty")
+    for other in ("Levi's 501 1997 5th Gen Hang Tag", "Princess Beanie Baby Ty",
+                  ""):
+        assert beanie.search_words(other) == other
+
+
 # --- what is not a Beanie Baby ---------------------------------------------
 
 @pytest.mark.parametrize("title, brand", [
@@ -137,6 +302,7 @@ def test_the_category_alone_is_enough_to_know_it_is_one():
 def test_anything_else_is_not_touched(title, brand):
     draft = _draft(title, brand=brand)
     assert beanie.retitle(draft) is False
+    assert beanie.finish(draft) is False
     assert draft.title == title
     assert not draft.missing_info
 
@@ -162,13 +328,34 @@ def test_the_name_has_room_and_the_ceiling_is_ebays():
 
 # --- the prompt -------------------------------------------------------------
 
+EXAMPLE = "Princess Beanie Baby Ty 4300 5th Gen Hang Tag 5th Gen Tush Tag 1997"
+
+
 def test_the_draft_is_told_the_format_with_an_example():
     rule = _title_rule()
     assert "TY BEANIE BABIES ARE TITLED DIFFERENTLY" in rule
-    assert f"Princess {beanie.SUFFIX}" in rule
+    assert EXAMPLE in rule
     assert "outranks the order and the budget" in rule
+    assert "LEFT OUT" in rule
     assert "Character item specific" in rule
     assert "never \"Princess the Bear\"" in rule
+
+
+def test_the_example_is_a_title_the_guard_would_write():
+    """The prompt, the note and the guard have to agree, or the guard rewrites
+    every title the model got right."""
+    assert beanie.house_title(_draft(EXAMPLE)) == EXAMPLE
+    assert EXAMPLE in beanie.NOTE
+
+
+def test_the_draft_is_told_where_each_fact_is_read():
+    rule = _flat(listing_prompt.BEANIE_TAG_RULE)
+    for fact in beanie.FACTS:
+        assert f"* {fact} — " in rule
+    assert "numbered SEPARATELY from the hang tag" in rule
+    assert "copyright year on the tush tag" in rule
+    assert "leave the specific out" in rule
+    assert listing_prompt.LISTING_SCHEMA.count(listing_prompt.BEANIE_TAG_RULE) == 1
 
 
 def test_the_draft_is_told_what_is_not_the_format():
@@ -183,7 +370,7 @@ def test_every_later_pass_that_writes_a_title_carries_the_exception():
     a refine and the fresh copy read REFINE_ORDER_RULE. Each of them is
     otherwise told to spend 70-80 characters, which is the old format."""
     exception = listing_prompt.BEANIE_TITLE_EXCEPTION
-    assert f"Princess {beanie.SUFFIX}" in exception
+    assert EXAMPLE in exception
     assert exception in listing_prompt.TITLE_BUDGET_AND_BANS
     assert exception in listing_prompt.REFINE_ORDER_RULE
 
@@ -211,6 +398,28 @@ def test_every_first_draft_is_held_to_the_format():
             f"the {name} draft no longer goes through the shared first-draft path")
 
 
+def test_the_title_is_finished_once_the_tags_have_been_read():
+    """The first draft writes the title before the barcode and the zoomed tag
+    crops are read. Without this, a style number the scan DID find never
+    reaches it."""
+    source = MAIN.read_text()
+    last_pass = _block(source, "def _fill_what_is_left(")
+    assert "beanie.finish(listing)" in last_pass
+    assert (last_pass.index("_enrich_listing(")
+            < last_pass.index("beanie.finish(listing)"))
+    scan = _block(source, "def identify(session_id")
+    assert (scan.index("barcodes.apply_to_listing(")
+            < scan.index("beanie.finish(") < scan.index("_price_draft("))
+
+
+def test_a_tag_generation_is_never_filled_by_inference():
+    """The zoomed fill is asked for the four; the coverage pass, whose
+    instruction is to prefer an inference to a blank, is not."""
+    enrich = _block(MAIN.read_text(), "def _enrich_listing_v2(")
+    assert "beanie.with_title_aspects(listing, aspects)" in enrich
+    assert "_cover_remaining_specifics(listing, paths, aspects)" in enrich
+
+
 def test_a_fresh_copy_keeps_the_format():
     fresh = _block(CLAUDE_AI.read_text(), "def fresh_copy(")
     assert "beanie.house_title(" in fresh
@@ -227,6 +436,27 @@ def test_a_refine_is_the_sellers_and_is_not_rewritten():
     and the editor is their hand: neither goes through the guard."""
     refine = _block(CLAUDE_AI.read_text(), "def refine(")
     assert "beanie." not in refine
+
+
+def test_the_searches_leave_the_facts_out():
+    """At the two places every price and category search goes through."""
+    for module in ("pricing.py", "taxonomy.py"):
+        suggest = _block((SERVICES / module).read_text(), "def suggest(")
+        assert "beanie.search_words(" in suggest, module
+
+
+def test_only_a_beanie_babys_fill_carries_the_tag_rule():
+    pytest.importorskip("anthropic")
+    from backend.services import claude_ai
+    ebays = [{"name": "Color"}]
+    asked = beanie.with_title_aspects(_draft(FULL_TITLE), ebays)
+    with_tags = claude_ai._aspects_system_blocks(asked)
+    without = claude_ai._aspects_system_blocks(ebays)
+    assert listing_prompt.BEANIE_TAG_RULE in with_tags[1]["text"]
+    assert '"Tush Tag Generation"' in with_tags[1]["text"]
+    assert listing_prompt.BEANIE_TAG_RULE not in without[1]["text"]
+    # The first block is what every listing shares a cache entry on.
+    assert with_tags[0] == without[0]
 
 
 def test_the_short_title_still_lands_on_the_beanie_babies_shelf():

@@ -27,6 +27,7 @@ from .experts import registry as _experts
 from .experts.base import Stage as _Stage
 from .listing_prompt import (
     ART_RULE,
+    BEANIE_TAG_RULE,
     BLANK_CANVAS_RULE,
     EBAY_CONDITIONS,
     listing_schema,
@@ -872,10 +873,12 @@ def _identify_result(data: dict, image_names: list[str]) -> IdentifyResult:
     # add it in the editor if it's worth the fee. (refine() keeps whatever
     # the seller typed, so only clear it here at first draft.)
     listing.subtitle = ""
-    # A Ty Beanie Baby is titled "<name> Beanie Baby Ty" -- the seller's own
-    # format. The schema says so; this holds the draft to it when the model
-    # wrote the general 80-character title instead. Also at first draft only,
-    # for the same reason as the subtitle. See services/beanie.
+    # A Ty Beanie Baby is titled "<name> Beanie Baby Ty" and four facts off its
+    # tags -- the seller's own format. The schema says so; this holds the draft
+    # to it when the model wrote the general 80-character title instead. Only
+    # while drafting, for the same reason as the subtitle: here, and once more
+    # when the tags have been read close up (main._fill_what_is_left). See
+    # services/beanie.
     beanie.retitle(listing)
     # Constrain confidence to the known set — it's rendered into the UI, so a
     # free-form (prompt-injected) value must never reach the DOM.
@@ -1811,9 +1814,9 @@ def fresh_copy(listing: Listing) -> dict:
         f"{title} {listing.brand or ''}")
     if not title or not description:
         raise RuntimeError("the AI did not return a new title and description")
-    # A Beanie Baby's title is its name and "Beanie Baby Ty" however fresh the
-    # rest of the copy is -- and when the new title lost the name, the one the
-    # listing already had is still the right one.
+    # A Beanie Baby's title is the seller's format however fresh the rest of
+    # the copy is -- and when the new title lost the name, the one the listing
+    # already had is still the right one.
     title = (beanie.house_title(listing, title) or beanie.house_title(listing)
              or title)
     return {"title": title, "description": description}
@@ -2339,11 +2342,16 @@ def _validate_specifics(data: dict, named: list[dict]) -> list[ItemSpecific]:
 
 
 def _aspects_system_blocks(named: list[dict]) -> list[dict]:
+    # How to read a Beanie Baby's tags, when that is what is being asked for.
+    # In the second block, which is cached per aspect list, so no other
+    # listing's prompt carries it.
+    tags = (BEANIE_TAG_RULE if any(a["name"] in (beanie.HANG, beanie.TUSH)
+                                   for a in named) else "")
     return [
         {"type": "text", "text": _ASPECTS_SYSTEM,
          "cache_control": {"type": "ephemeral"}},
         {"type": "text",
-         "text": "EBAY ITEM SPECIFICS TO FILL:\n" + _aspect_lines(named),
+         "text": tags + "EBAY ITEM SPECIFICS TO FILL:\n" + _aspect_lines(named),
          "cache_control": {"type": "ephemeral"}},
     ]
 

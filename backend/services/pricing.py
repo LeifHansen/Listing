@@ -21,6 +21,7 @@ import httpx
 from .. import config
 from ..config import log
 from ..money import MIN_CHARM_PRICE, charm_price, money
+from . import beanie
 from .taxonomy import _app_token
 
 # Inventory-API condition enums that count as "new" for comp matching;
@@ -447,6 +448,9 @@ def suggest(query: str, category_id: Optional[str] = None,
     auction instead (see auction_start — the two are different numbers, and
     quoting the Buy It Now figure as a starting bid opens a $120 jacket at
     $120). Both are null together when nothing could be measured."""
+    # A Beanie Baby's title ends in facts nobody else's title states, and a
+    # search for all of them finds nothing to compare with.
+    query = beanie.search_words(query)
     sources, failed = [], []
     for src in _SOURCES:
         try:
