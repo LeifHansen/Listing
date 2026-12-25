@@ -347,6 +347,12 @@ This endpoint needs `ADMIN_TOKEN`. The new fields are under `runtime`:
   Drafting items come first, oldest first, with their age in `running_s`.
   A publish has `running_s` null, because its start is not known.
 
+Beside `runtime`, `listing_api_shadow` shows the eBay Listing API running
+in shadow (audit PB-13), off unless `EBAY_LISTING_API_SHADOW` is set:
+counts per read and for the pre-publish check, the latest difference,
+`check_codes` (Trading's error codes against the Listing API's), and
+`check_stopped`, which should always be empty.
+
 ### When the alarm fires
 
 - **Erasures overdue.** An erasure is a legal obligation, so treat this as
@@ -365,6 +371,15 @@ This endpoint needs `ADMIN_TOKEN`. The new fields are under `runtime`:
   1. Look in `fly logs` and the machine's events for an out-of-memory kill.
   2. Compare `runtime.memory.rss_peak_mb` with the 2 GB the machine has.
   3. `runtime.restarts.last` shows when each restart happened.
+- **`listing_api_shadow.check_stopped` is set**, or the error log says
+  "eBay CREATED listing ... for a pre-publish check". There is no alarm for
+  this; it should never happen. eBay made a real listing for a check that
+  asked it to create nothing, and the check stopped in that process.
+  1. End the listing it names on eBay. It is on the seller's account whose
+     publish was being checked.
+  2. Take `check` out of `EBAY_LISTING_API_SHADOW` and restart.
+  3. Tell the developer: the check's request needs looking at before it
+     runs again.
 
 **Owner**: two hours is a long time to learn of an outage. An external
 monitor checking `/api/health` and `/api/ready` every minute would close that
@@ -563,6 +578,9 @@ All of them are optional. Left unset, the defaults below apply.
 | `DB_POOLED` | from the host name | set 1 for a pooler whose host name lacks `-pooler` |
 | `SHUTDOWN_GRACE_S` | 10 | waiting for drafting items at a stop |
 | `UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN` | 3 (whole seconds) | open requests at a stop |
+| `EBAY_LISTING_API_SCOPES` | off | the connect flow asking eBay for the Listing API's scopes; on only once the keysets carry them |
+| `EBAY_LISTING_API_SHADOW` | none | which reads ask the Listing API too, in shadow: `all`, or names; add `check` for the pre-publish check |
+| `EBAY_LISTING_API_SHADOW_PER_MINUTE` | 30 | shadow calls a minute, reads and check together |
 
 ## 13. Owner checklist
 
