@@ -118,12 +118,24 @@ def note_token(token: str, granted_scopes: Any) -> None:
 
 
 def _can(read: str, token: str) -> bool:
+    return granted(token, _SCOPES[read])
+
+
+def granted(token: str, scopes: frozenset) -> bool:
+    """Whether the connection behind `token` asked for any of `scopes` and
+    eBay hasn't refused it for want of one. False for a token this process
+    hasn't been told about. services/listing_api_route reads it too."""
     key = _key(token)
     with _lock:
         if key in _REFUSED:
             return False
-        scopes = _SCOPES_BY_TOKEN.get(key)
-    return bool(scopes and scopes & _SCOPES[read])
+        have = _SCOPES_BY_TOKEN.get(key)
+    return bool(have and have & scopes)
+
+
+def refuse(token: str) -> None:
+    """eBay refused `token` for want of a scope: ask nothing more with it."""
+    _refused(_key(token))
 
 
 def _refused(token_key: str) -> None:

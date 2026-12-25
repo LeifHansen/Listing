@@ -745,6 +745,40 @@ def test_an_end_eBay_refuses_says_why(monkeypatch):
         api.end_listing("t", "555")
 
 
+def test_an_end_answered_outside_ebays_schema_is_unknown_not_done(monkeypatch):
+    # EndListingOutput is EndListingSuccess | EndListingValidationError. Any
+    # other answer says nothing about whether the listing ended, so it is
+    # neither reported ended nor sent again (services/listing_api_route).
+    _fake(monkeypatch, {"data": {"endListing": {"__typename": "EndListingQueued"}}})
+    with pytest.raises(UnknownOutcome) as caught:
+        api.end_listing("t", "555")
+    assert caught.value.code == "EndListingQueued"
+
+
+def test_an_edit_answered_outside_ebays_schema_is_unknown(monkeypatch):
+    _fake(monkeypatch, {"data": {"updateListing": {"__typename": "UpdateListingQueued"}}})
+    with pytest.raises(UnknownOutcome):
+        api.revise_listing("t", "555", _fixed().mark_dirty("price"))
+
+
+def test_an_edit_eBay_only_checked_is_a_definite_no(monkeypatch):
+    # UpdateListingValidationSuccess is VALIDATE's answer: nothing changed.
+    _fake(monkeypatch, {"data": {"updateListing": {
+        "__typename": "UpdateListingValidationSuccess"}}})
+    with pytest.raises(TradingError) as caught:
+        api.revise_listing("t", "555", _fixed().mark_dirty("price"))
+    assert not caught.value.outcome_unknown
+    assert "didn't make it" in str(caught.value)
+
+
+def test_the_update_sends_every_field_the_trading_revise_sends():
+    # services/listing_api_route keeps an edit on Trading when it changes a
+    # field outside UPDATABLE_FIELDS. Equal today, so no edit is kept back;
+    # a field added to Trading's revise fails this until the update sends
+    # it too, or the difference is meant.
+    assert api.UPDATABLE_FIELDS == trading.REVISABLE_FIELDS
+
+
 def test_an_unknown_end_reason_sends_nothing(monkeypatch):
     fake = _fake(monkeypatch)
     with pytest.raises(TradingError):

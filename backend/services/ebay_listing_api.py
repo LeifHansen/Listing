@@ -15,13 +15,16 @@ the replacement for the Trading calls the app makes:
   GetBestOffers                    -> sellerNegotiationHistory
   GetStore                         -> the Stores API, getStoreCategories (REST)
 
-**Reads and the pre-publish check in shadow, writes not wired in.** The
-reads and verify_listing run beside their Trading namesakes through
-services/listing_shadow, when config.EBAY_LISTING_API_SHADOW names them:
-Trading's answer is used and this module's is only compared with it.
-Nothing calls the other writes yet. Every GraphQL document here is
-checked against eBay's published schema in the tests
-(tests/data/ebay_listing_api.graphqls); none has been sent to eBay.
+**Reads and the pre-publish check in shadow; end and edit behind a switch;
+create not wired in.** The reads and verify_listing run beside their
+Trading namesakes through services/listing_shadow, when
+config.EBAY_LISTING_API_SHADOW names them: Trading's answer is used and
+this module's is only compared with it. end_listing and revise_listing are
+called through services/listing_api_route when config.EBAY_LISTING_API_WRITES
+names them, and their answer is the one used. Nothing calls create_listing
+yet. Every GraphQL document here is checked against eBay's published schema
+in the tests (tests/data/ebay_listing_api.graphqls); none has been sent to
+eBay.
 
 **The same contract as ebay_trading.** Same function names and arguments,
 the same return dicts, and the same errors (TradingError, UnknownOutcome,
@@ -809,6 +812,19 @@ def verify_listing(token: str, listing: Listing, image_urls: list[str],
 
 # --- editing ---------------------------------------------------------------------
 
+# The edited fields build_update_input sends: ebay_trading.REVISABLE_FIELDS
+# today, field for field (tested). services/listing_api_route moves an edit
+# here only when every field it changes is in this set, so a field Trading's
+# revise learns to send and this one doesn't keeps that edit on Trading
+# instead of being dropped from it.
+UPDATABLE_FIELDS = frozenset({
+    "title", "subtitle", "description", "brand", "category_id", "condition",
+    "condition_description", "condition_descriptors", "item_specifics",
+    "images", "image_urls", "videos", "price", "quantity",
+    "fulfillment_policy_id", "store_category_id",
+})
+
+
 def build_update_input(listing: Listing, item_id: str,
                        image_urls: Optional[list[str]] = None,
                        without: frozenset = frozenset()) -> dict:
@@ -906,11 +922,19 @@ def _update(token: str, update_input: dict) -> dict:
     data = _graphql(token, "updateListing", UPDATE_LISTING,
                     {"input": update_input}, write=True)
     result = _result(data, "updateListing")
-    if result["__typename"] == "UpdateListingValidationError":
+    kind = result["__typename"]
+    if kind == "UpdateListingValidationError":
         raise _validation_error(result, "updateListing")
-    if result["__typename"] != "UpdateListingSuccess":
+    if kind == "UpdateListingValidationSuccess":
+        # eBay only checked it: definitely not made.
         raise TradingError("eBay checked the edit but didn't make it.",
-                           code=str(result["__typename"]))
+                           code=str(kind))
+    if kind != "UpdateListingSuccess":
+        # Not one of the three answers eBay's schema has, so what it did is
+        # unknown, and services/listing_api_route must not send it again.
+        raise UnknownOutcome(trading._UNKNOWN_MESSAGE, call="updateListing",
+                             code=str(kind),
+                             detail=f"updateListing answered {kind}.")
     _warnings(result, "updateListing")
     return result
 
@@ -940,8 +964,13 @@ def end_listing(token: str, item_id: str, reason: str = "NotAvailable") -> dict:
         "listingIdentifier": {"listingId": str(item_id)},
         "endListingReason": why}}, write=True)
     result = _result(data, "endListing")
-    if result["__typename"] == "EndListingValidationError":
+    kind = result["__typename"]
+    if kind == "EndListingValidationError":
         raise _validation_error(result, "endListing")
+    if kind != "EndListingSuccess":
+        raise UnknownOutcome(trading._UNKNOWN_MESSAGE, call="endListing",
+                             code=str(kind),
+                             detail=f"endListing answered {kind}.")
     _warnings(result, "endListing")
     return {"ended": True, "listing_id": str(item_id)}
 
@@ -1095,6 +1124,8 @@ READ_SCOPES = {
 # The pre-publish check is a createListing, so it takes the write scope even
 # though it creates nothing: eBay's schema puts sell.listing alone on it.
 CHECK_SCOPES = frozenset({LISTING_SCOPE})
+# And the writes services/listing_api_route moves (endListing, updateListing).
+WRITE_SCOPES = frozenset({LISTING_SCOPE})
 
 # Fields of the Trading listing dict this API has no field for. Their values
 # here are the Trading defaults, and the comparison leaves them out:

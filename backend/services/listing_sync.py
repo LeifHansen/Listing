@@ -49,7 +49,7 @@ from ..errors import StorageUnavailable
 from ..models import Listing
 from .dirty_fields import TRACKED
 from . import (ebay_account, ebay_trading, ebay_video, inventory_mirror,
-               listing_shadow, notifications, offsite,
+               listing_api_route, listing_shadow, notifications, offsite,
                publish_guard, recommender, sync_merge, taxonomy)
 from .ebay_trading import (ITEM_STATE_KEY, AlreadyListedError, TradingError,
                            UnknownOutcome)
@@ -2054,9 +2054,13 @@ def push_edit(token: str, listing: Listing,
     re-upload churn). Default: the listing's current eBay-hosted URLs."""
     taxonomy.sanitize_specifics(listing)  # same guard as create_on_ebay
     offsite.scrub(listing, only=set(listing.dirty_fields))
-    return ebay_trading.revise_listing(
-        token, listing.ebay_listing_id, listing,
-        image_urls=image_urls or listing.image_urls or None)
+    urls = image_urls or listing.image_urls or None
+    # Trading's revise, or the Listing API's when its switch is on and the
+    # seller's connection can make it (services/listing_api_route).
+    return listing_api_route.revise_listing(
+        token, listing.ebay_listing_id, listing, urls,
+        on_trading=lambda: ebay_trading.revise_listing(
+            token, listing.ebay_listing_id, listing, image_urls=urls))
 
 
 def end(token: str, listing: Listing) -> dict:
@@ -2071,7 +2075,14 @@ def end(token: str, listing: Listing) -> dict:
     under Inactive or Sold); anything less definitive re-raises the refusal.
     """
     try:
-        return ebay_trading.end_listing(token, listing.ebay_listing_id)
+        # EndItem, or the Listing API's endListing when its switch is on and
+        # the seller's connection can make it (services/listing_api_route).
+        # Either way a refusal, or an answer lost after sending, lands below,
+        # where eBay is asked what became of the listing.
+        return listing_api_route.end_listing(
+            token, listing.ebay_listing_id,
+            on_trading=lambda: ebay_trading.end_listing(
+                token, listing.ebay_listing_id))
     except TradingError:
         status = None
         if listing.ebay_listing_id:

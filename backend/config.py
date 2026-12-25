@@ -950,6 +950,30 @@ EBAY_LISTING_API_SHADOW = _shadow_reads(os.getenv("EBAY_LISTING_API_SHADOW", "")
 # unknown 7): past the cap a comparison is skipped and counted, never queued.
 EBAY_LISTING_API_SHADOW_PER_MINUTE = max(0, _env_int("EBAY_LISTING_API_SHADOW_PER_MINUTE", 30))
 
+# Which listing writes the Listing API MAKES, in place of Trading
+# (services/listing_api_route, PB-13 step 5). Unlike the shadow above, the
+# answer is the one the app uses: a listing can't be ended twice to compare.
+# A comma list of "end" and "edit", turned on in that order; there is no
+# "all". Empty (the default) leaves every write on Trading. Only a seller
+# whose connection asked for sell.listing is moved; everyone else, and any
+# call the Listing API refuses or can't be asked, goes to Trading as before.
+# Turn one on only after the "listing" shadow read agrees, which shows the
+# Listing API knows the listings by the item ids the app stores.
+EBAY_LISTING_API_WRITE_NAMES = ("end", "edit")
+
+
+def _listing_api_writes(raw: str) -> frozenset:
+    names = {w.strip().lower() for w in (raw or "").split(",") if w.strip()}
+    unknown = sorted(names - set(EBAY_LISTING_API_WRITE_NAMES))
+    if unknown:
+        log.warning("EBAY_LISTING_API_WRITES names writes this app can't move "
+                    "(%s); it knows %s", ", ".join(unknown),
+                    ", ".join(EBAY_LISTING_API_WRITE_NAMES))
+    return frozenset(names & set(EBAY_LISTING_API_WRITE_NAMES))
+
+
+EBAY_LISTING_API_WRITES = _listing_api_writes(os.getenv("EBAY_LISTING_API_WRITES", ""))
+
 
 # Whether the pre-publish checklist BLOCKS a revise of an already-live listing,
 # or only reports what it would have blocked. A relist is always blocked on —
