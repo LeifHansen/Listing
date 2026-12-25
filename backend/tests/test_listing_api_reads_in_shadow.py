@@ -161,7 +161,7 @@ def test_the_read_only_scope_is_enough_to_read(monkeypatch):
 
 
 def test_every_read_has_a_switch_and_a_scope():
-    assert set(shadow.SWITCH.values()) == set(config.EBAY_LISTING_API_SHADOW_READS)
+    assert set(shadow.SWITCH.values()) == set(config.EBAY_LISTING_API_SHADOW_NAMES)
     assert set(shadow.SWITCH) == set(shadow._SCOPES)
 
 

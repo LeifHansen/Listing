@@ -15,10 +15,11 @@ the replacement for the Trading calls the app makes:
   GetBestOffers                    -> sellerNegotiationHistory
   GetStore                         -> the Stores API, getStoreCategories (REST)
 
-**Reads in shadow, writes not wired in.** The reads run beside the Trading
-reads through services/listing_shadow, when config.EBAY_LISTING_API_SHADOW
-names them: Trading's answer is used and this module's is only compared
-with it. Nothing calls the writes yet. Every GraphQL document here is
+**Reads and the pre-publish check in shadow, writes not wired in.** The
+reads and verify_listing run beside their Trading namesakes through
+services/listing_shadow, when config.EBAY_LISTING_API_SHADOW names them:
+Trading's answer is used and this module's is only compared with it.
+Nothing calls the other writes yet. Every GraphQL document here is
 checked against eBay's published schema in the tests
 (tests/data/ebay_listing_api.graphqls); none has been sent to eBay.
 
@@ -91,6 +92,33 @@ _RECONNECT_MESSAGE = (
 _NOT_CONFIGURED_MESSAGE = (
     "eBay's new listing service isn't set up for this server yet, so "
     "nothing was sent.")
+
+
+# Three kinds of TradingError this module tells apart. Every caller that
+# catches TradingError still catches each of them; the shadow check
+# (services/listing_shadow) needs to know which errors are eBay's verdict
+# on a listing and which mean there was none.
+
+class Refused(TradingError):
+    """eBay looked at the request and said no (a ...ValidationError
+    result): a definite answer about the listing, not a failure to get
+    one."""
+
+
+class NotSent(TradingError):
+    """This module refused the request itself, so nothing reached eBay:
+    the endpoint isn't set, or the photos can't go as they are."""
+
+
+class CheckCreatedListing(TradingError):
+    """eBay CREATED a listing for a request marked VALIDATE. Never
+    expected; eBay's schema defaults operationMode to EXECUTE, so it would
+    mean the VALIDATE never arrived. `item_id` is the listing eBay made,
+    which someone has to end."""
+
+    def __init__(self, message: str, item_id: str = "", **kwargs: Any):
+        super().__init__(message, **kwargs)
+        self.item_id = item_id
 
 
 # --- the operations ----------------------------------------------------------
@@ -242,7 +270,7 @@ def _graphql(token: str, operation: str, document: str, variables: dict,
     url = _endpoint()
     if not url:
         # Nothing has been sent, so this is a definite answer.
-        raise TradingError(_NOT_CONFIGURED_MESSAGE)
+        raise NotSent(_NOT_CONFIGURED_MESSAGE)
 
     def _lost(reason: str) -> TradingError:
         if write:
@@ -367,7 +395,7 @@ def _warnings(result: dict, operation: str) -> None:
                      for w in rows)[:400])
 
 
-def _validation_error(result: dict, operation: str) -> TradingError:
+def _validation_error(result: dict, operation: str) -> Refused:
     """TradingError for a ...ValidationError result: eBay looked at the
     request and refused it, so this is a definite answer."""
     violations = [v for v in (result.get("violations") or [])
@@ -390,8 +418,8 @@ def _validation_error(result: dict, operation: str) -> TradingError:
     log.log(logging.INFO if operation == "validate" else logging.WARNING,
             "listing api: %s refused — code=%s violations=%d %s",
             operation, code or "?", len(violations), detail[:300])
-    return TradingError(headline[:300], code=code, detail=detail, said=said,
-                        codes=[c for c in codes if c])
+    return Refused(headline[:300], code=code, detail=detail, said=said,
+                   codes=[c for c in codes if c])
 
 
 def _violation_codes(result: dict) -> set[str]:
@@ -451,12 +479,12 @@ def check_photos(image_urls: Optional[list[str]]) -> list[str]:
     """
     urls = [str(u).strip() for u in (image_urls or []) if str(u or "").strip()][:24]
     if any(urlparse(u).scheme != "https" for u in urls):
-        raise TradingError("eBay only takes photos from secure (https) links. "
-                           "Nothing was sent.")
+        raise NotSent("eBay only takes photos from secure (https) links. "
+                      "Nothing was sent.")
     eps = sum(1 for u in urls if _is_eps(u))
     if 0 < eps < len(urls):
-        raise TradingError("eBay won't take a mix of its own photos and "
-                           "uploaded ones on one listing. Nothing was sent.")
+        raise NotSent("eBay won't take a mix of its own photos and "
+                      "uploaded ones on one listing. Nothing was sent.")
     return urls
 
 
@@ -764,9 +792,16 @@ def verify_listing(token: str, listing: Listing, image_urls: list[str],
         raise _validation_error(out, "validate")
     if out["__typename"] != "CreateListingValidationSuccess":
         # eBay created a listing for a request marked VALIDATE. Never
-        # expected; say so loudly rather than report a check.
-        log.error("listing api: a VALIDATE createListing came back %s",
-                  out["__typename"])
+        # expected; say so loudly, with the listing it made, rather than
+        # report a check.
+        made = str(((out.get("listing") or {}) if isinstance(out.get("listing"), dict)
+                    else {}).get("listingId") or "")
+        log.error("listing api: a VALIDATE createListing came back %s "
+                  "(listing %s)", out["__typename"], made or "none named")
+        if out["__typename"] == "CreateListingSuccess":
+            raise CheckCreatedListing(
+                "eBay created a listing for a check that asked it to create "
+                "nothing.", item_id=made, code=str(out["__typename"]))
         raise TradingError("eBay's listing check answered unexpectedly.",
                            code=str(out["__typename"]))
     _warnings(out, "validate")
@@ -1057,6 +1092,9 @@ READ_SCOPES = {
     "offers": frozenset({OFFER_SCOPE, OFFER_READ_SCOPE}),
     "shelves": frozenset({STORES_SCOPE}),
 }
+# The pre-publish check is a createListing, so it takes the write scope even
+# though it creates nothing: eBay's schema puts sell.listing alone on it.
+CHECK_SCOPES = frozenset({LISTING_SCOPE})
 
 # Fields of the Trading listing dict this API has no field for. Their values
 # here are the Trading defaults, and the comparison leaves them out:

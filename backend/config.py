@@ -919,30 +919,35 @@ if EBAY_LISTING_API_SCOPES:
 # Trading's answer is still the one the app uses, and the second answer is
 # only compared with it, in the background, with the differences logged as
 # listing ids and field names. A comma list of find, listing, store_sync,
-# offers and shelves, or "all". Empty (the default) asks nothing. Only a
-# seller whose connection asked for the scope a read needs is shadowed, so
-# this does nothing until EBAY_LISTING_API_SCOPES is on and sellers have
-# reconnected.
+# offers and shelves, or "all" for every read. Empty (the default) asks
+# nothing. Only a seller whose connection asked for the scope a read needs
+# is shadowed, so this does nothing until EBAY_LISTING_API_SCOPES is on and
+# sellers have reconnected.
 EBAY_LISTING_API_SHADOW_READS = ("find", "listing", "store_sync", "offers", "shelves")
+# And "check": the pre-publish check (PB-13 step 4), a createListing that
+# asks eBay to create nothing. It is a write call, so "all" leaves it out
+# and it is turned on by name ("all,check"): an owner who set "all" for
+# the reads did not choose it.
+EBAY_LISTING_API_SHADOW_NAMES = EBAY_LISTING_API_SHADOW_READS + ("check",)
 
 
 def _shadow_reads(raw: str) -> frozenset:
     names = {w.strip().lower() for w in (raw or "").split(",") if w.strip()}
-    if "all" in names:
-        return frozenset(EBAY_LISTING_API_SHADOW_READS)
-    unknown = sorted(names - set(EBAY_LISTING_API_SHADOW_READS))
+    out = set(EBAY_LISTING_API_SHADOW_READS) if "all" in names else set()
+    names.discard("all")
+    unknown = sorted(names - set(EBAY_LISTING_API_SHADOW_NAMES))
     if unknown:
         log.warning("EBAY_LISTING_API_SHADOW names reads this app doesn't have "
                     "(%s); it knows %s", ", ".join(unknown),
-                    ", ".join(EBAY_LISTING_API_SHADOW_READS))
-    return frozenset(names & set(EBAY_LISTING_API_SHADOW_READS))
+                    ", ".join(EBAY_LISTING_API_SHADOW_NAMES))
+    return frozenset(out | (names & set(EBAY_LISTING_API_SHADOW_NAMES)))
 
 
 EBAY_LISTING_API_SHADOW = _shadow_reads(os.getenv("EBAY_LISTING_API_SHADOW", ""))
-# How many shadow reads this process may send to eBay a minute, all reads
-# together. A store sync asks for every listing one by one, and eBay's call
-# limits for the newer APIs are not known yet (the plan's unknown 7): past
-# the cap a comparison is skipped and counted, never queued.
+# How many shadow calls this process may send to eBay a minute, the reads
+# and the check together. A store sync asks for every listing one by one,
+# and eBay's call limits for the newer APIs are not known yet (the plan's
+# unknown 7): past the cap a comparison is skipped and counted, never queued.
 EBAY_LISTING_API_SHADOW_PER_MINUTE = max(0, _env_int("EBAY_LISTING_API_SHADOW_PER_MINUTE", 30))
 
 

@@ -579,6 +579,13 @@ def test_each_read_asks_for_scopes_ebay_puts_on_its_root(read):
     assert api.READ_SCOPES[read] and api.READ_SCOPES[read] <= ebay
 
 
+def test_the_check_asks_for_the_scope_ebay_puts_on_createListing():
+    """The pre-publish check (PB-13 step 4) is a createListing, so its token
+    needs the write scope even though nothing is created."""
+    assert api.CHECK_SCOPES and api.CHECK_SCOPES <= _scopes("Mutation", "createListing")
+    assert api.CHECK_SCOPES & set(config.EBAY_LISTING_API_SCOPE_LIST)
+
+
 def test_every_read_has_a_scope_the_connect_flow_can_ask_for():
     asked = set(config.EBAY_LISTING_API_SCOPE_LIST)
     for read, scopes in api.READ_SCOPES.items():

@@ -1,4 +1,5 @@
-"""The Listing API's reads, run in shadow beside the Trading reads (PB-13 step 3).
+"""The Listing API's reads and pre-publish check, run in shadow beside
+Trading's (PB-13 steps 3 and 4).
 
 eBay is retiring the Trading API by June 30, 2027. Before any read moves to
 the newer APIs, both are asked the same question and the answers compared,
@@ -25,16 +26,29 @@ failure is logged by its error class and code, not eBay's message. The
 running counts per read are in health(), which /api/admin/diagnostics
 serves.
 
-The reads and their switches (config.EBAY_LISTING_API_SHADOW_READS):
+The reads and their switches (config.EBAY_LISTING_API_SHADOW_NAMES):
 
   find        find_created, item_id_for_created   (publish recovery)
   listing     get_listing, listing_status
   store_sync  active_listing_ids, unsold_listing_ids, sold_sales
   offers      all_pending_offers
   shelves     store_categories
+  check       verify_listing   (step 4; named on its own, "all" leaves it out)
+
+**The check** is createListing with operationMode VALIDATE, which creates
+nothing. Trading's Verify call runs only on a refused publish's diagnosis
+(ebay_account.publish_block_issues) and behind "Ask eBay why", so that is
+when it is shadowed, once per probe. A verdict is compared, accepted or
+refused, and the pair of codes is tallied in health()["check_codes"]
+("240 -> LSTNG_X"): the diagnosis reads Trading's 240 by number, so the
+check can't move until that tally shows what the Listing API answers
+instead. If eBay ever CREATES a listing for one of these checks, the check
+shadow stops in this process until it restarts, and the listing id is
+logged as an error so someone can end it.
 """
 from __future__ import annotations
 
+import copy
 import datetime as _dt
 import hashlib
 import threading
@@ -51,10 +65,11 @@ from . import ebay_trading as trading
 # Each read, by the switch that turns it on.
 SWITCH = {"find": "find", "listing": "listing", "status": "listing",
           "active": "store_sync", "unsold": "store_sync", "sold": "store_sync",
-          "offers": "offers", "shelves": "shelves"}
+          "offers": "offers", "shelves": "shelves", "check": "check"}
 # The scopes a read needs, as eBay puts them on the root it calls. "status"
 # is the same sellerListings call as "listing".
-_SCOPES = {**api.READ_SCOPES, "status": api.READ_SCOPES["listing"]}
+_SCOPES = {**api.READ_SCOPES, "status": api.READ_SCOPES["listing"],
+           "check": api.CHECK_SCOPES}
 
 # How many ids a membership difference names before it only counts.
 _SAMPLE = 5
@@ -141,6 +156,14 @@ def _take() -> bool:
 _COUNTS = ("compared", "same", "different", "failed", "skipped")
 _stats: dict[str, dict[str, int]] = {}
 _last_difference: dict[str, str] = {}
+# "Trading's codes -> the Listing API's codes" for every check compared,
+# "accepted" on a side that took the listing. Codes only. Bounded: past
+# _CHECK_CODES_KEPT pairs a new one is counted under "other".
+_check_codes: dict[str, int] = {}
+_CHECK_CODES_KEPT = 50
+# Why the check shadow stopped, or "". Set once, by a check eBay answered
+# by creating a listing; only a restart clears it.
+_check_stopped = ""
 
 
 def _count(read: str, what: str) -> None:
@@ -162,15 +185,19 @@ def health() -> dict:
             "per_minute": config.EBAY_LISTING_API_SHADOW_PER_MINUTE,
             "counts": {k: dict(v) for k, v in _stats.items()},
             "last_difference": dict(_last_difference),
+            "check_codes": dict(_check_codes),
+            "check_stopped": _check_stopped,
         }
 
 
 def reset() -> None:
     """Forget every count, token and refusal (tests)."""
-    global _in_flight
+    global _in_flight, _check_stopped
     with _lock:
         _stats.clear()
         _last_difference.clear()
+        _check_codes.clear()
+        _check_stopped = ""
         _SCOPES_BY_TOKEN.clear()
         _REFUSED.clear()
         _sent.clear()
@@ -195,6 +222,8 @@ def _submit(read: str, token: str, subject: str, ask: Callable[[], Any],
     global _in_flight
     try:
         if SWITCH[read] not in config.EBAY_LISTING_API_SHADOW or not token:
+            return
+        if read == "check" and _check_stopped:
             return
         if not _can(read, token):
             return
@@ -511,3 +540,97 @@ def shelves(token: str, answer: Any) -> None:
     _submit("shelves", token, "store shelves",
             lambda: api.store_categories(token),
             lambda new: diff_shelves(answer, new))
+
+
+# --- the pre-publish check (step 4) --------------------------------------------------
+
+def _verdict(exc: Optional[BaseException]) -> Optional[tuple]:
+    """Trading's Verify answer as ("accepted", ()) or ("refused", codes), or
+    None when eBay gave no verdict to compare: it couldn't be reached, it
+    asked to wait, or the refusal carries no eBay code (refused before it
+    was sent)."""
+    if exc is None:
+        return ("accepted", ())
+    if not isinstance(exc, trading.TradingError):
+        return None
+    if (getattr(exc, "unreachable", False) or getattr(exc, "outcome_unknown", False)
+            or isinstance(exc, trading.RateLimited)):
+        return None
+    codes = _codes(exc)
+    return ("refused", codes) if codes else None
+
+
+def _codes(exc: BaseException) -> tuple:
+    out: list[str] = []
+    for c in list(getattr(exc, "codes", None) or []) + [getattr(exc, "code", "")]:
+        c = str(c or "").strip()
+        if c and c not in out:
+            out.append(c)
+    return tuple(out)
+
+
+def _side(v: tuple) -> str:
+    if v[0] == "accepted":
+        return "accepted"
+    return "+".join(sorted(v[1])) or "no code"
+
+
+def diff_check(old: tuple, new: tuple) -> list[str]:
+    """Do the two APIs give the listing the same verdict? The codes are
+    tallied either way, and are never expected to match: Trading's are
+    numbers, the Listing API's are names."""
+    pair = f"{_side(old)} -> {_side(new)}"
+    with _lock:
+        if pair not in _check_codes and len(_check_codes) >= _CHECK_CODES_KEPT:
+            pair = "other"
+        _check_codes[pair] = _check_codes.get(pair, 0) + 1
+    if old[0] == new[0]:
+        return []
+    said = {"accepted": "accepted it"}
+    return [f"Trading {said.get(old[0]) or 'refused it (' + _side(old) + ')'}, "
+            f"the Listing API {said.get(new[0]) or 'refused it (' + _side(new) + ')'}"]
+
+
+def _stop_check(item_id: str) -> None:
+    global _check_stopped
+    with _lock:
+        _check_stopped = (f"eBay created listing {item_id or '(id not given)'} "
+                          "for a check that asked it to create nothing")
+    log.error("listing shadow: eBay CREATED listing %s for a pre-publish check "
+              "marked VALIDATE. The check shadow is off in this process until "
+              "it restarts. End that listing on eBay and take \"check\" out "
+              "of EBAY_LISTING_API_SHADOW.", item_id or "(id not given)")
+
+
+def check(token: str, subject: str, listing, image_urls: list, asked: dict,
+          trading_error: Optional[BaseException]) -> None:
+    """After ebay_trading.verify_listing answered: None if eBay would take
+    the listing, or what it raised. `asked` is the keyword arguments it was
+    called with, which the Listing API's check takes too. Never raises."""
+    try:
+        if ("check" not in config.EBAY_LISTING_API_SHADOW or not token
+                or _check_stopped):
+            return
+        old = _verdict(trading_error)
+        if old is None or not _can("check", token):
+            return
+        # Copies: the caller goes on with its listing (the next probe
+        # rewords it) while this one waits for a worker.
+        snap = listing.model_copy(deep=True)
+        photos = list(image_urls or [])
+        kwargs = copy.deepcopy(dict(asked or {}))
+
+        def ask() -> tuple:
+            try:
+                api.verify_listing(token, snap, photos, **kwargs)
+            except api.Refused as exc:
+                return ("refused", _codes(exc))
+            except api.CheckCreatedListing as exc:
+                _stop_check(exc.item_id)
+                raise
+            return ("accepted", ())
+
+        _submit("check", token, subject, ask, lambda new: diff_check(old, new))
+    except Exception as exc:  # noqa: BLE001 - shadow must never reach the caller
+        log.warning("listing shadow: check could not be scheduled (%s)",
+                    type(exc).__name__)

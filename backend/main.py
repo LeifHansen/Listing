@@ -3861,7 +3861,8 @@ def ebay_diagnose_block(req: PublishRequest, request: Request) -> dict:
 
     verify = listing_sync.verifier(
         creds["access_token"],
-        ebay.image_urls_for(session_id, listing, _base_url(request)), creds)
+        ebay.image_urls_for(session_id, listing, _base_url(request)), creds,
+        subject=session_id)
     if verify is None:
         out["ebay"]["verify"] = {
             "ran": False,

@@ -1728,7 +1728,8 @@ def publish_international_shipping(creds: Optional[dict]) -> bool:
 
 
 def verifier(token: str, image_urls: list[str],
-             creds: Optional[dict] = None) -> Optional[Callable[[Listing], None]]:
+             creds: Optional[dict] = None,
+             subject: str = "") -> Optional[Callable[[Listing], None]]:
     """A "would eBay take this?" callable, or None when we can't ask cleanly.
 
     Hands `ebay_account.publish_block_issues` a way to re-put a listing to eBay
@@ -1736,6 +1737,12 @@ def verifier(token: str, image_urls: list[str],
     pinned to the account or to the listing's own words. None when there is no
     saved ship-from ZIP: create_listing refuses without one, and a probe that
     fails on a missing field would answer the wrong question.
+
+    Trading's Verify call answers. Each answer is then handed, with the same
+    arguments, to listing_shadow.check, which asks the Listing API the same
+    question in the background when that is switched on (PB-13 step 4).
+    `subject` names the listing in that comparison's log: an id, never
+    content.
     """
     c = creds or {}
     postal = (c.get("ship_from_postal") or "").strip()
@@ -1772,13 +1779,23 @@ def verifier(token: str, image_urls: list[str],
             sent = use_policies
         else:
             sent = publish_policies(candidate, c)
-        ebay_trading.verify_listing(
-            token, candidate,
-            image_urls if with_photos else [],
-            policies=sent,
-            postal_code=postal, best_offer=best_offer,
-            best_offer_terms=best_offer_terms,
-            international_shipping=international_shipping and with_international)
+        photos = image_urls if with_photos else []
+        asked = {"policies": sent, "postal_code": postal,
+                 "best_offer": best_offer, "best_offer_terms": best_offer_terms,
+                 "international_shipping": (international_shipping
+                                            and with_international)}
+        probe = ", ".join(name for name, on in (
+            ("without policies", not with_policies),
+            ("on other policies", with_policies and use_policies is not None),
+            ("without photos", not with_photos),
+            ("without international", not with_international)) if on)
+        label = (subject or "a listing") + (f" ({probe})" if probe else "")
+        try:
+            ebay_trading.verify_listing(token, candidate, photos, **asked)
+        except Exception as exc:
+            listing_shadow.check(token, label, candidate, photos, asked, exc)
+            raise
+        listing_shadow.check(token, label, candidate, photos, asked, None)
     return verify
 
 

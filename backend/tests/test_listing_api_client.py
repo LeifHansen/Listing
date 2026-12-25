@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -128,6 +129,8 @@ def test_without_an_endpoint_nothing_is_sent_and_the_answer_is_no(monkeypatch):
                            idempotency_key=KEY)
     assert not err.value.outcome_unknown and not err.value.unreachable
     assert "nothing was sent" in str(err.value)
+    # The shadow check tells "never sent" apart from eBay's verdict.
+    assert isinstance(err.value, api.NotSent)
 
 
 @pytest.mark.parametrize("env,override,want", [
@@ -372,8 +375,33 @@ def test_a_dry_run_refusal_is_the_reason(monkeypatch):
     _fake(monkeypatch, _refused(
         "createListing", "CreateListingValidationError", "X",
         [_violation("LSTNG_BAD_CONDITION", "That condition isn't allowed.")]))
-    with pytest.raises(TradingError, match="condition isn't allowed"):
+    with pytest.raises(TradingError, match="condition isn't allowed") as err:
         api.verify_listing("t", _fixed(), URLS, postal_code="97201")
+    # eBay's verdict, not a failure to get one: the shadow check compares it.
+    assert isinstance(err.value, api.Refused)
+    assert err.value.codes == ["X", "LSTNG_BAD_CONDITION"]
+
+
+def test_a_check_ebay_answered_by_creating_a_listing_names_the_listing(
+        monkeypatch, caplog):
+    """eBay's schema defaults operationMode to EXECUTE. Should a check ever
+    come back as a created listing, the error says which one, so it can be
+    ended, and is a TradingError like any other to every caller."""
+    _fake(monkeypatch, _created("555000111222"))
+    with caplog.at_level(logging.ERROR, logger="thryft"):
+        with pytest.raises(api.CheckCreatedListing) as err:
+            api.verify_listing("t", _fixed(), URLS, postal_code="97201")
+    assert isinstance(err.value, TradingError)
+    assert err.value.item_id == "555000111222"
+    assert "555000111222" in caplog.text
+
+
+def test_an_unexpected_check_answer_that_made_nothing_is_only_a_failure(monkeypatch):
+    _fake(monkeypatch, {"data": {"createListing": {
+        "__typename": "SomethingNew", "warnings": []}}})
+    with pytest.raises(TradingError) as err:
+        api.verify_listing("t", _fixed(), URLS, postal_code="97201")
+    assert not isinstance(err.value, (api.CheckCreatedListing, api.Refused))
 
 
 # --- what a create carries, against the Trading create ------------------------------
@@ -557,6 +585,7 @@ def test_a_mix_of_ebay_and_uploaded_photos_is_refused_before_sending(monkeypatch
                            idempotency_key=KEY)
     assert fake.sent == []
     assert not err.value.outcome_unknown
+    assert isinstance(err.value, api.NotSent)
 
 
 def test_photos_all_on_ebay_or_all_uploaded_are_fine():
