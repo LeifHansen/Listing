@@ -59,6 +59,10 @@ class PublishContext:
     base_url: str                # public origin, for building /media image URLs
     uid: Optional[str]           # logged-in user id, None for anonymous flows
     prev_record: dict            # db.get_listing() snapshot at request time ({} if new)
+    # The key this publish is known by in the attempt ledger: the client's
+    # Idempotency-Key, "job:<job id>:<listing id>" for a background job, or
+    # "" to have one made up (services/publish_attempts.client_key_for).
+    attempt_key: str = ""
 
 
 @dataclass
@@ -101,6 +105,12 @@ class PublishOutcome:
     raw: dict = field(default_factory=dict)
     outcome_unknown: bool = False
     state: dict = field(default_factory=dict)
+    # Where the create this publish sent (or found in doubt) stands in the
+    # attempt ledger: "confirmed" | "failed" | "unknown" | "pending", and ""
+    # when no create was involved (a revise, a draft save, no database).
+    # `attempt_id` names the ledger row. See services/publish_attempts.
+    attempt_state: str = ""
+    attempt_id: str = ""
 
 
 @runtime_checkable

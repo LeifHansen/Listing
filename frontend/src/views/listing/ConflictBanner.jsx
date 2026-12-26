@@ -43,7 +43,7 @@ export function ConflictBanner({ conflicts, sessionId, onResolved }) {
   return (
     <div className="rounded-tile bg-warning-soft border border-warning/30 p-4">
       <p className="text-sm text-ink flex gap-2">
-        <AlertTriangle size={16} className="text-warning shrink-0 mt-0.5" aria-hidden />
+        <AlertTriangle size={16} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
         <span>
           <strong>
             {items.length === 1

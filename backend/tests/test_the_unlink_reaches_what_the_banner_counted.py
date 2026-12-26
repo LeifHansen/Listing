@@ -47,7 +47,7 @@ def seller(dbmod, monkeypatch):
     client = TestClient(main.app)
     assert client.post("/api/auth/signup",
                        json={"email": "switch@example.com",
-                             "password": "password123"}).status_code < 400
+                             "password": "a-long-passphrase"}).status_code < 400
     uid = dbmod.get_user_by_email("switch@example.com")["id"]
     monkeypatch.setattr(dbmod, "get_ebay_account",
                         lambda u: {"ebay_username": CONNECTED,

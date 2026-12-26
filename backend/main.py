@@ -26,7 +26,6 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from email.utils import formatdate, parsedate_to_datetime
 from pathlib import Path
 from typing import Optional
 from urllib.parse import quote, urlencode
@@ -63,7 +62,7 @@ from .services import (barcodes, beanie, bg_removal, bulk_actions, claude_ai,
                        ebay_trading, ebay_video, google_lookup, image_import,
                        images, imagesearch, jobstore,
                        listing_export, listing_merge, listing_prompt,
-                       listing_sync, metrics, notifications,
+                       listing_shadow, listing_sync, metrics, notifications,
                        owed_refunds, preflight, pricing,
                        recommender, sale_events, store_category, sync_guard,
                        sync_merge,
@@ -76,6 +75,8 @@ from .services.experts.base import NO_MATCH, Reference
 from .services.experts.art import comps as art_comps
 from .services.experts.art import roster as art_roster
 from .services import crosspost, inventory_mirror
+from .services import listing_writes
+from .services import publish_attempts
 from .services import cutout_api, cutouts
 from .services import etsy as etsy_service
 from .services import deletion_queue
@@ -85,6 +86,12 @@ from .services.background import run_in_background
 from .services.cards import service as card_service
 from .routers import (admin as admin_routes, auth as auth_routes, deps,
                       inbox as inbox_routes, sale_events as sale_event_routes)
+from .routers import connect as connect_routes
+from .services import connect_result
+from .routers import ai_consent as ai_consent_routes
+from .services import ai_guard, body_limit
+from .routers import media as media_routes
+from .services import media_access
 
 
 @asynccontextmanager
@@ -102,6 +109,12 @@ async def _lifespan(_app: FastAPI):
     this body runs at startup, not at import — and keeps each hook's own
     documentation next to the machinery it starts.
     """
+    from .services import lifecycle, vitals
+
+    # First, before anything reads the clean-stop marker: whether the last
+    # process stopped on purpose is what tells a deploy from a crash (and a
+    # run of crashes is the restart loop monitoring could not see).
+    vitals.note_boot()
     _warm_models()
     _adopt_job_mirrors()
     # Erasures an earlier process promised and did not finish. Started here
@@ -114,17 +127,49 @@ async def _lifespan(_app: FastAPI):
     # deletion backlog above: the obligation outlived the process, so the next
     # one settles it.
     deps.in_background(_settle_owed_refunds, what="owed refunds")
+    # How old the oldest owed erasure and refund are, for /api/ready, kept
+    # current off the request path.
+    vitals.start()
+    # An eBay publish runs under its listing's publish lock, in code this does
+    # not wrap. Watched, the shutdown waits for it as it does for a drafting
+    # item, and the operator's diagnostics list it, so a merge can wait too.
+    lifecycle.watch("publish", lifecycle.ebay_publishes_under_way)
+    # Know about a stop the moment it is asked for, not after the drain: the
+    # clean-stop marker goes down then (so a kill mid-drain still finds it),
+    # and a drafting batch starts no new item. A no-op off the main thread
+    # (the test client) or under a server that kept the default handler.
+    lifecycle.install_signal_hook(jobstore.note_clean_stop)
     yield
+    # A stop on purpose: the jobs still running were not ended by anything
+    # wrong with them, and the next boot must not count this restart against
+    # their resume budget (see _resume_interrupted_batches).
+    jobstore.note_clean_stop()
     # The error writer is a daemon thread, so the failures still queued when
     # the process stops -- the last seconds before a deploy or a restart, often
     # the ones worth reading -- died with it. errorlog.flush() drains them on
     # the way out; bounded, because Fly gives a stopping machine seconds and a
     # slow database must not hold up the release replacing it.
-    if errorlog.writer_started():
-        try:
-            await asyncio.wait_for(run_in_threadpool(errorlog.flush), timeout=3)
-        except Exception as exc:  # noqa: BLE001 - never block shutdown
-            log.info("errorlog: shutdown flush incomplete: %s", exc)
+    async def _flush() -> None:
+        if errorlog.writer_started():
+            try:
+                await asyncio.wait_for(run_in_threadpool(errorlog.flush),
+                                       timeout=3)
+            except Exception as exc:  # noqa: BLE001 - never block shutdown
+                log.info("errorlog: shutdown flush incomplete: %s", exc)
+
+    await _flush()
+    # Then the work still in flight on threads of its own (the server has
+    # already waited for its requests): a drafting item or a publish half-way
+    # through is worth a few seconds -- bounded, see lifecycle.SHUTDOWN_GRACE_S.
+    busy = bool(lifecycle.in_flight())
+    left = await lifecycle.settle(lifecycle.SHUTDOWN_GRACE_S)
+    if left:
+        log.warning("shutdown: %d unit(s) of work still running after %.0fs, "
+                    "cut off by the stop: %s", len(left),
+                    lifecycle.SHUTDOWN_GRACE_S,
+                    "; ".join(f"{w['kind']} {w['label']}" for w in left[:10]))
+    if busy:
+        await _flush()  # what the finished work had to say on its way out
 
 
 # No /docs, /redoc or /openapi.json: the schema enumerates every admin and
@@ -133,30 +178,42 @@ async def _lifespan(_app: FastAPI):
 app = FastAPI(title="Thryft Shop", lifespan=_lifespan,
               docs_url=None, redoc_url=None, openapi_url=None)
 
+# The response headers the app shells may READ. X-Request-Id first: without
+# it a crash reported from the native app would carry no reference and could
+# not be joined to the request that caused it. The three that follow are the
+# CSV export's: the filename it should be saved under, and whether the store
+# was bigger than one download may carry — a warning the native app would
+# otherwise be unable to see, leaving a short file looking like a whole one.
+#
+# X-Source-Sha256 is the photo studio's: which exact bytes a background mask
+# was computed from, so a cutout made on the device is never pasted onto a
+# photo that changed in the meantime (see /api/image/file).
+#
+# Retry-After is on every refusal that says when to come back (the AI gate,
+# the upload throttle, the login limiter); the app waits that long.
+#
+# _unhandled below sends the same list on a crash, which no middleware sees.
+_EXPOSED_HEADERS = ("X-Request-Id", "Content-Disposition", "X-Export-Total",
+                    "X-Export-Truncated", "X-Source-Sha256", "X-Photo-Kind",
+                    "Retry-After")
+
 # The iOS/Android shell bundles the web build (guideline 4.2 forbids a bare
 # remote-webview app), so its pages live on capacitor://localhost and call
 # this API cross-origin with a Bearer token. Only those app origins are
-# allowed; no credentials mode, since the shell never uses the cookie.
+# allowed (auth.native_origins); no credentials mode, since the shell never
+# uses the cookie.
+#
+# Request intake first (services/body_limit): the body ceilings, the upload
+# throttles and the header-only half of the AI gate, decided before a body is
+# read. Added before CORS so it sits inside it: its refusals carry the CORS,
+# security and request-id headers like every other answer.
+app.add_middleware(body_limit.BodyLimit, deps=deps)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[config.NATIVE_APP_ORIGIN, "capacitor://localhost",
-                   "https://localhost", "http://localhost"],
+    allow_origins=list(auth.native_origins()),
     allow_methods=["*"],
     allow_headers=["*"],
-    # Without this the Capacitor shell cannot READ the header, so a crash
-    # reported from the native app would carry no reference and could not be
-    # joined to the request that caused it. The three that follow are the CSV
-    # export's: the filename it should be saved under, and whether the store
-    # was bigger than one download may carry — a warning the native app would
-    # otherwise be unable to see, leaving a short file looking like a whole
-    # one.
-    #
-    # X-Source-Sha256 is the photo studio's: which exact bytes a background
-    # mask was computed from, so a cutout made on the device is never pasted
-    # onto a photo that changed in the meantime (see /api/image/file).
-    expose_headers=["X-Request-Id", "Content-Disposition",
-                    "X-Export-Total", "X-Export-Truncated", "X-Source-Sha256",
-                    "X-Photo-Kind"],
+    expose_headers=list(_EXPOSED_HEADERS),
     max_age=86400,
 )
 
@@ -239,8 +296,12 @@ def build_csp(index_html: Path) -> str:
         "default-src 'self'",
         script_src,
         *(("worker-src 'self'",) if wasm else ()),
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-        "font-src 'self' https://fonts.gstatic.com data:",
+        # The two typefaces are served from this origin (frontend/public/
+        # fonts), so neither directive names anyone else. They used to allow
+        # Google's font hosts; an allowance nobody needs is only ever of use
+        # to an injected stylesheet.
+        "style-src 'self' 'unsafe-inline'",
+        "font-src 'self' data:",
         "img-src 'self' https: data: blob:",
         # Listing videos. Without this they fall back to default-src 'self',
         # which blocks the two places a video is ever played from: the R2
@@ -282,6 +343,59 @@ _SECURITY_HEADERS = {
     "Permissions-Policy": ("camera=(self), microphone=(), geolocation=(), "
                            "payment=(), usb=(), interest-cohort=()"),
 }
+
+
+# Methods that change nothing here. Every marketplace's OAuth callback is one
+# of them (a top-level GET navigation back from the marketplace), and so is
+# every CORS preflight.
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+CROSS_SITE_REFUSED = ("This request came from a page that isn't Thryft Shop, "
+                      "so it was refused. Reload Thryft Shop and try again.")
+
+
+def _from_this_app(request: Request, origin: str) -> bool:
+    """Is `origin` one of this app's own pages?
+
+    The request's own host (whatever it was addressed to, on http or https:
+    a page served by this server, the Vite dev proxy, a self-hosted domain),
+    APP_ORIGINS (production's two hostnames) or an app shell. A browser sets
+    Origin and Host itself; a page cannot claim another site's."""
+    if origin in config.APP_ORIGINS or origin in auth.native_origins():
+        return True
+    scheme, _, host = origin.partition("://")
+    return (scheme in ("http", "https") and bool(host)
+            and host.lower() == request.headers.get("host", "").lower())
+
+
+@app.middleware("http")
+async def _refuse_cross_site_writes(request: Request, call_next):
+    """A write carried by the session cookie must come from this app's pages.
+
+    SameSite=Lax keeps an unrelated site's POST from carrying the cookie, but
+    a page on any host under the same registrable domain is the same SITE and
+    its POST does carry it -- the marketing site is on thryftshop.com. A form
+    or a body-less fetch from there could sign the seller out everywhere or
+    spend a connect ticket. So: a request with a method that can change
+    something, carrying the cookie and an Origin header, must come from
+    _from_this_app, or it is refused before any route runs.
+
+    Untouched, each pinned by test_a_cross_site_post_is_refused.py:
+    - GET, HEAD and OPTIONS: reads, preflights, OAuth callbacks;
+    - no session cookie: Bearer sessions (the app shells), the Stripe and
+      eBay webhooks (server to server), anonymous calls;
+    - no Origin header: not a browser, which sends one on every POST.
+
+    Registered before _security_headers, so that middleware wraps this one
+    and the refusal carries the same headers as every other answer."""
+    if (request.method not in _SAFE_METHODS
+            and auth.COOKIE_NAME in request.cookies):
+        origin = request.headers.get("origin")
+        if origin is not None and not _from_this_app(request, origin):
+            log.info("refused a cross-site %s %s from origin %.80r",
+                     request.method, request.url.path, origin)
+            return JSONResponse(status_code=403,
+                                content={"detail": CROSS_SITE_REFUSED})
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -457,6 +571,15 @@ async def _unhandled(request: Request, exc: Exception):
     for name, value in _SECURITY_HEADERS.items():
         response.headers.setdefault(name, value)
     response.headers.setdefault("X-Request-Id", reference)
+    # And the CORS ones, for the same reason. The app shells are this API's
+    # only cross-origin callers; without these the WebView reports the crash
+    # as a network failure and the reference above never reaches the seller
+    # it was written for.
+    origin = request.headers.get("origin")
+    if origin and origin in auth.native_origins():
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Expose-Headers"] = ", ".join(_EXPOSED_HEADERS)
+        response.headers.add_vary_header("Origin")
     return response
 
 
@@ -519,11 +642,17 @@ async def _cache_headers(request: Request, call_next):
     """Cache policy: index.html must always revalidate so a deploy is visible
     on the next load, while Vite's content-hashed /assets/ bundles are immutable
     and can cache forever; /media images are content-stable, so let browsers
-    keep them a bit (the UI cache-busts edited photos with ?v=)."""
+    keep them a bit (the UI cache-busts edited photos with ?v=).
+
+    /fonts/ is immutable for the other reason a URL can be: its directory is
+    versioned by hand (frontend/public/fonts/v1), and a changed font ships as
+    v2. Without this the faces fell under the "ask first" rule at the bottom,
+    which for a font means a moment of fallback type on every single load
+    while the browser waits to be told nothing changed."""
     response = await call_next(request)
     path = request.url.path
     ctype = response.headers.get("content-type", "")
-    if path.startswith("/assets/"):
+    if path.startswith(("/assets/", "/fonts/")):
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     elif path.startswith("/media/"):
         # "no-cache" is NOT "don't cache" — it is "cache it, but ask before
@@ -722,6 +851,14 @@ def _offload_to_r2(max_age_seconds: int, budget: int = 4000,
                     continue
                 for p in sub.iterdir():
                     if checked >= budget:  # bounded work per pass
+                        return freed
+                    if not objstore.reachable():
+                        # The bucket has failed a run of calls and is being
+                        # given a rest. Asking it about the rest of the
+                        # volume would be thousands of refusals (and a
+                        # warning for each upload); the next pass resumes.
+                        log.info("reclaim: object storage is not answering; "
+                                 "offload stops for this pass")
                         return freed
                     try:
                         if not p.is_file() or p.stat().st_mtime > cutoff:
@@ -951,6 +1088,10 @@ async def health() -> dict:
         "identify_provider": config.identify_provider(),
         "ebay_configured": config.ebay_ready(),
         "taxonomy_configured": config.taxonomy_ready(),
+        # Whether "Forgot password?" can mail a link, so the login screen
+        # offers only what works. Capability; the reasons stay in the admin
+        # diagnostics (mail_missing).
+        "account_recovery": config.mail_status()["configured"],
         # The card scanner's capabilities, read by the card panel so it can
         # say why a certificate was not looked up. Whether a lookup is
         # POSSIBLE here, never the token, its status or anything PSA said;
@@ -965,6 +1106,11 @@ async def health() -> dict:
         # measures against rather than a hardcoded month that drifts the day
         # an operator changes it. It names no secret and no variable.
         "ended_grace_days": listing_sync.ENDED_GRACE_DAYS,
+        # PATCH /api/listings/{id} takes `_base`, the value the client
+        # believes is stored for each field it changes, and reports a field
+        # that moved instead of writing over it (listing_writes.base_conflicts).
+        # A capability the editor reads before it sends the key.
+        "patch_base": True,
     }
 
 
@@ -1033,7 +1179,7 @@ async def client_error(request: Request) -> dict:
     except (TypeError, ValueError):
         return ok
 
-    ip = deps.client_ip(request)
+    ip = deps.limit_client(request)
     if not ratelimit.check(f"clienterr:{ip}",
                            max_attempts=config.CLIENT_ERROR_MAX_PER_WINDOW):
         return ok
@@ -1138,14 +1284,31 @@ def ready(response: Response) -> dict:
         # that were all set. This stays true through the latch; `degraded`
         # below owns that case.
         "configured": config.r2_configured(),
-        # The latch is tripped right now: photos are not reaching the bucket.
-        "degraded": objstore.last_error() is not None,
+        # Photos are not reaching the bucket right now: the boot-time check
+        # latched it off, or a bucket that started fine has since failed a
+        # run of calls or refused a run of writes (objstore's runtime health).
+        "degraded": (objstore.last_error() is not None
+                     or objstore.runtime_degraded()),
     }
     ok = all(checks.values())
     if not ok:
         response.status_code = 503
+    # What else the health-watch alarm reads, also outside `checks`: none of
+    # it means "send no work here". Read from memory -- the backlog ages are
+    # computed off the request path (services/vitals) -- so this adds no
+    # database call to the probe.
+    from .services import vitals
+
     return {"ready": ok, "checks": checks, "disk_free_mb": free_mb,
-            "object_storage": objstore_state, "image_engine": engine}
+            "object_storage": objstore_state, "image_engine": engine,
+            # An erasure somebody asked for, or money a seller is owed, still
+            # waiting after a day: stuck, not busy.
+            "backlog": vitals.backlog_flags(),
+            # A process that just started, and how many times in the last day
+            # one started after a stop nobody asked for (a crash, or a kill
+            # for memory): the restart loop.
+            "uptime_s": vitals.uptime_s(),
+            "restarts": {"unclean_24h": vitals.restarts()["unclean_24h"]}}
 
 
 def _category_query(listing) -> str:
@@ -1277,10 +1440,12 @@ def _store_categories(uid: str, token: str,
             return hit[1]
     try:
         cats = ebay_trading.store_categories(token)
-    except ebay_trading.NoStore:
+    except ebay_trading.NoStore as exc:
+        listing_shadow.shelves(token, exc)
         with _STORE_CATS_LOCK:
             _STORE_CATS[uid] = (now, None)
         raise
+    listing_shadow.shelves(token, cats)
     with _STORE_CATS_LOCK:
         if len(_STORE_CATS) > 500:      # tiny bound; a clear costs one call
             _STORE_CATS.clear()
@@ -2147,14 +2312,20 @@ def _purge_session_images_best_effort(session_id: str) -> None:
         log.warning("cleanup: image purge failed for %s: %s", session_id, exc)
 
 
-def _finish_pending_deletions() -> dict:
+def _finish_pending_deletions(force: bool = False) -> dict:
     """Carry out erasures an earlier run promised and did not finish.
 
     Both halves — a seller's deleted photos and an acknowledged eBay
     account-deletion notice — record what is owed BEFORE doing the work, so
     that a crash in between is recoverable. Nothing was reading those records
     back. This is what reads them.
+
+    An erasure that failed waits before its next try. `force` skips the wait
+    for every row: boot (a deploy is often the fix they were waiting for) and
+    the operator's "run now" both mean "try everything".
     """
+    if force:
+        deletion_queue.make_everything_due()
     return deletion_queue.run_pending(purge_media=_purge_session_images)
 
 
@@ -2175,6 +2346,7 @@ def _settle_owed_refunds() -> int:
 # were defined so they keep their place in the route order.
 
 app.include_router(auth_routes.router)
+app.include_router(connect_routes.router)
 
 
 # --- AI tokens (monetization) ----------------------------------------------
@@ -2183,8 +2355,15 @@ app.include_router(auth_routes.router)
 def tokens_status(request: Request) -> dict:
     """Balance, feature costs, packs, and the next free reset — everything the
     balance chip and the buy dialog render. Anonymous callers get the catalog
-    without a balance."""
-    return tokens.status(deps.uid(request))
+    without a balance.
+
+    A store build of the app gets no packs and no payment method unless the
+    owner has named its platform (config.NATIVE_TOKEN_SALES): an approved
+    binary shows whatever this lists, so the server, not the binary, is what
+    keeps prices away from a build that must not sell. The website's answer
+    is unchanged."""
+    may_buy = tokens.may_sell_to(request.headers.get("origin", ""))
+    return tokens.status(deps.uid(request), may_buy=may_buy)
 
 
 @app.get("/api/tokens/history")
@@ -2198,6 +2377,14 @@ def tokens_history(request: Request) -> dict:
 @app.post("/api/tokens/checkout")
 def tokens_checkout(request: Request, payload: dict) -> dict:
     """Start a Stripe Checkout for a token pack; returns the payment URL."""
+    # Before anything else, the app shell's answer: a build that must not
+    # sell is refused whatever billing says, so not even "billing isn't
+    # enabled" reaches it. Only a stale catalog or a hand-made request gets
+    # here -- the catalog this build was served had no packs in it.
+    if not tokens.may_sell_to(request.headers.get("origin", "")):
+        return JSONResponse(status_code=403, content={
+            "code": "purchase_unavailable",
+            "detail": "That isn't available in the app."})
     if not tokens.enabled():
         raise HTTPException(400, "Token billing isn't enabled on this server.")
     uid = deps.uid(request)
@@ -2291,6 +2478,8 @@ def account_summary(request: Request) -> dict:
     give, so an unreachable database is reported as unknown, not as zero --
     both when db_status says it is down and when the read itself fails.
     """
+    from .services import workload
+
     user = deps.signed_in_user(request)
     counted = db.db_status().get("connected", False)
     # Counted in SQL, not measured off a page. These used to be
@@ -2317,6 +2506,9 @@ def account_summary(request: Request) -> dict:
         "listings": total,
         "live_listings": live,
         "ebay_connected": bool((db.get_ebay_account(user["id"]) or {}).get("refresh_token")),
+        # What the account keeps against its limits (listings, videos), or
+        # null when it could not be counted -- unknown, never zero.
+        "storage": workload.account_usage(user["id"]) if counted else None,
     }
 
 
@@ -2361,6 +2553,12 @@ def account_delete(request: Request, response: Response, payload: dict) -> dict:
             503, "Couldn't delete your account just now — nothing was changed. "
                  "Please try again in a moment.")
 
+    # What the volume holds about the account outside the database: its job
+    # records (a running one is stopped) and refunds no ledger can pay now.
+    # Both are local and quick, and neither raises.
+    jobstore.forget_user(uid)
+    owed_refunds.forget_user(uid)
+
     # Photos last, and only after the rows are really gone: one background
     # sweep for the whole account (a thread per listing would spawn thousands
     # on a synced store and exhaust the 1GB machine), so a slow R2 delete never
@@ -2387,7 +2585,10 @@ def account_delete(request: Request, response: Response, payload: dict) -> dict:
 
 
 EBAY_NONCE_COOKIE = "ebay_oauth_nonce"
-NATIVE_RETURN_COOKIE = "thryft_oauth_return"  # "app" when the flow started in the shell
+# How a flow that started in the shell goes home: "app" (installed builds,
+# whose connect runs in the app's own webview) or "link" (the system browser
+# and the app's URL scheme). Absent for the website.
+NATIVE_RETURN_COOKIE = "thryft_oauth_return"
 RETURN_ORIGIN_COOKIE = "thryft_oauth_origin"  # the app origin the flow started on
 
 
@@ -2396,9 +2597,13 @@ def connect_ticket(request: Request) -> dict:
     """A 60-second single-purpose credential for starting an OAuth connect
     flow from the native shell, where the connect NAVIGATION can carry
     neither the Bearer header nor the cross-origin session cookie. Scoped so
-    a leaked URL is useless for anything but opening a connect screen."""
+    a leaked URL is useless for anything but opening a connect screen.
+
+    `return_by_link` says this server understands `return=link` on the
+    connect routes (see _finish_connect): an app that finds it missing is
+    talking to a server that predates it, and keeps the in-webview flow."""
     uid = deps.signed_in_uid(request)
-    return {"ticket": auth.make_ticket(uid, "connect")}
+    return {"ticket": auth.make_ticket(uid, "connect"), "return_by_link": True}
 
 
 # --- the confirmation a ticket-started connect stops at ----------------------
@@ -2426,19 +2631,78 @@ CONNECT_CONFIRM_TTL = 600
 
 def _connect_identity(request: Request, ticket: str,
                       confirm: str) -> tuple[Optional[str], str]:
-    """(uid, how) for a connect request; `how` is "session", "ticket",
-    "confirmed", or "" when nobody could be identified."""
-    uid = deps.uid(request)
-    if uid:
-        return uid, "session"
+    """(uid, how) for a connect request.
+
+    `how` is "confirmed" (the confirm page's own Continue link), "ticket" (a
+    ticket this browser's session does not already vouch for), "session", or
+    "" when nothing named anyone. uid is None when what was offered did not
+    verify.
+
+    The account a flow is FOR is the one the app (or the second-hostname hop)
+    named, so a ticket outranks whatever session this browser holds. On
+    Android a Custom Tab shares Chrome's cookies, so the browser a connect
+    opens in may well be signed in to the website as somebody else; that
+    session used to win silently, attaching the store to the wrong account.
+    A session now only skips the confirm page when it names the ticket's own
+    account. Nor does it stand in for a ticket that failed to verify: that
+    ticket named somebody, and the seller is told it has expired rather than
+    connected to whoever this browser happens to be signed in as.
+    """
     if confirm:
         nonce = request.cookies.get(CONNECT_CONFIRM_COOKIE, "")
         if not nonce:
             return None, "confirmed"
         return auth.verify_ticket(confirm, f"connect-confirm:{nonce}"), "confirmed"
     if ticket:
-        return auth.verify_ticket(ticket, "connect"), "ticket"
-    return None, ""
+        named = auth.verify_ticket(ticket, "connect")
+        if named and named == deps.uid(request):
+            return named, "session"
+        return named, "ticket"
+    uid = deps.uid(request)
+    return (uid, "session") if uid else (None, "")
+
+
+def _connect_account_live(uid: str) -> bool:
+    """Whether `uid` is an account a marketplace account may join: it exists
+    and is not disabled. A ticket or a signed state outlives neither -- and
+    ebay_accounts.user_id has no foreign key, so a connect for an id that is
+    not a user would otherwise write a row for nobody. Raises
+    StorageUnavailable when the lookup could not run."""
+    user = db.get_user_by_id(uid)
+    return bool(user) and not user.get("disabled_at")
+
+
+def _ebay_store_held_elsewhere(uid: str, ebay_user_id: str) -> bool:
+    """With EBAY_ONE_LOGIN_PER_STORE on: is this eBay account (by eBay's
+    immutable user id) already connected to a Thryft Shop login other than
+    `uid`? Never, with the switch off (today's behaviour), and never for an
+    identity eBay would not tell us: there is nothing to compare. Raises
+    StorageUnavailable when the lookup could not run, so the connect saves
+    nothing rather than letting through the one it was asked to stop.
+
+    Connected means what it means everywhere else in the app: the link is
+    live. Disconnecting blanks the token but keeps the eBay user id on the
+    row, so that reconnecting the same store restores its preferences; a
+    login that has let the store go does not still hold it."""
+    ebay_user_id = (ebay_user_id or "").strip()
+    if not config.EBAY_ONE_LOGIN_PER_STORE or not ebay_user_id:
+        return False
+    holders = db.find_users_by_ebay_user_id(ebay_user_id)
+    if holders is db.UNAVAILABLE:
+        raise db.StorageUnavailable("could not look up who holds this eBay account")
+    return any(holder != uid
+               and (db.get_ebay_account(holder) or {}).get("refresh_token")
+               for holder in holders)
+
+
+def _browser_account(request: Request) -> Optional[dict]:
+    """The Thryft account this browser is signed in to here, if any. Only
+    ever used to SAY something (that it differs from the flow's account), so
+    a lookup that cannot run is treated as no session."""
+    try:
+        return auth.current_user(request)
+    except db.StorageUnavailable:
+        return None
 
 
 def _masked_email(email: str) -> str:
@@ -2474,27 +2738,44 @@ def _connect_page(title: str, body: str, actions: str,
 def _confirm_connect_page(request: Request, uid: str, label: str, path: str,
                           native: str, return_to: str) -> HTMLResponse:
     """Ask before a ticket-started flow goes on to the marketplace, naming the
-    Thryft account the marketplace account is about to be attached to."""
-    who = _masked_email((db.get_user_by_id(uid) or {}).get("email") or "")
+    Thryft account the marketplace account is about to be attached to -- and,
+    when this browser is signed in here as somebody else, saying so."""
+    user = db.get_user_by_id(uid)
+    if not user or user.get("disabled_at"):
+        # A ticket outlives the account it names. There is nobody for the
+        # marketplace account to join, so there is nothing to confirm.
+        log.warning("connect: ticket for an account that is gone or disabled")
+        return _connect_unavailable(request, label, native, return_to)
+    who = _masked_email(user.get("email") or "")
     nonce = secrets.token_urlsafe(24)
     params = {"confirm": auth.make_ticket(uid, f"connect-confirm:{nonce}",
                                           ttl_seconds=CONNECT_CONFIRM_TTL)}
     if _truthy(native):
         params["native"] = "1"
+    if _connect_mode(request, native) == "link":
+        params["return"] = "link"
     origin = (return_to or "").strip().rstrip("/")
     if origin and config.oauth_return_ok(origin):
         params["return_to"] = origin
     go = html_lib.escape(f"{path}?{urlencode(params)}")
-    back = html_lib.escape(f"{config.NATIVE_APP_ORIGIN}/" if _truthy(native) else "/")
+    back = html_lib.escape(_connect_back(request, native, return_to))
     name = html_lib.escape(label)
     account = (f"<strong>{html_lib.escape(who)}</strong>" if who
                else "<strong>the Thryft Shop account that sent you here</strong>")
+    elsewhere = ""
+    browser = _browser_account(request)
+    if browser and browser.get("id") != uid:
+        shown = _masked_email(browser.get("email") or "")
+        signed_in = (f"<strong>{html_lib.escape(shown)}</strong>" if shown
+                     else "a different account")
+        elsewhere = (f'\n<p style="margin:12px 0 0;line-height:1.5">This browser is signed in to Thryft Shop as {signed_in}. '
+                     f"The {name} account you approve will join {account}, not that one.</p>")
     button = ("display:inline-block;padding:12px 20px;border-radius:10px;"
               "text-decoration:none;font-weight:600")
     resp = _connect_page(
         f"Connect {label} to this account?",
         f"""<p style="margin:0 0 12px;line-height:1.5">You're about to connect your {name} account to the Thryft Shop account {account}. Whoever uses that Thryft Shop account will be able to list, change and end items on the {name} account you approve.</p>
-<p style="margin:0;line-height:1.5">If that isn't your account, stop here and close this page. Someone may have sent you this link to take over your {name} listings.</p>""",
+<p style="margin:0;line-height:1.5">If that isn't your account, stop here and close this page. Someone may have sent you this link to take over your {name} listings.</p>{elsewhere}""",
         f'<a href="{go}" style="{button};background:#2563eb;color:#fff">Continue to {name}</a>'
         f'<a href="{back}" style="{button};color:#334155;border:1px solid #cbd5e1">Cancel</a>')
     resp.set_cookie(CONNECT_CONFIRM_COOKIE, nonce, max_age=CONNECT_CONFIRM_TTL,
@@ -2503,15 +2784,131 @@ def _confirm_connect_page(request: Request, uid: str, label: str, path: str,
     return resp
 
 
-def _connect_confirm_refused(label: str, native: str) -> HTMLResponse:
+def _connect_mode(request: Request, native: str) -> str:
+    """How a connect being STARTED will hand the seller back: "link" (the
+    app, from the system browser, by its URL scheme), "app" (installed
+    builds: the app's own webview, by NATIVE_APP_ORIGIN) or "" (the
+    website). `return=link` is a parameter of its own because `native` was
+    only ever read as a yes/no (_truthy), so a new value of it would have
+    meant "no" to the server an installed build already talks to."""
+    if request.query_params.get("return", "") == "link":
+        return "link"
+    return "app" if _truthy(native) else ""
+
+
+# Capacitor's Android origin, for an installed Android build (_app_origin).
+_ANDROID_APP_ORIGIN = "https://localhost"
+
+
+def _app_origin(request: Request) -> str:
+    """The origin an installed build's own webview is sent back to ("app"
+    mode: the whole connect runs inside that webview).
+
+    NATIVE_APP_ORIGIN is one value for two platforms, and its default is
+    iOS's capacitor://localhost, which nothing on Android can open: Android
+    builds were left on the callback page with the store connected and no
+    way back (OA-02). The request comes from that same webview, so Android's
+    own WebView (the "; wv)" its user agent carries, which Chrome and Custom
+    Tabs do not) goes to Android's origin -- NATIVE_APP_ORIGIN itself when
+    that is already an Android one. Everything else gets NATIVE_APP_ORIGIN,
+    as before. Builds that return by link never come here."""
+    origin = config.NATIVE_APP_ORIGIN
+    agent = request.headers.get("user-agent", "")
+    if ("Android" in agent and "; wv)" in agent
+            and config.app_shell_platform(origin) != "android"):
+        return _ANDROID_APP_ORIGIN
+    return origin
+
+
+def _connect_back_to(request: Request, mode: str, return_to: str = "") -> str:
+    """Where a page in a connect's own tab sends the seller back to: the app
+    by its URL scheme (no note: nothing happened that the app must be told),
+    the installed app's own origin, or the website they came from."""
+    if mode == "link":
+        return connect_result.link()
+    if mode == "app":
+        return f"{_app_origin(request)}/"
+    origin = (return_to or "").strip().rstrip("/")
+    return f"{origin}/" if origin and config.oauth_return_ok(origin) else "/"
+
+
+def _connect_back(request: Request, native: str, return_to: str = "") -> str:
+    """_connect_back_to for a connect being started, from its own request."""
+    return _connect_back_to(request, _connect_mode(request, native), return_to)
+
+
+def _connect_stop(title: str, sentence: str, back: str,
+                  status: int) -> HTMLResponse:
+    """A connect that cannot go on, said on a page with a way back -- never a
+    JSON body, which is all a seller would see of it in the flow's own
+    browser tab, with no way out but closing it."""
+    return _connect_page(
+        title,
+        f'<p style="margin:0;line-height:1.5">{html_lib.escape(sentence)}</p>',
+        f'<a href="{html_lib.escape(back)}" style="display:inline-block;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:600;background:#2563eb;color:#fff">Back to Thryft Shop</a>',
+        status=status)
+
+
+def _connect_confirm_refused(request: Request, label: str, native: str,
+                             return_to: str = "") -> HTMLResponse:
     """A confirm link that did not come from this browser's own confirmation
     page, or came from it too long ago. Never a reason to go on to eBay."""
-    back = html_lib.escape(f"{config.NATIVE_APP_ORIGIN}/" if _truthy(native) else "/")
-    return _connect_page(
+    return _connect_stop(
         "This link can't be used",
-        f'<p style="margin:0;line-height:1.5">It has expired, or it was opened from somewhere other than the page that asked you to confirm. Go back to Thryft Shop and press Connect {html_lib.escape(label)} again.</p>',
-        f'<a href="{back}" style="display:inline-block;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:600;background:#2563eb;color:#fff">Back to Thryft Shop</a>',
-        status=403)
+        "It has expired, or it was opened from somewhere other than the page "
+        f"that asked you to confirm. Go back to Thryft Shop and press Connect "
+        f"{label} again.",
+        _connect_back(request, native, return_to), 403)
+
+
+def _connect_unavailable(request: Request, label: str, native: str,
+                         return_to: str = "") -> HTMLResponse:
+    """A ticket or confirm link for an account that no longer exists or was
+    disabled."""
+    return _connect_stop(
+        "This link can't be used",
+        "The Thryft Shop account it was made for isn't available any more, so "
+        f"there is nothing to connect {label} to.",
+        _connect_back(request, native, return_to), 403)
+
+
+def _connect_refused(request: Request, label: str, how: str, native: str,
+                     return_to: str = "") -> HTMLResponse:
+    """Nobody could be named: a ticket that expired or was mangled, or a
+    browser with neither a ticket nor a session."""
+    if how == "ticket":
+        return _connect_stop(
+            "This link has expired",
+            "Connect links only work for a minute. Go back to Thryft Shop and "
+            f"press Connect {label} again.",
+            _connect_back(request, native, return_to), 401)
+    return _connect_stop(
+        "Sign in first",
+        f"Sign in to Thryft Shop, then press Connect {label} again.",
+        _connect_back(request, native, return_to), 401)
+
+
+def _connect_not_ready(request: Request, label: str, native: str,
+                       return_to: str = "") -> HTMLResponse:
+    """This server has no credentials for the marketplace. Not the seller's
+    to fix, and nothing they can retry; which settings are missing goes to
+    the log, not to them."""
+    return _connect_stop(
+        f"{label} isn't available right now",
+        f"Connecting {label} isn't set up on Thryft Shop at the moment, so "
+        "there's nothing to retry. It will appear in Account settings when "
+        "it is.",
+        _connect_back(request, native, return_to), 400)
+
+
+def _connect_storage_down(request: Request, label: str, native: str,
+                          return_to: str = "") -> HTMLResponse:
+    """The account lookup a connect starts with could not run."""
+    return _connect_stop(
+        "Couldn't start connecting",
+        f"We couldn't check your Thryft Shop account just now, so {label} "
+        "wasn't opened. Try again in a moment.",
+        _connect_back(request, native, return_to), 503)
 
 
 def _set_flow_cookie(resp, request: Request, name: str, value: str) -> None:
@@ -2522,11 +2919,18 @@ def _set_flow_cookie(resp, request: Request, name: str, value: str) -> None:
 
 
 def _mark_native_flow(resp, request: Request, native: str) -> None:
-    """Remember that this OAuth flow began inside the native shell, so the
-    callback can send the webview back into the app instead of leaving the
-    user stranded on the website. Rides a cookie exactly like the nonce."""
-    if _truthy(native):
-        _set_flow_cookie(resp, request, NATIVE_RETURN_COOKIE, "app")
+    """Remember how this OAuth flow goes home (_connect_mode), so the
+    callback can send the seller back into the app instead of leaving them
+    stranded on the website. Rides a cookie exactly like the nonce.
+
+    A website flow clears one left behind: a Custom Tab shares Chrome's
+    cookies, so an app flow abandoned at the marketplace would otherwise
+    send the next website connect in that browser off to the app."""
+    mode = _connect_mode(request, native)
+    if mode:
+        _set_flow_cookie(resp, request, NATIVE_RETURN_COOKIE, mode)
+    elif request.cookies.get(NATIVE_RETURN_COOKIE):
+        resp.delete_cookie(NATIVE_RETURN_COOKIE)
 
 
 def _request_origin(request: Request) -> str:
@@ -2558,6 +2962,8 @@ def _offsite_connect(request: Request, uid: str, path: str, native: str):
     params = {"ticket": auth.make_ticket(uid, "connect"), "return_to": here}
     if _truthy(native):
         params["native"] = "1"
+    if _connect_mode(request, native) == "link":
+        params["return"] = "link"
     log.info("connect: bouncing %s to the OAuth origin, returning to %s",
              path, here)
     return RedirectResponse(
@@ -2576,33 +2982,96 @@ def _mark_return_origin(resp, request: Request, return_to: str) -> None:
         _set_flow_cookie(resp, request, RETURN_ORIGIN_COOKIE, origin)
 
 
-def _finish_connect(request: Request, path: str):
-    """End an OAuth flow: plain redirect on the web; when the flow started in
-    the native shell, an interstitial that navigates the webview back to the
-    app's own origin. The interstitial (JS + a visible button) is used instead
-    of a bare 302 to a custom scheme because WKWebView handles an in-page
-    navigation to capacitor:// more reliably than a server redirect."""
-    if request.cookies.get(NATIVE_RETURN_COOKIE) != "app":
-        # A flow that began on another of this app's origins goes home to it,
-        # rather than leaving the seller on the callback host — where their
-        # session cookie does not exist, so they would appear logged out on a
-        # hostname they never chose. Re-checked against APP_ORIGINS because a
-        # cookie is the one thing here the browser could have been given
-        # elsewhere.
-        origin = request.cookies.get(RETURN_ORIGIN_COOKIE, "")
-        if config.oauth_return_ok(origin):
-            resp = RedirectResponse(f"{origin}{path}")
-            resp.delete_cookie(RETURN_ORIGIN_COOKIE)
-            return resp
-        return RedirectResponse(path)
-    target = f"{config.NATIVE_APP_ORIGIN}{path}"
-    script = f"location.replace({json.dumps(target)});"
+# What the page that hands a seller back to the app says about how their
+# connect ended, by the bucket of the website's landing for it
+# (connect_result.outcome_of). Outcome-true: the page used to say "All done"
+# whatever had happened, a refused or expired connect included.
+_CONNECT_ENDINGS = {
+    "connected": "Your {name} account is connected.",
+    "pending": ("{name} hasn't opened Thryft Shop up to your shop yet, so "
+                "nothing was connected. Cross-posting switches on as soon as "
+                "they do."),
+    "declined": "You didn't allow access on {name}, so nothing was connected.",
+    "expired": ("This sign-in expired or was already used, so nothing was "
+                "connected. Press Connect again in Thryft Shop."),
+    "network": ("We couldn't reach {name} just now, so nothing was "
+                "connected. Try again in a moment."),
+    "storage": ("{name} said yes, but we couldn't save the connection, so "
+                "nothing was connected. Try again in a moment."),
+    "config": ("{name} turned down this app's own sign-in, so nothing was "
+               "connected. Retrying won't help: it needs fixing on our side."),
+    "store_taken": ("That {name} account is already connected to another "
+                    "Thryft Shop login, so nothing was connected. Sign in to "
+                    "that login to use it."),
+    "unknown": ("Something went wrong, so nothing was connected. Try again "
+                "from Thryft Shop."),
+}
+
+
+def _connect_label(marketplace: str) -> str:
+    provider = marketplaces.get(marketplace) if marketplace else None
+    return getattr(provider, "label", "") or "the marketplace"
+
+
+def _connect_ending(path: str) -> tuple[str, str]:
+    """(title, sentence) for the page that ends a connect on landing `path`."""
+    marketplace, status, why = connect_result.outcome_of(path)
+    if not status:
+        return "Returning to Thryft Shop", "Taking you back to Thryft Shop."
+    title = {"connected": "Connected",
+             "pending": "Not connected yet"}.get(status, "Not connected")
+    key = status if status in ("connected", "pending") else why
+    sentence = _CONNECT_ENDINGS.get(key) or _CONNECT_ENDINGS["unknown"]
+    return title, sentence.format(name=_connect_label(marketplace))
+
+
+def _connect_verified(request: Request, uid: str) -> None:
+    """Record, for _finish_connect, the account this request has verified --
+    a callback's state signature, this browser's nonce and a live account,
+    or the session or ticket a connect was refused under -- so a note for
+    the app is minted for that account and for nobody else. Carried on the
+    request rather than passed along, so that every way a flow ends keeps
+    going through the one same _finish_connect(request, landing) call."""
+    request.state.connect_account = uid
+
+
+def _verified_account(request: Request) -> Optional[str]:
+    return getattr(request.state, "connect_account", None)
+
+
+def _connect_flow_ends(request: Request, cookie: str) -> None:
+    """Record, for _finish_connect, that this callback ends the flow whose
+    nonce rides `cookie`, so the cookie is cleared however the flow ends --
+    refused, unreachable, unsaved or connected. Left in place, the same
+    signed state still worked in this browser, with any other code, for the
+    rest of the cookie's ten minutes (OA-09).
+
+    Only once the nonce has matched: a callback that is not this browser's
+    flow (a stray or forged one, or an older tab's) is refused without
+    cancelling the flow this browser does have running."""
+    request.state.connect_flow_cookie = cookie
+
+
+def _clear_ended_flow(request: Request, resp) -> None:
+    cookie = getattr(request.state, "connect_flow_cookie", None)
+    if cookie:
+        resp.delete_cookie(cookie)
+
+
+def _return_to_app(target: str, title: str, sentence: str) -> HTMLResponse:
+    """The page that hands the seller back to the app: a script that goes
+    there at once, and a visible button for a browser that will not follow a
+    scripted hop (or a seller who comes back to this tab later). A page
+    rather than a bare redirect: WKWebView handles an in-page navigation to
+    capacitor:// more reliably than a server redirect, and a browser may not
+    leave for an app's own URL scheme without a tap."""
+    script = f"location.replace({json.dumps(target)});".replace("<", "\\u003c")
     resp = HTMLResponse(f"""<!doctype html><html><head>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Returning to Thryft Shop…</title></head>
-<body style="font-family:-apple-system,sans-serif;display:grid;place-items:center;min-height:90vh;text-align:center">
-<div><p>All done — heading back to the app…</p>
-<p><a href="{target}" style="display:inline-block;padding:12px 20px;border-radius:10px;background:#2563eb;color:#fff;text-decoration:none">Return to Thryft Shop</a></p></div>
+<title>{html_lib.escape(title)} · Thryft Shop</title></head>
+<body style="font-family:-apple-system,sans-serif;display:grid;place-items:center;min-height:90vh;text-align:center;padding:0 24px">
+<div><p>{html_lib.escape(sentence)}</p>
+<p><a href="{html_lib.escape(target)}" style="display:inline-block;padding:12px 20px;border-radius:10px;background:#2563eb;color:#fff;text-decoration:none">Return to Thryft Shop</a></p></div>
 <script>{script}</script>
 </body></html>""")
     # This page's own policy. The app-wide one allows only index.html's
@@ -2615,32 +3084,117 @@ def _finish_connect(request: Request, path: str):
         f"default-src 'none'; script-src 'sha256-{digest}'; "
         "style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; "
         "frame-ancestors 'none'")
+    # A link-mode target carries a note; never let a cache or the back
+    # button keep it.
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+def _return_by_link(request: Request, path: str) -> HTMLResponse:
+    """The system browser's way back into the app: the app's URL scheme,
+    with a note of how the connect ended when an account was verified, and
+    bare ("look again") when none was."""
+    marketplace, status, why = connect_result.outcome_of(path)
+    uid = _verified_account(request)
+    note = (connect_result.mint(uid, marketplace, status, why)
+            if uid and status else None)
+    title, sentence = _connect_ending(path)
+    return _return_to_app(connect_result.link(note), title, sentence)
+
+
+def _landing_for_this_browser(request: Request, path: str) -> str:
+    """The website landing, unless it would tell this browser's account that
+    somebody else's connect succeeded.
+
+    A flow's account is the one its state names. A browser signed in here as
+    somebody else -- the seller switched accounts while at the marketplace,
+    or confirmed a link made for another account -- landed on "Connected to
+    eBay as @store" for a store that had joined that other account, and had
+    no reason to doubt it. It is told so instead (why=other_account)."""
+    flow_uid = _verified_account(request)
+    marketplace, status, _why = connect_result.outcome_of(path)
+    if not flow_uid or status != "connected":
+        return path
+    browser = _browser_account(request)
+    if not browser or browser.get("id") == flow_uid:
+        return path
+    log.info("connect: %s joined the flow's own account, not the one this "
+             "browser is signed in to", marketplace)
+    return connect_result.error_landing(marketplace, "other_account")
+
+
+def _finish_connect(request: Request, path: str, *, mode: Optional[str] = None):
+    """End an OAuth flow, handing the seller back the way it started.
+
+    `path` is the website's landing for how the flow ended (/?ebay=connected,
+    /?connect_error=etsy&why=declined, ...). The website gets a redirect
+    there, on the origin the flow began on. The installed app ("app") gets
+    a page that takes its webview back to its own origin (_app_origin) and
+    that same landing. The system browser ("link") gets a page that opens
+    <APP_URL_SCHEME>://connect?result=<note> (_return_by_link).
+
+    The mode is the flow's cookie unless `mode` says otherwise: a connect
+    turned back before it starts has not set one."""
+    if mode is None:
+        mode = request.cookies.get(NATIVE_RETURN_COOKIE, "")
+    if mode == "link":
+        resp = _return_by_link(request, path)
+    elif mode == "app":
+        title, sentence = _connect_ending(path)
+        resp = _return_to_app(f"{_app_origin(request)}{path}", title,
+                              sentence)
+    else:
+        # A flow that began on another of this app's origins goes home to it,
+        # rather than leaving the seller on the callback host — where their
+        # session cookie does not exist, so they would appear logged out on a
+        # hostname they never chose. Re-checked against APP_ORIGINS because a
+        # cookie is the one thing here the browser could have been given
+        # elsewhere.
+        origin = request.cookies.get(RETURN_ORIGIN_COOKIE, "")
+        if config.oauth_return_ok(origin):
+            resp = RedirectResponse(f"{origin}{path}")
+            resp.delete_cookie(RETURN_ORIGIN_COOKIE)
+        else:
+            resp = RedirectResponse(_landing_for_this_browser(request, path))
+        _clear_ended_flow(request, resp)
+        return resp
     resp.delete_cookie(NATIVE_RETURN_COOKIE)
     resp.delete_cookie(RETURN_ORIGIN_COOKIE)
+    _clear_ended_flow(request, resp)
     return resp
 
 
 @app.get("/api/ebay/connect")
 def ebay_connect(request: Request, ticket: str = "", native: str = "",
                  return_to: str = "", confirm: str = ""):
+    # Every refusal here is a page with a way back, not a JSON body: this is
+    # a top-level navigation in the flow's own tab (the system browser, for
+    # the app), and JSON there is a dead end.
     if not config.ebay_oauth_ready():
-        raise HTTPException(400, "eBay OAuth not configured (EBAY_CLIENT_ID/SECRET/RUNAME).")
-    uid, how = _connect_identity(request, ticket, confirm)
-    if how == "confirmed" and not uid:
-        return _connect_confirm_refused("eBay", native)
-    if not uid:
-        raise HTTPException(401, "Log in before connecting eBay.")
-    # eBay resolves EBAY_RUNAME to ONE accepted URL, so the callback lands on
-    # one origin whatever this request was addressed to. Start the flow there.
-    offsite = _offsite_connect(request, uid, "/api/ebay/connect", native)
-    if offsite is not None:
-        return offsite
-    # A ticket alone names whoever minted it, so ask before eBay is shown
-    # (see CONNECT_CONFIRM_COOKIE). After the hop above, so the page and its
-    # cookie are on the origin the rest of the flow runs on.
-    if how == "ticket":
-        return _confirm_connect_page(request, uid, "eBay", "/api/ebay/connect",
-                                     native, return_to)
+        log.warning("ebay connect: eBay OAuth is not configured")
+        return _connect_not_ready(request, "eBay", native, return_to)
+    try:
+        uid, how = _connect_identity(request, ticket, confirm)
+        if how == "confirmed" and not uid:
+            return _connect_confirm_refused(request, "eBay", native, return_to)
+        if not uid:
+            return _connect_refused(request, "eBay", how, native, return_to)
+        if how == "confirmed" and not _connect_account_live(uid):
+            return _connect_unavailable(request, "eBay", native, return_to)
+        # eBay resolves EBAY_RUNAME to ONE accepted URL, so the callback lands
+        # on one origin whatever this request was addressed to. Start the
+        # flow there.
+        offsite = _offsite_connect(request, uid, "/api/ebay/connect", native)
+        if offsite is not None:
+            return offsite
+        # A ticket alone names whoever minted it, so ask before eBay is shown
+        # (see CONNECT_CONFIRM_COOKIE). After the hop above, so the page and
+        # its cookie are on the origin the rest of the flow runs on.
+        if how == "ticket":
+            return _confirm_connect_page(request, uid, "eBay",
+                                         "/api/ebay/connect", native, return_to)
+    except db.StorageUnavailable:
+        return _connect_storage_down(request, "eBay", native, return_to)
     nonce = secrets.token_urlsafe(24)
     resp = RedirectResponse(ebay_auth.authorize_url(state=auth.make_state(uid, nonce)))
     # Bind the flow to this browser: the callback requires this cookie to match
@@ -2654,14 +3208,18 @@ def ebay_connect(request: Request, ticket: str = "", native: str = "",
 
 @app.get("/api/ebay/callback")
 def ebay_callback(request: Request, code: str = "", state: str = ""):
+    # A seller who says no on eBay's consent screen comes back with
+    # error=access_denied and no code. That is their choice, not an expired
+    # link, and they are told so.
+    declined = request.query_params.get("error", "") == "access_denied"
+    stale = "declined" if declined else "expired"
     verified = auth.verify_state(state)
-    if not code or not verified:
+    if not verified:
         # An unreadable state is a signature that no longer verifies (SECRET_KEY
         # rotated), a stale link, or a tampered one. All three want the same
         # thing from the seller: start again.
-        log.warning("ebay callback: %s", "no code" if not code
-                    else "state did not verify")
-        return _finish_connect(request, "/?ebay=error&why=expired")
+        log.warning("ebay callback: state did not verify")
+        return _finish_connect(request, f"/?ebay=error&why={stale}")
     uid, nonce = verified
     # The nonce in the signed state must match the cookie set at connect time,
     # so a callback can only bind an eBay account to the browser that started
@@ -2670,7 +3228,22 @@ def ebay_callback(request: Request, code: str = "", state: str = ""):
     if not cookie_nonce or cookie_nonce != nonce:
         log.warning("ebay callback: nonce mismatch (uid=%s) — cookie %s", uid,
                     "missing" if not cookie_nonce else "did not match")
+        return _finish_connect(request, f"/?ebay=error&why={stale}")
+    _connect_flow_ends(request, EBAY_NONCE_COOKIE)
+    # A state outlives the account it names: one deleted or disabled while
+    # its seller was at eBay must not have a store attached to it.
+    try:
+        live = _connect_account_live(uid)
+    except db.StorageUnavailable:
+        return _finish_connect(request, "/?ebay=error&why=storage")
+    if not live:
+        log.warning("ebay callback: uid=%s is gone or disabled", uid)
         return _finish_connect(request, "/?ebay=error&why=expired")
+    _connect_verified(request, uid)
+    if not code:
+        log.warning("ebay callback: no code (uid=%s, %s)", uid,
+                    "declined" if declined else "no reason given")
+        return _finish_connect(request, f"/?ebay=error&why={stale}")
     try:
         # NOT `tokens` — that is the billing module, imported at the top of
         # this file. Shadowing it here left the handler one added
@@ -2686,11 +3259,22 @@ def ebay_callback(request: Request, code: str = "", state: str = ""):
             ident = ebay_auth.identity_display(ebay_auth.fetch_user_identity(access))
         except Exception as exc:  # noqa: BLE001
             log.warning(f"ebay: identity fetch failed on connect: {exc}")
+        # One store, one login -- only when the owner has chosen that
+        # (config.EBAY_ONE_LOGIN_PER_STORE, off by default). Before anything
+        # is saved or relabelled; the grant is simply not kept.
+        if _ebay_store_held_elsewhere(uid, ident.get("user_id", "")):
+            log.warning("ebay connect: uid=%s turned away, eBay account %s is "
+                        "connected to another login", uid, ident.get("user_id"))
+            return _finish_connect(request, "/?ebay=error&why=store_taken")
         existing = db.get_ebay_account(uid) or {}
         prev_user = (existing.get("ebay_username") or "").strip()
         new_user = (ident["username"] or "").strip()
         save_kwargs = {
             "refresh_token": grant["refresh_token"],
+            # What this connection asked eBay for. eBay grants the list whole
+            # or not at all, and says nothing about scopes in its answer, so
+            # the request is the record (read by services/listing_shadow).
+            "granted_scopes": list(config.EBAY_OAUTH_SCOPES),
         }
         # Only write identity we actually learned. The fetch above is
         # best-effort and 403s on connections made before the identity scope
@@ -2771,9 +3355,7 @@ def ebay_callback(request: Request, code: str = "", state: str = ""):
         landing = "/?ebay=connected"
         if new_user:
             landing += "&as=" + quote(new_user, safe="")
-        resp = _finish_connect(request, landing)
-        resp.delete_cookie(EBAY_NONCE_COOKIE)
-        return resp
+        return _finish_connect(request, landing)
     except ebay_auth.OAuthError as exc:
         # eBay told us why. Pass the bucket to the UI so the seller is told
         # whether to try again or that it is not theirs to fix, and keep
@@ -3279,7 +3861,8 @@ def ebay_diagnose_block(req: PublishRequest, request: Request) -> dict:
 
     verify = listing_sync.verifier(
         creds["access_token"],
-        ebay.image_urls_for(session_id, listing, _base_url(request)), creds)
+        ebay.image_urls_for(session_id, listing, _base_url(request)), creds,
+        subject=session_id)
     if verify is None:
         out["ebay"]["verify"] = {
             "ran": False,
@@ -3590,6 +4173,9 @@ def add_expert_knowledge(request: Request, payload: dict) -> dict:
             400, "Add a line about what this reference is for — it is the "
                  "part the AI treats as your instruction.")
 
+    # The page and the note go to the AI to be distilled: the AI gate.
+    deps.ai_gate(request, "fetch")
+
     # The scope is the server's to decide. See the note above this section.
     user = auth.current_user(request)
     wants_global = str(payload.get("scope") or "").strip().lower() == "global"
@@ -3651,9 +4237,10 @@ def refresh_expert_knowledge(request: Request, record_id: str) -> dict:
     else pays for."""
     uid = deps.uid(request)
     _owned_knowledge(record_id, uid)
-    if not ratelimit.check(f"reference:{deps.client_ip(request)}"):
+    if not ratelimit.check(f"reference:{deps.limit_client(request)}"):
         raise HTTPException(429, "Too many refreshes. Try again in a few "
                                  "minutes.")
+    deps.ai_gate(request, "fetch")
     run_in_background(_distill_reference_row, record_id)
     return {"ok": True, "status": "fetching"}
 
@@ -5494,11 +6081,11 @@ def sync_profile_from_ebay(request: Request) -> dict:
         # "" is "we don't know", not a name. Written anyway, pressing "Sync
         # from eBay" erased a username and email the app already had, and a
         # blank username makes listing_sync.owns scope nothing.
-        for name, value in (("ebay_username", ident["username"]),
-                            ("ebay_email", ident["email"]),
-                            ("ebay_user_id", ident.get("user_id"))):
+        for column, value in (("ebay_username", ident["username"]),
+                              ("ebay_email", ident["email"]),
+                              ("ebay_user_id", ident.get("user_id"))):
             if value:
-                fields[name] = value
+                fields[column] = value
     except Exception as exc:  # noqa: BLE001 - identity scope may be missing
         log.info("profile sync: identity fetch failed for %s: %s", uid, exc)
     # Only fill policy/location gaps — never overwrite explicit selections.
@@ -5917,6 +6504,7 @@ async def upload(
     pipeline: str = Form("false"),
     notes: str = Form(""),
     cutout: str = Form(""),
+    ai: str = Form(""),
     card_scan: str = Form(""),
 ) -> dict:
     """Accept images, optimize them, and return a session id.
@@ -5956,6 +6544,16 @@ async def upload(
     run_pipeline = _truthy(pipeline)
     if run_pipeline and not config.vision_ready():
         raise HTTPException(400, NO_VISION_BACKEND)
+    # The AI gate (deps.ai_gate). A pipeline upload is AI drafting and passes
+    # all of it (services/body_limit ran its first three steps before the
+    # body, when the query string asked for the pipeline). A plain upload
+    # asks nothing of AI and is never refused for it: its photo pass shows
+    # the photos to the orientation screen only for a seller who has agreed,
+    # within the photo_pass limit, and never with ai=off (the manual path).
+    if run_pipeline:
+        await run_in_threadpool(deps.ai_gate, request, "draft")
+    elif not ai_guard.manual(ai):
+        await deps.ai_screen(request, len(files))
     strip_bg = _truthy(remove_bg)
     device = _wants_device(cutout, strip_bg)
     # Uploading + optimizing stays free; background removal is switched on
@@ -6173,6 +6771,11 @@ async def upload_more(
                 507, "The server is out of storage space — try again shortly.") from exc
         staged.append((idx, src))
     uid = await run_in_threadpool(deps.uid, request)
+    if rec is None and uid:
+        # Photos added to an id with no listing row yet: the id is recorded as
+        # this seller's, so nobody else holding it can write to it before its
+        # first row exists (deps.assert_session_owner reads it back).
+        await run_in_threadpool(db.record_session_owner, session_id, uid)
     job_id = storage.new_session_id()
     # The background-removal charge is deliberately NOT written to the job
     # mirror: it can be refunded in PART (one photo's worth per failed
@@ -6254,12 +6857,24 @@ def _run_upload_more_job(job_id: str, session_id: str,
     deps.in_background(objstore.upload_optimized, session_id, opt_dir, new_names,
                        what="R2 push (upload-more)")
     log.info("upload-more: session=%s added=%d", session_id, len(new_names))
+    # The new photos go onto the listing HERE, under the row lock, appended
+    # once each. The client used to attach them itself with a save of its
+    # whole copy when it saw this job end -- so a phone that slept through
+    # the job left processed photos on no listing, and one that didn't put
+    # its minutes-old copy over whatever changed meanwhile. The answer
+    # carries the list as stored, and the revision, for the client to adopt,
+    # and says `attached: True` -- the client looks for that word, and without
+    # it falls back to reading the listing and saving it whole.
+    attached = listing_writes.append_images(session_id, new_names,
+                                            user_id=uid, store=db)
     # optimize_results carries each photo's bg_error, exactly as /api/upload
     # returns it: a photo that kept its background has to be SAID, or the
     # seller is left wondering why two photos look nothing like the others.
     # And its turn, for the same reason the other way round: a photo the
     # orientation pass turned is a photo the seller did not see change.
     _bulk_set(job_id, done=True, phase="done", result={
+        **({"attached": True, "images": list(attached.get("images") or []),
+            **listing_writes.revision_of(attached)} if attached else {}),
         "added": new_names, "optimized": storage.list_optimized(session_id),
         "optimize_results": [
             {"file": f"img_{idx:03d}.jpg", "bg_error": res.get("bg_error"),
@@ -6464,7 +7079,7 @@ def _studio_guard(request: Request) -> None:
     Photoroom request on the app's account, and the token charge and the
     monthly count both key on a seller, so a per-IP ceiling is what stops one
     client hammering it."""
-    ip = deps.client_ip(request)
+    ip = deps.limit_client(request)
     if not ratelimit.check(f"studio:{ip}", max_attempts=ratelimit.STUDIO_MAX_CALLS):
         log.warning("studio: rate limited %s", ip)
         raise HTTPException(
@@ -6860,7 +7475,7 @@ async def cutout_apply(
         raise HTTPException(400, "Lost track of which photo this is — reopen it.")
     await run_in_threadpool(deps.assert_session_owner, session_id, request)
     uid = await run_in_threadpool(deps.uid, request)
-    if not ratelimit.check(f"cutout-apply:{uid or deps.client_ip(request)}",
+    if not ratelimit.check(f"cutout-apply:{uid or deps.limit_client(request)}",
                            max_attempts=ratelimit.CUTOUT_APPLY_MAX_CALLS):
         raise HTTPException(429, "Too many cutouts at once — wait a moment "
                                  "and the rest will follow.")
@@ -7005,7 +7620,7 @@ async def cutout_cloud(
         raise HTTPException(400, "Lost track of which photo this is — reopen it.")
     await run_in_threadpool(deps.assert_session_owner, session_id, request)
     uid = await run_in_threadpool(deps.uid, request)
-    if not ratelimit.check(f"cutout-cloud:{uid or deps.client_ip(request)}",
+    if not ratelimit.check(f"cutout-cloud:{uid or deps.limit_client(request)}",
                            max_attempts=ratelimit.CUTOUT_CLOUD_MAX_CALLS):
         raise HTTPException(429, "Too many photo operations at once. Wait a "
                                  "moment and retry.")
@@ -7114,6 +7729,13 @@ def identify(session_id: str, request: Request) -> dict:
     names = storage.list_optimized(session_id)
     if not names:
         raise HTTPException(404, "No optimized images found for this session.")
+    # A scan rewrites the listing from its photos. One that is live, sold,
+    # ended or in the inventory would come back a draft with no eBay id, and
+    # the next publish would list the item a second time. Before the charge.
+    stage = (db.get_listing(session_id) or {}).get("status")
+    if not listing_writes.may_redraft(stage):
+        return listing_writes.not_a_draft(stage)
+    deps.ai_gate(request, "draft")
     paths = [opt_dir / n for n in names]
     spent = deps.charge_ai(request, "identify")
     # Once per scan, as the identify job does: strategy, defaults and the
@@ -7180,7 +7802,6 @@ def identify(session_id: str, request: Request) -> dict:
     # Google's range, the eBay comps, then the item's own tag — each only
     # ever raising. See _price_draft.
     _price_draft(result.listing, google, uid, prefs, session_id=session_id)
-    storage.save_listing(session_id, result.listing)
     # A SCAN, not a draft. This route is Shop Mode's alone (the pipeline
     # drafts through /api/identify-async), and the seller who triggered it is
     # standing in a shop deciding whether to buy the thing in their hand --
@@ -7189,8 +7810,17 @@ def identify(session_id: str, request: Request) -> dict:
     # the session id is bound to its owner before any media URL carrying it
     # exists; "Buy" promotes it to "unlisted" (/api/inventory/add) and that is
     # the first point the seller has asked for anything. See db.SCANNED.
-    db.upsert_listing(session_id, result.listing.model_dump(),
-                      status=db.SCANNED, user_id=deps.uid(request))
+    #
+    # Written only while the listing is still a draft or a scan, judged on
+    # the row as it is now: one published while the AI looked is left alone.
+    saved = listing_writes.write_if_status(
+        session_id, result.listing.model_dump(),
+        may_write=listing_writes.may_redraft, status=db.SCANNED,
+        user_id=deps.uid(request), store=db)
+    if isinstance(saved, listing_writes.StatusMoved):
+        tokens.refund(spent)
+        return listing_writes.not_a_draft(saved.status)
+    storage.save_listing(session_id, result.listing)
     return result.model_dump()
 
 
@@ -7209,6 +7839,7 @@ def autofill_specifics(session_id: str, req: PublishRequest, request: Request) -
         raise HTTPException(400, "Pick an eBay category first — specifics are per category.")
     if not config.taxonomy_ready():
         raise HTTPException(400, "eBay taxonomy not configured (need EBAY_CLIENT_ID/SECRET).")
+    deps.ai_gate(request, "text")
     try:
         aspects = taxonomy.item_aspects(listing.category_id).get("aspects", [])
     except Exception as exc:  # noqa: BLE001
@@ -7260,18 +7891,31 @@ def autofill_specifics(session_id: str, req: PublishRequest, request: Request) -
     # eBay. Restoring also marks the specifics just added as dirty, which is
     # what gets them onto a live listing at the next revise.
     prev = _restore_server_state(session_id, listing, stored_rec or {})
-    storage.save_listing(session_id, listing)
-    # _sticky_status, not a second hand-written copy of the rule. This was the
-    # one status write that re-implemented it, and it listed only
-    # ("published", "ended") -- so autofill silently demoted a "live", "sold"
-    # or "unlisted" record to "draft", dropping it out of the Sold and Finds
-    # tabs. Autofill also runs by itself when the editor opens
-    # (IdentifyResult.specifics_autofilled), so nobody had to click anything.
-    db.upsert_listing(session_id, listing.model_dump(),
-                      status=_sticky_status(prev), user_id=deps.uid(request))
+    # Onto the listing as it is NOW, not as it was before the AI call: only
+    # the fields this copy changed against that earlier read are written --
+    # the specifics, the stamp, whatever the editor itself changed -- and the
+    # stage is never touched. Autofill runs by itself when the editor opens
+    # a fresh draft, and a publish that finished while it waited came back a
+    # draft with no eBay id, to be listed a second time.
+    #
+    # _sticky_status is what a plain write (no database, or no row yet)
+    # still gets: the one status rule, rather than the hand-written copy
+    # that listed only ("published", "ended") and demoted "live", "sold" and
+    # "unlisted" records to "draft".
+    saved = listing_writes.save_changes(
+        session_id, stored_rec, listing.model_dump(),
+        fallback_status=_sticky_status(prev), user_id=deps.uid(request),
+        store=db)
+    if db.enabled() and not saved:
+        tokens.refund(spent)
+        raise errors.StorageUnavailable(
+            "Couldn't save the filled-in details just now. Try again in a "
+            "moment — you weren't charged for this one.")
+    storage.save_listing(session_id, listing_writes.as_listing(saved, listing))
     log.info("autofill-specifics: session=%s added=%d", session_id, added)
     return {"item_specifics": [s.model_dump() for s in listing.item_specifics],
-            "added": added, "enriched_at": listing.enriched_at}
+            "added": added, "enriched_at": listing.enriched_at,
+            **listing_writes.revision_of(saved)}
 
 
 def _specifics_filled(before: list[tuple[str, str]], before_brand: str,
@@ -7305,7 +7949,7 @@ def _taxonomy_guard(request: Request) -> None:
     ONE budget across all three: they draw on the same eBay allowance, so
     metering them separately would let a caller spend it three times over.
     """
-    ip = deps.client_ip(request)
+    ip = deps.limit_client(request)
     if not ratelimit.check(f"taxonomy:{ip}",
                            max_attempts=ratelimit.TAXONOMY_MAX_CALLS):
         log.warning("taxonomy: rate limited %s", ip)
@@ -7542,6 +8186,7 @@ def refine(req: RefineRequest, request: Request) -> dict:
         raise HTTPException(400, "ANTHROPIC_API_KEY not configured.")
     # Authorize before billing: never charge for a request we're about to 404.
     deps.assert_session_owner(req.session_id, request)
+    deps.ai_gate(request, "text")
     spent = deps.charge_ai(request, "refine")
     try:
         updated = claude_ai.refine(req.listing, req.prompt)
@@ -7550,17 +8195,52 @@ def refine(req: RefineRequest, request: Request) -> dict:
         code, message = claude_ai.ai_error_message(exc)
         log.warning("refine failed (session=%s): %s", req.session_id, exc)
         raise HTTPException(code, message) from exc
+    uid = deps.uid(request)
+    if db.enabled():
+        # Like a save: what the server owns restored, and the stage kept, from
+        # the row as it is under the lock -- a sale or a publish recorded
+        # between a read and this write is not undone. And checked: the
+        # editor takes this answer as what the server now holds and sends
+        # nothing more, so a refine that did not land must not look saved.
+        saved = _write_copy_locked(req.session_id, updated, uid)
+        revision = listing_writes.revision_of(saved)
+        if saved is None and db.get_listing_strict(req.session_id) is None:
+            # No row yet: created exactly as it always was.
+            prev = _restore_server_state(req.session_id, updated, {})
+            if db.upsert_listing(req.session_id, updated.model_dump(),
+                                 status=_sticky_status(prev), user_id=uid):
+                saved = updated.model_dump()
+                revision = listing_writes.revision_of_record(
+                    db.get_listing_best_effort(req.session_id))
+        if not saved:
+            tokens.refund(spent)
+            raise errors.StorageUnavailable(
+                "Couldn't save the refined listing just now, and you weren't "
+                "charged for it. Try again in a moment.")
+        result = listing_writes.as_listing(saved, updated)
+        try:
+            storage.save_listing(req.session_id, result)
+        except Exception as exc:  # noqa: BLE001 - the DB row is the truth
+            log.warning("refine: disk mirror not updated for %s: %s",
+                        req.session_id, exc)
+        return {**result.model_dump(), **revision}
     # One read serves both the server-owned state and the sticky status.
     prev = _restore_server_state(req.session_id, updated)
     storage.save_listing(req.session_id, updated)
     db.upsert_listing(req.session_id, updated.model_dump(),
-                      status=_sticky_status(prev), user_id=deps.uid(request))
+                      status=_sticky_status(prev), user_id=uid)
     return updated.model_dump()
 
 
 @app.post("/api/save/{session_id}")
-def save_listing(session_id: str, listing: Listing, request: Request) -> dict:
+def save_listing(session_id: str, listing: Listing, request: Request,
+                 pre: listing_writes.Precondition = listing_writes.PRECONDITION,
+                 ) -> dict:
     deps.assert_session_owner(session_id, request)
+    if pre.invalid:
+        return listing_writes.bad_precondition()
+    if db.enabled():
+        return _save_listing_locked(session_id, listing, deps.uid(request), pre)
     prev = _restore_server_state(session_id, listing)
     storage.save_listing(session_id, listing)
     # Checked, like the PATCH route directly below: `db.upsert_listing`
@@ -7576,6 +8256,84 @@ def save_listing(session_id: str, listing: Listing, request: Request) -> dict:
             "Couldn't save your changes just now. They're still on screen — "
             "try again in a moment.")
     return {"saved": True}
+
+
+def _save_listing_locked(session_id: str, listing: Listing, uid: Optional[str],
+                         pre: "listing_writes.Precondition"):
+    """POST /api/save with a database: the client's copy, with what the server
+    owns restored from the row AS IT IS UNDER THE LOCK, and the stage kept by
+    the same rule (_sticky_status) judged on that row.
+
+    Restoring from a read taken before the write let a sale recorded in
+    between come back as a live listing, and the stage computed from that
+    read went with it. And the copy itself may be older than the row: a
+    client that says which revision it loaded (If-Match, or the weaker
+    base_updated_at) is answered 409 listing_changed, with the listing as it
+    is now, when the row has moved since -- nothing is written. A client
+    that says nothing (every installed app build) is saved as before."""
+    expect = None
+    if pre.given:
+        try:
+            expect = listing_writes.expected_rev(pre, db.get_listing(session_id))
+        except listing_writes.ListingChanged as exc:
+            return exc.response()
+
+    saved = _write_copy_locked(session_id, listing.model_copy(deep=True), uid,
+                               expect=expect)
+    if listing_writes.is_conflict(saved, db):
+        return listing_writes.changed_response(saved.record)
+    if saved is None:
+        if db.get_listing_strict(session_id) is not None:
+            raise errors.StorageUnavailable(
+                "Couldn't save your changes just now. They're still on "
+                "screen — try again in a moment.")
+        if expect:
+            # Written from a revision of a listing deleted since.
+            return listing_writes.changed_response(None)
+        # A first save: nothing stored to restore from, and the row is
+        # created exactly as it always was.
+        prev = _restore_server_state(session_id, listing, {})
+        if not db.upsert_listing(session_id, listing.model_dump(),
+                                 status=_sticky_status(prev), user_id=uid):
+            raise errors.StorageUnavailable(
+                "Couldn't save your changes just now. They're still on "
+                "screen — try again in a moment.")
+        storage.save_listing(session_id, listing)
+        return {"saved": True, **listing_writes.revision_of_record(
+            db.get_listing_strict(session_id))}
+    try:
+        storage.save_listing(session_id, listing_writes.as_listing(saved, listing))
+    except Exception as exc:  # noqa: BLE001 - the DB row is the truth
+        log.warning("save: disk mirror not updated for %s: %s", session_id, exc)
+    return {"saved": True, **listing_writes.revision_of(saved)}
+
+
+def _staged_as_saved(current: Optional[str]) -> str:
+    """The stage a whole-copy save leaves a row at, judged on its status as
+    it is under the lock (see _sticky_status)."""
+    return _sticky_status({"status": current})
+
+
+def _write_copy_locked(session_id: str, listing: Listing, uid: Optional[str],
+                       *, expect: Optional[int] = None,
+                       stage=_staged_as_saved):
+    """Write a client's whole copy `listing` over an EXISTING row, under the
+    row lock: what the server owns restored from the row as it is then
+    (_restore_server_state, into `listing` itself, so the caller holds what
+    was written), and the status from `stage` of the row's status then.
+
+    The save, refine and Shop Mode "Buy" each did this from a read taken
+    before the write, so a sale or a publish recorded in between came back
+    undone. Returns the persisted document, a falsy RevisionConflict when
+    `expect` no longer matches, or None when nothing was written -- no row
+    (the caller creates it as it always did) or a write that failed."""
+    def _apply(stored: dict) -> dict:
+        _restore_server_state(session_id, listing, {"listing": stored})
+        return listing.model_dump()
+
+    return db.mutate_listing_data(
+        session_id, _apply, status=stage, user_id=uid,
+        **({"expect_rev": expect} if expect is not None else {}))
 
 
 # --- trading cards: the card panel ---------------------------------------------
@@ -7929,8 +8687,17 @@ def patch_listing(session_id: str, payload: dict, request: Request) -> dict:
     deps.assert_session_owner(session_id, request)
     rec = _owned_listing(session_id, request)
 
+    # `_base`: the value the client believes is stored for each field it is
+    # changing (listing-editor.md 5.4). Out before the allow-list, judged in
+    # _apply under the row lock; a patch without it is unchanged.
+    payload = dict(payload or {})
+    base = payload.pop("_base", None)
+    if base is not None and not isinstance(base, dict):
+        return listing_writes.refusal(
+            400, "bad_base", "This change couldn't be checked against the "
+                             "saved listing. Reload the listing and try again.")
     allowed = _PATCHABLE + _EDITOR_PATCHABLE
-    changes = {k: v for k, v in (payload or {}).items() if k in allowed}
+    changes = {k: v for k, v in payload.items() if k in allowed}
     if not changes:
         raise HTTPException(
             400, "Nothing to change. Send one of: " + ", ".join(allowed) + ".")
@@ -7957,11 +8724,21 @@ def patch_listing(session_id: str, payload: dict, request: Request) -> dict:
                      "of: " + ", ".join(LISTING_FORMATS) + ".")
         changes["listing_format"] = fmt
 
+    conflicts: list[dict] = []
+
     def _apply(stored: dict) -> dict:
-        """Lay `changes` over the listing as stored, and nothing else."""
+        """Lay `changes` over the listing as stored, and nothing else -- less
+        any field whose stored value is not the one the client believed
+        (`_base`). Runs more than once (the check below, then under the
+        lock), so the conflicts are worked out afresh on every run."""
+        conflicts[:] = listing_writes.base_conflicts(stored, base or {}, changes)
+        moved = {c["field"] for c in conflicts}
+        mine = {k: v for k, v in changes.items() if k not in moved}
+        if not mine:
+            return stored
         merged = dict(stored or {})
-        merged.update(changes)
-        if "price" in changes:
+        merged.update(mine)
+        if "price" in mine:
             # A markdown typed on a card counts exactly as much as one made
             # in the editor or by the bulk button: it is the advice taken,
             # and the suggestion has to stop asking for it. (Unconditional
@@ -7978,7 +8755,7 @@ def patch_listing(session_id: str, payload: dict, request: Request) -> dict:
         # Marked so the next revise actually carries it: a live listing's
         # shipping policy changed from a card has to reach eBay, and a
         # revise only sends fields the seller is known to have edited.
-        listing.mark_dirty(*changes)
+        listing.mark_dirty(*mine)
         return listing.model_dump()
 
     # Validated against the copy just read, so a bad value is a 400 with the
@@ -8009,7 +8786,11 @@ def patch_listing(session_id: str, payload: dict, request: Request) -> dict:
         storage.save_listing(session_id, Listing(**data))
     except Exception as exc:  # noqa: BLE001 - the DB row is the truth
         log.warning("patch: disk mirror not updated for %s: %s", session_id, exc)
-    return {"ok": True, "listing": data}
+    moved = {c["field"] for c in conflicts}
+    return {"ok": True, "listing": data,
+            "applied": [k for k in changes if k not in moved],
+            "conflicts": list(conflicts),
+            **listing_writes.revision_of(data)}
 
 
 # What a card's "Quick edit" panel may change, on a listing at any stage the
@@ -8281,13 +9062,25 @@ def quick_edit_listing(session_id: str, payload: dict, request: Request) -> dict
                      "Shop can't edit those yet — changing it here could remove "
                      "them. Edit it on eBay in Seller Hub. Nothing was saved.")
 
-    storage.save_listing(session_id, listing)
     data = listing.model_dump()
-    if db.enabled() and not db.upsert_listing(
-            session_id, data, status=status, user_id=rec.get("user_id") or uid):
-        raise errors.StorageUnavailable(
-            "Couldn't save that change just now — nothing has changed. Try "
-            "again in a moment.")
+    # The revision each answer below hands back with its copy, so the card
+    # that keeps the copy keeps a revision its next If-Match can use.
+    revision: dict = {}
+    if db.enabled():
+        # Only what this edit changed goes onto the row as it is now, and the
+        # stage is not this edit's to move: a sale the sync recorded, or a
+        # publish that finished, after the read above is kept (S8).
+        saved = listing_writes.save_changes(
+            session_id, rec, data, fallback_status=status,
+            user_id=rec.get("user_id") or uid, store=db)
+        if not saved:
+            raise errors.StorageUnavailable(
+                "Couldn't save that change just now — nothing has changed. Try "
+                "again in a moment.")
+        listing = listing_writes.as_listing(saved, listing)
+        data = listing.model_dump()
+        revision = listing_writes.revision_of(saved)
+    storage.save_listing(session_id, listing)
 
     if not targets:
         paid_only = not edited and "purchase_price" in changes \
@@ -8296,7 +9089,7 @@ def quick_edit_listing(session_id: str, payload: dict, request: Request) -> dict
                    else "Saved — what you paid stays here; it never goes to eBay."
                    if paid_only else "Nothing changed.")
         return {"ok": True, "saved": True, "listing": data, "status": status,
-                "pushed": [], "results": {}, "message": message}
+                **revision, "pushed": [], "results": {}, "message": message}
 
     prev = {**rec, "listing": data}
     base_url = _base_url(request)
@@ -8336,6 +9129,7 @@ def quick_edit_listing(session_id: str, payload: dict, request: Request) -> dict
         restored = _undo_quick_edit(session_id, stored, list(changes), uid)
         if restored is not None:
             return {"ok": False, "saved": False, "listing": restored,
+                    **listing_writes.revision_of(restored),
                     "status": status, "pushed": targets, "results": results,
                     "message": message}
         log.warning("quick edit: %s was refused and could not be put back", session_id)
@@ -8352,6 +9146,8 @@ def quick_edit_listing(session_id: str, payload: dict, request: Request) -> dict
     return {"ok": all(o.ok for o in outcomes.values()), "saved": True,
             "listing": (fresh or {}).get("listing") or data,
             "status": (fresh or {}).get("status") or status,
+            **(listing_writes.revision_of_record(fresh) if fresh
+               else revision),
             "pushed": targets, "results": results,
             "message": message}
 
@@ -8827,6 +9623,15 @@ def _run_video_upload(session_id: str, name: str, uid: Optional[str]) -> None:
         log.warning("video: couldn't record eBay's id for %s: %s", session_id, exc)
 
 
+def _new_video_name() -> str:
+    """A video's file name: random, so it cannot be guessed from the time.
+
+    It was video_<epoch seconds>.mp4, which anyone who knew roughly when a
+    seller added a video could walk second by second. 64 random bits, in the
+    shape storage.video_dir's name check accepts."""
+    return f"video_{secrets.token_hex(8)}.mp4"
+
+
 @app.post("/api/listings/{session_id}/video")
 async def add_listing_video(session_id: str, request: Request,
                             file: UploadFile = File(...)) -> dict:
@@ -8866,7 +9671,7 @@ async def add_listing_video(session_id: str, request: Request,
                  "try again.")
     # Minted here, never taken from the client: the name ends up in a public
     # /media URL and comes back as a path segment.
-    name = f"video_{int(time.time())}.mp4"
+    name = _new_video_name()
     dest = (await run_in_threadpool(storage.video_dir, session_id)) / name
     written = 0
     try:
@@ -9315,6 +10120,10 @@ def _resume_interrupted_batches(records: list[dict]) -> set[str]:
     the entire time. This picks the batch back up and optimize_all skips
     straight past what is already done.
     """
+    # The jobs the last process was still running when it stopped ON PURPOSE
+    # (a deploy, a restart from the dashboard): that restart was not their
+    # failure, so it does not spend the budget below. Read once, and gone.
+    clean = jobstore.take_clean_stop()
     resumed: set[str] = set()
     for record in records:
         job_id, staging = record.get("id"), record.get("_staging_id")
@@ -9332,10 +10141,19 @@ def _resume_interrupted_batches(records: list[dict]) -> set[str]:
             # work the seller has already said they don't want.
             continue
         resumes = int(record.get("_resumes") or 0)
-        if resumes >= BULK_MAX_RESUMES:
+        # Excused, up to a limit: a marker that kept naming the same batch
+        # (one that hangs the machine until it is restarted) must not keep it
+        # alive for ever. See jobstore.note_clean_stop.
+        clean_stops = int(record.get("_clean_stops") or 0)
+        spared = job_id in clean and clean_stops < jobstore.MAX_CLEAN_STOPS
+        if resumes >= BULK_MAX_RESUMES and not spared:
             log.warning("bulk %s: interrupted %d time(s) — not picking it up "
                         "again", job_id, resumes)
             continue
+        next_resumes, next_clean_stops = ((resumes, clean_stops + 1) if spared
+                                          else (resumes + 1, clean_stops))
+        attempt = ("after a deploy, not counted" if spared
+                   else f"attempt {next_resumes}")
         uid = record.get("_uid")
         strip_bg = bool(record.get("_strip_bg"))
         if waiting:
@@ -9363,7 +10181,7 @@ def _resume_interrupted_batches(records: list[dict]) -> set[str]:
                 # NOT incremented: nothing failed here, and a seller who
                 # waits out three deploys should still be asked their
                 # question rather than have the batch give up on them.
-                "_resumes": resumes,
+                "_resumes": resumes, "_clean_stops": clean_stops,
                 "_names": names, "_groups": groups, "_done": [], "_inflight": [],
                 # Google's answers the seller may already have read, put
                 # back on the same cards; any the restart cut off mid-search
@@ -9391,7 +10209,7 @@ def _resume_interrupted_batches(records: list[dict]) -> set[str]:
                 "resumed": True, "remove_bg": strip_bg,
                 "_staging_id": staging, "_strip_bg": strip_bg,
                 **_cutout_fields(record),
-                "_resumes": resumes + 1,
+                "_resumes": next_resumes, "_clean_stops": next_clean_stops,
                 "_names": plan["names"], "_groups": plan["groups"],
                 # Nothing is in flight until this run picks an item up; the
                 # ones the dead process held are in plan["precharged"], which
@@ -9419,8 +10237,8 @@ def _resume_interrupted_batches(records: list[dict]) -> set[str]:
                 daemon=True,
             ).start()
             resumed.add(job_id)
-            log.info("bulk %s: resuming drafting after a restart (attempt %d, "
-                     "%d of %d items already saved)", job_id, resumes + 1,
+            log.info("bulk %s: resuming drafting after a restart (%s, "
+                     "%d of %d items already saved)", job_id, attempt,
                      len(plan["done"]), len(plan["groups"]))
             continue
         # session_dir, NOT storage.original_dir: that one calls ensure_session
@@ -9441,15 +10259,15 @@ def _resume_interrupted_batches(records: list[dict]) -> set[str]:
             "remove_bg": strip_bg,
             "_staging_id": staging, "_strip_bg": strip_bg,
             **_cutout_fields(record),
-            "_resumes": resumes + 1,
+            "_resumes": next_resumes, "_clean_stops": next_clean_stops,
         }, uid=uid)
         threading.Thread(
             target=_run_bulk_job, args=(job_id, staging, strip_bg, uid),
             kwargs={"resumed": True}, daemon=True,
         ).start()
         resumed.add(job_id)
-        log.info("bulk %s: resuming after a restart (attempt %d, phase was %s)",
-                 job_id, resumes + 1, record.get("phase"))
+        log.info("bulk %s: resuming after a restart (%s, phase was %s)",
+                 job_id, attempt, record.get("phase"))
     return resumed
 
 
@@ -9464,6 +10282,10 @@ def _adopt_job_mirrors() -> None:
     # must be answering its health check long before that finishes.
     threading.Thread(target=_settle_interrupted_jobs,
                      args=(interrupted,), daemon=True).start()
+    # Creates a dead process left on the wire: unknown until checked, and
+    # the listings that carry them say so. Also off the startup path.
+    deps.in_background(publish_attempts.sweep_at_boot,
+                       what="publish attempt sweep")
 
 
 # How many items of one bulk batch are drafted at the same time. Each one is a
@@ -9733,10 +10555,12 @@ def _draft_one_bulk_item(job_id: str, gi: int, ctx: _BulkContext,
     spent = (tokens.spend(ctx.uid, "identify")
              if ctx.billing and not charged else None)
     if spent is not None and not spent.get("ok"):
+        # Neutral wording: this note is saved into the draft and read on
+        # every device the seller uses, a store build of the app included.
         stub = Listing(images=item_names, missing_info=[
             "Out of AI tokens when this item's turn came — your photos "
-            "are safe. Top up (or wait for the monthly reset), then "
-            "use Start over to run the AI."])
+            "are safe. When you have tokens again, use Start over to run "
+            "the AI."])
         storage.save_listing(sid, stub)
         db.upsert_listing(sid, stub.model_dump(), status="draft", user_id=ctx.uid)
         item.update({"status": "error", "listing": stub.model_dump(),
@@ -9845,37 +10669,65 @@ def _draft_bulk_items(job_id: str, remaining: list, ctx: _BulkContext,
     the batch's own failure and travels up unchanged: the drafts its siblings
     finished are already saved, billed and in the queue, because each worker
     publishes its own row rather than waiting to be collected.
+
+    A server that is being stopped (a deploy) is treated like a stop that
+    nobody asked the seller about: the items already running land and are
+    saved, and no new one starts -- it would be paid for and then cut off by
+    the kill. The worker parks instead, the process ends around it, and the
+    next boot carries on from the mirror without counting the restart (see
+    services/lifecycle and _resume_interrupted_batches).
     """
+    from .services import lifecycle
+
+    def _label(gi) -> str:
+        return f"bulk {job_id} item {gi}"
+
+    def _park(left: int) -> None:
+        log.info("bulk %s: the server is stopping; %d item(s) left for the "
+                 "next boot", job_id, left)
+        lifecycle.park()
+
     workers = min(BULK_DRAFT_WORKERS, len(remaining))
     if workers <= 1:
         # One at a time, in group order: the old behaviour exactly, and what
         # BULK_DRAFT_WORKERS=1 buys as an off switch. No warm-up either --
         # the first item warms the cache by drafting, so a separate prefill
         # would be a second write for nothing.
-        for gi in remaining:
+        for n, gi in enumerate(remaining):
+            if lifecycle.stopping():
+                _park(len(remaining) - n)
             _stop_if_cancelled(job_id)
-            if _draft_one_bulk_item(job_id, gi, ctx, progress) is None:
-                break
+            with lifecycle.track("draft", _label(gi)):
+                if _draft_one_bulk_item(job_id, gi, ctx, progress) is None:
+                    break
     else:
         # The identify prompt's static half is prompt-cached, and a cache entry
         # only becomes readable once the request that wrote it starts answering
         # -- so workers started together would every one of them MISS it and
         # each write its own copy. One cheap prefill first, and they all read.
-        claude_ai.warm_identify_cache()
+        # Not while the server is stopping: no worker starts below, and the
+        # boot that carries the batch on buys its own.
+        if not lifecycle.stopping():
+            claude_ai.warm_identify_cache()
         pending: dict = {}
         stopped = False
         with ThreadPoolExecutor(max_workers=workers,
                                 thread_name_prefix="bulk-draft") as pool:
             queue = list(remaining)
             while queue or pending:
-                while queue and not stopped and len(pending) < workers:
+                while (queue and not stopped and len(pending) < workers
+                       and not lifecycle.stopping()):
                     if jobstore.cancel_requested(job_id):
                         stopped = True
                         break
                     gi = queue.pop(0)
-                    pending[pool.submit(_draft_one_bulk_item, job_id, gi,
-                                        ctx, progress)] = gi
+                    pending[pool.submit(lifecycle.run_tracked, "draft",
+                                        _label(gi), _draft_one_bulk_item,
+                                        job_id, gi, ctx, progress)] = gi
                 if not pending:
+                    if queue and not stopped and lifecycle.stopping():
+                        _park(len(queue))
+                        continue
                     break
                 for fut in wait(list(pending), return_when=FIRST_COMPLETED).done:
                     pending.pop(fut)
@@ -10244,11 +11096,11 @@ async def bulk_upload(
     instead of guessing; see services/cards/service.parse_scan."""
     if not config.vision_ready():
         raise HTTPException(400, NO_VISION_BACKEND)
-    # The worker thread can't return a 401, so the login requirement (billing
-    # is per-account) is enforced before the upload is accepted.
-    if tokens.enabled() and await run_in_threadpool(deps.uid, request) is None:
-        raise HTTPException(
-            401, "Log in to use AI features — your token balance is per account.")
+    # The AI gate (deps.ai_gate), whatever billing says: the pile is sorted
+    # and drafted by AI, and the worker thread can't return a refusal, so it
+    # is answered here. services/body_limit already ran its first three
+    # steps (signed in, not paused, agreed) before the body was read.
+    await run_in_threadpool(deps.ai_gate, request, "group")
     if not files:
         raise HTTPException(400, "No files uploaded")
     # Same reason for background removal: the worker counts the cutouts
@@ -10612,6 +11464,7 @@ def ask_google_again(job_id: str, req: PendingLookupRequest,
         raise HTTPException(
             400, "Image search isn't set up on this server — approve "
                  "the item and your note goes to the AI with the photos.")
+    deps.ai_gate(request, "search")
     photo = (req.photo or "").strip()
     row = next((r for r in seen.get("pending_items") or []
                 if r.get("gi") == req.gi), None)
@@ -10661,6 +11514,12 @@ def bulk_notes(job_id: str, req: ItemNotesRequest, request: Request) -> dict:
     seen = jobstore.internal(job_id, uid)
     if seen is None:
         raise HTTPException(404, "Unknown job.")
+    # The AI gate: this answer starts the drafting. A batch's items are
+    # counted here, a draft each; a single upload's one item was counted when
+    # it was uploaded, so it is checked again but not counted twice.
+    deps.ai_gate(request, "draft",
+                 0 if seen.get("kind") == "pipeline"
+                 else len(seen.get("_groups") or [{}]))
     # The seller's text, per item, scrubbed and clamped before it goes near a
     # prompt or the volume. An index this job has no item for is dropped: the
     # client builds its boxes from `pending_items`, so anything else is a
@@ -10821,6 +11680,8 @@ def delete_pending_photo(job_id: str, req: PendingPhotoRequest,
         raise HTTPException(
             409, "This job isn't waiting for notes — it has already moved on. "
                  "Reload to see where it got to.")
+    # Google is asked again about the item it changes: the AI gate.
+    deps.ai_gate(request, "search")
     rev = seen.get("_rev")
     photo = (req.photo or "").strip()
 
@@ -11079,6 +11940,8 @@ def merge_pending_items(job_id: str, req: PendingMergeRequest,
         raise HTTPException(
             400, "A single upload is already one item — there's nothing to "
                  "merge it with.")
+    # Google is asked again about the merged item: the AI gate.
+    deps.ai_gate(request, "search")
     rev = seen.get("_rev")
 
     staging = str(seen.get("_staging_id") or "")
@@ -11182,6 +12045,8 @@ def split_pending_upload(job_id: str, req: PendingSplitRequest,
         raise HTTPException(
             400, "These photos are already sorted into items — tick Same item "
                  "to merge two, or remove one.")
+    # The pile is sorted by AI again: the AI gate.
+    deps.ai_gate(request, "group")
     session_id = str(seen.get("_session_id") or "")
     names = storage.list_optimized(session_id) if session_id else []
     if not names:
@@ -11441,8 +12306,29 @@ def _run_identify_job(job_id: str, session_id: str, uid: Optional[str],
         _price_draft(result.listing, google, uid, prefs,
                      seller_price=storage.load_item_price(session_id),
                      session_id=session_id)
+        # The redraft replaces the listing, so it lands only while the
+        # listing is still a draft, judged on the row as it is at the write
+        # rather than when the job started: a publish or a sale that landed
+        # while the AI worked is newer than anything this draft knows, and
+        # writing over it erased the eBay id and turned a live listing back
+        # into a draft. Ends like the other failures: a sentence, and the
+        # charge back.
+        saved = listing_writes.write_if_status(
+            session_id, result.listing.model_dump(),
+            may_write=listing_writes.may_redraft, status="draft", user_id=uid,
+            store=db)
+        if isinstance(saved, listing_writes.StatusMoved):
+            tokens.refund(spent)
+            log.info("identify job %s: %s is %s now; redraft not saved",
+                     job_id, session_id, saved.status)
+            _bulk_set(job_id, done=True,
+                      error=listing_writes.redraft_overtaken(saved.status))
+            return
+        if db.enabled() and not saved:
+            raise errors.StorageUnavailable(
+                "Couldn't save the new draft just now. Your photos are safe "
+                "— try again in a moment.")
         storage.save_listing(session_id, result.listing)
-        db.upsert_listing(session_id, result.listing.model_dump(), status="draft", user_id=uid)
         _bulk_set(job_id, done=True, phase="done", result=result.model_dump())
     except errors.StorageUnavailable as exc:
         # Same as the synchronous route: refund, and report it as what it is
@@ -11566,6 +12452,12 @@ def identify_async(session_id: str, request: Request) -> dict:
     deps.assert_session_owner(session_id, request)
     if not storage.list_optimized(session_id):
         raise HTTPException(404, "No optimized images found for this session.")
+    # "Start over" is for drafts; the dashboard offering it only on drafts
+    # was the only thing keeping it there. See identify.
+    stage = (db.get_listing(session_id) or {}).get("status")
+    if not listing_writes.may_redraft(stage):
+        return listing_writes.not_a_draft(stage)
+    deps.ai_gate(request, "draft")
     uid = deps.uid(request)
     spent = deps.charge_ai(request, "identify")  # up front: a broke caller 402s here
     return {"job_id": _start_identify_job(session_id, uid, spent)}
@@ -11601,10 +12493,15 @@ async def shelf_scan(request: Request, files: list[UploadFile] = File(...)) -> d
         raise HTTPException(400, "ANTHROPIC_API_KEY not configured.")
     if not files:
         raise HTTPException(400, "No frames provided.")
+    # Bounds before a frame is read (audit AI-11): no more than a frame needs
+    # to be. services/body_limit stopped anything larger while it arrived.
+    if any((f.size or 0) > config.SHELF_SCAN_FRAME_BYTES for f in files[:8]):
+        raise HTTPException(400, "A frame was too large.")
+    await run_in_threadpool(deps.ai_gate, request, "scan")
     frames: list[bytes] = []
     for f in files[:8]:
         data = await f.read()
-        if len(data) > MAX_UPLOAD_BYTES:
+        if len(data) > config.SHELF_SCAN_FRAME_BYTES:
             raise HTTPException(400, "A frame was too large.")
         if data:
             frames.append(data)
@@ -11623,6 +12520,13 @@ async def shelf_scan(request: Request, files: list[UploadFile] = File(...)) -> d
     return result
 
 
+def _staged_as_bought(current: Optional[str]) -> str:
+    """Shop Mode's "Buy": a scan or a draft becomes unlisted inventory; a
+    record already past that keeps its stage (see _sticky_status)."""
+    status = _sticky_status({"status": current})
+    return status if status != "draft" else "unlisted"
+
+
 @app.post("/api/inventory/add")
 def inventory_add(req: PublishRequest, request: Request) -> dict:
     """Shop Mode 'Buy': save a scanned item to the user's unlisted inventory
@@ -11637,6 +12541,25 @@ def inventory_add(req: PublishRequest, request: Request) -> dict:
     if not uid:
         raise HTTPException(401, "Log in to save items to your inventory.")
     deps.assert_session_owner(req.session_id, request)
+    if db.enabled():
+        # The restore and the stage judged on the row as it is under the
+        # lock, as a save does (_write_copy_locked): a publish that landed
+        # between a read and this write is not undone. No row yet: below.
+        saved = _write_copy_locked(req.session_id, req.listing, uid,
+                                   stage=_staged_as_bought)
+        if saved:
+            try:
+                storage.save_listing(
+                    req.session_id, listing_writes.as_listing(saved, req.listing))
+            except Exception as exc:  # noqa: BLE001 - the DB row is the truth
+                log.warning("inventory add: disk mirror not updated for %s: %s",
+                            req.session_id, exc)
+            log.info("inventory add: session=%s user=%s", req.session_id, uid)
+            return {"ok": True, "id": req.session_id}
+        if db.get_listing_strict(req.session_id) is not None:
+            raise errors.StorageUnavailable(
+                "Couldn't save that to your inventory just now. Try again in a "
+                "moment.")
     # The client's copy goes through the same restore every save does, and a
     # record already past this stage keeps its stage: a second tap on Buy for
     # an item since published used to blank its eBay id and move it back to
@@ -12367,12 +13290,49 @@ def _photos_block_revise(outcome) -> bool:
     return any(ebay_errors.photos_too_small(t) for t in texts)
 
 
+# What each one-field bulk revise (_lower_one, _move_one) changes on the
+# record, by the one mark it hands the revise. A refused revise writes its
+# attempt -- these fields, with that mark in place of the ones the listing
+# had -- and _restore_record puts exactly that back.
+_BULK_REVISE_FIELDS = {
+    "price": ("price", "price_lowered_at"),
+    "store_category_id": ("store_category_id", "store_category_name"),
+}
+
+
 def _restore_record(rec: dict, uid: str) -> None:
-    """Write `rec` back as it was read. Best-effort: a bulk run reports the
-    refusal either way, and one listing's bookkeeping must not sink it."""
+    """Put back what a refused one-field bulk revise changed -- its fields
+    (_BULK_REVISE_FIELDS) and the marks -- as they were in `rec`, the record
+    the run read. Best-effort: a bulk run reports the refusal either way, and
+    one listing's bookkeeping must not sink it.
+
+    Only those, under the row lock: writing `rec` back whole undid whatever
+    landed while eBay was answering -- a sale the sync recorded went back to
+    "published", a title typed on a phone went back to the old one."""
+    before = rec.get("listing") or {}
+
+    def _put_back(data: dict) -> dict:
+        tried = [mark for mark, fields in _BULK_REVISE_FIELDS.items()
+                 if any(data.get(f) != before.get(f) for f in fields)]
+        if not tried:
+            return data
+        for mark in tried:
+            for key in _BULK_REVISE_FIELDS[mark]:
+                if key in before:
+                    data[key] = before[key]
+                else:
+                    data.pop(key, None)
+        data["dirty_fields"] = listing_writes.merge_marks(
+            [str(m) for m in data.get("dirty_fields") or ()], tried,
+            [str(m) for m in before.get("dirty_fields") or ()])
+        return data
+
     try:
-        db.upsert_listing(rec["id"], rec.get("listing") or {},
-                          status=rec.get("status") or "published", user_id=uid)
+        listing_writes.mutate_or_fallback(
+            rec["id"], _put_back, user_id=uid, store=db,
+            fallback=lambda: db.upsert_listing(
+                rec["id"], before, status=rec.get("status") or "published",
+                user_id=uid))
     except Exception as exc:  # noqa: BLE001 - one listing, not the run
         log.warning("price drop: couldn't put %s back after a refusal: %s",
                     rec.get("id"), exc)
@@ -12381,7 +13341,8 @@ def _restore_record(rec: dict, uid: str) -> None:
 def _keep_marked(rid: str, fields: list[str], uid: str) -> None:
     """Re-mark `fields` as pending on the stored record. The revise that just
     landed cleared every mark it was handed, and it was handed the price
-    alone; these are the edits it was kept from sending."""
+    alone; these are the edits it was kept from sending. The marks alone,
+    under the row lock: whatever else was saved since the read stays."""
     try:
         cur = db.get_listing(rid)
         if not cur:
@@ -12391,8 +13352,9 @@ def _keep_marked(rid: str, fields: list[str], uid: str) -> None:
         if marks == list(data.get("dirty_fields") or ()):
             return
         data["dirty_fields"] = marks
-        db.upsert_listing(rid, data, status=cur.get("status") or "published",
-                          user_id=uid)
+        listing_writes.save_changes(
+            rid, cur, data, fallback_status=cur.get("status") or "published",
+            user_id=uid, store=db)
     except Exception as exc:  # noqa: BLE001 - one listing, not the run
         log.warning("price drop: couldn't keep %s's pending edits marked: %s",
                     rid, exc)
@@ -13176,9 +14138,11 @@ def _enrich_one(rec: dict, uid: str, creds: Optional[dict], base_url: str,
             # question and give the same answer — the loop a seller reads,
             # correctly, as the button not working. Nothing else on the
             # listing changed, so there is nothing to push to eBay.
-            storage.save_listing(rid, listing)
-            db.upsert_listing(rid, listing.model_dump(),
-                              status=_sticky_status(rec), user_id=uid)
+            if not listing_writes.save_fill(
+                    rid, rec, listing, fallback_status=_sticky_status(rec),
+                    user_id=uid, store=db):
+                tokens.refund(spent)
+                return {"message": listing_writes.FILL_NOT_SAVED}
             return {"skip": "Nothing the photos could answer — this one needs you."}
 
         if status in ("published", "live") and creds:
@@ -13206,9 +14170,11 @@ def _enrich_one(rec: dict, uid: str, creds: Optional[dict], base_url: str,
                     "filled": filled}
         # A draft (or a seller with no eBay connection): the fill is still
         # worth keeping, it just has nowhere to go yet.
-        storage.save_listing(rid, listing)
-        db.upsert_listing(rid, listing.model_dump(), status=_sticky_status(rec),
-                          user_id=uid)
+        if not listing_writes.save_fill(
+                rid, rec, listing, fallback_status=_sticky_status(rec),
+                user_id=uid, store=db):
+            tokens.refund(spent)
+            return {"message": listing_writes.FILL_NOT_SAVED}
         return {"ok": True, "added": added, "settled": settled, "pushed": False,
                 "filled": filled}
     finally:
@@ -13306,6 +14272,7 @@ def enrich_listings(payload: dict, request: Request) -> dict:
     if not config.anthropic_ready():
         raise HTTPException(400, "ANTHROPIC_API_KEY not configured.")
     ids = _ticked_ids(payload, "Pick at least one listing to fill in.")
+    deps.ai_gate(request, "draft", min(len(ids), BULK_ENRICH_CAP))
     uid = user["id"]
     # Check AND reserve in one critical section, the way the import route
     # does. Releasing the lock between the two let a double tap pass the
@@ -13376,9 +14343,15 @@ def _accept_remaining_notes(rec: dict, uid: str) -> dict:
         return {"noop": True}   # already answered; saying so again writes nothing
     listing.notes_accepted_at = datetime.now(timezone.utc).isoformat(
         timespec="seconds")
-    storage.save_listing(rid, listing)
-    db.upsert_listing(rid, listing.model_dump(), status=_sticky_status(rec),
-                      user_id=uid)
+    # The stamp alone onto the row as it is now: `rec` is the run's read, and
+    # writing it back whole undid whatever the seller saved since.
+    saved = listing_writes.save_changes(
+        rid, rec, listing.model_dump(), fallback_status=_sticky_status(rec),
+        user_id=uid, store=db)
+    if db.enabled() and not saved:
+        return {"message": "Couldn't record that just now — try again in a "
+                           "moment."}
+    storage.save_listing(rid, listing_writes.as_listing(saved, listing))
     return {"ok": True, "accepted": len(notes)}
 
 
@@ -13532,6 +14505,7 @@ def finish_all(request: Request) -> dict:
     user = deps.signed_in_user(request)
     if not config.anthropic_ready():
         raise HTTPException(400, "ANTHROPIC_API_KEY not configured.")
+    deps.ai_gate(request, "draft")
     uid = user["id"]
     # Check AND reserve in one critical section, sharing the enrich route's
     # reservation: both spend AI credits on the same listings, and two of them
@@ -13628,21 +14602,33 @@ def resolve_conflict(listing_id: str, payload: dict, request: Request) -> dict:
         raise HTTPException(400, str(exc)) from exc
 
     data = listing.model_dump()
-    storage.save_listing(listing_id, listing)
     # Strict, unlike the ordinary save: an answer the seller gave that did not
     # commit must not be reported as settled. They would move on believing the
     # question closed and find the same one waiting after the next sync -- and
     # a "keep mine" that never persisted means their value is still not going
     # to eBay, which is the silence this whole route exists to end.
     #
-    # Only when a database is configured at all: without one, disk above IS
+    # Only when a database is configured at all: without one, disk below IS
     # the record, and the row this could not write does not exist to want.
-    if db.enabled() and not db.upsert_listing(
-            listing_id, data, status=rec.get("status"),
-            user_id=rec.get("user_id")):
-        raise errors.StorageUnavailable(
-            "Couldn't save that choice just now. Try again in a moment.")
-    return {"ok": True, "listing": data,
+    # Only what the answer changed (the field, its base, the conflict and the
+    # mark) goes onto the row as it is now: a price saved on another device
+    # since the read above stays.
+    revision: dict = {}
+    if db.enabled():
+        saved = listing_writes.save_changes(
+            listing_id, rec, data, fallback_status=rec.get("status"),
+            user_id=rec.get("user_id"), store=db)
+        if not saved:
+            raise errors.StorageUnavailable(
+                "Couldn't save that choice just now. Try again in a moment.")
+        listing = listing_writes.as_listing(saved, listing)
+        data = listing.model_dump()
+        # The editor keeps the copy this answer hands back; without the
+        # revision it moved to, the editor's next If-Match save is refused
+        # over the seller's own answer.
+        revision = listing_writes.revision_of(saved)
+    storage.save_listing(listing_id, listing)
+    return {"ok": True, "listing": data, **revision,
             "conflicts": sync_merge.describe_conflicts(listing.conflicts),
             "message": ("Saved. It'll go to eBay the next time you update "
                         "this listing."
@@ -13690,9 +14676,50 @@ def _adopt_imported_images(listing_id: str, rec: dict) -> list[str]:
         # Archived — its session dir is purged on sale; adopting here would
         # re-download photos for a listing that can't be edited anyway.
         return []
-    # A previous run may have imported the files but failed the DB write.
-    names = storage.list_optimized(listing_id) \
-        or image_import.import_listing_images(listing_id, listing["image_urls"])
+    with _adopt_lock(listing_id):
+        # Decided again on the row as it is now: a run that held the lock may
+        # have adopted the photos while this one waited, and its files are
+        # exactly what the clear below would otherwise remove.
+        try:
+            fresh = db.get_listing(listing_id) if db.enabled() else None
+        except errors.StorageUnavailable:
+            fresh = None
+        mine = (fresh or {}).get("listing") or {}
+        if mine.get("images") and _reachable(listing_id, mine["images"]):
+            rec["listing"] = dict(mine)
+            return list(mine["images"])
+        return _adopt_locked(listing_id, rec, listing)
+
+
+# One adoption at a time per listing. Adoption clears whatever in the folder
+# no import vouched for before it downloads again, and four paths adopt (the
+# editor, a bulk fill, end-and-relist, a crosspost): two at once had the
+# second clear the files the first was still writing.
+_adopt_locks: dict[str, threading.Lock] = {}
+_adopt_locks_guard = threading.Lock()
+
+
+def _adopt_lock(listing_id: str) -> threading.Lock:
+    with _adopt_locks_guard:
+        if len(_adopt_locks) > 4096:
+            for k in [k for k, v in _adopt_locks.items() if not v.locked()]:
+                _adopt_locks.pop(k, None)
+        return _adopt_locks.setdefault(listing_id, threading.Lock())
+
+
+def _adopt_locked(listing_id: str, rec: dict, listing: dict) -> list[str]:
+    """_adopt_imported_images' download and write, under its lock."""
+    # A previous run may have imported the files but failed the DB write:
+    # reuse exactly the files that import vouched for (its manifest), and
+    # nothing else that happens to be in the folder -- an `ebay-<item>`
+    # folder name is predictable, so a file nobody imported is never adopted
+    # as this seller's photo. Whatever is not vouched for is removed before
+    # the photos are fetched from eBay again.
+    names = image_import.trusted_local(listing_id)
+    image_import.clear_untrusted(listing_id, names)
+    if not names:
+        names = image_import.import_listing_images(listing_id,
+                                                   listing["image_urls"])
     if not names:
         return []
     # Mirror to R2 like uploads do — otherwise imported listings are the one
@@ -13700,11 +14727,20 @@ def _adopt_imported_images(listing_id: str, rec: dict) -> list[str]:
     deps.in_background(objstore.upload_optimized, listing_id,
                        storage.optimized_dir(listing_id), names,
                        what="adopted-import R2 push")
+    before = listing_writes.snapshot(rec)
     listing["images"] = names
     rec["listing"] = listing
     try:
-        db.upsert_listing(listing_id, listing, status=rec.get("status") or "published",
-                          user_id=rec.get("user_id"))
+        # The photo names alone onto the row as it is now: the download takes
+        # a while, and writing the early read back whole undid an edit, a
+        # sale or a publish that landed meanwhile.
+        saved = listing_writes.save_changes(
+            listing_id, before, listing,
+            fallback_status=rec.get("status") or "published",
+            user_id=rec.get("user_id"), store=db)
+        if isinstance(saved, dict) and saved:
+            listing = dict(saved)
+            rec["listing"] = listing
         storage.save_listing(listing_id, Listing(
             **{k: v for k, v in listing.items() if k in Listing.model_fields}))
     except Exception as exc:  # noqa: BLE001 - files are on disk; a retry redoes the DB
@@ -14004,6 +15040,7 @@ def split_listing(listing_id: str, req: SplitListingRequest,
     # Charged before anything moves, like every identify: a 402 here costs
     # nothing, where one after the photos had moved would leave the seller
     # with a draft nobody is going to write.
+    deps.ai_gate(request, "draft", 2 if req.redraft else 1)
     spent_new = deps.charge_ai(request, "identify")
     spent_old = None
     if req.redraft:
@@ -14250,7 +15287,6 @@ def merge_listings(payload: dict, request: Request) -> dict:
     listing.images = base + added
     if added:
         objstore.upload_optimized(target_id, tdir, added)
-    storage.save_listing(target_id, listing)
     # BEFORE the destructive half, and checked. db.upsert_listing swallows its
     # failures by design, so this write could fail while the deletes below
     # went ahead regardless -- leaving the seller with the sources gone, their
@@ -14261,8 +15297,14 @@ def merge_listings(payload: dict, request: Request) -> dict:
     # The order is the fix, not the check. Same strict rule as PATCH
     # /api/listings/{id}, applied where it decides whether anything may be
     # deleted at all.
-    landed = db.upsert_listing(target_id, listing.model_dump(),
-                               status="draft", user_id=uid)
+    #
+    # Only what the merge changed goes onto the master as it is now (its
+    # photos, the fields it filled or was told to take), so a price saved on
+    # another device while the photos were copied stays, and so does a
+    # publish that landed meanwhile; "draft" still settles a dry run.
+    landed = listing_writes.save_changes(
+        target_id, trec, listing.model_dump(), status="draft",
+        fallback_status="draft", user_id=uid, store=db)
     # Called unconditionally and only ENFORCED when there is a database:
     # `db.enabled() and not db.upsert_listing(...)` short-circuits, so
     # without one the write never happens at all. Here that would skip the
@@ -14271,6 +15313,8 @@ def merge_listings(payload: dict, request: Request) -> dict:
         raise errors.StorageUnavailable(
             "Couldn't save the merged listing just now, so nothing was "
             "merged or removed. Try again in a moment.")
+    listing = listing_writes.as_listing(landed, listing)
+    storage.save_listing(target_id, listing)
     # Sources are consumed: remove their records and reclaim their storage.
     #
     # `removed` is a list the client ACTS on — it drops those cards — so it
@@ -14373,7 +15417,7 @@ def _record_publish_verdict(session_id: str, uid: Optional[str],
 
 def _publish_targets(session_id: str, listing: Listing, mode: str,
                      targets: list[str], uid: Optional[str], base_url: str,
-                     prev_rec: dict) -> dict:
+                     prev_rec: dict, attempt_key: str = "") -> dict:
     """Publish one listing to several marketplaces, and record what happened.
 
     Everything the publish route does past its legacy single-eBay path: the
@@ -14391,7 +15435,8 @@ def _publish_targets(session_id: str, listing: Listing, mode: str,
         # DB record, never these working copies.
         return PublishContext(
             session_id=session_id, listing=listing.model_copy(deep=True),
-            mode=mode, base_url=base_url, uid=uid, prev_record=prev_rec)
+            mode=mode, base_url=base_url, uid=uid, prev_record=prev_rec,
+            attempt_key=attempt_key)
 
     def _publish_one(key: str) -> PublishOutcome:
         provider = marketplaces.get(key)
@@ -14420,14 +15465,25 @@ def _publish_targets(session_id: str, listing: Listing, mode: str,
     # can still be running here — a plain re-read-then-upsert loses whichever
     # side commits first. (Concurrent providers make that race likelier, not
     # rarer: each one is writing its own marketplace's state at the same time.)
-    top = marketplace_state.derive_top_status(prev_rec.get("status") or "", outcomes)
+    base_status = prev_rec.get("status") or ""
+    top = marketplace_state.derive_top_status(base_status, outcomes)
 
     def _fold(data: dict) -> dict:
         for key, outcome in outcomes.items():
             marketplace_state.merge_state(data, key, outcome)
         return data
 
-    data = db.mutate_listing_data(session_id, _fold, status=top, user_id=uid)
+    def _top(current: Optional[str]) -> Optional[str]:
+        # The stage as the row has it under the lock, not as the request
+        # read it: moved only when the fan-out moved it, only while the row
+        # is still where the request found it, and never off sold. A sale
+        # recorded while the marketplaces were answering is newer than
+        # anything this publish knew.
+        if (current or "") == "sold" or top == base_status:
+            return None
+        return top if (current or "") == base_status else None
+
+    data = db.mutate_listing_data(session_id, _fold, status=_top, user_id=uid)
     if data is None:
         # No row yet (or no DB): fall back to creating one from the request.
         data = _fold(listing.model_dump())
@@ -14462,6 +15518,8 @@ def _publish_body(outcomes: dict, mode: str) -> dict:
         message = f"Dry run only — connect {_names(dry)} to post for real."
     else:
         message = "Nothing was published."
+    states = {key: publish_attempts.answer_state(o, mode)
+              for key, o in outcomes.items()}
 
     return {
         "multi": True,
@@ -14483,6 +15541,12 @@ def _publish_body(outcomes: dict, mode: str) -> dict:
                 # present is in PublishOutcome — the seller must check that
                 # marketplace before publishing again, not fix a field.
                 **({"outcome_unknown": True} if o.outcome_unknown else {}),
+                # Where this marketplace's attempt stands: "confirmed",
+                # "failed", "unknown" or "pending" (an earlier create for it
+                # is still on the wire). Absent for a draft save or a dry
+                # run. Added beside outcome_unknown, which stays.
+                **({"state": states[key]} if states[key] else {}),
+                **({"attempt_id": o.attempt_id} if o.attempt_id else {}),
                 **({"promote_status": o.raw["promote_status"]}
                    if o.raw.get("promote_status") else {}),
                 **({"record_warning": o.raw["record_warning"]}
@@ -14493,7 +15557,9 @@ def _publish_body(outcomes: dict, mode: str) -> dict:
 
 
 @app.post("/api/publish")
-def publish(req: PublishRequest, request: Request) -> JSONResponse:
+def publish(req: PublishRequest, request: Request,
+            pre: listing_writes.Precondition = listing_writes.PRECONDITION,
+            ) -> JSONResponse:
     """Publish orchestrator.
 
     No `marketplaces` in the request (every pre-multi client) → the legacy
@@ -14510,7 +15576,37 @@ def publish(req: PublishRequest, request: Request) -> JSONResponse:
         raise HTTPException(400, "mode must be 'draft' or 'live'")
     deps.assert_session_owner(req.session_id, request)
     uid = deps.uid(request)
+    # The client's key for this press of Publish (the body's
+    # idempotency_key, or the Idempotency-Key header). Optional: a client
+    # that sends none gets a server key that names the attempt and replays
+    # nothing, which is every installed app.
+    sent_key = (req.idempotency_key
+                or request.headers.get("idempotency-key") or "").strip()
+    try:
+        attempt_key = publish_attempts.client_key_for(sent_key)
+    except publish_attempts.BadKey as exc:
+        return listing_writes.refusal(400, "bad_idempotency_key", str(exc))
+    targets = _marketplace_targets(req.marketplaces)
+    legacy = not targets or targets == ["ebay"]
+    # A key this listing was already answered under gets that answer again,
+    # and nothing is sent: the client is retrying a request whose response
+    # it lost. Before the precondition, which the first request has moved on.
+    if sent_key and req.mode == "live" and legacy:
+        answered = publish_attempts.answered_before(
+            req.session_id, "ebay", attempt_key)
+        if answered is not None:
+            return JSONResponse(answered,
+                                headers={"Idempotent-Replayed": "true"})
     prev_rec = db.get_listing(req.session_id) or {}
+    # The client's precondition (If-Match: <rev>, or base_updated_at), before
+    # anything is sent anywhere: a publish made from a copy older than the
+    # row would put that copy on the marketplace. None sent: as before.
+    if pre.invalid:
+        return listing_writes.bad_precondition()
+    try:
+        listing_writes.check(pre, prev_rec or None)
+    except listing_writes.ListingChanged as exc:
+        return exc.response()
     # A sold listing is an archive record, not a draft: it says what one
     # finished sale was, and republishing it in place would overwrite that
     # history with a second listing's life (and, for an imported item, ask
@@ -14529,24 +15625,77 @@ def publish(req: PublishRequest, request: Request) -> JSONResponse:
     _restore_server_state(req.session_id, req.listing, prev_rec)
     storage.save_listing(req.session_id, req.listing)
 
-    targets = _marketplace_targets(req.marketplaces)
-
-    if not targets or targets == ["ebay"]:
-        # Legacy path — byte-identical responses; the provider already
-        # persisted the record exactly as the old inline code did (including
-        # racing rules around the background EPS refresh), so no second
-        # upsert here.
+    if legacy:
+        # Legacy path — the provider's own body, with `state` added beside
+        # `outcome_unknown` (and nothing renamed or removed); the provider
+        # already persisted the record exactly as the old inline code did
+        # (including racing rules around the background EPS refresh), so no
+        # second upsert here.
         provider = marketplaces.get("ebay")
         ctx = PublishContext(
             session_id=req.session_id, listing=req.listing, mode=req.mode,
-            base_url=_base_url(request), uid=uid, prev_record=prev_rec)
+            base_url=_base_url(request), uid=uid, prev_record=prev_rec,
+            attempt_key=attempt_key)
         outcome = provider.publish(ctx, provider.creds_for(uid))
         _record_publish_verdict(req.session_id, uid, [outcome], req.mode)
-        return JSONResponse(outcome.raw)
+        body = outcome.raw
+        state = publish_attempts.answer_state(outcome, req.mode)
+        if state and "state" not in body:
+            body["state"] = state
+        if sent_key and state in ("confirmed", "failed"):
+            publish_attempts.remember_answer(outcome.attempt_id, body)
+        return JSONResponse(body)
 
     outcomes = _publish_targets(req.session_id, req.listing, req.mode, targets,
-                                uid, _base_url(request), prev_rec)
+                                uid, _base_url(request), prev_rec,
+                                attempt_key=attempt_key)
     return JSONResponse(_publish_body(outcomes, req.mode))
+
+
+@app.post("/api/listings/{listing_id}/reconcile")
+def reconcile_listing(listing_id: str, request: Request) -> dict:
+    """Check a publish whose outcome is in doubt, and send nothing.
+
+    The "Check again" behind a publish that came back unconfirmed: the open
+    attempt in the ledger is put to eBay by the SKU it travelled under, and
+    the answer says what came of it -- `state` "confirmed" (eBay has it, and
+    the record now names that item), "failed" (eBay says it isn't there; a
+    publish may go), "unknown" (still can't tell, `retry_after` says when to
+    ask again), "pending" (a create is still on its way) or "none" (nothing
+    was in doubt). See ebay_provider.reconcile.
+
+    Never creates, revises or ends anything on eBay. eBay only: Etsy and
+    Depop keep no attempt ledger yet (PB-06), and stay switched off in
+    production until they do.
+
+    The record as it is afterwards rides along (`listing`, `status`, `rev`,
+    `updated_at`), so the editor holding it can carry on from the new
+    revision instead of meeting its own check as a conflict.
+    """
+    _owned_listing(listing_id, request)
+    uid = deps.uid(request)
+    bucket = f"reconcile:{uid or deps.limit_client(request)}"
+    if not ratelimit.check(bucket, max_attempts=ratelimit.RECONCILE_MAX_CALLS):
+        raise deps.too_many(
+            "That's a lot of checks in a short time. Wait a few minutes, "
+            "then check again.",
+            ratelimit.retry_after(bucket,
+                                  max_attempts=ratelimit.RECONCILE_MAX_CALLS))
+    provider = marketplaces.get("ebay")
+    body = ebay_provider.reconcile(listing_id, uid, provider.creds_for(uid))
+    if body.get("adopted"):
+        # The publish this check settled is live after all: whatever refusal
+        # the listing still carries from an earlier press is history.
+        _record_publish_verdict(
+            listing_id, uid,
+            [PublishOutcome(ok=True, status="published",
+                            listing_id=body.get("listing_id") or "")], "live")
+    rec = db.get_listing(listing_id) or {}
+    if rec:
+        body.update(listing=rec.get("listing") or {},
+                    status=rec.get("status") or "",
+                    **listing_writes.revision_of_record(rec))
+    return body
 
 
 @app.post("/api/ebay/end-listing")
@@ -14579,6 +15728,10 @@ def _settle_ending(session_id: str, rec: dict, creds: dict,
     End and Relist so an ending is one thing however it was asked for.
     Raises HTTPException with the seller-facing reason when it cannot."""
     listing = Listing(**(rec.get("listing") or {}))
+    # The record as the caller read it, before eBay was asked: what the
+    # writes below change is worked out against this, and only that goes onto
+    # the row as it is when eBay has answered.
+    read = listing_writes.snapshot(rec)
     # Never end another eBay account's listing: the item id on this record was
     # minted by a store that isn't connected any more, and EndItem would either
     # fail confusingly or (worse) act on the wrong seller's item.
@@ -14629,8 +15782,9 @@ def _settle_ending(session_id: str, rec: dict, creds: dict,
         # the merge: nothing is destroyed for a status change that did not
         # happen, or the record goes on saying the listing is live with
         # nothing left to edit or relist it from.
-        landed = db.upsert_listing(session_id, data,
-                                   status="sold", user_id=uid)
+        landed = listing_writes.save_changes(
+            session_id, read, data, status="sold", fallback_status="sold",
+            user_id=uid, store=db)
         if db.enabled() and not landed:
             log.error("end-listing: eBay ended %s but the status write failed "
                       "— photos kept", session_id)
@@ -14676,8 +15830,9 @@ def _settle_ending(session_id: str, rec: dict, creds: dict,
         # keeps their photos and their work, and the trash button is right
         # there if they want it gone.
         data = rec.get("listing") or {}
-        landed = db.upsert_listing(session_id, data, status="draft",
-                                   user_id=uid)
+        landed = listing_writes.save_changes(
+            session_id, read, data, status="draft", fallback_status="draft",
+            user_id=uid, store=db)
         if db.enabled() and not landed:
             raise errors.StorageUnavailable(
                 "We couldn't update your copy here — refresh in a moment.")
@@ -14943,6 +16098,7 @@ def end_and_relist(payload: dict, request: Request) -> dict:
             400, "The fresh copy is written by the AI, which isn't set up on "
                  "this server (ANTHROPIC_API_KEY).")
     ids = _ticked_ids(payload, "Pick at least one listing to end and relist.")
+    deps.ai_gate(request, "text", len(ids))
     uid = user["id"]
     # Check AND reserve in one critical section: a double tap that passed the
     # check twice would end, and copy, the same listings twice.
@@ -15347,12 +16503,19 @@ def import_status(job_id: str, request: Request) -> Response:
 # defined so they keep their place in the route order.
 
 app.include_router(inbox_routes.router)
+app.include_router(ai_consent_routes.router)
 
 
 # --- sale events: eBay markdown sales, both ways ---------------------------
 # routers/sale_events.py; the work is services/sale_events.
 
 app.include_router(sale_event_routes.router)
+
+
+# --- media tickets: the native shells' key to their own photos ---------------
+# routers/media.py; the rules are services/media_access.
+
+app.include_router(media_routes.router)
 
 
 # --- background removal: the per-seller switch ------------------------------
@@ -15394,125 +16557,55 @@ def bg_removal_deactivate(request: Request) -> dict:
     return bg_removal.deactivate(uid)
 
 
-def _file_etag(st: os.stat_result) -> str:
-    """The same ETag Starlette's FileResponse sends, computed up front so the
-    304 check below compares against exactly what the browser was given."""
-    base = f"{st.st_mtime}-{st.st_size}"
-    return f'"{hashlib.md5(base.encode(), usedforsecurity=False).hexdigest()}"'
-
-
-def _is_unmodified(request: Optional[Request], etag: str, mtime: float) -> bool:
-    """Whether the client already holds this exact file.
-
-    /media is served no-cache (see _cache_headers), so browsers revalidate on
-    every view. Starlette sets ETag and Last-Modified on a FileResponse but
-    never answers a conditional request with a 304 — without this, "always
-    revalidate" would mean "always re-download every photo", which on a
-    24-photo listing is the wrong trade. With it, an unchanged photo costs a
-    header round trip and no body.
-    """
-    if request is None:
-        return False
-    if_none_match = request.headers.get("if-none-match", "")
-    if if_none_match:
-        # A list, and possibly weak validators ("W/" prefixed) — a match on
-        # any entry means the client is current.
-        return any(tag.strip().removeprefix("W/") == etag
-                   for tag in if_none_match.split(","))
-    since = request.headers.get("if-modified-since", "")
-    if since:
-        try:
-            # Whole seconds on both sides: HTTP dates have no sub-second
-            # precision, so a raw float mtime always looks newer.
-            return int(mtime) <= int(parsedate_to_datetime(since).timestamp())
-        except (TypeError, ValueError):
-            return False
-    return False
-
-
 @app.get("/media/{session_id}/optimized/{name}")
-def media(session_id: str, name: str, request: Request = None, v: str = ""):
-    path = _photo_path(session_id, name, create=False)
+def media(session_id: str, name: str, request: Request = None, sig: str = ""):
+    """A listing photo, for whoever services/media_access says may have it:
+    the owner (cookie or bearer token), anyone holding a signed link (`sig`,
+    what a publish hands eBay), anyone at all for a published listing's
+    photo, and everyone exactly as before while no database is configured.
+    A refusal is the same 404 a missing file gets.
+
+    The same file is served at /media/t/<ticket>/... (routers/media.py) for
+    the native shells, whose <img> cannot carry their bearer token.
+    """
+    path = media_access.photo_path(session_id, name)
     if path is None:
-        raise HTTPException(404, "Not found")
-    if path.is_file():
-        st = path.stat()
-        etag = _file_etag(st)
-        if _is_unmodified(request, etag, st.st_mtime):
-            return Response(status_code=304, headers={
-                "etag": etag,
-                "last-modified": formatdate(st.st_mtime, usegmt=True),
-            })
-        return FileResponse(path)
-    # Local file gone (e.g. freed by the R2 offload) — fall back to R2.
-    if objstore.enabled():
-        key = objstore.key_for(session_id, name)
-        if config.r2_public_urls():
-            # Carry the client's cache-bust version onto the public URL,
-            # otherwise the CDN can keep serving a pre-edit copy (e.g. a
-            # photo rotated after upload).
-            url = objstore.public_url(key)
-            safe_v = "".join(c for c in v if c.isalnum())[:24]
-            if safe_v:
-                url += ("&" if "?" in url else "?") + "v=" + safe_v
-            return RedirectResponse(url)
-        # Presigned mode: never bolt extra params onto the URL (they'd break
-        # the signature), and cap how long browsers may cache the redirect —
-        # the default /media policy (1h) could outlive the signature and
-        # strand clients on an expired URL.
-        url = objstore.url_for(key, expires=3600)
-        if url:
-            return RedirectResponse(
-                url, headers={"Cache-Control": "private, max-age=300"})
-        # Inside this branch, None means the PRESIGN failed — the object store
-        # is configured, so "there is nothing here" is not what happened. 404
-        # is a claim about the photo, and the caller that acts hardest on it is
-        # eBay: this URL is what a publish hands over as <PictureURL>, and its
-        # ingestion reads 404 as "no such photo" and drops or rejects it, where
-        # a 5xx is something it comes back for.
-        log.warning("media: couldn't sign a URL for %s", key)
-        raise HTTPException(
-            503, "That photo is temporarily unavailable — try again shortly.")
-    raise HTTPException(404, "Not found")
+        return media_access.not_found()
+    grant = media_access.authorize(
+        request, session_id, name, media_access.PHOTO, sig=sig,
+        identity=lambda: deps.uid(request))
+    if grant.refusal is not None:
+        return grant.refusal
+    return media_access.photo_response(request, session_id, name, path, grant)
 
 
 @app.get("/media/{session_id}/video/{name}")
 def media_video(session_id: str, name: str, request: Request = None):
-    """Serve a listing's video — the local copy, or the bucket's.
+    """Serve a listing's video — the local copy, or the bucket's — to its
+    owner.
 
     Deliberately a separate route from /media/.../optimized/{name} rather than
     one with a `kind` parameter: the two answer to different rules. A photo is
     mutable at a stable URL (rotate, crop, cut out) and is revalidated on
-    every use; a video is written once under a name carrying its own
-    timestamp and never rewritten. And a video is played, not shown, so this
-    one has to answer Range requests for a browser to seek in it — which
-    FileResponse does and a redirect cannot, hence the local copy first.
+    every use; a video is written once under a name of its own and never
+    rewritten. And a video is played, not shown, so this one has to answer
+    Range requests for a browser to seek in it — which FileResponse does and
+    a redirect cannot, hence the local copy first.
 
     Only the editor reads this. eBay never does: a video reaches eBay by being
     uploaded through the Media API, not by being fetched from a URL, which is
-    the whole difference between this route and the photo one beside it.
+    why no published or signed form opens a video to anyone but its owner.
     """
-    try:
-        safe = storage.safe_video_name(name)
-    except ValueError as exc:
-        raise HTTPException(404, "Not found") from exc
-    path = storage.video_path(session_id) / safe
-    if path.is_file():
-        # FileResponse answers Range, which is what lets the player seek.
-        return FileResponse(path, media_type="video/mp4")
-    # Freed off the volume by the reclaim pass — the normal state for any
-    # video older than a few hours. The bucket is where it lives.
-    if objstore.enabled():
-        url = objstore.url_for(objstore.video_key_for(session_id, safe),
-                               expires=3600)
-        if url:
-            return RedirectResponse(
-                url, headers={"Cache-Control": "private, max-age=300"})
-        # Configured storage that could not sign a URL is not "no such video".
-        log.warning("media: couldn't sign a URL for video %s/%s", session_id, safe)
-        raise HTTPException(
-            503, "That video is temporarily unavailable — try again shortly.")
-    raise HTTPException(404, "Not found")
+    found = media_access.video_file(session_id, name)
+    if found is None:
+        return media_access.not_found()
+    safe, path = found
+    grant = media_access.authorize(
+        request, session_id, safe, media_access.VIDEO,
+        identity=lambda: deps.uid(request))
+    if grant.refusal is not None:
+        return grant.refusal
+    return media_access.video_response(session_id, safe, path, grant)
 
 
 # Clean URLs for the static policy pages (StaticFiles only serves them under
@@ -15670,6 +16763,8 @@ def etsy_suggest_taxonomy(session_id: str, request: Request, payload: dict) -> d
         raise HTTPException(
             429, "Too many category lookups at once. Wait a moment and try again.")
     deps.assert_session_owner(session_id, request)
+    if config.anthropic_ready():
+        deps.ai_gate(request, "text")
     listing = Listing(**(payload.get("listing") or {}))
     try:
         return etsy_service.suggest_taxonomy(listing)
@@ -15759,6 +16854,9 @@ def crosspost_etsy_review(request: Request, payload: dict) -> dict:
                            max_attempts=ratelimit.ETSY_SUGGEST_MAX_CALLS):
         raise HTTPException(
             429, "Too many crosspost reviews at once. Wait a moment and try again.")
+    # Each listing's category may be an AI pick: the AI gate, a text each.
+    if config.anthropic_ready():
+        deps.ai_gate(request, "text", len(ids))
     mode = "live" if payload.get("mode") == "live" else "draft"
     batch = payload.get("defaults") or {}
     settings = creds.get("settings") or {}
@@ -16020,37 +17118,58 @@ def _marketplace_or_404(marketplace: str):
 def marketplace_connect(marketplace: str, request: Request,
                         ticket: str = "", native: str = "",
                         return_to: str = "", confirm: str = ""):
-    provider = _marketplace_or_404(marketplace)
+    # Pages, not JSON, for every refusal: see ebay_connect.
+    provider = marketplaces.get(marketplace)
+    if provider is None:
+        # The same "unknown" _marketplace_or_404 answers, for a key this
+        # deployment does not have or withholds.
+        return _connect_stop(
+            "Unknown marketplace",
+            "Thryft Shop doesn't connect to that marketplace.",
+            _connect_back(request, native, return_to), 404)
     if not provider.oauth_ready():
-        raise HTTPException(400, f"{provider.label} OAuth not configured "
-                                 f"(set {', '.join(provider.oauth_missing())}).")
-    uid, how = _connect_identity(request, ticket, confirm)
-    if how == "confirmed" and not uid:
-        return _connect_confirm_refused(provider.label, native)
-    if not uid:
-        raise HTTPException(401, f"Log in before connecting {provider.label}.")
-    # Refuse before the redirect, not after: a marketplace that only lets
-    # certain accounts authorize it (Etsy, pre-Commercial Access) says so on
-    # its OWN page, off-site, with no callback to us — so a seller sent there
-    # lands on a dead end we never hear about and cannot explain.
-    #
-    # Back into the app rather than a raw 403: the Settings button is already
-    # disabled for these sellers, so the way to arrive here is a roster
-    # fetched before the gate went up — and stranding them on an error page is
-    # the exact thing the gate exists to prevent.
-    pending, _ = marketplaces.access_pending(provider, uid)
-    if pending:
-        return _finish_connect(request, f"/?connect_pending={marketplace}")
-    # Etsy and Depop match redirect_uri exactly, so — like eBay's RuName — the
-    # callback comes back to one origin. Start the flow on it, not here.
-    offsite = _offsite_connect(request, uid, f"/api/{marketplace}/connect", native)
-    if offsite is not None:
-        return offsite
-    # The same stop as eBay's: a ticket alone asks first.
-    if how == "ticket":
-        return _confirm_connect_page(request, uid, provider.label,
-                                     f"/api/{marketplace}/connect", native,
-                                     return_to)
+        log.warning("%s connect: OAuth not configured (missing %s)", marketplace,
+                    ", ".join(provider.oauth_missing()))
+        return _connect_not_ready(request, provider.label, native, return_to)
+    try:
+        uid, how = _connect_identity(request, ticket, confirm)
+        if how == "confirmed" and not uid:
+            return _connect_confirm_refused(request, provider.label, native,
+                                            return_to)
+        if not uid:
+            return _connect_refused(request, provider.label, how, native,
+                                    return_to)
+        if how == "confirmed" and not _connect_account_live(uid):
+            return _connect_unavailable(request, provider.label, native,
+                                        return_to)
+        # Refuse before the redirect, not after: a marketplace that only lets
+        # certain accounts authorize it (Etsy, pre-Commercial Access) says so
+        # on its OWN page, off-site, with no callback to us — so a seller sent
+        # there lands on a dead end we never hear about and cannot explain.
+        #
+        # Back into the app rather than a raw 403: the Settings button is
+        # already disabled for these sellers, so the way to arrive here is a
+        # roster fetched before the gate went up — and stranding them on an
+        # error page is the exact thing the gate exists to prevent. No flow
+        # cookie has been set yet, so the way home is read from this request.
+        pending, _ = marketplaces.access_pending(provider, uid)
+        if pending:
+            _connect_verified(request, uid)
+            return _finish_connect(request, f"/?connect_pending={marketplace}",
+                                   mode=_connect_mode(request, native))
+        # Etsy and Depop match redirect_uri exactly, so — like eBay's RuName —
+        # the callback comes back to one origin. Start the flow on it, not here.
+        offsite = _offsite_connect(request, uid, f"/api/{marketplace}/connect",
+                                   native)
+        if offsite is not None:
+            return offsite
+        # The same stop as eBay's: a ticket alone asks first.
+        if how == "ticket":
+            return _confirm_connect_page(request, uid, provider.label,
+                                         f"/api/{marketplace}/connect", native,
+                                         return_to)
+    except db.StorageUnavailable:
+        return _connect_storage_down(request, provider.label, native, return_to)
     nonce = secrets.token_urlsafe(24)
     url, flow = provider.authorize_url(auth.make_state(uid, nonce))
     resp = RedirectResponse(url)
@@ -16068,10 +17187,23 @@ def marketplace_connect(marketplace: str, request: Request,
 @app.get("/api/{marketplace}/callback")
 def marketplace_callback(marketplace: str, request: Request,
                          code: str = "", state: str = ""):
-    provider = _marketplace_or_404(marketplace)
+    provider = marketplaces.get(marketplace)
+    if provider is None:
+        # Not echoed into a landing: the key is whatever the URL said.
+        return _connect_stop(
+            "Unknown marketplace",
+            "Thryft Shop doesn't connect to that marketplace.",
+            _connect_back_to(request,
+                             request.cookies.get(NATIVE_RETURN_COOKIE, ""),
+                             request.cookies.get(RETURN_ORIGIN_COOKIE, "")), 404)
+    # A decline (error=access_denied, no code) is the seller's choice, and
+    # is reported as one; anything else that fails here reads as before.
+    declined = request.query_params.get("error", "") == "access_denied"
+    failed = (f"/?connect_error={marketplace}&why=declined" if declined
+              else f"/?connect_error={marketplace}")
     verified = auth.verify_state(state)
-    if not code or not verified:
-        return _finish_connect(request, f"/?connect_error={marketplace}")
+    if not verified:
+        return _finish_connect(request, failed)
     uid, nonce = verified
     try:
         flow = json.loads(request.cookies.get(_flow_cookie(marketplace), "") or "{}")
@@ -16082,7 +17214,21 @@ def marketplace_callback(marketplace: str, request: Request,
     # flow (blocks CSRF authorization-code injection).
     if not flow.get("nonce") or flow.get("nonce") != nonce:
         log.warning("%s callback: nonce mismatch (uid=%s)", marketplace, uid)
-        return _finish_connect(request, f"/?connect_error={marketplace}")
+        return _finish_connect(request, failed)
+    _connect_flow_ends(request, _flow_cookie(marketplace))
+    # As on eBay's callback: no store for an account deleted or disabled
+    # while its seller was at the marketplace.
+    try:
+        live = _connect_account_live(uid)
+    except db.StorageUnavailable:
+        return _finish_connect(request,
+                               f"/?connect_error={marketplace}&why=storage")
+    if not live:
+        log.warning("%s callback: uid=%s is gone or disabled", marketplace, uid)
+        return _finish_connect(request, f"/?connect_error={marketplace}&why=expired")
+    _connect_verified(request, uid)
+    if not code:
+        return _finish_connect(request, failed)
     try:
         fields = provider.exchange_code(code, flow)
     except Exception as exc:  # noqa: BLE001 - the redirect is the error surface
@@ -16104,9 +17250,7 @@ def marketplace_callback(marketplace: str, request: Request,
         forget(uid)
     # _finish_connect (not a bare RedirectResponse): the native shell needs the
     # ticket handoff this does.
-    resp = _finish_connect(request, f"/?connected={marketplace}")
-    resp.delete_cookie(_flow_cookie(marketplace))
-    return resp
+    return _finish_connect(request, f"/?connected={marketplace}")
 
 
 @app.get("/api/{marketplace}/status")
@@ -16149,7 +17293,10 @@ def marketplace_end_listing(marketplace: str, req: SessionOnlyRequest,
     creds = provider.creds_for(uid)
     if not creds:
         raise HTTPException(400, f"Connect {provider.label} first.")
-    data = rec.get("listing") or {}
+    # A copy: `rec` stays the record as read, which the writes below are
+    # judged against, so the ending's own change (this marketplace's entry)
+    # is what reaches the row -- over whatever landed while it was asked.
+    data = listing_writes.snapshot(rec.get("listing") or {})
     ctx = PublishContext(
         session_id=req.session_id,
         listing=Listing(**{k: v for k, v in data.items()
@@ -16196,9 +17343,9 @@ def marketplace_end_listing(marketplace: str, req: SessionOnlyRequest,
     # the lost write is. The record would still say `published`, and the app
     # would go on offering to revise and repromote something that is gone.
     # Same check the eBay end route already makes.
-    landed = db.upsert_listing(req.session_id, data,
-                               status=prev_status or "draft",
-                               user_id=uid or rec.get("user_id"))
+    landed = listing_writes.save_changes(
+        req.session_id, rec, data, fallback_status=prev_status or "draft",
+        user_id=uid or rec.get("user_id"), store=db)
     if db.enabled() and not landed:
         raise errors.StorageUnavailable(
             f"{provider.label} ended the listing, but we couldn't record it "

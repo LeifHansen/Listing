@@ -55,3 +55,71 @@ export function ShopModeIllustration(props) {
 export function AccountIllustration(props) {
   return <Mascot pose="account" {...props} />;
 }
+
+/* ── The state kit ──────────────────────────────────────────────────────────
+   Sixteen more drawings of the same mascot, one per state a phone app has to
+   explain: nothing here yet, nothing found, no connection, no camera,
+   working on it, done. Art in frontend/public/brand/mobile/ (512px WebP);
+   masters, placement notes and the machine-readable map in
+   frontend/assets/thryft-shop-brand-assets/mobile/.
+
+   The rules that come with the kit, and are kept here:
+   - The drawing never carries the meaning. It is decorative (empty alt,
+     aria-hidden) and sits beside a heading and words that say what happened
+     and what to do next.
+   - Success art is for outcomes the server confirmed — never for a publish
+     that timed out or whose outcome is unknown.
+   - "Offline" art is not a promise that anything works offline.
+   - Motion is short and finite (two breaths while processing, one small
+     settle on success) and is switched off under prefers-reduced-motion; it
+     is never the progress indicator. The rules are in styles/tokens.css
+     under the kit's own class names. */
+const STATE_KIT = {
+  "onboarding-capture": "onboarding",
+  "onboarding-identify": "onboarding",
+  "onboarding-publish": "onboarding",
+  "empty-inventory": "empty",
+  "empty-drafts": "empty",
+  "empty-search": "empty",
+  "empty-messages": "empty",
+  "offline": "recovery",
+  "connection-error": "recovery",
+  "camera-permission": "recovery",
+  "processing-identification": "processing",
+  "processing-price-research": "processing",
+  "processing-background-removal": "processing",
+  "success-published": "success",
+  "success-bulk-complete": "success",
+  "success-marketplace-connected": "success",
+};
+
+export const STATE_ART = Object.freeze(Object.keys(STATE_KIT));
+
+/** One drawing from the state kit, by its file name (see STATE_ART).
+ *  144px by default, 240px for onboarding, as the kit recommends; `className`
+ *  can set another width (`w-28` for a compact row). It shrinks with its
+ *  container and never crops. An unknown name draws nothing. */
+export function StateIllustration({ name, className, ...props }) {
+  const kind = STATE_KIT[name];
+  if (!kind) return null;
+  const px = kind === "onboarding" ? 240 : 144;
+  return (
+    <img
+      src={`/brand/mobile/${name}.webp`}
+      alt=""
+      aria-hidden
+      width={px}
+      height={px}
+      loading="lazy"
+      decoding="async"
+      className={cn(
+        "thryft-mobile-asset",
+        kind === "onboarding" && "thryft-mobile-asset--onboarding",
+        kind === "processing" && "thryft-mobile-asset--processing",
+        kind === "success" && "thryft-mobile-asset--success",
+        className,
+      )}
+      {...props}
+    />
+  );
+}

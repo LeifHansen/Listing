@@ -45,7 +45,7 @@ def store(dbmod, monkeypatch):
     ratelimit.reset()
     client = TestClient(main.app)
     r = client.post("/api/auth/signup",
-                    json={"email": "counts@example.com", "password": "password123"})
+                    json={"email": "counts@example.com", "password": "a-long-passphrase"})
     assert r.status_code < 400, r.text
     uid = dbmod.get_user_by_email("counts@example.com")["id"]
     for i in range(7):

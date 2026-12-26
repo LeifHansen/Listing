@@ -92,13 +92,13 @@ function LostItemCard({ item, onDismiss, dismissing }) {
           />
         )}
         <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-1.5 text-[13px] font-bold text-ink">
-            <AlertTriangle size={14} className="shrink-0 text-warning" aria-hidden />
+          <p className="flex items-center gap-1.5 text-13 font-bold text-ink">
+            <AlertTriangle size={14} className="shrink-0 text-warning-ink" aria-hidden />
             <span className="min-w-0 truncate">
               {item.title || "Couldn't identify this item"}
             </span>
           </p>
-          <p className="mt-1 text-[13px] text-ink-secondary">
+          <p className="mt-1 text-13 text-ink-secondary">
             {item.error || "Couldn't identify this item."}
           </p>
         </div>
@@ -107,7 +107,7 @@ function LostItemCard({ item, onDismiss, dismissing }) {
             exists, and simply clears the card where it never did. */}
         <Button variant="ghost" size="sm" onClick={onDismiss} loading={dismissing}
           aria-label="Dismiss this item" title="Take this off the batch"
-          className="shrink-0 text-ink-faint hover:text-error">
+          className="shrink-0 text-ink-faint hover:text-error-ink">
           <Trash2 aria-hidden />
         </Button>
       </div>
@@ -594,7 +594,7 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
                 keeps a readable line and the buttons drop below it. */}
             <p className="text-sm font-semibold text-ink flex items-center gap-2 flex-1 min-w-[13rem]">
               {job.error
-                ? <><AlertTriangle size={17} className="text-warning" aria-hidden /> {job.error}</>
+                ? <><AlertTriangle size={17} className="text-warning-ink" aria-hidden /> {job.error}</>
                 : job.cancelled
                 ? <>
                     <CircleStop size={17} className="text-ink-secondary shrink-0" aria-hidden />
@@ -605,7 +605,7 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
                     </span>
                   </>
                 : <>
-                    <CheckCircle2 size={17} className="text-success" aria-hidden />
+                    <CheckCircle2 size={17} className="text-success-ink" aria-hidden />
                     <span title="Also saved in Drafts — review below or come back anytime.">
                       {items.length} item{items.length === 1 ? "" : "s"} queued as drafts
                     </span>
@@ -643,7 +643,7 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
       {job?.done && job.bg_error && (
         <Card className="py-3.5 border-warning/40 bg-warning-soft">
           <p className="text-sm text-ink flex items-start gap-2">
-            <AlertTriangle size={17} className="text-warning shrink-0 mt-0.5" aria-hidden />
+            <AlertTriangle size={17} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
             <span title="The photos were saved unchanged.">
               <strong>Backgrounds weren't removed</strong> on {job.bg_failed || "some"}{" "}
               photo{job.bg_failed === 1 ? "" : "s"} —{" "}
@@ -659,7 +659,7 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
         return (
           <Card className="py-3.5 border-warning/40 bg-warning-soft">
             <p className="text-sm text-ink flex items-start gap-2">
-              <Combine size={17} className="text-warning shrink-0 mt-0.5" aria-hidden />
+              <Combine size={17} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
               <span title="If they're the same item, tick one of them on its card and choose Merge into one — the dialog asks which draft it merges with before anything is written.">
                 <strong>Possible duplicate{dupes.length > 1 ? "s" : ""}:</strong>{" "}
                 "{(a.listing?.title || a.title || "").slice(0, 40)}…" &amp;{" "}
@@ -674,7 +674,7 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
       {job?.done && blocked.length > 0 && (
         <Card className="py-3.5 border-warning/40 bg-warning-soft">
           <p className="text-sm text-ink flex items-start gap-2">
-            <AlertTriangle size={17} className="text-warning shrink-0 mt-0.5" aria-hidden />
+            <AlertTriangle size={17} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
             {/* Each card names its OWN blocking fields — this banner only
                 says how many are affected, so it can't contradict them. */}
             <span title="Each blocked card lists the fields eBay is refusing it over. Category, format and shipping are on the card itself; the rest are one tap away in Review & List.">
@@ -695,7 +695,7 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
         <Card className="py-3.5 border-success/30">
           <p className="text-sm text-ink flex items-center gap-2"
             title="Live on eBay — find them under Active in your listings.">
-            <CheckCircle2 size={17} className="text-success shrink-0" aria-hidden />
+            <CheckCircle2 size={17} className="text-success-ink shrink-0" aria-hidden />
             <strong>{published.length} listing{published.length === 1 ? "" : "s"} published live</strong>
           </p>
         </Card>

@@ -21,6 +21,7 @@ from typing import Optional, Sequence
 from sqlalchemy import (DateTime, Float, Index, JSON, String, UniqueConstraint,
                         and_, create_engine, delete, func, or_, select, text,
                         update)
+from sqlalchemy import BigInteger  # ai-guard: AiUsage.micros
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
@@ -97,6 +98,14 @@ class User(Base):
     # reason as sessions_valid_from.
     disabled_at: Mapped[Optional[_dt.datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True)
+    # Sessions this account logged out of, as [sid, until] pairs: the
+    # session's id (auth.session_id) and the epoch second after which no
+    # token of it can be valid anyway. On this row because the row is
+    # already read on every authenticated request, for the same reason as
+    # sessions_valid_from. Kept short (revoke_session): past
+    # REVOKED_SESSIONS_KEPT the account's generation moves on instead, and a
+    # new generation empties it. NULL = none.
+    revoked_sids: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
     created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
 
 
@@ -120,6 +129,13 @@ class EbayAccount(Base):
     return_policy_id: Mapped[str] = mapped_column(String(64), default="")
     merchant_location_key: Mapped[str] = mapped_column(String(64), default="")
     ship_from_postal: Mapped[str] = mapped_column(String(16), default="")
+    # The OAuth scopes the app asked for when this connection was made
+    # (config.EBAY_OAUTH_SCOPES at the callback). eBay grants the list whole
+    # or refuses the consent, and a token refresh keeps exactly what was first
+    # granted, so this is what the connection's tokens can do. NULL for a
+    # connection made before it was recorded, which asked for none of the
+    # newer APIs' scopes (PB-13). Read by services/listing_shadow.
+    granted_scopes: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
     updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
 
 
@@ -175,6 +191,10 @@ class DeletionNotice(Base):
     received_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[Optional[_dt.datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True)
+    # When a failed notice is next tried. NULL means now, which is where
+    # every notice starts; see erasure_retry_delay.
+    next_attempt_at: Mapped[Optional[_dt.datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True)
 
 
 class MediaPurge(Base):
@@ -194,8 +214,10 @@ class MediaPurge(Base):
     be detected later.
 
     Rows are deleted on success, so the table is a work queue and its size is
-    the backlog. A row that keeps failing keeps its place — there is no
-    give-up count, because nothing else remembers these objects exist.
+    the backlog. A row that keeps failing keeps its row — there is no
+    give-up count, because nothing else remembers these objects exist — but
+    not its place: it waits longer between tries and goes behind rows that
+    have been tried less (see pending_media_purges).
     """
 
     __tablename__ = "media_purges"
@@ -208,6 +230,10 @@ class MediaPurge(Base):
     attempts: Mapped[int] = mapped_column(default=0)
     last_error: Mapped[str] = mapped_column(String(255), default="")
     requested_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+    # When a purge that failed is next tried. NULL means now, which is where
+    # every row starts; see erasure_retry_delay.
+    next_attempt_at: Mapped[Optional[_dt.datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True)
 
 
 # A Shop Mode scan, before the seller has decided to buy the thing in their
@@ -264,6 +290,14 @@ class ListingRecord(Base):
     data: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+    # The row's revision: moves by one on every write that changes the row
+    # and on no other, so a client can say "only if nobody has written since
+    # the copy I hold" (If-Match on a save, expect_rev on a locked write).
+    # updated_at cannot carry that: the store sync dates a row by its eBay
+    # start time on purpose, so two different writes can leave the same
+    # stamp. Nullable with no server default so the model emits exactly what
+    # the boot-time ALTER adds; rows from before it read as revision 0.
+    rev: Mapped[Optional[int]] = mapped_column(default=0, nullable=True)
 
 
 class TokenAccount(Base):
@@ -688,6 +722,166 @@ def _normalize_url(url: str) -> str:
     return url
 
 
+# --- package oauth: connect results the app has redeemed -------------------
+
+class SpentConnectResult(Base):
+    """One row per connect result the app has redeemed (services/connect_result).
+
+    A marketplace sign-in started from the app comes back to it as a signed,
+    five-minute note in a link. Redeeming one writes its id here first, and the
+    primary key is what makes the note single-use: a second redemption of the
+    same id loses the insert. Kept in the database rather than in the process
+    so a restart inside those five minutes cannot reopen a spent note.
+
+    Deliberately no account id and nothing else from the note: the row only
+    has to say "this id was used", and a row that names no one needs no part
+    in account deletion. Rows are useless once the note has expired, and each
+    redemption clears those away.
+    """
+
+    __tablename__ = "spent_connect_results"
+
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+
+# --- end of package oauth's models -------------------------------------------
+
+# --- account recovery --------------------------------------------------------
+
+class PasswordReset(Base):
+    """One emailed reset link. The link carries a random 256-bit token; only
+    its SHA-256 is stored, so a copy of this table opens no account. Good
+    once, for PASSWORD_RESET_TTL_MINUTES; spent when used, and every other
+    outstanding link of the account is spent with it. Counted per account,
+    which is the cap on how many a stranger can make anyone's inbox receive.
+    No foreign key, like every table here: delete_user removes the rows."""
+    __tablename__ = "password_resets"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[Optional[_dt.datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+
+
+class SpentTicket(Base):
+    """A single-use ticket that has been used (auth.verify_ticket), kept
+    until the moment it would have expired anyway; a copy of its URL then
+    finds it here. Holds the ticket's random id and that moment, nothing
+    else, so it names no account and needs no cascade."""
+    __tablename__ = "spent_tickets"
+
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True),
+                                                     index=True)
+
+
+# --- ai-guard: AI consent and the AI usage meter ------------------------------
+
+class AiConsentEvent(Base):
+    """One answer a seller gave about AI processing: "grant" or "revoke",
+    with the version they were shown, the recipients that version named, the
+    platform and build that asked, and when. Append-only: the account's
+    current state is its latest row, and the rows before it are the record
+    of what was agreed to and when (services/ai_consent). No foreign key,
+    like every table here: ai_forget_account removes an account's rows."""
+    __tablename__ = "ai_consent_events"
+    __table_args__ = (
+        Index("ix_ai_consent_events_user_created", "user_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(8))
+    version: Mapped[str] = mapped_column(String(40))
+    policy_rev: Mapped[str] = mapped_column(String(16))
+    recipients: Mapped[list] = mapped_column(JSON, default=list)
+    platform: Mapped[str] = mapped_column(String(16), default="")
+    build: Mapped[str] = mapped_column(String(40), default="")
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AiUsage(Base):
+    """AI work counted per (scope, period, kind). Scope "app" is the whole
+    app's provider bill for a month ("YYYY-MM"), kind the provider, with the
+    estimated cost in millionths of a dollar -- what AI_MONTHLY_BUDGET_USD
+    is held to. Scope "u:<user id>" is one seller's work for a day
+    ("YYYY-MM-DD"), kind the cost class -- the daily quota. Counted whether
+    or not token billing is on (services/ai_guard)."""
+    __tablename__ = "ai_usage"
+
+    scope: Mapped[str] = mapped_column(String(80), primary_key=True)
+    period: Mapped[str] = mapped_column(String(10), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(24), primary_key=True)
+    units: Mapped[int] = mapped_column(default=0)
+    micros: Mapped[int] = mapped_column(BigInteger, default=0)
+    updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SessionOwner(Base):
+    """Who a session id was put to work for, from the moment it was.
+
+    A listing row records its owner, but an upload's first row is only
+    written when its identify job ends -- or never, while the job waits for
+    the seller's notes -- and until then every session-scoped route's owner
+    check passed for anyone holding the id. deps.assert_session_owner reads
+    this whenever there is no listing row; once there is one, the row
+    decides. A logged-out upload records nothing.
+    """
+    __tablename__ = "session_owners"
+
+    session_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+
+
+class PublishAttempt(Base):
+    """One create sent to a marketplace (or about to be), and what came back.
+
+    Written BEFORE the create goes out and settled by its answer: `pending`
+    while it is on the wire, then `confirmed` (the marketplace named the
+    listing it made), `failed` (it refused, or the request never left) or
+    `unknown` (it went out and the answer did not come back). An unknown
+    create is looked for on the marketplace before anything is sent again;
+    see services/publish_attempts.
+
+    `ux_publish_attempts_open` is the part an in-memory lock cannot be: at
+    most one open (pending or unknown) create per listing per marketplace,
+    whichever process, machine or restart is asking. `client_key` is the
+    key the client sent with the publish (or one the server made up), so a
+    repeated request can be answered with the first one's result.
+
+    Only creates are recorded: a revise or an end is answered for by the
+    listing it names, and repeating one does not make a second listing.
+    """
+    __tablename__ = "publish_attempts"
+    __table_args__ = (
+        UniqueConstraint("listing_id", "marketplace", "client_key",
+                         name="uq_publish_attempts_key"),
+        Index("ux_publish_attempts_open", "listing_id", "marketplace",
+              unique=True,
+              postgresql_where=text("state IN ('pending', 'unknown')"),
+              sqlite_where=text("state IN ('pending', 'unknown')")),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    listing_id: Mapped[str] = mapped_column(String(64), index=True)
+    user_id: Mapped[Optional[str]] = mapped_column(String(64), index=True,
+                                                   nullable=True)
+    marketplace: Mapped[str] = mapped_column(String(16))
+    operation: Mapped[str] = mapped_column(String(16))
+    client_key: Mapped[str] = mapped_column(String(64))
+    remote_key: Mapped[str] = mapped_column(String(64))
+    state: Mapped[str] = mapped_column(String(16))
+    remote_id: Mapped[str] = mapped_column(String(64))
+    result: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    error: Mapped[str] = mapped_column(String(300))
+    started_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+
+
 # Lightweight migrations for databases created before a column existed. Each
 # statement is guarded separately in _get_engine so an already-applied one does
 # not skip the rest.
@@ -774,6 +968,25 @@ _MIGRATIONS = (
     # store to hand back twenty rows. See ListingRecord.__table_args__.
     "CREATE INDEX IF NOT EXISTS ix_listings_user_updated "
     "ON listings (user_id, updated_at, id)",
+    # The sessions an account logged out of (User.revoked_sids). NULL means
+    # none, which is every existing row.
+    "ALTER TABLE users ADD COLUMN revoked_sids JSON",
+
+    # The listing's revision (ListingRecord.rev). DEFAULT 0 so every row that
+    # predates it reads as revision 0 and moves to 1 on its next write.
+    "ALTER TABLE listings ADD COLUMN rev INTEGER DEFAULT 0",
+
+    # The erasure queue's retry schedule (package media-pipeline): when a
+    # failed photo purge or eBay deletion notice is next tried. Nullable with
+    # no default: NULL means "now", which is every row on the day this ships.
+    "ALTER TABLE media_purges ADD COLUMN next_attempt_at "
+    "TIMESTAMP WITH TIME ZONE",
+    "ALTER TABLE ebay_deletion_notices ADD COLUMN next_attempt_at "
+    "TIMESTAMP WITH TIME ZONE",
+    # The scopes each eBay connection asked for (EbayAccount.granted_scopes).
+    # NULL means a connection made before it was recorded, which is every row
+    # on the day this ships.
+    "ALTER TABLE ebay_accounts ADD COLUMN granted_scopes JSON",
 )
 
 
@@ -807,14 +1020,16 @@ def _get_engine():
             # reads no database now, but /api/ready and every request still
             # connect through here. Bound it well under 5s.
             #
-            # This bounds the CONNECT only; a server that accepts and then
-            # stalls is handled on the other side, by keeping the readiness
-            # read on the warm cache (see db_status and main._db_status_loop).
+            # connect_timeout bounds the CONNECT only. A server that accepts
+            # and then stalls, a peer that vanishes and a lock nobody lets go
+            # are bounded too now (socket keepalives, statement, lock and
+            # idle-in-transaction timeouts): see _connect_args and the infra
+            # section at the end of this file. The readiness read still stays
+            # on the warm cache (see db_status and main._db_status_loop).
             #
             # libpq-only: SQLite's connect() rejects the keyword outright, and
             # the test suite runs the billing invariants on SQLite.
-            connect_args = ({"connect_timeout": 3}
-                            if url.startswith("postgresql") else {})
+            connect_args = _connect_args(url)
             _engine = create_engine(
                 url,
                 pool_pre_ping=True, pool_size=10, max_overflow=20,
@@ -832,6 +1047,7 @@ def _get_engine():
                 # next `except` block inherits without having to know.
                 hide_parameters=True,
             )
+            _bound_each_transaction(_engine, url)
         # Held locally from here: _engine is a global that can be cleared
         # while this boot is still running (see _initialized).
         engine = _engine
@@ -839,7 +1055,13 @@ def _get_engine():
             Base.metadata.create_all(engine)  # may raise if DB unreachable
             for stmt in _MIGRATIONS:
                 try:
+                    if _already_in_place(engine, stmt):
+                        continue
                     with engine.begin() as conn:
+                        # Every caller waits on _engine_lock while this runs:
+                        # a lock wait here is bounded to seconds (and then
+                        # logged below, and retried next boot).
+                        _bound_boot_ddl(conn)
                         conn.execute(text(stmt))
                 except Exception as exc:  # noqa: BLE001 - see below
                     if _migration_already_applied(stmt, exc):
@@ -854,6 +1076,7 @@ def _get_engine():
                     # answers the reads, and the next boot tries again.
                     log.warning("db: migration failed (will retry next boot): "
                                 "%s -- %s", stmt, exc)
+            _note_timeouts(engine)
             _initialized = engine
     return engine
 
@@ -883,12 +1106,14 @@ def _record_to_dict(rec: ListingRecord) -> dict:
         "listing": rec.data,
         "created_at": rec.created_at.isoformat() if rec.created_at else None,
         "updated_at": rec.updated_at.isoformat() if rec.updated_at else None,
+        # Rows from before the column read as revision 0.
+        "rev": int(rec.rev or 0),
     }
 
 
 def upsert_listing(
     listing_id: str, listing: dict, status: str = "draft", user_id: Optional[str] = None,
-    when: Optional[_dt.datetime] = None,
+    when: Optional[_dt.datetime] = None, *, expect_rev: Optional[int] = None,
 ) -> bool:
     """Create or update a listing row. Never raises.
 
@@ -905,27 +1130,62 @@ def upsert_listing(
     listing's own start time, because stamping every row with "now" on every
     sync made 600 listings share one timestamp and destroyed the ordering the
     dashboard reads — recency has to come from the listing, not the sync.
-    A sync that changes nothing doesn't touch the row at all."""
+    A sync that changes nothing doesn't touch the row at all.
+
+    A write naming a seller who does not own the row writes NOTHING and
+    returns False. It used to decline to reassign the row and then overwrite
+    its status, title and document anyway, which put one seller's listing in
+    another seller's account (two logins on one eBay store, a reserved
+    `ebay-<item>` id claimed by a stranger). A write naming nobody -- the
+    system's own -- and a row nobody owns yet behave as before.
+
+    Every write that lands moves the row's revision (`rev`) by one.
+
+    `expect_rev` is the revision the caller composed `listing` from: the row
+    is read locked, and when it has moved since -- or is gone -- nothing is
+    written and the answer is a falsy RevisionConflict carrying the row as
+    it is now (None when it is gone), so the caller can compose again from
+    that instead of writing its stale copy back. The store sync uses this.
+    """
     try:
         eng = _get_engine()
         if eng is None:
             return False
         with Session(eng) as s:
-            rec = s.get(ListingRecord, listing_id)
+            if expect_rev is None:
+                rec = s.get(ListingRecord, listing_id)
+            else:
+                rec = s.get(ListingRecord, listing_id, with_for_update=True)
+                if rec is None:
+                    return RevisionConflict(None)
+                if (not _owned_by_someone_else(rec, user_id)
+                        and int(rec.rev or 0) != int(expect_rev)):
+                    return RevisionConflict(_record_to_dict(rec))
             now = _now()
             if rec is None:
-                rec = ListingRecord(id=listing_id, created_at=when or now)
+                rec = ListingRecord(id=listing_id, created_at=when or now,
+                                    rev=0)
                 s.add(rec)
+            elif _owned_by_someone_else(rec, user_id):
+                _refused_for_owner("upsert_listing", listing_id)
+                return False
             elif rec.status == status and rec.data == listing:
                 return True  # nothing changed — leave updated_at where it was
             # Claim ownership only if unowned; never reassign a listing to
             # whoever happens to save it (session ids can leak in URLs).
-            if user_id is not None and rec.user_id in (None, user_id):
+            if user_id is not None and rec.user_id is None:
                 rec.user_id = user_id
             rec.status = status
             rec.title = (listing.get("title") or "")[:255]
             rec.data = listing
             rec.updated_at = when or now
+            # Counted by the database against the row as the UPDATE finds
+            # it. Without `expect_rev` the read above is not locked, and a
+            # locked write landing between it and this one used to leave
+            # both writes at the same number -- two documents under one
+            # revision, which If-Match cannot tell apart.
+            rec.rev = (1 if rec in s.new
+                       else func.coalesce(ListingRecord.rev, 0) + 1)
             s.commit()
             return True
     except Exception as exc:  # noqa: BLE001 - DB must never break a request
@@ -934,9 +1194,11 @@ def upsert_listing(
 
 
 def mutate_listing_data(
-    listing_id: str, mutate, status: Optional[str] = None,
-    user_id: Optional[str] = None,
-) -> Optional[dict]:
+    listing_id: str, mutate, status=None,
+    user_id: Optional[str] = None, *,
+    expect_rev: Optional[int] = None,
+    when: Optional[_dt.datetime] = None,
+):
     """Read-modify-write the listing's JSON blob with the row LOCKED.
 
     `mutate(data)` receives the stored dict and returns the dict to persist
@@ -950,7 +1212,29 @@ def mutate_listing_data(
     or Depop listing ids, or the refreshed eBay photo URLs.
 
     Returns the persisted dict, or None when there is no DB / the row is
-    missing / the write failed (callers keep their existing fallbacks).
+    missing / the write failed (callers keep their existing fallbacks). The
+    dict also carries `.rev` and `.updated_at`, the revision and stamp it
+    was persisted at, so a route can hand them to the client without a
+    second read.
+
+    A caller naming a seller who does not own the row gets None and its
+    `mutate` never sees the other seller's data (see upsert_listing).
+
+    `status` may be a callable: it receives the row's status as it is under
+    the lock and returns the one to write (None keeps it), so a save can
+    keep a live or sold stage judged on the row as it is now rather than on
+    an earlier read.
+
+    `expect_rev` is the revision the caller's copy was read at. When the row
+    has moved since, nothing is written, `mutate` is not called, and the
+    answer is a RevisionConflict -- falsy, so `if not data` still reads as
+    "did not land", carrying the record as it is now for the refusal to
+    show. Only a caller that passes `expect_rev` can get one.
+
+    `when` sets updated_at, as on upsert_listing (the store sync dates a row
+    by its eBay start time). A mutation that changes nothing -- same
+    document, same status, no owner to claim -- writes nothing: the revision
+    and the stamp stay where they were, so no client copy goes stale for it.
     """
     try:
         eng = _get_engine()
@@ -960,6 +1244,12 @@ def mutate_listing_data(
             rec = s.get(ListingRecord, listing_id, with_for_update=True)
             if rec is None:
                 return None
+            if _owned_by_someone_else(rec, user_id):
+                _refused_for_owner("mutate_listing_data", listing_id)
+                return None
+            current_rev = int(rec.rev or 0)
+            if expect_rev is not None and int(expect_rev) != current_rev:
+                return RevisionConflict(_record_to_dict(rec))
             # A DEEP copy, and the depth is the whole point. SQLAlchemy decides
             # whether a JSON column changed by comparing the new value to the
             # loaded one with ==. A shallow dict() shared every nested object
@@ -975,16 +1265,25 @@ def mutate_listing_data(
             data = mutate(copy.deepcopy(rec.data or {}))
             if data is None:
                 return None
+            new_status = status(rec.status) if callable(status) else status
+            # Claim ownership only if unowned — same rule as upsert_listing.
+            claim = user_id is not None and rec.user_id is None
+            if (data == rec.data and not claim
+                    and new_status in (None, rec.status)):
+                return _Persisted(data, current_rev, _stamp_text(rec))
             rec.data = data
             rec.title = (data.get("title") or "")[:255]
-            if status is not None:
-                rec.status = status
-            # Claim ownership only if unowned — same rule as upsert_listing.
-            if user_id is not None and rec.user_id in (None, user_id):
+            if new_status is not None:
+                rec.status = new_status
+            if claim:
                 rec.user_id = user_id
-            rec.updated_at = _now()
+            rec.updated_at = when or _now()
+            rec.rev = current_rev + 1
             s.commit()
-            return data
+            # Read back the two columns the answer carries, so the stamp is
+            # spelled exactly as every later read of the row spells it.
+            s.refresh(rec, attribute_names=["rev", "updated_at"])
+            return _Persisted(data, int(rec.rev or 0), _stamp_text(rec))
     except Exception as exc:  # noqa: BLE001 - DB must never break a request
         log.warning(f"db: mutate_listing_data failed: {exc}")
         return None
@@ -1285,6 +1584,10 @@ def _user_to_dict(u: User) -> dict:
             # effect on the next request — no JWT claim to wait out.
             "role": getattr(u, "role", None) or "user",
             "disabled_at": getattr(u, "disabled_at", None),
+            # The sessions logged out of, for auth.current_user, which drops
+            # this key before any handler sees the dict.
+            "revoked_sids": [list(e) for e in (getattr(u, "revoked_sids", None)
+                                               or [])],
             "created_at": u.created_at.isoformat()}
 
 
@@ -1489,7 +1792,19 @@ def create_user(user_id: str, email: str, password_hash: str):
                 return EMAIL_TAKEN
             u = User(id=user_id, email=email, password_hash=password_hash, created_at=_now())
             s.add(u)
-            s.commit()
+            try:
+                s.commit()
+            except IntegrityError as refused:
+                # Two sign-ups for one address at once both passed the
+                # check above; the unique index decided. That is a taken
+                # address (409), not an outage (503) -- when the address is
+                # what collided. Anything else a constraint refused (an id
+                # collision) is a failure, reported like any other.
+                s.rollback()
+                if s.execute(select(User.id).where(User.email == email)).first():
+                    return EMAIL_TAKEN
+                log.warning(f"db: create_user failed: {refused}")
+                return None
             return _user_to_dict(u)
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: create_user failed: {exc}")
@@ -1542,6 +1857,84 @@ def get_user_by_id(user_id: str) -> Optional[dict]:
             "moment.") from exc
 
 
+def _next_session_stamp(u: "User",
+                        at: Optional[_dt.datetime] = None) -> _dt.datetime:
+    """Move the account to a new session generation; returns its stamp.
+
+    Whole seconds (a token's `iat` is), and strictly later than the stamp it
+    replaces: two revocations inside one second are two generations, so a
+    token minted between them (auth.make_token's `rv`) is still refused by
+    the second. Every writer of sessions_valid_from goes through here."""
+    stamp = (at or _dt.datetime.now(_dt.timezone.utc)).replace(microsecond=0)
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=_dt.timezone.utc)
+    previous = getattr(u, "sessions_valid_from", None)
+    if previous is not None:
+        if previous.tzinfo is None:
+            previous = previous.replace(tzinfo=_dt.timezone.utc)
+        stamp = max(stamp, previous.replace(microsecond=0)
+                    + _dt.timedelta(seconds=1))
+    u.sessions_valid_from = stamp
+    # Every token of an older generation is refused already, so the single
+    # sessions logged out of before it need no remembering.
+    u.revoked_sids = None
+    return stamp
+
+
+# How many logged-out sessions an account's row remembers (revoke_session).
+REVOKED_SESSIONS_KEPT = 50
+
+
+def revoke_session(user_id: str, sid: str, until: int) -> None:
+    """End ONE session of an account: the one a logout came from.
+
+    Records [sid, until] on the row, where `until` is the epoch second after
+    which no token of the session can be valid anyway
+    (auth.logged_out_until), and drops entries already past theirs. A session already listed keeps
+    the later of its two ends. When the list would pass
+    REVOKED_SESSIONS_KEPT, the account moves to a new generation instead,
+    which ends EVERY session -- failing closed, so the row read on every
+    request stays small. An unknown account is a no-op: it has no sessions.
+
+    RAISES on a storage failure. The logout route catches it: an ordinary
+    sign-out still clears the device, and "Sign out everywhere" remains the
+    strict control."""
+    now = int(_now().timestamp())
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise StorageUnavailable(
+                "Couldn't record the sign-out just now (database error).")
+        with Session(eng) as s:
+            u = s.get(User, user_id, with_for_update=True)
+            if u is None:
+                return
+            ends: dict[str, int] = {}
+            for entry in u.revoked_sids or []:
+                if (isinstance(entry, (list, tuple)) and len(entry) == 2
+                        and isinstance(entry[0], str)):
+                    try:
+                        ends[entry[0]] = max(int(entry[1]),
+                                             ends.get(entry[0], 0))
+                    except (TypeError, ValueError):
+                        continue
+            ends[sid] = max(int(until), ends.get(sid, 0))
+            live = [[k, v] for k, v in ends.items() if v > now]
+            if len(live) > REVOKED_SESSIONS_KEPT:
+                _next_session_stamp(u)
+            else:
+                # A new list, not an edit of the old one: the JSON column
+                # notices assignment, not mutation.
+                u.revoked_sids = live
+            s.commit()
+    except StorageUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+        log.warning(f"db: revoke_session failed: {exc}")
+        raise StorageUnavailable(
+            "Couldn't record the sign-out just now (database error).") from exc
+
+
 def revoke_sessions(user_id: str,
                     at: Optional[_dt.datetime] = None) -> _dt.datetime:
     """End every session issued before now. Returns the instant recorded.
@@ -1552,7 +1945,6 @@ def revoke_sessions(user_id: str,
     An unknown user raises for the same reason -- there is no version of
     "nothing to revoke" that is safe to report as "revoked".
     """
-    stamp = (at or _dt.datetime.now(_dt.timezone.utc)).replace(microsecond=0)
     try:
         eng = _get_engine()
         if eng is None:
@@ -1565,7 +1957,7 @@ def revoke_sessions(user_id: str,
                 raise StorageUnavailable(
                     "Couldn't sign out your other sessions just now. Try "
                     "again in a moment.")
-            u.sessions_valid_from = stamp
+            stamp = _next_session_stamp(u, at)
             s.commit()
             return stamp
     except StorageUnavailable:
@@ -1575,6 +1967,214 @@ def revoke_sessions(user_id: str,
         raise StorageUnavailable(
             "Couldn't sign out your other sessions just now. Try again in a "
             "moment.") from exc
+
+
+_TICKET_UNAVAILABLE = ("Couldn't check that link just now (database error). "
+                       "Try again in a moment.")
+
+
+def spend_ticket(jti: str, expires_at: int) -> bool:
+    """Record a single-use ticket as used. True the first time; False when
+    it was spent already. `expires_at` is the ticket's own end (epoch
+    seconds): the row is pruned after it, when the ticket is refused for its
+    age anyway. Two uses at once cannot both win: the id is the primary key.
+
+    RAISES on a storage failure, and with no database: an unrecorded spend
+    is no spend, and a ticket must not be honoured twice for want of one."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise StorageUnavailable(_TICKET_UNAVAILABLE)
+        ends = _dt.datetime.fromtimestamp(int(expires_at), _dt.timezone.utc)
+        with Session(eng) as s:
+            s.execute(delete(SpentTicket).where(SpentTicket.expires_at < _now()))
+            s.add(SpentTicket(jti=jti, expires_at=ends))
+            try:
+                s.commit()
+            except IntegrityError:
+                s.rollback()
+                return False
+        return True
+    except StorageUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+        log.warning(f"db: spend_ticket failed: {exc}")
+        raise StorageUnavailable(_TICKET_UNAVAILABLE) from exc
+
+
+# --- password reset and change ------------------------------------------------
+#
+# All strict: each RAISES StorageUnavailable rather than answering for a write
+# or read that did not happen. A link must never be mailed for a token that
+# was not stored, and "password updated" has to be true when it says so.
+
+# How many links one account may be sent: in 15 minutes, and in a day.
+RESET_LINKS_PER_15_MINUTES = 3
+RESET_LINKS_PER_DAY = 8
+# Spent and expired rows are kept this long (for the counts above, and for
+# an operator asking "was a link sent?"), then pruned.
+_RESET_ROWS_KEPT = _dt.timedelta(days=7)
+
+_RESET_UNAVAILABLE = ("Account recovery is temporarily unavailable (database "
+                      "error). Please try again shortly.")
+_CHANGE_UNAVAILABLE = ("Couldn't change your password just now (database "
+                       "error). Try again in a moment.")
+
+
+def _recovery_failed(what: str, exc: Exception,
+                     message: str = _RESET_UNAVAILABLE) -> StorageUnavailable:
+    log.warning(f"db: {what} failed: {exc}")
+    return StorageUnavailable(message)
+
+
+def create_password_reset(user_id: str, token_hash: str,
+                          ttl_minutes: int) -> bool:
+    """Store a reset link's digest. False when the account has been sent its
+    share of links (RESET_LINKS_PER_15_MINUTES, RESET_LINKS_PER_DAY): the
+    caller then sends nothing, and says nothing different -- a refusal by
+    address would let anyone block someone else's recovery. Also prunes
+    rows long past their expiry. RAISES on a storage failure."""
+    now = _now()
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise StorageUnavailable(_RESET_UNAVAILABLE)
+        with Session(eng) as s:
+            # The account's row, locked: two requests for one account at the
+            # same moment are counted one after the other (Postgres; SQLite
+            # serialises writers anyway).
+            if s.get(User, user_id, with_for_update=True) is None:
+                return False
+            s.execute(delete(PasswordReset).where(
+                PasswordReset.expires_at < now - _RESET_ROWS_KEPT))
+            recent = s.execute(select(func.count()).select_from(PasswordReset)
+                               .where(PasswordReset.user_id == user_id,
+                                      PasswordReset.created_at
+                                      > now - _dt.timedelta(minutes=15))
+                               ).scalar_one()
+            today = s.execute(select(func.count()).select_from(PasswordReset)
+                              .where(PasswordReset.user_id == user_id,
+                                     PasswordReset.created_at
+                                     > now - _dt.timedelta(days=1))
+                              ).scalar_one()
+            if recent >= RESET_LINKS_PER_15_MINUTES or today >= RESET_LINKS_PER_DAY:
+                s.commit()      # keep the prune
+                return False
+            s.add(PasswordReset(
+                id=_uuid.uuid4().hex, user_id=user_id, token_hash=token_hash,
+                created_at=now,
+                expires_at=now + _dt.timedelta(minutes=max(1, int(ttl_minutes)))))
+            s.commit()
+            return True
+    except StorageUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+        raise _recovery_failed("create_password_reset", exc) from exc
+
+
+def password_reset_account(token_hash: str) -> Optional[dict]:
+    """{"id", "email"} of the account a LIVE link belongs to; None for a link
+    that is unknown, spent, expired, or for a missing or disabled account --
+    one answer for all of them. Reads only: lets the route check the new
+    password against the address, and skip bcrypt for a dead link, before
+    anything is spent. RAISES on a storage failure."""
+    now = _now()
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise StorageUnavailable(_RESET_UNAVAILABLE)
+        with Session(eng) as s:
+            row = s.execute(select(PasswordReset).where(
+                PasswordReset.token_hash == token_hash,
+                PasswordReset.used_at.is_(None),
+                PasswordReset.expires_at > now)).scalar_one_or_none()
+            if row is None:
+                return None
+            u = s.get(User, row.user_id)
+            if u is None or u.disabled_at is not None:
+                return None
+            return {"id": u.id, "email": u.email}
+    except StorageUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+        raise _recovery_failed("password_reset_account", exc) from exc
+
+
+def reset_password(token_hash: str, password_hash: str) -> Optional[dict]:
+    """Spend a live link and set the account's password, in one transaction.
+
+    None when the link is not live, or its account is missing or disabled
+    (nothing is written then). Otherwise the hash is replaced, every session
+    of the account is revoked (a new generation, see _next_session_stamp),
+    and every other outstanding link of the account is spent too. Returns
+    the account's row as get_user_by_id does, under its new generation, for
+    the session the route starts.
+
+    The spend is a guarded UPDATE whose row count decides: two requests
+    racing with one link cannot both see it live. RAISES on a storage
+    failure, so "password updated" is never said of a write that did not
+    land."""
+    now = _now()
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise StorageUnavailable(_RESET_UNAVAILABLE)
+        with Session(eng) as s:
+            row = s.execute(select(PasswordReset.user_id).where(
+                PasswordReset.token_hash == token_hash)).first()
+            if row is None:
+                return None
+            spent = s.execute(update(PasswordReset).where(
+                PasswordReset.token_hash == token_hash,
+                PasswordReset.used_at.is_(None),
+                PasswordReset.expires_at > now).values(used_at=now))
+            if spent.rowcount != 1:
+                s.rollback()
+                return None
+            u = s.get(User, row.user_id, with_for_update=True)
+            if u is None or u.disabled_at is not None:
+                s.rollback()
+                return None
+            u.password_hash = password_hash
+            _next_session_stamp(u)
+            account = _user_to_dict(u)
+            s.execute(update(PasswordReset).where(
+                PasswordReset.user_id == u.id,
+                PasswordReset.used_at.is_(None)).values(used_at=now))
+            s.commit()
+            return account
+    except StorageUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+        raise _recovery_failed("reset_password", exc) from exc
+
+
+def set_password(user_id: str, password_hash: str) -> _dt.datetime:
+    """A signed-in seller's new password: the hash, a new session generation
+    (every other session ends) and every outstanding reset link spent, in
+    one transaction. Returns the new stamp, which the caller's fresh session
+    is minted under. RAISES on a storage failure or an unknown account."""
+    now = _now()
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise StorageUnavailable(_CHANGE_UNAVAILABLE)
+        with Session(eng) as s:
+            u = s.get(User, user_id, with_for_update=True)
+            if u is None:
+                raise StorageUnavailable(_CHANGE_UNAVAILABLE)
+            u.password_hash = password_hash
+            stamp = _next_session_stamp(u)
+            s.execute(update(PasswordReset).where(
+                PasswordReset.user_id == user_id,
+                PasswordReset.used_at.is_(None)).values(used_at=now))
+            s.commit()
+            return stamp
+    except StorageUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+        raise _recovery_failed("set_password", exc,
+                               _CHANGE_UNAVAILABLE) from exc
 
 
 def set_user_role(user_id: str, role: str) -> Optional[dict]:
@@ -1770,6 +2370,7 @@ def delete_user(user_id: str) -> Optional[list[str]]:
             s.execute(delete(ExpertKnowledge).where(
                 ExpertKnowledge.scope == "account",
                 ExpertKnowledge.account_id == user_id))
+            s.execute(delete(PasswordReset).where(PasswordReset.user_id == user_id))
             s.execute(delete(User).where(User.id == user_id))  # prefs ride along
             # In THIS transaction, before the commit: the rows that name these
             # photos are about to stop existing, so the obligation to erase
@@ -1777,6 +2378,17 @@ def delete_user(user_id: str) -> Optional[list[str]]:
             # commit there is a window — small, but the state it produces
             # (rows gone, debt unrecorded) is undetectable afterwards.
             _queue_media_purges(s, user_id, listing_ids)
+            # The error log keeps the bug and loses the person: the row
+            # outlives the account on purpose (see ErrorEvent), the id that
+            # ties it to someone does not.
+            s.execute(update(ErrorEvent).where(ErrorEvent.user_id == user_id)
+                      .values(user_id=""))
+            # Tables other packages keep per account (see the seam).
+            _erase_account_extras(s, user_id, listing_ids)
+            # The AI agreements the seller gave or withdrew, and their own AI
+            # usage counters (keyed by scope, not by a user_id column, so the
+            # seam's table list cannot reach them).
+            _ai_forget_account(s, user_id)
             s.commit()
             return listing_ids
     except Exception as exc:  # noqa: BLE001 - reported, not swallowed
@@ -1822,21 +2434,40 @@ def _queue_media_purges(session, user_id: str, listing_ids: list[str]) -> None:
               "last_error": "", "requested_at": now} for lid in batch])
 
 
-def pending_media_purges(limit: int = 500) -> list[dict]:
-    """Photos still owed an erasure, oldest first. `[]` on a read failure --
-    the pass simply runs again later, and inventing work is worse than
-    skipping a round."""
+def pending_media_purges(limit: int = 500, *, due: bool = False,
+                         stuck_first: bool = False) -> list[dict]:
+    """Photos still owed an erasure, least-tried first. `[]` on a read
+    failure -- the pass simply runs again later, and inventing work is worse
+    than skipping a round.
+
+    Least-tried first, then oldest: read oldest-first, a few hundred rows
+    the bucket will never delete filled every page for ever and nothing
+    behind them was attempted. `due` leaves out rows still waiting out a
+    retry delay (the drain pass asks for that); the default is every row
+    owed, which is what the operator and the count see. `stuck_first` turns
+    the order round for the console, where the most-failed rows are the
+    ones to look at."""
     try:
         eng = _get_engine()
         if eng is None:
             return []
         with Session(eng) as s:
+            q = select(MediaPurge)
+            if due:
+                q = q.where(or_(MediaPurge.next_attempt_at.is_(None),
+                                MediaPurge.next_attempt_at <= _now()))
+            tries = (MediaPurge.attempts.desc() if stuck_first
+                     else MediaPurge.attempts.asc())
             rows = s.execute(
-                select(MediaPurge).order_by(MediaPurge.requested_at.asc())
+                q.order_by(tries, MediaPurge.requested_at.asc(),
+                           MediaPurge.listing_id.asc())
                 .limit(limit)).scalars().all()
             return [{"listing_id": r.listing_id, "user_id": r.user_id or "",
                      "attempts": r.attempts or 0,
-                     "last_error": r.last_error or ""} for r in rows]
+                     "last_error": r.last_error or "",
+                     "requested_at": _iso_utc(r.requested_at),
+                     "next_attempt_at": _iso_utc(r.next_attempt_at)}
+                    for r in rows]
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: pending_media_purges failed: {exc}")
         return []
@@ -1909,7 +2540,9 @@ def finish_media_purge(listing_id: str) -> None:
 def note_media_purge_failure(listing_id: str, error: str) -> None:
     """Count an attempt and keep the row. There is deliberately no give-up
     threshold: nothing else remembers these objects exist, so a purge that
-    stops being retried is a purge that never happens."""
+    stops being retried is a purge that never happens. What it does get is
+    a wait before the next try (erasure_retry_delay), so a row that fails
+    every time stops being retried on every pass."""
     try:
         eng = _get_engine()
         if eng is None:
@@ -1920,6 +2553,7 @@ def note_media_purge_failure(listing_id: str, error: str) -> None:
                 return
             row.attempts = (row.attempts or 0) + 1
             row.last_error = (error or "")[:255]
+            row.next_attempt_at = _now() + erasure_retry_delay(row.attempts)
             s.commit()
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: note_media_purge_failure failed: {exc}")
@@ -1931,6 +2565,7 @@ _EBAY_FIELDS = (
     "refresh_token", "ebay_user_id", "ebay_username", "ebay_email",
     "fulfillment_policy_id", "payment_policy_id",
     "return_policy_id", "merchant_location_key", "ship_from_postal",
+    "granted_scopes",
 )
 
 
@@ -2065,29 +2700,52 @@ def finish_deletion_notice(notification_id: str, state: str,
             row.state = state
             row.attempts = (row.attempts or 0) + 1
             row.last_error = (last_error or "")[:255]
-            row.completed_at = _now() if state in ("done", "no_match") else None
+            finished = state in ("done", "no_match")
+            row.completed_at = _now() if finished else None
+            if finished:
+                # The notice is about a person who asked eBay to forget
+                # them. Carried out, the record that it happened keeps its
+                # digest and loses their id; a failed one keeps it, because
+                # the retry has to know whose data to look for.
+                row.ebay_user_id = ""
+            # A notice still owed waits before its next try, like a purge.
+            row.next_attempt_at = (None if finished else
+                                   _now() + erasure_retry_delay(row.attempts))
             s.commit()
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: finish_deletion_notice failed: {exc}")
 
 
-def pending_deletion_notices(limit: int = 100) -> list[dict]:
+def pending_deletion_notices(limit: int = 100, *, due: bool = False,
+                             stuck_first: bool = False) -> list[dict]:
     """Notices accepted but not yet completed — what a restart has to pick
-    back up, and what an operator alert should be counting."""
+    back up, and what an operator alert should be counting.
+
+    Least-tried first, then oldest, for the reason pending_media_purges
+    gives; `due` and `stuck_first` mean what they mean there."""
     try:
         eng = _get_engine()
         if eng is None:
             return []
         with Session(eng) as s:
+            q = (select(DeletionNotice)
+                 .where(DeletionNotice.state.in_(("pending", "failed"))))
+            if due:
+                q = q.where(or_(DeletionNotice.next_attempt_at.is_(None),
+                                DeletionNotice.next_attempt_at <= _now()))
+            tries = (DeletionNotice.attempts.desc() if stuck_first
+                     else DeletionNotice.attempts.asc())
             rows = s.execute(
-                select(DeletionNotice)
-                .where(DeletionNotice.state.in_(("pending", "failed")))
-                .order_by(DeletionNotice.received_at)
+                q.order_by(tries, DeletionNotice.received_at.asc(),
+                           DeletionNotice.notification_id.asc())
                 .limit(limit)).scalars().all()
             return [{"notification_id": r.notification_id,
                      "ebay_user_id": r.ebay_user_id,
                      "state": r.state, "attempts": r.attempts,
-                     "last_error": r.last_error} for r in rows]
+                     "last_error": r.last_error,
+                     "received_at": _iso_utc(r.received_at),
+                     "next_attempt_at": _iso_utc(r.next_attempt_at)}
+                    for r in rows]
     except Exception as exc:  # noqa: BLE001
         log.warning(f"db: pending_deletion_notices failed: {exc}")
         return []
@@ -2292,6 +2950,8 @@ def disconnect_ebay_account(user_id: str) -> bool:
             if acct is None:
                 return True
             acct.refresh_token = ""  # 'connected' checks this; prefs stay
+            # The scopes went with the grant; the next connect records its own.
+            acct.granted_scopes = None
             acct.updated_at = _now()
             s.commit()
         return True
@@ -4460,3 +5120,1179 @@ def _knowledge_dict(row) -> dict:
         "last_fetched": row.last_fetched.isoformat() if row.last_fetched else "",
         "fetch_error": row.fetch_error,
     }
+
+
+# ===========================================================================
+# infra: bounds on every connection to PostgreSQL
+# ===========================================================================
+# Only the TCP connect used to be bounded. Measured on PostgreSQL 16 through
+# this engine: statement_timeout, lock_timeout and
+# idle_in_transaction_session_timeout were all 0 in force, a pg_sleep(6) ran
+# to the end, and one idle-in-transaction session holding nothing more than a
+# read lock on ebay_accounts kept the boot's ALTER TABLE waiting for as long
+# as it stayed open -- with _engine_lock held, so every other database caller
+# waited behind it, and an unrelated reader queued behind the waiting ALTER.
+#
+# PostgreSQL only. SQLite rejects every libpq keyword and has none of these
+# settings; it gets nothing from this section.
+
+_SOCKET_BOUNDS = {
+    "connect_timeout": 3,
+    # A peer that has gone silent is noticed after about a minute rather than
+    # the kernel's two hours of idle before the first keepalive...
+    "keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10,
+    "keepalives_count": 3,
+    # ...and a write it never acknowledges is given up on after 20s.
+    "tcp_user_timeout": 20000,
+}
+# The boot's DDL waits at most this long for a lock, and is not subject to
+# the statement timeout (an index build on a large table may be long). A
+# statement that times out is logged by _get_engine and retried next boot.
+_BOOT_LOCK_TIMEOUT = "5s"
+_TIMEOUT_NAMES = ("statement_timeout", "lock_timeout",
+                  "idle_in_transaction_session_timeout")
+_per_transaction_sql: Optional[str] = None
+_timeouts_seen: dict = {}
+# The largest value PostgreSQL takes for any of the three (an int of
+# milliseconds, about 24 days). Past it the server refuses the setting, which
+# on a direct host is every connection and on a pooled one every transaction.
+_PG_TIMEOUT_MAX_MS = 2147483647
+
+
+def _pg_timeouts() -> dict:
+    """The three server-side timeouts, in milliseconds (0 switches one off).
+
+    30s for a statement is far above anything this app runs on purpose; 10s
+    for a lock; a minute idle inside a transaction, which no code path here
+    does on purpose either. A value that is not a number costs its default,
+    and one past what the server accepts ("inf" among them) is held to that
+    ceiling: either would otherwise cost the database, not one knob.
+    """
+    def ms(name: str, default: int) -> int:
+        return int(min(config.env_float(name, default), _PG_TIMEOUT_MAX_MS))
+
+    return {
+        "statement_timeout": ms("DB_STATEMENT_TIMEOUT_MS", 30000),
+        "lock_timeout": ms("DB_LOCK_TIMEOUT_MS", 10000),
+        "idle_in_transaction_session_timeout": ms("DB_IDLE_TX_TIMEOUT_MS",
+                                                  60000),
+    }
+
+
+def _pooled(url: str) -> bool:
+    """Whether `url` reaches the server through a connection pooler.
+
+    A pooler (PgBouncer, which is what Neon's "-pooler" hosts are) may refuse
+    the startup `options` outright, which would stop the app connecting at
+    all, so a pooled endpoint gets the timeouts per transaction instead.
+    DB_POOLED says so when the host name cannot (1/0)."""
+    import os
+
+    switch = os.getenv("DB_POOLED", "").strip().lower()
+    if switch in ("1", "true", "yes", "on"):
+        return True
+    if switch in ("0", "false", "no", "off"):
+        return False
+    from sqlalchemy.engine import make_url
+
+    try:
+        return "-pooler" in (make_url(url).host or "")
+    except Exception:  # noqa: BLE001 - not a URL we can read: assume direct
+        return False
+
+
+def _connect_args(url: str) -> dict:
+    """libpq arguments for a PostgreSQL URL; nothing for anything else."""
+    if not url.startswith("postgresql"):
+        return {}
+    args = dict(_SOCKET_BOUNDS)
+    if not _pooled(url):
+        options = " ".join(f"-c {name}={ms}"
+                           for name, ms in _pg_timeouts().items())
+        # connect_args replace a value the URL carries rather than add to
+        # it, and Neon's routing parameter for clients without SNI travels
+        # in `options` too: keep it.
+        from sqlalchemy.engine import make_url
+
+        existing = make_url(url).query.get("options")
+        if isinstance(existing, tuple):
+            existing = " ".join(existing)
+        args["options"] = f"{existing} {options}" if existing else options
+    return args
+
+
+def _timeouts_sql() -> str:
+    return "SELECT " + ", ".join(f"set_config('{name}', '{ms}', true)"
+                                 for name, ms in _pg_timeouts().items())
+
+
+def _timeouts_for_this_transaction(conn) -> None:
+    """Engine "begin" hook for a pooled endpoint: the timeouts, for this
+    transaction only (set_config(..., true) is SET LOCAL), so nothing is
+    left behind on a server connection the pooler hands to someone else.
+    One round trip per transaction."""
+    conn.exec_driver_sql(_per_transaction_sql or _timeouts_sql())
+
+
+def _bound_each_transaction(engine, url: str) -> None:
+    global _per_transaction_sql
+    if engine.dialect.name != "postgresql" or not _pooled(url):
+        return
+    from sqlalchemy import event
+
+    _per_transaction_sql = _timeouts_sql()
+    event.listen(engine, "begin", _timeouts_for_this_transaction)
+    log.info("db: pooled endpoint: timeouts are set per transaction")
+
+
+def _bound_boot_ddl(conn) -> None:
+    """Inside one boot migration's transaction, on PostgreSQL: wait seconds,
+    not for ever, for the table's lock, and never cut the statement short."""
+    if conn.dialect.name != "postgresql":
+        return
+    conn.exec_driver_sql(
+        f"SELECT set_config('lock_timeout', '{_BOOT_LOCK_TIMEOUT}', true), "
+        "set_config('statement_timeout', '0', true)")
+
+
+def _note_timeouts(engine) -> None:
+    """Read back, once per boot, the timeouts an app connection really has.
+
+    "Are the timeouts in force" is then answerable rather than assumed: a
+    pooler can drop startup options without a word. Logged, and kept for
+    /api/admin/diagnostics (timeouts_in_force)."""
+    global _timeouts_seen
+    seen: dict = {"dialect": engine.dialect.name,
+                  **{name: None for name in _TIMEOUT_NAMES}}
+    if engine.dialect.name == "postgresql":
+        seen["pooled"] = _pooled(str(engine.url))
+        try:
+            with engine.connect() as conn:
+                row = conn.exec_driver_sql(
+                    "SELECT " + ", ".join(f"current_setting('{name}')"
+                                          for name in _TIMEOUT_NAMES)).one()
+            seen.update(zip(_TIMEOUT_NAMES, (str(v) for v in row)))
+        except Exception as exc:  # noqa: BLE001 - a note, never a boot failure
+            seen["error"] = type(exc).__name__
+        log.info("db: timeouts in force: statement %s, lock %s, idle in "
+                 "transaction %s%s", seen["statement_timeout"],
+                 seen["lock_timeout"],
+                 seen["idle_in_transaction_session_timeout"],
+                 " (per transaction, pooled)" if seen.get("pooled") else "")
+    _timeouts_seen = seen
+
+
+def timeouts_in_force() -> dict:
+    """What the last boot read back from the server (see _note_timeouts)."""
+    return dict(_timeouts_seen) or {"dialect": None}
+
+
+def _already_in_place(engine, stmt: str) -> bool:
+    """On PostgreSQL, whether a boot statement has nothing left to do, as the
+    catalog tells it -- which takes no lock on the table itself.
+
+    Every boot re-applied every statement, and an ALTER TABLE takes the
+    table's ACCESS EXCLUSIVE lock even when it then answers "already
+    exists": so on every boot, one idle transaction holding a read lock on a
+    table stalled the boot, and every query queued behind the ALTER. Now a
+    statement whose column, width or index is already there is not sent at
+    all; a statement this cannot read, or a catalog that cannot be asked,
+    is sent as before. Its own short transaction, so that a failed look
+    cannot poison the statement's."""
+    if engine.dialect.name != "postgresql":
+        return False
+    import re
+
+    table_column = ("SELECT data_type, character_maximum_length "
+                    "FROM information_schema.columns WHERE table_schema = "
+                    "current_schema() AND table_name = :t AND column_name = :c")
+    try:
+        with engine.connect() as conn:
+            m = re.match(r"ALTER TABLE (\w+) ADD COLUMN (?:IF NOT EXISTS )?(\w+)\b",
+                         stmt, re.I)
+            if m:
+                return conn.execute(text(table_column), {
+                    "t": m[1].lower(), "c": m[2].lower()}).first() is not None
+            m = re.match(r"ALTER TABLE (\w+) ALTER COLUMN (\w+) TYPE "
+                         r"VARCHAR\((\d+)\)$", stmt, re.I)
+            if m:
+                row = conn.execute(text(table_column), {
+                    "t": m[1].lower(), "c": m[2].lower()}).first()
+                if row is None:
+                    return False
+                if row[0] == "text":
+                    return True
+                return (row[0] == "character varying" and row[1] is not None
+                        and int(row[1]) >= int(m[3]))
+            m = re.match(r"CREATE (?:UNIQUE )?INDEX IF NOT EXISTS (\w+) ON ",
+                         stmt, re.I)
+            if m:
+                return conn.execute(text(
+                    "SELECT 1 FROM pg_indexes WHERE schemaname = "
+                    "current_schema() AND indexname = :i"),
+                    {"i": m[1].lower()}).first() is not None
+    except Exception:  # noqa: BLE001 - could not tell: send the statement
+        return False
+    return False
+
+
+def oldest_owed_erasure() -> Optional[_dt.datetime]:
+    """When the oldest erasure still owed was asked for, in UTC: a deleted
+    account's photos (media_purges) or an eBay account-deletion notice not
+    carried out yet (pending, or failed and waiting for somebody). None when
+    nothing is owed or no database is configured.
+
+    RAISES on a read failure, like the backlog counts: monitoring reads this
+    to decide whether a promise has been kept waiting for a day, and an
+    unreadable queue must not answer "nothing owed". Raises too while this
+    process has not connected yet: it is read from a monitoring thread, which
+    must never be the thing that builds the engine (main's status loop does
+    that at boot)."""
+    if not enabled():
+        return None
+    eng = _engine
+    if eng is None or _initialized is not eng:
+        raise StorageUnavailable("the database is not connected yet")
+    with Session(eng) as s:
+        stamps = [
+            s.execute(select(func.min(MediaPurge.requested_at))).scalar(),
+            s.execute(select(func.min(DeletionNotice.received_at))
+                      .where(DeletionNotice.state.in_(("pending", "failed"))))
+            .scalar(),
+        ]
+    # SQLite hands timezone-aware columns back naive; they were written in
+    # UTC (_now), so that is what they mean.
+    known = [t if t.tzinfo else t.replace(tzinfo=_dt.timezone.utc)
+             for t in stamps if t is not None]
+    return min(known) if known else None
+
+# --- package oauth: connect results the app has redeemed -------------------
+
+def spend_connect_result(jti: str, expires_at: _dt.datetime) -> bool:
+    """Record that the app redeemed the connect result `jti`.
+
+    True the first time, False when that id was already spent. Raises
+    StorageUnavailable when the answer could not be written: a note whose
+    spending cannot be recorded is not redeemed, or single use would last only
+    as long as the database stayed up. With no database there are no accounts,
+    so nobody could have got this far; that is reported the same way rather
+    than waved through.
+    """
+    try:
+        eng = _get_engine()
+        if eng is None:
+            raise RuntimeError("no database configured")
+        with Session(eng) as s:
+            # Expired notes are refused before they get here, so their rows
+            # answer nothing any more. Cleared on the way in, which keeps the
+            # table as small as the number of connects in the last few minutes.
+            s.execute(delete(SpentConnectResult)
+                      .where(SpentConnectResult.expires_at < _now()))
+            s.add(SpentConnectResult(jti=str(jti)[:64], expires_at=expires_at))
+            s.commit()
+        return True
+    except IntegrityError:
+        return False
+    except Exception as exc:  # noqa: BLE001 - re-raised as a typed failure
+        log.warning(f"db: spend_connect_result failed: {exc}")
+        raise StorageUnavailable(
+            "Couldn't check that sign-in just now. Try again in a moment.") from exc
+
+# --- ai-guard: AI consent and the AI usage meter (functions) ------------------
+
+def _consent_dict(row) -> dict:
+    return {
+        "id": row.id,
+        "user_id": row.user_id,
+        "action": row.action,
+        "version": row.version,
+        "policy_rev": row.policy_rev,
+        "recipients": list(row.recipients or []),
+        "platform": row.platform or "",
+        "build": row.build or "",
+        "created_at": row.created_at.isoformat() if row.created_at else "",
+    }
+
+
+def _latest_consent_row(s, user_id: str):
+    return s.execute(
+        select(AiConsentEvent)
+        .where(AiConsentEvent.user_id == user_id)
+        .order_by(AiConsentEvent.created_at.desc(), AiConsentEvent.id.desc())
+        .limit(1)).scalars().first()
+
+
+def ai_consent_latest(user_id: str):
+    """The account's latest AI consent event as a dict; None when it has
+    none (or no database is configured); UNAVAILABLE when a database is
+    configured but the read failed. Every gated request reads this, and the
+    gate fails CLOSED on UNAVAILABLE: a blip must not read as consent."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return None
+        with Session(eng) as s:
+            row = _latest_consent_row(s, str(user_id or ""))
+            return _consent_dict(row) if row is not None else None
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: ai_consent_latest failed: {exc}")
+        return UNAVAILABLE
+
+
+def ai_consent_add(user_id: str, action: str, version: str, policy_rev: str,
+                   recipients: Sequence[str], platform: str = "",
+                   build: str = "") -> Optional[dict]:
+    """Append one consent event for the account and return the account's
+    latest event afterwards.
+
+    Idempotent: when the latest event already says the same action for the
+    same version and recipients, nothing is written and that event is
+    returned. Serialised on the user's row, so two grants sent at once write
+    one event. None when no database is configured. Raises
+    StorageUnavailable when the event could not be written -- the seller
+    must not be told an agreement or a withdrawal was recorded when it was
+    not."""
+    if action not in ("grant", "revoke"):
+        raise ValueError(f"unknown consent action {action!r}")
+    recipients = sorted({str(r)[:40] for r in recipients or ()})
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return None
+        with Session(eng) as s:
+            s.get(User, str(user_id), with_for_update=True)
+            latest = _latest_consent_row(s, str(user_id))
+            if (latest is not None and latest.action == action
+                    and latest.version == version
+                    and sorted(latest.recipients or []) == recipients):
+                out = _consent_dict(latest)
+                s.commit()
+                return out
+            row = AiConsentEvent(
+                id=_uuid.uuid4().hex, user_id=str(user_id), action=action,
+                version=str(version)[:40], policy_rev=str(policy_rev)[:16],
+                recipients=recipients, platform=str(platform or "")[:16],
+                build=str(build or "")[:40], created_at=_now())
+            # Two events in the same instant would sort by id; keep the
+            # newest strictly later than whatever stands now.
+            if latest is not None and latest.created_at is not None:
+                prior = latest.created_at
+                if prior.tzinfo is None:
+                    prior = prior.replace(tzinfo=_dt.timezone.utc)
+                if row.created_at <= prior:
+                    row.created_at = prior + _dt.timedelta(microseconds=1)
+            s.add(row)
+            s.commit()
+            return _consent_dict(row)
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: ai_consent_add failed: {exc}")
+        raise StorageUnavailable(
+            "Couldn't save your AI choice just now. Try again in a moment."
+        ) from exc
+
+
+def ai_consent_history(user_id: str, limit: int = 20) -> list[dict]:
+    """The account's consent events, newest first. [] with no database.
+    RAISES StorageUnavailable when a configured database would not answer:
+    an empty record reads as "this seller never agreed to anything"."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return []
+        with Session(eng) as s:
+            rows = s.execute(
+                select(AiConsentEvent)
+                .where(AiConsentEvent.user_id == str(user_id or ""))
+                .order_by(AiConsentEvent.created_at.desc(),
+                          AiConsentEvent.id.desc())
+                .limit(max(1, int(limit)))).scalars().all()
+            return [_consent_dict(r) for r in rows]
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: ai_consent_history failed: {exc}")
+        raise StorageUnavailable(
+            "Couldn't read your AI choices just now. Try again in a moment."
+        ) from exc
+
+
+def _ai_forget_account(s, user_id: str) -> None:
+    """In the caller's open transaction: delete the account's AI consent
+    events and its own usage counters. For delete_user, which must erase
+    everything keyed to the person in one commit."""
+    s.execute(delete(AiConsentEvent).where(
+        AiConsentEvent.user_id == str(user_id)))
+    s.execute(delete(AiUsage).where(AiUsage.scope == f"u:{user_id}"))
+
+
+def ai_forget_account(user_id: str) -> bool:
+    """_ai_forget_account in a transaction of its own. False on failure."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return True
+        with Session(eng) as s:
+            _ai_forget_account(s, str(user_id))
+            s.commit()
+            return True
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: ai_forget_account failed: {exc}")
+        return False
+
+
+def ai_usage_add(scope: str, period: str, kind: str, units: int = 0,
+                 micros: int = 0, cap_units: Optional[int] = None,
+                 cap_micros: Optional[int] = None) -> Optional[dict]:
+    """Count `units` (and `micros`, millionths of a dollar) on one row,
+    atomically: {"ok", "units", "micros"} after the change.
+
+    With `cap_units` or `cap_micros` the row may not pass it: {"ok": False}
+    and nothing counted when this would. Row-locked, so two callers cannot
+    both squeeze under a cap. {"ok": True, ...zeros} when no database is
+    configured; None on a database error (the caller decides whether that
+    fails open)."""
+    key = (str(scope)[:80], str(period)[:10], str(kind)[:24])
+    units, micros = int(units or 0), int(micros or 0)
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return {"ok": True, "units": 0, "micros": 0}
+        with Session(eng) as s:
+            row = s.get(AiUsage, key, with_for_update=True)
+            if row is None:
+                row = AiUsage(scope=key[0], period=key[1], kind=key[2],
+                              units=0, micros=0, updated_at=_now())
+                s.add(row)
+                try:
+                    s.flush()
+                except IntegrityError:
+                    s.rollback()
+                    row = s.get(AiUsage, key, with_for_update=True)
+                    if row is None:
+                        raise
+            have_units, have_micros = int(row.units or 0), int(row.micros or 0)
+            if ((cap_units is not None and units > 0
+                 and have_units + units > cap_units)
+                    or (cap_micros is not None and micros > 0
+                        and have_micros + micros > cap_micros)):
+                s.commit()
+                return {"ok": False, "units": have_units, "micros": have_micros}
+            row.units = max(0, have_units + units)
+            row.micros = max(0, have_micros + micros)
+            row.updated_at = _now()
+            s.commit()
+            return {"ok": True, "units": int(row.units),
+                    "micros": int(row.micros)}
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: ai_usage_add failed: {exc}")
+        return None
+
+
+def ai_usage(period: str, scope: str = "app") -> Optional[list[dict]]:
+    """Every kind counted for (scope, period): [{kind, units, micros}].
+    [] with no database; None on a database error."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return []
+        with Session(eng) as s:
+            rows = s.execute(select(AiUsage).where(
+                AiUsage.scope == str(scope), AiUsage.period == str(period))
+                .order_by(AiUsage.kind)).scalars().all()
+            return [{"kind": r.kind, "units": int(r.units or 0),
+                     "micros": int(r.micros or 0)} for r in rows]
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: ai_usage failed: {exc}")
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Listing writes: owner refusal and revisions (consistency).
+# ---------------------------------------------------------------------------
+
+class RevisionConflict:
+    """mutate_listing_data's answer when the row moved past `expect_rev`.
+
+    Falsy, so a caller's `if not data` still reads "did not land"; it is not
+    None, so a caller that passed `expect_rev` can tell "somebody wrote
+    since your copy" (answer 409 with `record`) from a failure (503) or a
+    missing row (404)."""
+
+    __slots__ = ("record",)
+
+    def __init__(self, record: dict):
+        self.record = record
+
+    def __bool__(self) -> bool:
+        return False
+
+    @property
+    def rev(self) -> int:
+        return int((self.record or {}).get("rev") or 0)
+
+    def __repr__(self) -> str:
+        return f"RevisionConflict(rev={self.rev})"
+
+
+class _Persisted(dict):
+    """A persisted listing document that also says which revision and stamp
+    it was persisted at. Still the plain dict every caller expects."""
+
+    def __init__(self, data: dict, rev: int, updated_at: Optional[str]):
+        super().__init__(data)
+        self.rev = rev
+        self.updated_at = updated_at
+
+
+def _stamp_text(rec: ListingRecord) -> Optional[str]:
+    return rec.updated_at.isoformat() if rec.updated_at else None
+
+
+def _owned_by_someone_else(rec: ListingRecord, user_id: Optional[str]) -> bool:
+    """True when the write names a seller and the row belongs to another."""
+    return (user_id is not None and rec.user_id is not None
+            and rec.user_id != user_id)
+
+
+def _refused_for_owner(writer: str, listing_id: str) -> None:
+    # The id only: never the document, and never either seller's id.
+    log.warning("db: %s refused a write to listing %s: it belongs to "
+                "another seller", writer, listing_id)
+
+
+def record_session_owner(session_id: str, user_id: Optional[str]) -> bool:
+    """Record that `session_id` is `user_id`'s (see SessionOwner). Never moves
+    an id another account already holds, and records nothing for a
+    logged-out caller. True when the id is this account's afterwards."""
+    if not session_id or not user_id:
+        return False
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return False
+        with Session(eng) as s:
+            row = s.get(SessionOwner, session_id)
+            if row is not None:
+                return row.user_id == user_id
+            s.add(SessionOwner(session_id=session_id, user_id=user_id,
+                               created_at=_now()))
+            s.commit()
+            return True
+    except Exception as exc:  # noqa: BLE001 - two first writers: one wins
+        log.warning(f"db: record_session_owner failed: {exc}")
+        return False
+
+
+def session_owner(session_id: str):
+    """The account `session_id` was recorded for: its user id, None when
+    nobody was recorded (or there is no database), UNAVAILABLE when a
+    database is configured but the read failed -- the owner check fails
+    closed on that, as it does for the listing row."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return None
+        with Session(eng) as s:
+            row = s.get(SessionOwner, session_id)
+            return row.user_id if row is not None else None
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: session_owner failed: {exc}")
+        return UNAVAILABLE
+
+
+def forget_session_owners(user_id: str) -> int:
+    """Remove every id recorded for `user_id` (an account being deleted).
+    Returns how many went; 0 with no database or on a failure."""
+    if not user_id:
+        return 0
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return 0
+        with Session(eng) as s:
+            gone = s.execute(delete(SessionOwner)
+                             .where(SessionOwner.user_id == user_id)).rowcount
+            s.commit()
+            return int(gone or 0)
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: forget_session_owners failed: {exc}")
+        return 0
+
+
+# ---------------------------------------------------------------------------
+# Publish attempts (publish): see PublishAttempt.
+# ---------------------------------------------------------------------------
+
+# The states a create can be in that still need an answer: on the wire, or
+# sent and never answered for. At most one per listing per marketplace.
+OPEN_ATTEMPT_STATES = ("pending", "unknown")
+ATTEMPT_STATES = ("pending", "confirmed", "failed", "unknown")
+
+_ATTEMPT_UNREADABLE = ("We couldn't check this listing's last publish just "
+                       "now, so nothing was sent. Try again in a moment.")
+
+
+def _aware(value: Optional[_dt.datetime]) -> Optional[_dt.datetime]:
+    """SQLite hands timestamps back without a zone; they were written UTC."""
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=_dt.timezone.utc)
+    return value
+
+
+def _attempt_record(row: PublishAttempt) -> dict:
+    started, updated = _aware(row.started_at), _aware(row.updated_at)
+    return {
+        "id": row.id, "listing_id": row.listing_id, "user_id": row.user_id,
+        "marketplace": row.marketplace, "operation": row.operation,
+        "client_key": row.client_key, "remote_key": row.remote_key or "",
+        "state": row.state, "remote_id": row.remote_id or "",
+        "result": copy.deepcopy(row.result) if row.result else None,
+        "error": row.error or "",
+        "started_at": started.isoformat() if started else "",
+        "updated_at": updated.isoformat() if updated else "",
+    }
+
+
+def _open_attempt_row(s: Session, listing_id: str, marketplace: str):
+    return s.execute(
+        select(PublishAttempt)
+        .where(PublishAttempt.listing_id == listing_id,
+               PublishAttempt.marketplace == marketplace,
+               PublishAttempt.state.in_(OPEN_ATTEMPT_STATES))
+        .limit(1)).scalar_one_or_none()
+
+
+def _keyed_attempt_row(s: Session, listing_id: str, marketplace: str,
+                       client_key: str):
+    return s.execute(
+        select(PublishAttempt)
+        .where(PublishAttempt.listing_id == listing_id,
+               PublishAttempt.marketplace == marketplace,
+               PublishAttempt.client_key == client_key)
+        .limit(1)).scalar_one_or_none()
+
+
+def begin_publish_attempt(listing_id: str, user_id: Optional[str],
+                          marketplace: str, *, operation: str,
+                          client_key: str, remote_key: str = ""):
+    """Write down that a create is about to be sent, before it is.
+
+    ("opened", attempt)  recorded as pending: send it.
+    ("replay", attempt)  this client key was already used for this listing on
+                         this marketplace: that attempt, and nothing new. A
+                         FAILED attempt under the same key is the exception:
+                         nothing was made, so it is reopened and answered
+                         "opened".
+    ("busy", attempt)    another create for this listing is still open
+                         (pending or unknown): that one.
+    None                 no database: there is no ledger, and the caller
+                         does what it did before there was one.
+
+    RAISES StorageUnavailable when the ledger could not be written. Nothing
+    has been sent yet, so refusing costs a retry; sending with no record of
+    it is the thing this table exists to stop.
+    """
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return None
+        now = _now()
+        with Session(eng) as s:
+            prior = _keyed_attempt_row(s, listing_id, marketplace, client_key)
+            if prior is not None and prior.state != "failed":
+                return "replay", _attempt_record(prior)
+            busy = _open_attempt_row(s, listing_id, marketplace)
+            if busy is not None:
+                return "busy", _attempt_record(busy)
+            if prior is None:
+                prior = PublishAttempt(
+                    id=_uuid.uuid4().hex, listing_id=listing_id,
+                    user_id=user_id, marketplace=marketplace,
+                    client_key=client_key)
+                s.add(prior)
+            prior.operation = operation
+            prior.remote_key = remote_key or ""
+            prior.state = "pending"
+            prior.remote_id = ""
+            prior.result = None
+            prior.error = ""
+            prior.started_at = now
+            prior.updated_at = now
+            try:
+                s.commit()
+            except IntegrityError:
+                # Another process opened one, or used this key, between the
+                # read above and this write: the indexes decided, and its
+                # attempt is the answer.
+                s.rollback()
+                taken = (_open_attempt_row(s, listing_id, marketplace)
+                         or _keyed_attempt_row(s, listing_id, marketplace,
+                                               client_key))
+                if taken is None:
+                    raise
+                verdict = "replay" if taken.client_key == client_key else "busy"
+                return verdict, _attempt_record(taken)
+            return "opened", _attempt_record(prior)
+    except Exception as exc:  # noqa: BLE001 - see the docstring
+        log.warning(f"db: begin_publish_attempt failed: {exc}")
+        raise StorageUnavailable(_ATTEMPT_UNREADABLE) from exc
+
+
+def settle_publish_attempt(attempt_id: str, state: str, *, remote_id: str = "",
+                           error: str = "", only_from: Sequence[str] = ()) -> bool:
+    """Move an attempt to `state` ("confirmed" | "failed" | "unknown"),
+    recording the marketplace's listing id and why it failed when there is
+    one. `only_from`, when given, is the states it may be moved out of: a
+    check that found the listing must not overwrite a seller who settled it
+    a moment earlier. True when the row moved."""
+    if state not in ATTEMPT_STATES or not attempt_id:
+        return False
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return False
+        with Session(eng) as s:
+            row = s.get(PublishAttempt, attempt_id)
+            if row is None or (only_from and row.state not in only_from):
+                return False
+            row.state = state
+            if remote_id:
+                row.remote_id = str(remote_id)[:64]
+            if error or state != "failed":
+                row.error = (error or "")[:300]
+            row.updated_at = _now()
+            s.commit()
+            return True
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: settle_publish_attempt failed: {exc}")
+        return False
+
+
+def record_publish_answer(attempt_id: str, answer: dict) -> bool:
+    """Keep the answer a publish gave, so the same key asked again gets the
+    same answer without anything being sent. True when it was kept."""
+    if not attempt_id:
+        return False
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return False
+        with Session(eng) as s:
+            row = s.get(PublishAttempt, attempt_id)
+            if row is None:
+                return False
+            row.result = copy.deepcopy(answer)
+            row.updated_at = _now()
+            s.commit()
+            return True
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: record_publish_answer failed: {exc}")
+        return False
+
+
+def open_publish_attempt(listing_id: str, marketplace: str) -> Optional[dict]:
+    """The listing's open (pending or unknown) create on `marketplace`, or
+    None. RAISES on a read failure: this is the read a publish decides
+    "may I send a create?" from, and None would say yes."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return None
+        with Session(eng) as s:
+            row = _open_attempt_row(s, listing_id, marketplace)
+            return _attempt_record(row) if row is not None else None
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: open_publish_attempt failed: {exc}")
+        raise StorageUnavailable(_ATTEMPT_UNREADABLE) from exc
+
+
+def get_publish_attempt(listing_id: str, marketplace: str,
+                        client_key: str) -> Optional[dict]:
+    """The attempt this client key opened, or None. RAISES on a read
+    failure: None would let a repeated request be sent as a new one."""
+    if not client_key:
+        return None
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return None
+        with Session(eng) as s:
+            row = _keyed_attempt_row(s, listing_id, marketplace, client_key)
+            return _attempt_record(row) if row is not None else None
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: get_publish_attempt failed: {exc}")
+        raise StorageUnavailable(_ATTEMPT_UNREADABLE) from exc
+
+
+def publish_attempts_for(listing_id: str, limit: int = 20) -> list[dict]:
+    """The listing's attempts, newest first. RAISES on a read failure: an
+    empty list would tell the seller nothing is in doubt."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return []
+        with Session(eng) as s:
+            rows = s.execute(
+                select(PublishAttempt)
+                .where(PublishAttempt.listing_id == listing_id)
+                .order_by(PublishAttempt.started_at.desc(), PublishAttempt.id)
+                .limit(max(1, min(int(limit), 100)))).scalars().all()
+            return [_attempt_record(r) for r in rows]
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: publish_attempts_for failed: {exc}")
+        raise StorageUnavailable(_ATTEMPT_UNREADABLE) from exc
+
+
+def sweep_stale_publish_attempts(older_than_s: float) -> list[dict]:
+    """Every pending attempt started more than `older_than_s` ago becomes
+    unknown, and is returned. A pending row that old belongs to a process
+    that is gone: the create may or may not have reached the marketplace."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return []
+        cutoff = _now() - _dt.timedelta(seconds=max(0.0, float(older_than_s)))
+        with Session(eng) as s:
+            rows = s.execute(
+                select(PublishAttempt)
+                .where(PublishAttempt.state == "pending",
+                       PublishAttempt.started_at < cutoff)).scalars().all()
+            now = _now()
+            for row in rows:
+                row.state = "unknown"
+                row.updated_at = now
+            s.commit()
+            return [_attempt_record(r) for r in rows]
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: sweep_stale_publish_attempts failed: {exc}")
+        return []
+
+
+def forget_publish_attempts(user_id: str) -> int:
+    """Remove every attempt recorded for `user_id` (an account being
+    deleted). Returns how many went; 0 with no database or on a failure."""
+    if not user_id:
+        return 0
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return 0
+        with Session(eng) as s:
+            gone = s.execute(delete(PublishAttempt)
+                             .where(PublishAttempt.user_id == user_id)).rowcount
+            s.commit()
+            return int(gone or 0)
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: forget_publish_attempts failed: {exc}")
+        return 0
+
+
+# --- media pipeline: the erasure queue's schedule and its alarm -------------
+# (package media-pipeline. The queue tables are DeletionNotice and MediaPurge
+# above; services/deletion_queue.py is the pass that drains them.)
+
+def _iso_utc(value) -> Optional[str]:
+    """A stored timestamp as ISO-8601 in UTC, or None. SQLite hands back the
+    UTC wall time without its zone, Postgres with it; both read the same."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=_dt.timezone.utc)
+    return value.isoformat()
+
+
+def erasure_retry_delay(attempts: int,
+                        jitter: Optional[float] = None) -> _dt.timedelta:
+    """How long an erasure that has failed `attempts` times waits before its
+    next try: ERASURE_RETRY_FIRST_MINUTES (15) after the first failure,
+    doubling, never more than ERASURE_RETRY_MAX_HOURS (24). Never infinite:
+    nothing else remembers these objects, so a purge that stops being tried
+    is a purge that never happens.
+
+    Up to half is taken off at random (`jitter` in [0, 1] picks where; 1 is
+    the full delay), so a crowd of rows that failed together in one outage
+    does not come due again in the same second.
+    """
+    import random
+
+    first = _dt.timedelta(minutes=max(1, int(config.ERASURE_RETRY_FIRST_MINUTES)))
+    cap = _dt.timedelta(hours=max(1, int(config.ERASURE_RETRY_MAX_HOURS)))
+    doublings = min(max(int(attempts or 1), 1) - 1, 30)
+    full = min(first * (2 ** doublings), cap)
+    if jitter is None:
+        jitter = random.random()
+    return full * (0.5 + 0.5 * min(1.0, max(0.0, float(jitter))))
+
+
+def make_erasures_due() -> int:
+    """Bring every erasure that is waiting out a retry delay forward to now.
+    Boot and the operator's "run now" call it: both mean "try everything",
+    and a deploy is often the fix the waiting rows were waiting for.
+    Returns how many rows moved. RAISES StorageUnavailable."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return 0
+        with Session(eng) as s:
+            moved = s.execute(
+                update(MediaPurge).where(MediaPurge.next_attempt_at.is_not(None))
+                .values(next_attempt_at=None)).rowcount or 0
+            moved += s.execute(
+                update(DeletionNotice)
+                .where(DeletionNotice.state.in_(("pending", "failed")),
+                       DeletionNotice.next_attempt_at.is_not(None))
+                .values(next_attempt_at=None)).rowcount or 0
+            s.commit()
+            return int(moved)
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: make_erasures_due failed: {exc}")
+        raise StorageUnavailable("could not bring the erasure queue forward") from exc
+
+
+def erasure_overdue(hours: int = 24) -> dict:
+    """The erasures that have waited longer than `hours`: how many of each
+    kind, and when the oldest of them was asked for (None when nothing is
+    overdue). RAISES StorageUnavailable: zero overdue is a clean bill on a
+    promise made to somebody, and a failed read must not be able to say it.
+    """
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return {"media_purges": 0, "deletion_notices": 0,
+                    "oldest_requested_at": None}
+        cutoff = _now() - _dt.timedelta(hours=max(1, int(hours)))
+        owed_notice = (DeletionNotice.state.in_(("pending", "failed")),
+                       DeletionNotice.received_at < cutoff)
+        with Session(eng) as s:
+            media, oldest_media = s.execute(
+                select(func.count(), func.min(MediaPurge.requested_at))
+                .where(MediaPurge.requested_at < cutoff)).one()
+            notices, oldest_notice = s.execute(
+                select(func.count(), func.min(DeletionNotice.received_at))
+                .where(*owed_notice)).one()
+        oldest = [t if t.tzinfo else t.replace(tzinfo=_dt.timezone.utc)
+                  for t in (oldest_media, oldest_notice) if t is not None]
+        return {"media_purges": int(media or 0),
+                "deletion_notices": int(notices or 0),
+                "oldest_requested_at": _iso_utc(min(oldest)) if oldest else None}
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: erasure_overdue failed: {exc}")
+        raise StorageUnavailable("could not read how long the erasures have waited") from exc
+
+
+# The rest of the media pipeline's section: what an account deletion reaches
+# beyond the tables above, the queue's housekeeping, and the reads other
+# modules use instead of this module's private engine and models.
+
+# Tables other packages keep per account. Named, not imported: each arrives
+# with its own package at the merge, and delete_user has to reach it without
+# either package editing the other's lines. A name this build's schema does
+# not have is skipped.
+#
+# session_owners (package consistency) records who an upload session belongs
+# to before its first listing row exists. Those sessions hold photos -- an
+# unsaved upload's originals, GPS and all -- that no listing row names, so
+# their ids are queued for erasure with the account's listings before the
+# rows go (see _erase_account_extras).
+#
+# publish_attempts (package publish) is the record of each create sent to a
+# marketplace for one of the account's listings; the listings are gone with
+# the account, and so is the record.
+#
+# The AI-consent record and the AI usage counters (package ai-guard) are
+# erased by _ai_forget_account, which delete_user calls next to this seam:
+# the counters are keyed by scope ("u:<id>"), not by a user_id column.
+# password_resets (package auth-limits) needs no entry: that package gives
+# it its own line in delete_user.
+_UPLOAD_OWNER_TABLE = "session_owners"
+_ACCOUNT_TABLES_ELSEWHERE: tuple[str, ...] = (_UPLOAD_OWNER_TABLE,
+                                              "publish_attempts")
+
+
+def _erase_account_extras(session, user_id: str,
+                          listing_ids: list[str]) -> list[str]:
+    """Inside delete_user's transaction: queue the account's unsaved uploads
+    for erasure and clear the other packages' per-account rows. Returns the
+    upload session ids queued.
+
+    An upload session that a listing row still names is someone else's
+    listing (the account's own rows are already gone by now), so its photos
+    are never queued from here. Raises, like the rest of delete_user: a
+    deletion that cannot record what it owes does not happen."""
+    tables = Base.metadata.tables
+    queued: list[str] = []
+    owners = tables.get(_UPLOAD_OWNER_TABLE)
+    if (owners is not None and "user_id" in owners.c
+            and "session_id" in owners.c):
+        held = set(listing_ids)
+        sessions = [sid for sid in session.execute(
+            select(owners.c.session_id).where(owners.c.user_id == user_id)
+        ).scalars().all() if sid and sid not in held]
+        for start in range(0, len(sessions), _PURGE_BATCH):
+            batch = sessions[start:start + _PURGE_BATCH]
+            listed = set(session.execute(
+                select(ListingRecord.id).where(ListingRecord.id.in_(batch))
+            ).scalars().all())
+            queued.extend(sid for sid in batch if sid not in listed)
+        if queued:
+            _queue_media_purges(session, user_id, queued)
+    for name in _ACCOUNT_TABLES_ELSEWHERE:
+        table = tables.get(name)
+        if table is not None and "user_id" in table.c:
+            session.execute(delete(table).where(table.c.user_id == user_id))
+    return queued
+
+
+def queue_media_purges(listing_ids: list[str], user_id: str = "") -> int:
+    """Record that these sessions' photos are owed an erasure, so the
+    deletion queue's strict, retried pass owns them. Returns how many were
+    queued. RAISES StorageUnavailable: the caller is about to forget the
+    objects, and must not do so unless this landed.
+
+    For the orphan sweep (an abandoned upload's bucket copy, which no row
+    names once its directory is gone) and anything else that removes the
+    last record of stored photos. A row already queued is re-armed."""
+    ids = sorted({str(i) for i in listing_ids if i})
+    if not ids:
+        return 0
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return 0
+        with Session(eng) as s:
+            _queue_media_purges(s, user_id or "", ids)
+            s.commit()
+        return len(ids)
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: queue_media_purges failed: {exc}")
+        raise StorageUnavailable("could not record the photos still owed an "
+                                 "erasure") from exc
+
+
+def media_purge_pending(listing_id: str) -> bool:
+    """Whether this session's photos are owed an erasure (an account that
+    was deleted, an upload that was abandoned). False with no database.
+    RAISES StorageUnavailable: the media routes refuse to serve rather than
+    guess when they cannot tell."""
+    if not listing_id:
+        return False
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return False
+        with Session(eng) as s:
+            return s.get(MediaPurge, listing_id) is not None
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: media_purge_pending failed: {exc}")
+        raise StorageUnavailable("could not read the erasure queue") from exc
+
+
+# How many finished notices one prune statement removes. A batch, so the
+# first prune after this ships (a backlog of every notice eBay ever sent)
+# never holds one long delete on a table the notice endpoint writes to.
+_NOTICE_PRUNE_BATCH = 500
+
+
+def prune_deletion_notices(days: int) -> int:
+    """Remove eBay deletion notices finished more than `days` ago. Returns
+    how many went. RAISES StorageUnavailable.
+
+    Only `done` and `no_match`: a notice still pending or failed is a promise
+    not yet kept, at any age. A redelivery of a pruned notice is recorded
+    afresh and carried out again, which is harmless: the purge is idempotent
+    and finds nothing left to erase."""
+    if days <= 0:
+        return 0
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return 0
+        cutoff = _now() - _dt.timedelta(days=int(days))
+        gone = 0
+        with Session(eng) as s:
+            while True:
+                ids = s.execute(
+                    select(DeletionNotice.notification_id)
+                    .where(DeletionNotice.state.in_(("done", "no_match")),
+                           DeletionNotice.completed_at.is_not(None),
+                           DeletionNotice.completed_at < cutoff)
+                    .limit(_NOTICE_PRUNE_BATCH)).scalars().all()
+                if not ids:
+                    return gone
+                s.execute(delete(DeletionNotice)
+                          .where(DeletionNotice.notification_id.in_(ids)))
+                s.commit()
+                gone += len(ids)
+                if len(ids) < _NOTICE_PRUNE_BATCH:
+                    return gone
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: prune_deletion_notices failed: {exc}")
+        raise StorageUnavailable("could not prune the finished deletion "
+                                 "notices") from exc
+
+
+def owed_refund_state(user_id: str, entry_id: str) -> str:
+    """What the ledger says about a refund that could not be paid.
+
+    "payable": the spend is there and has not all come back, so the failure
+    was the write and the debt stands. "already_settled": everything the
+    spend cost has been given back. "gone": no such spend for this account
+    (deleted with the account, or never its own). "unavailable": there is no
+    database to ask.
+
+    RAISES StorageUnavailable when the ledger could not be read. Only an
+    answer from the ledger itself may write a debt off: calling a transient
+    failure "gone" would drop money a seller is owed."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return "unavailable"
+        with Session(eng) as s:
+            entry = s.get(TokenLedger, entry_id)
+            if (entry is None or entry.kind != "spend"
+                    or entry.user_id != user_id):
+                return "gone"
+            total = (entry.free_part or 0) + (entry.paid_part or 0)
+            # The same sum token_refund clamps against.
+            back = int(s.execute(
+                select(func.coalesce(func.sum(TokenLedger.tokens), 0))
+                .where(TokenLedger.kind == "refund",
+                       TokenLedger.user_id == user_id,
+                       or_(TokenLedger.ref == entry_id,
+                           TokenLedger.ref.like(f"{entry_id}:%")))
+            ).scalar() or 0)
+            return "already_settled" if back >= total else "payable"
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: owed_refund_state failed: {exc}")
+        raise StorageUnavailable("could not read the token ledger") from exc
+
+
+def count_listing_videos(user_id: str) -> int:
+    """How many videos this account keeps, Shop Mode scans left out as
+    count_listings leaves them out: the number an account's video limit
+    (services/workload.storage_refusal) is checked against.
+
+    A video lives in its listing's `videos` list, so only that member of each
+    row comes back, not the whole document. Only entries with a `file` are
+    counted: those are the videos this app stores, on the volume and in the
+    bucket. A video imported from eBay has no file here (we never held its
+    bytes) and costs nothing to keep; counting it showed an importing
+    seller videos the app does not hold and, once uploads ask the limit,
+    would refuse their first real upload for videos that live on eBay.
+
+    0 with no database configured, the same rule as count_listings. RAISES
+    StorageUnavailable when the rows could not be read: a count invented as
+    zero would let an account past its limit."""
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return 0
+        with Session(eng) as s:
+            rows = s.execute(
+                select(ListingRecord.data["videos"])
+                .where(ListingRecord.user_id == user_id,
+                       ListingRecord.status != SCANNED)).scalars()
+            return sum(1 for videos in rows if isinstance(videos, list)
+                       for v in videos
+                       if isinstance(v, dict) and str(v.get("file") or "").strip())
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: count_listing_videos failed: {exc}")
+        raise StorageUnavailable("could not count this account's videos") from exc

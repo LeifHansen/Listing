@@ -37,6 +37,19 @@ os.environ.setdefault("AUTO_ORIENT", "off")
 for _google_key in ("GOOGLE_API_KEY", "GEMINI_API_KEY", "GOOGLE_AI_API_KEY",
                     "IDENTIFY_PROVIDER"):
     os.environ.pop(_google_key, None)
+# The AI gate (services/ai_guard). Most of the suite runs with no database,
+# and a server with no database has no accounts, so AI is refused there unless
+# AI_WITHOUT_ACCOUNTS (local development) says otherwise: on for the suite, so
+# the tests of what the AI routes DO keep running. The gate's own tests turn
+# it off. Its other switches are dropped so a developer's shell cannot pause
+# AI or change its limits under the suite.
+os.environ["AI_WITHOUT_ACCOUNTS"] = "on"
+for _ai_key in [k for k in os.environ
+                if k in ("AI_ENABLED", "AI_CONSENT_REQUIRED",
+                         "AI_MONTHLY_BUDGET_USD", "AI_MAX_WAITING")
+                or k.startswith(("AI_LIMIT_", "AI_MAX_CONCURRENCY_",
+                                 "REQUEST_MAX_", "UPLOAD_LIMIT_"))]:
+    os.environ.pop(_ai_key, None)
 
 from backend import config, objstore  # noqa: E402
 
@@ -104,6 +117,9 @@ def fresh_config(monkeypatch, tmp_path):
 
         cfg = fresh_config(R2_ACCOUNT_ID="abc", ...)
     """
+    # What _reload pins, as it was, so the teardown below can put it back.
+    pinned = {name: os.environ.get(name) for name in ("DATA_DIR", "SECRET_KEY")}
+
     def _reload(**env: str):
         monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
         monkeypatch.setenv("SECRET_KEY", "test-secret")
@@ -129,6 +145,16 @@ def fresh_config(monkeypatch, tmp_path):
     # timeout and a test that polls a background job for ten timed out.
     for name in _SCRUBBED:
         monkeypatch.delenv(name, raising=False)
+    # DATA_DIR and SECRET_KEY the same way, for the same reason. Reloading
+    # with this test's DATA_DIR still set pointed every later test on the
+    # worker at this test's tmp_path, and at whatever it left there:
+    # test_the_offload_pass_stops_asking_a_failing_bucket's twenty
+    # ten-day-old photos were then pushed by the next reclaim pass anyone ran.
+    for name, value in pinned.items():
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
     importlib.reload(config)
     _reset_objstore()
 
@@ -137,6 +163,7 @@ def _reset_objstore() -> None:
     objstore._client = None
     objstore._error = None
     objstore._error_at = 0.0
+    objstore._reset_runtime()  # infra: bucket check under way, runtime health
 
 
 @pytest.fixture
@@ -221,6 +248,36 @@ def _drain_error_queue():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _ai_consent_on_file(request, monkeypatch):
+    """Every account a test makes counts as having agreed to AI, unless the
+    test is about the agreement itself (@pytest.mark.real_ai_consent).
+
+    How: services/ai_consent answers an account with NO consent events of its
+    own as one that granted the current version (its _PRESUME_CONSENT seam,
+    set here and nowhere else). An account's own events always win, so a
+    test that revokes sees the revoke. Login, the pause and the limits are
+    NOT presumed: they are real in every test.
+
+    Also starts each test with the gate's counters empty. The per-address AI
+    limits key on the caller's address, and every TestClient request comes
+    from the same one ("testclient"), so without this the suite as a whole
+    would run into the limits a single seller never meets. Only the keys the
+    gate itself used are forgotten (ratelimit's other buckets are left as
+    they are), together with its spend and slot bookkeeping."""
+    try:
+        from backend.services import ai_consent, ai_guard
+    except Exception:  # noqa: BLE001 - the image-only CI job lacks the web stack
+        yield
+        return
+    if not request.node.get_closest_marker("real_ai_consent"):
+        monkeypatch.setattr(ai_consent, "_PRESUME_CONSENT", True)
+    monkeypatch.setattr(ai_guard, "_TEST_KEYS", set())
+    ai_guard.reset()
+    yield
+    ai_guard.reset()
+
+
 # --- no test may talk to the internet ---------------------------------------
 #
 # Three tests in test_ebay_error_240.py were making REAL HTTPS requests to
@@ -271,3 +328,7 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "allow_network: this test really does need the internet (say why)")
+    config.addinivalue_line(
+        "markers",
+        "real_ai_consent: accounts in this test have not agreed to AI until "
+        "the test records it (see _ai_consent_on_file)")

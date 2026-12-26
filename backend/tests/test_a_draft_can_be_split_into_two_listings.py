@@ -32,7 +32,7 @@ def seller(dbmod, monkeypatch):
     client = TestClient(main.app)
     assert client.post("/api/auth/signup",
                        json={"email": "split@example.com",
-                             "password": "password123"}).status_code < 400
+                             "password": "a-long-passphrase"}).status_code < 400
     uid = dbmod.get_user_by_email("split@example.com")["id"]
     monkeypatch.setattr(objstore, "upload_optimized", lambda *a, **k: None)
     monkeypatch.setattr(objstore, "restore", lambda key, path: False)

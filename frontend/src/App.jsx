@@ -1,28 +1,45 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { AlertTriangle } from "lucide-react";
-import { AppProvider, useApp } from "@/store";
+import { cn } from "@/lib/utils";
+import { useImmersive } from "@/lib/viewport";
+import { useScrollMemory } from "@/lib/scrollMemory";
+import { AppProvider, useApp, EDITOR_VIEWS } from "@/store";
 import { ToastProvider } from "@/components/ui/Toaster";
 import { Sidebar, BottomNav } from "@/components/shell/Sidebar";
 import { TopBar } from "@/components/shell/TopBar";
+import { MobileHeader } from "@/components/shell/MobileHeader";
+import { useReopenListing } from "@/components/shell/useReopenListing";
 import { AuthDialog } from "@/components/AuthDialog";
+import { PasswordResetDialog } from "@/components/PasswordResetDialog";
 import { BulkBanner } from "@/components/BulkBanner";
 import { CutoutQueueBanner } from "@/components/CutoutQueueBanner";
+import { OfflineBanner } from "@/components/OfflineBanner";
 import { TokensDialog } from "@/components/TokensDialog";
 import { AiConsentDialog } from "@/components/AiConsentDialog";
 import { Dashboard } from "@/views/Dashboard";
-import { NewListing } from "@/views/NewListing";
-import { ManageView } from "@/views/ManageView";
-import { ShopMode } from "@/views/ShopMode";
-import { SettingsView } from "@/views/SettingsView";
 import { AdminView } from "@/views/AdminView";
-import { Skeleton } from "@/components/ui/Skeleton";
+import { lazyRoute, preloadWhenIdle, RouteBoundary, RouteLoading } from "@/lib/lazyRoute";
 
-// The buyer inbox is fetched the first time it is opened, not with the app:
-// it is behind a deployment flag that is off by default, and its nav entry
-// only appears once eBay messaging is switched on.
-const MessagesView = lazy(() => import("@/views/MessagesView")
-  .then((m) => ({ default: m.MessagesView })));
+// Home is in the app's first file: it is the landing screen and the screen
+// any unknown view falls back to. Admin is too, because it is 2 kB (its
+// panels load on their own). The other screens are files of their own,
+// fetched in the background once the app is idle (see Main), so the editor,
+// the manager and Settings are no longer parsed before Home can draw. See
+// lib/lazyRoute for why a fetched screen never flashes or remounts.
+export const ROUTES = {
+  NewListing: lazyRoute(() => import("@/views/NewListing"), (m) => m.NewListing),
+  ManageView: lazyRoute(() => import("@/views/ManageView"), (m) => m.ManageView),
+  ShopMode: lazyRoute(() => import("@/views/ShopMode"), (m) => m.ShopMode),
+  SettingsView: lazyRoute(() => import("@/views/SettingsView"), (m) => m.SettingsView),
+  // The buyer inbox is behind a deployment flag that is off by default, and
+  // its way in only appears once eBay messaging is switched on: it is not
+  // fetched ahead of time.
+  MessagesView: lazyRoute(() => import("@/views/MessagesView"), (m) => m.MessagesView),
+};
+const { NewListing, ManageView, ShopMode, SettingsView, MessagesView } = ROUTES;
+// What is fetched as soon as the app is idle: every tab's screen.
+const TAB_ROUTES = [NewListing, ManageView, SettingsView, ShopMode];
 
 // Every screen the nav can reach. A `view` that is not in here renders the
 // dashboard rather than nothing: the main area used to be a chain of
@@ -66,44 +83,85 @@ export function screenFor(view, isSuperadmin, props = {}) {
   return <Component {...props} />;
 }
 
+/** What "Try again" fetches for a screen that failed: its file, when it
+ *  has one of its own, as a fetch the seller is waiting for (so a deploy
+ *  that replaced it reloads the app, see lib/staleBuild); nothing to fetch
+ *  for the screens in the first file. */
+function retryFor(view) {
+  const Component = VIEWS[view];
+  return Component?.load || (() => Promise.resolve());
+}
+
 // The amber strip above the screen when the server is missing a key.
 function SetupWarning({ children }) {
   return (
     <div className="mb-4 rounded-card bg-warning-soft border border-warning/30 p-4 text-sm text-ink flex gap-2.5">
-      <AlertTriangle size={17} className="text-warning shrink-0 mt-0.5" aria-hidden />
+      <AlertTriangle size={17} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
       <span>{children}</span>
     </div>
   );
 }
 
 function Main() {
-  const { view, setView, openSettings, health, activeBulk, clearBulk, isSuperadmin } = useApp();
+  const {
+    view, setView, openSettings, health, activeBulk, clearBulk, isSuperadmin, session,
+    listingsTab, manageSection,
+  } = useApp();
   // Back — the browser's button or Android's — is not handled here. Once no
   // dialog or open listing took it, it goes to the previous screen, which
   // the store keeps in the browser's own history (see lib/back).
   const [search, setSearch] = useState("");
-  // Tapping a nav item means "take me to the top of that screen". Without
-  // this the browser keeps the scroll offset across the swap, so leaving a
-  // long listings page for the short dashboard lands you in the empty space
-  // past the end of it — with the bottom nav still floating there, because
-  // it is fixed. Blank, and nothing on screen to say why.
-  useEffect(() => {
-    try {
-      window.scrollTo({ top: 0, behavior: "auto" });
-    } catch {
-      window.scrollTo(0, 0);
-    }
-  }, [view]);
+  const editing = EDITOR_VIEWS.includes(view) && !!session;
+
+  // Where each screen is scrolled to (lib/scrollMemory). A screen tapped to
+  // starts at the top — leaving a long list for the short dashboard used to
+  // land in the empty space past its end — and the editor always opens at
+  // its first field. A screen Back put up, and the list a listing was
+  // opened from once it closes, go back where they were. A screen is the
+  // view plus what shows on it: Manage's section and tab, or the listing.
+  useScrollMemory(view, {
+    sub: view === "manage" ? `${manageSection}:${listingsTab}` : "",
+    listing: editing ? String(session.sessionId ?? "new") : null,
+  });
+  // The listing that was open before a reload or a restart, open again for
+  // the same account (see the hook).
+  useReopenListing();
+  // The tabs' screens, fetched once Home has drawn and the app is quiet (or
+  // at the first touch), so a tap normally finds its screen already here.
+  useEffect(() => preloadWhenIdle(TAB_ROUTES), []);
+
+  // A listing open in the editor is a full-screen flow on a phone: the tab
+  // bar and the app bar step aside (`immersive:` in styles/tokens.css) and
+  // the editor's own header, which sticks to the top, carries the way back.
+  // With both bars and the publish bar on screen the form had 61% of an
+  // iPhone and 35% of an Android phone with its keyboard up. The desktop
+  // shell ignores the flag: its sidebar stays.
+  useImmersive(editing);
 
   return (
     <div className="mx-auto flex max-w-[1600px] min-h-dvh">
+      {/* The strip under the status bar, notch or Dynamic Island. The native
+          shells draw the page underneath them (Capacitor, contentInset
+          "never"), so without this a scrolled page shows through the clock.
+          The top of the page is padded by the same inset, below; on the
+          plain web both are 0 and neither changes anything. */}
+      <div aria-hidden className="fixed inset-x-0 top-0 z-40 h-[var(--safe-top)] bg-bg pointer-events-none" />
       <Sidebar />
-      {/* Native shell (Capacitor, contentInset "never") draws under the iPhone
-          status bar/notch — the safe-area inset keeps the TopBar clear of it.
-          On the plain web it's 0 and changes nothing. */}
-      <div className="flex-1 min-w-0 px-4 sm:px-6 pb-28 md:pb-10 pt-[env(safe-area-inset-top)]">
+      {/* The page column. Its side margins and its allowance for whatever
+          is pinned to the bottom of the screen both come from the layout
+          variables (styles/tokens.css): nothing here knows how tall the tab
+          bar is. */}
+      <div className={cn(
+        "flex-1 min-w-0 page-gutter pt-safe-top",
+        "pb-[calc(var(--bottom-chrome)+var(--actionbar-space)+1.5rem)] desk:pb-10",
+      )}>
+        <MobileHeader onSearch={setSearch} />
         <TopBar onSearch={setSearch} onManageEbay={() => openSettings("ebay-account")} />
 
+        {/* No connection, or no answer from the server: one quiet strip,
+            first under the app bar and in the page's flow, so it covers
+            nothing (see the component for what it may and may not say). */}
+        <OfflineBanner />
         <CutoutQueueBanner />
         {activeBulk && view !== "new" && (
           <BulkBanner
@@ -157,16 +215,21 @@ function Main() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.18, ease: "easeOut" }}
         >
-          {/* Only a screen fetched on first use (the inbox) ever waits here,
-              and only once; every nav-bar screen is in the main bundle and
-              mounts on the commit that asks for it. */}
-          <Suspense fallback={<Skeleton className="h-40 w-full" />}>
-            {screenFor(view, isSuperadmin, { search })}
-          </Suspense>
+          {/* A screen whose file is already here (fetched while the app was
+              idle) mounts on the commit that asks for it. One tapped before
+              its file arrived shows a loading status, with words in it, for
+              the moment that takes; one whose file cannot be fetched shows
+              Try again in place of the screen, with the bars still there. */}
+          <RouteBoundary retry={retryFor(view)}>
+            <Suspense fallback={<RouteLoading />}>
+              {screenFor(view, isSuperadmin, { search })}
+            </Suspense>
+          </RouteBoundary>
         </motion.main>
       </div>
       <BottomNav />
       <AuthDialog />
+      <PasswordResetDialog />
       <TokensDialog />
       <AiConsentDialog />
     </div>

@@ -12,6 +12,7 @@ the orchestrator can return it verbatim on single-eBay publishes.
 """
 from __future__ import annotations
 
+import dataclasses
 import threading
 import time
 from typing import Optional
@@ -20,10 +21,12 @@ from fastapi import HTTPException
 
 from .. import config, db, ebay_auth, storage
 from ..config import log
-from ..models import Listing
+from ..models import Listing, MarketplaceState
 from ..services import (ebay, ebay_account, ebay_messages, ebay_trading,
-                        image_import, listing_sync, preflight, promotions,
-                        publish_guard, sync_merge, taxonomy)
+                        image_import, listing_api_route, listing_shadow,
+                        listing_sync, listing_writes, preflight,
+                        promotions, publish_attempts, publish_guard,
+                        sync_merge, taxonomy)
 from ..services.background import run_in_background
 from ..services.cards import service as card_service
 from . import register
@@ -196,6 +199,9 @@ def creds_for(uid: Optional[str]) -> Optional[dict]:
         log.warning(f"ebay: token refresh failed for user {uid}: {exc}")
         return None
     acct = _with_current_policies(uid, acct, access_token)
+    # Which of the newer APIs' reads this token can make, for the shadow
+    # comparison (PB-13). Kept by a hash of the token, never the token.
+    listing_shadow.note_token(access_token, acct.get("granted_scopes"))
     return {
         "access_token": access_token,
         # Which eBay account this token is for. Everything that reads or
@@ -328,8 +334,32 @@ RECORD_WARNING = ("It's live on eBay, but we couldn't update your copy here. "
                   "post a second listing.")
 
 
+def _write_changes(session_id: str, base: Optional[dict], dump: dict,
+                   status: str, uid: Optional[str]):
+    """What this publish changed, onto the row as it is now.
+
+    `base` is the record the publish read inside its lock (ctx.prev_record)
+    and `dump` the listing it would write. A publish holds its copy for as
+    long as eBay takes to answer, and writing that copy whole reverted
+    everything that landed meanwhile: another device's price and the marks
+    that send it to eBay, a sale, a photo reorder, a video eBay had just
+    accepted. Through listing_writes.save_changes only the fields this
+    publish changed are written, and `status` only when it moves the stage
+    the publish read -- never off sold.
+
+    With no record read (a session never saved) there is nothing to diff
+    against, and the write is the plain upsert it always was; with no
+    database save_changes makes that same plain upsert itself.
+    """
+    if not base:
+        return db.upsert_listing(session_id, dump, status=status, user_id=uid)
+    return listing_writes.save_changes(
+        session_id, base, dump, status=status, fallback_status=status,
+        user_id=uid, store=db)
+
+
 def _record_published(session_id: str, dump: dict, status: str,
-                      uid: Optional[str]) -> bool:
+                      uid: Optional[str], *, base: Optional[dict] = None) -> bool:
     """Persist a publish outcome, retrying once, and say whether it landed.
 
     db.upsert_listing swallows its own failures by design (a database blip
@@ -339,12 +369,15 @@ def _record_published(session_id: str, dump: dict, status: str,
     and what stops a second live listing being posted for the same item. So
     this one gets a retry and, failing that, a loud log and a warning the
     seller can actually act on.
+
+    `base` is the record the publish read: only what it changed is written
+    (see _write_changes).
     """
-    if db.upsert_listing(session_id, dump, status=status, user_id=uid):
+    if _write_changes(session_id, base, dump, status, uid):
         return True
     log.warning("publish: status write failed (session=%s status=%s) — retrying",
                 session_id, status)
-    if db.upsert_listing(session_id, dump, status=status, user_id=uid):
+    if _write_changes(session_id, base, dump, status, uid):
         return True
     log.error("publish: COULD NOT record status=%s for session=%s — the "
               "listing is live on eBay but our record still says otherwise",
@@ -359,6 +392,7 @@ def refresh_eps_urls(listing_id: str, token: str, item_id: str,
     local working copies remain the editable truth either way — these URLs
     only matter for unchanged-photo publishes and the read-only fallback."""
     fresh = ebay_trading.get_listing(token, item_id)
+    listing_shadow.listing(token, item_id, fresh)
     urls = fresh.get("image_urls") or []
     if not urls:
         return
@@ -428,9 +462,17 @@ def _with_stored_identity(ctx: PublishContext) -> PublishContext:
     if changed:
         log.info("publish: taking %s from the stored record for session=%s",
                  ", ".join(changed), ctx.session_id)
-    return PublishContext(
-        session_id=ctx.session_id, listing=ctx.listing, mode=ctx.mode,
-        base_url=ctx.base_url, uid=ctx.uid, prev_record=fresh)
+    # The per-marketplace map too, from this read rather than the route's.
+    # A publish that waited on the lock behind another carries the map from
+    # before that one finished, and the record write diffs the listing
+    # against THIS read: the older map would read as this publish removing
+    # what the other one had just recorded.
+    states, _ = marketplace_state.owned_state_from(stored)
+    ctx.listing.marketplaces = {key: MarketplaceState(**value)
+                                for key, value in states.items()}
+    # replace(), not a new context: every other field -- the attempt key
+    # the ledger records this publish under among them -- carries over.
+    return dataclasses.replace(ctx, prev_record=fresh)
 
 
 def has_stored_connection(uid: Optional[str]) -> bool:
@@ -794,6 +836,311 @@ def _refused(exc: Exception, issues: list) -> PublishOutcome:
              **({"outcome_unknown": True} if unknown else {})})
 
 
+def _attempt_marks(outcome: PublishOutcome, attempt: Optional[dict],
+                   state: str) -> PublishOutcome:
+    """`outcome` with the ledger's answer on it: the dataclass fields for the
+    fan-out, and `state` in `raw` beside `outcome_unknown` for the legacy
+    single-eBay body. Adds, never renames: the body the installed apps read
+    is unchanged apart from the new key."""
+    if not state:
+        return outcome
+    outcome.attempt_state = state
+    outcome.attempt_id = (attempt or {}).get("id") or ""
+    outcome.raw["state"] = state
+    if outcome.attempt_id:
+        outcome.raw["attempt_id"] = outcome.attempt_id
+    return outcome
+
+
+UNCONFIRMED_TITLE = "We could not confirm what eBay did"
+# No "Check again" here, though this build's clients draw that button beside
+# it (POST /api/listings/{id}/reconcile): the apps already installed show
+# this same sentence and have no such button, and a sentence pointing at a
+# control that is not on the screen leaves the seller hunting for it instead
+# of checking eBay.
+UNCONFIRMED_MESSAGE = (
+    "We still can't confirm whether eBay listed this, so we haven't sent it "
+    "again. Check for this item in your eBay listings before you try again.")
+STILL_SENDING_TITLE = "Still sending this to eBay"
+STILL_SENDING_MESSAGE = (
+    "This listing is still being sent to eBay. Check again in a minute — "
+    "don't publish it again yet.")
+
+
+def _not_sent(gate, mode: str) -> PublishOutcome:
+    """The answer when an earlier create is still in doubt and nothing was
+    sent: the same shape as the unknown outcome the clients already read
+    (error, issues, outcome_unknown), with `state` saying which doubt."""
+    pending = gate.state == "pending"
+    message = STILL_SENDING_MESSAGE if pending else UNCONFIRMED_MESSAGE
+    issues = [{"error_id": "", "ebay_message": "", "target": "generic",
+               "title": STILL_SENDING_TITLE if pending else UNCONFIRMED_TITLE,
+               "fix": message}]
+    outcome = PublishOutcome(
+        ok=False, message=message, issues=issues, outcome_unknown=True,
+        raw={"dry_run": False, "error": True, "mode": mode,
+             "message": message, "issues": issues, "outcome_unknown": True,
+             **({"lookup": gate.lookup} if gate.lookup else {})})
+    return _attempt_marks(outcome, gate.attempt, gate.state or "unknown")
+
+
+def _ebay_lookup(token: str, listing: Listing, key: str):
+    """How the ledger asks eBay about an earlier create of this listing: by
+    the SKU it travelled under. GetItem by SKU for fixed price; for an
+    auction, the seller's newest active listings back to when the create
+    was sent (ebay_trading.find_created). Either way nothing is sent.
+
+    The format is the listing's as it stands. If the seller switched it
+    since, the wrong lookup can only answer "can't tell" or "absent", and a
+    create sent after "absent" goes out under the same UUID, which eBay
+    refuses as a duplicate naming the item it made -- adopted, not doubled."""
+    def _lookup(attempt: dict) -> tuple:
+        sku = attempt.get("remote_key") or key
+        since = publish_attempts.started_at(attempt)
+        # Trading's lookup, and the Listing API's beside it whenever the
+        # seller's connection can ask it: a create the Listing API made may
+        # not be visible to Trading, so "absent" needs both
+        # (services/listing_api_route.find_created).
+        return listing_api_route.find_created(
+            token, listing, sku, since,
+            on_trading=lambda: ebay_trading.find_created(
+                token, listing, sku, since=since))
+    return _lookup
+
+
+def _create_once(ctx: PublishContext, creds: dict, listing: Listing,
+                 urls: list[str], *, operation: str, key: str):
+    """create_on_ebay behind the attempt ledger.
+
+    ("answer", gate, None)     an earlier create is still in doubt: nothing
+                               was sent; answer with _not_sent(gate).
+    ("adopted", res, attempt)  eBay already has it: nothing was sent, and
+                               `listing` now names that item.
+    ("sent", res, attempt)     created (or adopted by create_on_ebay's own
+                               duplicate check).
+    ("refused", exc, attempt)  the create raised a TradingError, the same one
+                               it always did; the attempt is settled failed
+                               for a refusal or a request that never left,
+                               unknown for one whose answer was lost.
+    `attempt` is the ledger row as settled, None with no database.
+    """
+    token = creds["access_token"]
+    gate = publish_attempts.before_create(
+        ctx.session_id, ctx.uid, "ebay", operation=operation,
+        client_key=ctx.attempt_key or publish_attempts.client_key_for(None),
+        remote_key=key, lookup=_ebay_lookup(token, listing, key))
+    if gate.action == "answer":
+        return "answer", gate, None
+    if gate.action == "adopt":
+        view = f"https://www.ebay.com/itm/{gate.item_id}"
+        listing_sync.adopt_created(listing, gate.item_id, creds, view_url=view)
+        return "adopted", {"published": True, "listing_id": gate.item_id,
+                           "already_listed": True, "view_url": view}, gate.attempt
+    attempt = gate.attempt
+    try:
+        res = listing_sync.create_on_ebay(token, listing, urls, creds=creds,
+                                          idempotency_key=key)
+    except ValueError as exc:
+        state = "unknown" if getattr(exc, "outcome_unknown", False) else "failed"
+        publish_attempts.after_create(attempt, state, error=str(exc)[:300])
+        return "refused", exc, _settled(attempt, state)
+    except BaseException as exc:
+        # Not an answer from eBay at all: whether the request got there is
+        # exactly what nobody can say.
+        publish_attempts.after_create(attempt, "unknown", error=str(exc)[:300])
+        publish_attempts.mark_listing(ctx.session_id, "ebay",
+                                      _settled(attempt, "unknown"), ctx.uid)
+        raise
+    publish_attempts.after_create(attempt, "confirmed",
+                                  remote_id=str(res.get("listing_id") or ""))
+    return "sent", res, _settled(attempt, "confirmed")
+
+
+def _settled(attempt: Optional[dict], state: str) -> Optional[dict]:
+    return {**attempt, "state": state} if attempt else None
+
+
+def _promote_created(session_id: str, listing: Listing, creds: dict,
+                     uid: Optional[str], item_id: str,
+                     base: Optional[dict]) -> Optional[dict]:
+    """Promote a listing this app has just put on eBay, when the seller asked
+    for it (the editor's toggle) or the account auto-promotes; None when
+    neither. A first publish and a check that found a lost create on eBay
+    both end here, so a listing found later gets what the press of Publish
+    asked for, not a quieter version of it."""
+    auto_on, account_rate = auto_promote_settings(uid)
+    if not (listing.promote or auto_on):
+        return None
+    status = promote(
+        session_id, listing, creds,
+        # The listing's own rate when the seller set one; else the account
+        # rate from Settings for an auto-promoted listing; else None, and
+        # promote() asks eBay.
+        rate=(listing.ad_rate_percent
+              or (None if listing.promote else account_rate)),
+        ebay_listing_id=item_id,
+        # Read BEFORE promote() sets it: the per-listing toggle is the
+        # seller's own choice, made beside a rate slider and a fee preview.
+        # Without it, everything auto-promote touched would look like an
+        # explicit request.
+        chosen_by_seller=bool(listing.promote))
+    # promote() records the rate it actually used on the listing.
+    _write_changes(session_id, base, listing.model_dump(), "published", uid)
+    return status
+
+
+# What a check of a doubtful publish says. Each one names what the seller
+# can do next, and none of them says to publish again unless eBay has said
+# the listing is not there.
+CHECK_LIVE_MESSAGE = "Found it: this listing is live on eBay."
+CHECK_ABSENT_MESSAGE = (
+    "eBay doesn't have this listing, so the earlier publish didn't go "
+    "through. You can publish it again.")
+CHECK_EARLY_MESSAGE = (
+    "eBay doesn't show this listing yet, but a new listing can take a couple "
+    "of minutes to appear. Check again shortly — don't publish it again yet.")
+CHECK_FAILED_MESSAGE = (
+    "We couldn't get an answer from eBay just now. Check again in a minute, "
+    "or look for this item in your eBay listings.")
+CHECK_NOT_CONNECTED_MESSAGE = (
+    "We couldn't reach your eBay account to check. Reconnect eBay in "
+    "Settings, then check again.")
+CHECK_NOTHING_OPEN_MESSAGE = "Nothing about this listing is waiting on eBay."
+
+
+def reconcile(session_id: str, uid: Optional[str],
+              creds: Optional[dict]) -> dict:
+    """Check a create whose outcome is in doubt, and send nothing.
+
+    What "Check again" asks, behind a publish that came back unconfirmed.
+    The ledger's open attempt for this listing is put to eBay by the SKU it
+    travelled under (publish_attempts.check_open, the same check a publish
+    makes before it may send), and the answer is what came of it:
+
+      confirmed  eBay has it. The record now names that item, exactly as a
+                 publish that found it would have written it.
+      failed     eBay says it is not there, and the create is old enough for
+                 that to be believed. Nothing was made; a publish may go.
+      unknown    still can't tell: too soon to believe an absence, or eBay
+                 could not be asked (an auction is looked for among the
+                 seller's newest active listings; see _ebay_lookup).
+      pending    a create for this listing is still on its way out.
+      none       nothing was in doubt; `status` is the record's own.
+
+    Under the listing's publish lock, like a publish: the two cannot
+    interleave, so whichever goes second reads what the first settled. A
+    pending attempt seen here is therefore not this process's own.
+
+    RAISES db.StorageUnavailable when the record or the ledger cannot be
+    read: nothing was asked or written, and the route answers 503.
+    """
+    with publish_guard.session_lock(session_id):
+        return _reconcile_locked(session_id, uid, creds)
+
+
+def _check_body(state: str, message: str, **extra) -> dict:
+    return {"marketplace": "ebay", "state": state, "message": message,
+            "published": state == "confirmed", **extra}
+
+
+def _reconcile_locked(session_id: str, uid: Optional[str],
+                      creds: Optional[dict]) -> dict:
+    fresh = db.get_listing(session_id) if db.enabled() else None
+    if not fresh:
+        return _check_body("none", CHECK_NOTHING_OPEN_MESSAGE)
+    stored = fresh.get("listing") or {}
+    attempt = db.open_publish_attempt(session_id, "ebay")
+    if attempt is None:
+        return _nothing_open(session_id, fresh, uid)
+    listing = Listing(**stored)
+    key = attempt.get("remote_key") or publish_guard.idempotency_key(session_id)
+    if creds:
+        lookup = _ebay_lookup(creds["access_token"], listing, key)
+    else:
+        def lookup(_attempt: dict) -> tuple:
+            return ("error", "eBay is not connected.")
+    gate = publish_attempts.check_open(attempt, lookup, uid)
+    attempt_id = attempt.get("id") or ""
+    if gate.action == "adopt":
+        return _adopt_found(session_id, fresh, listing, creds, uid, gate)
+    if gate.action == "send":
+        # Absent, and old enough to believe: check_open settled it failed
+        # and took the mark off the record. Nothing is sent from here; the
+        # seller's next Publish is a new create.
+        log.info("reconcile: %s is not on eBay; the attempt is settled",
+                 session_id)
+        return _check_body("failed", CHECK_ABSENT_MESSAGE, lookup="absent",
+                           attempt_id=attempt_id)
+    if gate.state == "pending":
+        return _check_body("pending", STILL_SENDING_MESSAGE,
+                           attempt_id=attempt_id, retry_after=30)
+    if gate.lookup == "early":
+        wait = publish_attempts.SETTLE_WINDOW_S - publish_attempts._age_s(attempt)
+        return _check_body("unknown", CHECK_EARLY_MESSAGE, lookup="early",
+                           attempt_id=attempt_id,
+                           retry_after=int(max(10, min(wait, 120))))
+    message = CHECK_FAILED_MESSAGE if creds else CHECK_NOT_CONNECTED_MESSAGE
+    return _check_body("unknown", message, lookup=gate.lookup or "error",
+                       attempt_id=attempt_id, retry_after=60)
+
+
+def _nothing_open(session_id: str, fresh: dict, uid: Optional[str]) -> dict:
+    """The answer when no create is in doubt: what the record says, and the
+    last attempt's verdict when it was "not on eBay". A mark the record
+    still carries with nothing open behind it (a copy whose clearing write
+    did not land) is taken off, so the card stops saying "check first"."""
+    stored = fresh.get("listing") or {}
+    entry = ((stored.get("marketplaces") or {}).get("ebay") or {})
+    latest = next((a for a in db.publish_attempts_for(session_id, limit=10)
+                   if a.get("marketplace") == "ebay"), None)
+    if entry.get("attempt_state"):
+        publish_attempts.mark_listing(
+            session_id, "ebay",
+            {**(latest or {}), "state": (latest or {}).get("state") or "failed"},
+            uid)
+    item_id = publish_guard.stored_item_id(fresh)
+    status = fresh.get("status") or ""
+    if item_id and status in ("published", "live"):
+        return _check_body("confirmed", CHECK_LIVE_MESSAGE, listing_id=item_id,
+                           url=stored.get("view_url")
+                           or f"https://www.ebay.com/itm/{item_id}",
+                           status=status)
+    if latest and latest.get("state") == "failed" and not item_id:
+        return _check_body("failed", CHECK_ABSENT_MESSAGE,
+                           attempt_id=latest.get("id") or "", status=status)
+    return _check_body("none", CHECK_NOTHING_OPEN_MESSAGE, status=status)
+
+
+def _adopt_found(session_id: str, fresh: dict, listing: Listing,
+                 creds: Optional[dict], uid: Optional[str], gate) -> dict:
+    """eBay has the listing the lost create made: write it down the way a
+    publish that found it does (see _create_once and the create path), and
+    promote it if the publish would have."""
+    item_id = gate.item_id
+    view = f"https://www.ebay.com/itm/{item_id}"
+    listing_sync.adopt_created(listing, item_id, creds, view_url=view)
+    recorded = _record_published(session_id, listing.model_dump(),
+                                 "published", uid, base=fresh)
+    publish_attempts.mark_listing(session_id, "ebay", gate.attempt, uid)
+    try:
+        storage.save_listing(session_id, listing)
+    except Exception as exc:  # noqa: BLE001 - the row is the truth
+        log.warning("reconcile: disk mirror not updated for %s: %s",
+                    session_id, exc)
+    log.info("reconcile: %s found on eBay as %s; adopted", session_id, item_id)
+    body = _check_body("confirmed", CHECK_LIVE_MESSAGE, lookup="found",
+                       listing_id=item_id, url=_view_url(listing, item_id),
+                       attempt_id=(gate.attempt or {}).get("id") or "",
+                       adopted=True, status="published",
+                       **({} if recorded else {"record_warning": RECORD_WARNING}))
+    if creds:
+        promoted = _promote_created(session_id, listing, creds, uid, item_id,
+                                    fresh)
+        if promoted is not None:
+            body["promote_status"] = promoted
+    return body
+
+
 def _stamp_owner(listing: Listing, creds: Optional[dict]) -> None:
     """The record's owner. Publishing through this account's creds IS the
     ownership fact, so write it down — without this the record's
@@ -968,9 +1315,8 @@ class EbayProvider:
                 message = (f"This listing belongs to your other eBay account "
                            f"(@{owner}); you're connected as @{connected}. "
                            "Reconnect that account to change it.")
-                db.upsert_listing(session_id, listing.model_dump(),
-                                  status=prev_rec.get("status") or "published",
-                                  user_id=uid)
+                _write_changes(session_id, prev_rec, listing.model_dump(),
+                               prev_rec.get("status") or "published", uid)
                 return PublishOutcome(
                     ok=False, message=message,
                     issues=[{"target": "account", "level": "error",
@@ -986,8 +1332,8 @@ class EbayProvider:
             prev_status = (prev_rec.get("status")
                            if prev_rec.get("status") in STICKY_STATUSES else "published")
             if mode == "draft":
-                db.upsert_listing(session_id, listing.model_dump(),
-                                  status=prev_status, user_id=uid)
+                _write_changes(session_id, prev_rec, listing.model_dump(),
+                               prev_status, uid)
                 return PublishOutcome(
                     ok=True, message="Saved.",
                     raw={"dry_run": False, "mode": "draft",
@@ -1032,8 +1378,8 @@ class EbayProvider:
                          session_id, [p.get("title") for p in problems])
                 problems = []
             if problems:
-                db.upsert_listing(session_id, listing.model_dump(),
-                                  status=prev_status, user_id=uid)
+                _write_changes(session_id, prev_rec, listing.model_dump(),
+                               prev_status, uid)
                 log.info("%s blocked by preflight: session=%s issues=%d",
                          "relist" if relist else "revise", session_id,
                          len(problems))
@@ -1054,6 +1400,7 @@ class EbayProvider:
                                 or image_import.images_changed(session_id, local_names)):
                 urls = ebay.image_urls_for(session_id, listing, ctx.base_url)
                 pushed_local = True
+            attempt = None
             try:
                 if relist:
                     # "Open one to relist it fresh" — the Inactive tab's
@@ -1063,21 +1410,31 @@ class EbayProvider:
                         raise ValueError("This listing has no photos left to relist with.")
                     # Keyed on the item being replaced: a retried relist reuses
                     # the key (so it can't double-list), while an intentional
-                    # later relist of a different item gets its own.
-                    res = listing_sync.create_on_ebay(
-                        creds["access_token"], listing, urls, creds=creds,
-                        idempotency_key=publish_guard.idempotency_key(
+                    # later relist of a different item gets its own. And
+                    # through the attempt ledger, like a first publish: a
+                    # relist whose answer was lost is looked for on eBay
+                    # before it is sent again.
+                    how, res, attempt = _create_once(
+                        ctx, creds, listing, urls, operation="relist",
+                        key=publish_guard.idempotency_key(
                             session_id, replacing_item_id=ended_item_id))
+                    if how == "answer":
+                        log.info("relist: nothing sent for session=%s; an "
+                                 "earlier create is %s", session_id, res.state)
+                        return _not_sent(res, mode)
+                    if how == "refused":
+                        raise res
                 else:
                     res = listing_sync.push_edit(creds["access_token"], listing,
                                                  image_urls=urls)
             except ValueError as exc:  # TradingError — eBay's own reason
-                db.upsert_listing(session_id, listing.model_dump(),
-                                  status=prev_status, user_id=uid)
+                _write_changes(session_id, prev_rec, listing.model_dump(),
+                               prev_status, uid)
+                publish_attempts.mark_listing(session_id, "ebay", attempt, uid)
                 issues = ebay_account.publish_block_issues(
                     exc, creds, listing=listing,
                     verify=listing_sync.verifier(creds["access_token"], urls,
-                                                 creds),
+                                                 creds, subject=session_id),
                     policies=listing_sync.publish_policies(listing, creds))
                 # Logged AFTER the classification, and carrying both halves of
                 # it. This line used to record eBay's headline alone, which is
@@ -1110,7 +1467,8 @@ class EbayProvider:
                     listing.ebay_listing_id or "?",
                     getattr(exc, "code", "") or "?", str(exc)[:200],
                     (getattr(exc, "detail", "") or "")[:200] or "(none)")
-                return _refused(exc, issues)
+                return _attempt_marks(_refused(exc, issues), attempt,
+                                      (attempt or {}).get("state") or "")
             _stamp_owner(listing, creds)
             # eBay moved the listing to a live category, exactly as it can on
             # a create: store what it actually FILED. This has to happen
@@ -1140,7 +1498,8 @@ class EbayProvider:
             if unsent or deferred:
                 listing.mark_dirty(*unsent, *deferred)
             recorded = _record_published(session_id, listing.model_dump(),
-                                         "published", uid)
+                                         "published", uid, base=prev_rec)
+            publish_attempts.mark_listing(session_id, "ebay", attempt, uid)
             # And the on-disk copy, which the create/relist path a few hundred
             # lines below has always written and this one never did. The row
             # is the truth wherever there is one, so this is a mirror — but
@@ -1173,7 +1532,7 @@ class EbayProvider:
                 deferred=deferred,
                 deferred_why=str(res.get("deferred_why") or ""),
                 deferred_aspect=str(res.get("deferred_aspect") or ""))
-            return PublishOutcome(
+            return _attempt_marks(PublishOutcome(
                 ok=True, listing_id=listing_id, status="published",
                 url=_view_url(listing, listing_id),
                 message=message,
@@ -1191,7 +1550,8 @@ class EbayProvider:
                      # here — the app simply cannot send this one.
                      "unsent": unsent,
                      **({} if recorded else {"record_warning": RECORD_WARNING}),
-                     "message": message})
+                     "message": message}),
+                attempt, "confirmed" if attempt else "")
 
         # A listing that's already live must NEVER lose its 'published' status
         # in our records just because a revise attempt was blocked or errored —
@@ -1206,9 +1566,8 @@ class EbayProvider:
         # entirely different item — the offer is never claimed. Every draft
         # save on a connected account left one behind.
         if mode == "draft":
-            db.upsert_listing(session_id, listing.model_dump(),
-                              status="published" if was_live else "draft",
-                              user_id=ctx.uid)
+            _write_changes(session_id, prev_rec, listing.model_dump(),
+                           "published" if was_live else "draft", ctx.uid)
             message = ("Saved to your drafts. It is NOT on eBay — press "
                        "Publish Live when you're ready to list it."
                        if creds else
@@ -1231,9 +1590,8 @@ class EbayProvider:
             problems = preflight.errors_only(
                 preflight_issues(ctx.uid, listing, "live"))
             if problems:
-                db.upsert_listing(session_id, listing.model_dump(),
-                                  status="published" if was_live else "draft",
-                                  user_id=ctx.uid)
+                _write_changes(session_id, prev_rec, listing.model_dump(),
+                               "published" if was_live else "draft", ctx.uid)
                 log.info("publish blocked by preflight: session=%s issues=%d",
                          session_id, len(problems))
                 return _not_ready(problems, mode)
@@ -1266,17 +1624,25 @@ class EbayProvider:
                 and not listing_sync.is_imported(listing)
                 and not listing.ebay_listing_id):
             urls = ebay.image_urls_for(session_id, listing, ctx.base_url)
-            try:
-                res = listing_sync.create_on_ebay(
-                    creds["access_token"], listing, urls, creds=creds,
-                    idempotency_key=publish_guard.idempotency_key(session_id))
-            except ValueError as exc:  # TradingError — eBay's own reason
-                db.upsert_listing(session_id, listing.model_dump(),
-                                  status="draft", user_id=ctx.uid)
+            # Through the attempt ledger: a create whose answer was lost
+            # earlier is looked for on eBay before anything is sent again,
+            # and this one is written down before it goes.
+            how, res, attempt = _create_once(
+                ctx, creds, listing, urls, operation="create",
+                key=publish_guard.idempotency_key(session_id))
+            if how == "answer":
+                log.info("publish: nothing sent for session=%s; an earlier "
+                         "create is %s", session_id, res.state)
+                return _not_sent(res, mode)
+            if how == "refused":  # TradingError — eBay's own reason
+                exc = res
+                _write_changes(session_id, prev_rec, listing.model_dump(),
+                               "draft", ctx.uid)
+                publish_attempts.mark_listing(session_id, "ebay", attempt, ctx.uid)
                 issues = ebay_account.publish_block_issues(
                     exc, creds, listing=listing,
                     verify=listing_sync.verifier(creds["access_token"], urls,
-                                                 creds),
+                                                 creds, subject=session_id),
                     policies=listing_sync.publish_policies(listing, creds))
                 # Logged after the classification, and with where it points
                 # in the template — see the imported revise's log line above
@@ -1293,14 +1659,16 @@ class EbayProvider:
                 # the record cannot point at, and the record above stays a
                 # draft precisely because we do not know. Saying "refused" to
                 # that seller is what produces the second one.
-                return _refused(exc, issues)
+                return _attempt_marks(_refused(exc, issues), attempt,
+                                      (attempt or {}).get("state") or "")
             # Record the item id FIRST. Everything below is optional extra work
             # (photo bookkeeping, promotion) and none of it is worth risking the
             # one write that stops the next publish creating a second listing:
             # an id that never lands is indistinguishable from "never listed".
             _stamp_owner(listing, creds)
             recorded = _record_published(session_id, listing.model_dump(),
-                                         "published", ctx.uid)
+                                         "published", ctx.uid, base=prev_rec)
+            publish_attempts.mark_listing(session_id, "ebay", attempt, ctx.uid)
             storage.save_listing(session_id, listing)
             result = {"published": True, "mode": "live",
                       "listing_id": res["listing_id"],
@@ -1309,32 +1677,19 @@ class EbayProvider:
                                   if not res.get("already_listed") else
                                   "This listing was already live on eBay — "
                                   "reusing it instead of posting a duplicate.")}
-            auto_on, account_rate = auto_promote_settings(ctx.uid)
-            if listing.promote or auto_on:
-                result["promote_status"] = promote(
-                    session_id, listing, creds,
-                    # The listing's own rate when the seller set one; else
-                    # the account rate from Settings for an auto-promoted
-                    # listing; else None, and promote() asks eBay.
-                    rate=(listing.ad_rate_percent
-                          or (None if listing.promote else account_rate)),
-                    ebay_listing_id=res["listing_id"],
-                    # Read BEFORE promote() sets it: the per-listing toggle is
-                    # the seller's own choice, made beside a rate slider and a
-                    # fee preview. Without it, everything auto-promote touched
-                    # would look like an explicit request.
-                    chosen_by_seller=bool(listing.promote))
-                # promote() records the rate it actually used on the listing.
-                db.upsert_listing(session_id, listing.model_dump(),
-                                  status="published", user_id=ctx.uid)
+            promoted = _promote_created(session_id, listing, creds, ctx.uid,
+                                        str(res["listing_id"]), prev_rec)
+            if promoted is not None:
+                result["promote_status"] = promoted
             log.info("trading publish ok: session=%s item=%s adopted=%s",
                      session_id, res["listing_id"],
                      bool(res.get("already_listed")))
             listing_id = str(res["listing_id"])
-            return PublishOutcome(
+            return _attempt_marks(PublishOutcome(
                 ok=True, listing_id=listing_id, status="published",
                 url=_view_url(listing, listing_id),
-                message=result["message"], raw=result)
+                message=result["message"], raw=result),
+                attempt, "confirmed" if attempt else "")
 
         # A live publish with no creds used to fall through to the env-config
         # single-tenant path, which carries the OPERATOR's refresh token and
@@ -1369,9 +1724,8 @@ class EbayProvider:
         log.warning("publish: no route for session=%s (already_live=%s "
                     "item_id=%s) — legacy inventory-managed record",
                     session_id, already_live, bool(listing.ebay_listing_id))
-        db.upsert_listing(session_id, listing.model_dump(),
-                          status="published" if was_live else "draft",
-                          user_id=ctx.uid)
+        _write_changes(session_id, prev_rec, listing.model_dump(),
+                       "published" if was_live else "draft", ctx.uid)
         msg = ("This listing was published by an older version of the app, and "
                "eBay won't let it be edited from here. End it on eBay, then "
                "use Relist to publish it fresh.")

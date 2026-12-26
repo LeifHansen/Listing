@@ -67,6 +67,18 @@ EXPORTS_DIR = DATA_DIR / "exports"
 for _d in (DATA_DIR, SESSIONS_DIR, EXPORTS_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
+# --- Where this is running ---------------------------------------------------
+# Fly sets FLY_APP_NAME on every machine it runs, and nothing else here does.
+# ON_FLY is what lets the code believe what only Fly's edge can say -- the
+# Fly-Client-IP header every per-address limit keys on (routers/deps.py
+# client_ip); anywhere else that header is whatever the caller typed.
+# IS_PRODUCTION turns a missing production setting (a mail provider, say)
+# from a development convenience into an honest refusal; APP_ENV=production
+# says the same for a production run somewhere other than Fly.
+ON_FLY = bool(os.getenv("FLY_APP_NAME", "").strip())
+APP_ENV = os.getenv("APP_ENV", "").strip().lower()
+IS_PRODUCTION = ON_FLY or APP_ENV == "production"
+
 # --- Database (Neon / any Postgres, optional) ------------------------------
 # Neon gives a URL like postgresql://user:pass@host/db?sslmode=require
 
@@ -231,6 +243,97 @@ def r2_public_urls() -> bool:
 NATIVE_APP_ORIGIN = os.getenv("NATIVE_APP_ORIGIN", "capacitor://localhost").strip().rstrip("/")
 
 
+# --- The app shell: its way back in, and what it may sell (package oauth) ---
+#
+# A marketplace sign-in started from the iOS or Android app runs in the
+# system browser (SFSafariViewController / a Custom Tab), not in the app's own
+# webview, so the eBay or Etsy page never shares a window with the native
+# bridge. The flow comes back to the app through a link in the app's own URL
+# scheme: <APP_URL_SCHEME>://connect?result=... . The builds register that
+# scheme (frontend/scripts/native-prepare.mjs writes it into Info.plist and
+# the Android manifest), so the two must name the same one; change it here and
+# every installed build's return trip stops working. One scheme serves both
+# platforms, which is what NATIVE_APP_ORIGIN could never do (an iOS origin is
+# meaningless to Android and the other way round).
+_DEFAULT_APP_URL_SCHEME = "com.thryftshop.app"
+
+
+def _url_scheme(raw: str) -> str:
+    """A URL scheme as RFC 3986 spells one, or the default. A typo here would
+    otherwise be written into every return link the server hands out."""
+    value = (raw or "").strip().lower().rstrip(":/")
+    allowed = set("abcdefghijklmnopqrstuvwxyz0123456789+.-")
+    if (value and value.isascii() and value[0].isalpha()
+            and all(c in allowed for c in value)):
+        return value
+    if value:
+        log.warning("APP_URL_SCHEME=%r is not a URL scheme; using %s",
+                    raw, _DEFAULT_APP_URL_SCHEME)
+    return _DEFAULT_APP_URL_SCHEME
+
+
+APP_URL_SCHEME = _url_scheme(os.getenv("APP_URL_SCHEME", ""))
+
+# The origins the bundled app's pages live on, and which store build each one
+# is: Capacitor serves iOS from capacitor://localhost and Android from
+# https://localhost (http://localhost on builds older than Capacitor 6). The
+# same list CORS admits. A configured NATIVE_APP_ORIGIN that is none of these
+# is still the app, of a platform nobody can name, and is treated as such.
+_APP_SHELL_PLATFORMS = {
+    "capacitor://localhost": "ios",
+    "https://localhost": "android",
+    "http://localhost": "android",
+}
+
+# Which store builds may be offered token packs at all. Empty by default, and
+# that default is the point: a request from the app shell is answered as if
+# billing could not sell -- no packs, no checkout, no invitation to buy --
+# whatever TOKENS_ENABLED and STRIPE_SECRET_KEY say. Switching billing on can
+# then meter AI in an approved binary, but never put a price in front of an
+# App Store or Play reviewer. A build that is meant to sell needs this AND a
+# binary built for it (THRYFT_NATIVE_PURCHASES in native-prepare.mjs).
+# Comma-separated platforms: "ios", "android". The web is never affected.
+NATIVE_TOKEN_SALES = frozenset(
+    p.strip().lower() for p in os.getenv("NATIVE_TOKEN_SALES", "").split(",")
+    if p.strip().lower() in ("ios", "android"))
+
+
+def app_shell_platform(origin: str) -> str:
+    """"ios" or "android" when `origin` is the bundled app's, "app" for the
+    configured app origin of a platform nobody can name, "" for anything else
+    (the website, a script, a request that sent no Origin)."""
+    origin = (origin or "").strip().rstrip("/").lower()
+    if not origin:
+        return ""
+    if origin in _APP_SHELL_PLATFORMS:
+        return _APP_SHELL_PLATFORMS[origin]
+    return "app" if origin == NATIVE_APP_ORIGIN.lower() else ""
+
+
+def app_shell_may_buy(origin: str) -> bool:
+    """May a request from `origin` be offered something to buy? Always yes for
+    the website; for the app shell only when its platform is in
+    NATIVE_TOKEN_SALES. An app origin whose platform cannot be named is never
+    sold to: the switch has to say which store it is talking about."""
+    platform = app_shell_platform(origin)
+    return not platform or platform in NATIVE_TOKEN_SALES
+
+
+# May one eBay store be connected to more than one Thryft Shop login? The
+# owner's decision (CO-02 in the consistency audit): a seller who signs up
+# twice, once with Apple and once with email, can connect the same store to
+# both without meaning to, and both logins then sync it. Off, the default,
+# keeps today's behaviour: the second connect is allowed. On, a connect whose
+# eBay account (by eBay's immutable user id) is already connected to another
+# login is turned away at the callback with nothing saved
+# (/?ebay=error&why=store_taken). A connect whose identity eBay will not tell
+# us cannot be compared, and goes ahead as before.
+EBAY_ONE_LOGIN_PER_STORE = os.getenv(
+    "EBAY_ONE_LOGIN_PER_STORE", "").strip().lower() in ("1", "true", "yes", "on")
+
+# --- end of package oauth's block --------------------------------------------
+
+
 # --- The hostnames this app answers on -------------------------------------
 # The app is reachable on more than one origin (app.thryftshop.com and its
 # listing-*.fly.dev host). That is invisible to almost everything -- URLs are
@@ -266,6 +369,89 @@ APP_ORIGINS = tuple(
 def oauth_return_ok(origin: str) -> bool:
     """Is `origin` one this app is served on, and safe to return a flow to?"""
     return bool(origin) and origin in APP_ORIGINS
+
+
+# --- Mail --------------------------------------------------------------------
+# The app sends two kinds of mail, both about an account's sign-in: the
+# password-reset link and the notice that the password changed (routers/auth.py
+# through services/mailer.py). MAIL_PROVIDER picks who delivers them:
+# sendgrid, resend or postmark (MAIL_API_KEY), smtp (SMTP_*), or console,
+# which prints the message instead of sending it. Off production an unset
+# provider means console, so a local run can reset a password with nothing
+# configured; in production an unset one means the reset request answers an
+# honest 503 and sends nothing (mail_status below says what is missing).
+MAIL_PROVIDERS = ("sendgrid", "resend", "postmark", "smtp", "console")
+MAIL_PROVIDER = os.getenv("MAIL_PROVIDER", "").strip().lower()
+MAIL_FROM = os.getenv("MAIL_FROM", "").strip()
+MAIL_API_KEY = os.getenv("MAIL_API_KEY", "").strip()
+SMTP_HOST = os.getenv("SMTP_HOST", "").strip()
+SMTP_USERNAME = os.getenv("SMTP_USERNAME", "").strip()
+SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "").strip()
+# Where a reply to the mail goes, and the address its footer and the "not
+# set up yet" answer point to. Must be a mailbox somebody reads.
+SUPPORT_EMAIL = os.getenv("SUPPORT_EMAIL", "").strip()
+
+
+def _mail_int(name: str, default: int, low: int, high: int) -> int:
+    """A whole number from the environment, clamped; a typo costs the
+    default, never the boot."""
+    try:
+        value = int(os.getenv(name, "") or default)
+    except ValueError:
+        return default
+    return min(high, max(low, value))
+
+
+SMTP_PORT = _mail_int("SMTP_PORT", 587, 1, 65535)
+# A ceiling on all mail the app sends in one 15-minute window, so a spray of
+# reset requests cannot spend the provider's quota (or its reputation).
+MAIL_MAX_PER_WINDOW = _mail_int("MAIL_MAX_PER_WINDOW", 200, 1, 100000)
+# How long a reset link works. 30 minutes; clamped so a typo can neither make
+# links useless nor make them live for a day.
+PASSWORD_RESET_TTL_MINUTES = _mail_int("PASSWORD_RESET_TTL_MINUTES", 30, 10, 120)
+
+
+def public_app_origin() -> str:
+    """The origin a mailed link opens: PUBLIC_APP_ORIGIN, else the first of
+    APP_ORIGINS (production's is https://app.thryftshop.com), else the Vite
+    dev server. Configuration only, never the request: the Host header is
+    whatever the caller sent, and a reset link pointing at their host would
+    hand them the token."""
+    explicit = os.getenv("PUBLIC_APP_ORIGIN", "").strip().rstrip("/")
+    if explicit:
+        return explicit
+    if APP_ORIGINS:
+        return APP_ORIGINS[0]
+    return "http://localhost:5173"
+
+
+def mail_status() -> dict:
+    """{"configured", "provider", "missing"}: can the app send mail, through
+    whom, and which settings stand in the way. Read at call time."""
+    provider = MAIL_PROVIDER or ("" if IS_PRODUCTION else "console")
+    missing: list[str] = []
+    if not provider:
+        missing = ["MAIL_PROVIDER", "MAIL_FROM", "MAIL_API_KEY"]
+    elif provider not in MAIL_PROVIDERS:
+        missing = ["MAIL_PROVIDER"]
+    elif provider == "console":
+        if IS_PRODUCTION:
+            # A printed link reaches the server's log, not the seller.
+            missing = ["MAIL_PROVIDER"]
+    else:
+        if not MAIL_FROM:
+            missing.append("MAIL_FROM")
+        if provider == "smtp":
+            if not SMTP_HOST:
+                missing.append("SMTP_HOST")
+            if SMTP_USERNAME and not SMTP_PASSWORD:
+                missing.append("SMTP_PASSWORD")
+        elif not MAIL_API_KEY:
+            missing.append("MAIL_API_KEY")
+        if IS_PRODUCTION and not public_app_origin().startswith("https://"):
+            missing.append("PUBLIC_APP_ORIGIN")
+    return {"configured": not missing, "provider": provider,
+            "missing": missing}
 
 # --- Anthropic / Claude ----------------------------------------------------
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
@@ -651,6 +837,13 @@ EBAY_AUTH_BASE = "https://auth.sandbox.ebay.com" if _SANDBOX else "https://auth.
 EBAY_MEDIA_BASE = ("https://apim.sandbox.ebay.com/commerce/media/v1_beta"
                    if _SANDBOX else
                    "https://apim.ebay.com/commerce/media/v1_beta")
+# eBay's GraphQL endpoint, where the Listing API lives (services/
+# ebay_listing_api.py, PB-13). eBay documents the production host. It does
+# not say where its sandbox serves the Listing API, so the sandbox has no
+# default: the client refuses, sending nothing, until EBAY_GRAPHQL_URL names
+# one. A guessed host would turn "not set up" into a confusing 404.
+EBAY_GRAPHQL_URL = (os.getenv("EBAY_GRAPHQL_URL", "").strip()
+                    or ("" if _SANDBOX else "https://graphqlapi.ebay.com/graphql"))
 
 # The commit this image was built from, stamped in by the Dockerfile's
 # GIT_SHA build arg. Empty for a local run or a build that didn't pass it.
@@ -695,6 +888,92 @@ EBAY_MESSAGING_ENABLED = (os.getenv("EBAY_MESSAGING_ENABLED", "").strip().lower(
                           in ("1", "true", "yes", "on"))
 if EBAY_MESSAGING_ENABLED:
     EBAY_OAUTH_SCOPES.append("https://api.ebay.com/oauth/api_scope/commerce.message")
+
+# The move off eBay's Trading API (PB-13; the plan is in
+# MOBILE_RELEASE_AUDIT.md). The scopes the newer APIs put on the reads and
+# writes that replace Trading's: the Listing API (sell.listing,
+# sell.listing.read), Best Offers (sell.offer.read), orders (sell.order.read)
+# and store shelves (sell.stores, the only scope eBay's Stores API contract
+# names).
+#
+# Off until the owner has added every one of them to the keyset in eBay's
+# developer portal: asking for a scope the keyset hasn't been granted fails
+# the WHOLE consent screen, so nobody could connect eBay at all. The same
+# rule as EBAY_MESSAGING_ENABLED, and the same rollback: an env change. Only
+# sellers who connect or reconnect after it is on are asked; the app records
+# what each connection asked for (ebay_accounts.granted_scopes), which is
+# how the shadow reads below know whose token can make them.
+EBAY_LISTING_API_SCOPE_LIST = (
+    "https://api.ebay.com/oauth/api_scope/sell.listing",
+    "https://api.ebay.com/oauth/api_scope/sell.listing.read",
+    "https://api.ebay.com/oauth/api_scope/sell.offer.read",
+    "https://api.ebay.com/oauth/api_scope/sell.order.read",
+    "https://api.ebay.com/oauth/api_scope/sell.stores",
+)
+EBAY_LISTING_API_SCOPES = (os.getenv("EBAY_LISTING_API_SCOPES", "").strip().lower()
+                           in ("1", "true", "yes", "on"))
+if EBAY_LISTING_API_SCOPES:
+    EBAY_OAUTH_SCOPES.extend(EBAY_LISTING_API_SCOPE_LIST)
+
+# Which reads also ask the newer APIs, in shadow (services/listing_shadow):
+# Trading's answer is still the one the app uses, and the second answer is
+# only compared with it, in the background, with the differences logged as
+# listing ids and field names. A comma list of find, listing, store_sync,
+# offers and shelves, or "all" for every read. Empty (the default) asks
+# nothing. Only a seller whose connection asked for the scope a read needs
+# is shadowed, so this does nothing until EBAY_LISTING_API_SCOPES is on and
+# sellers have reconnected.
+EBAY_LISTING_API_SHADOW_READS = ("find", "listing", "store_sync", "offers", "shelves")
+# And "check": the pre-publish check (PB-13 step 4), a createListing that
+# asks eBay to create nothing. It is a write call, so "all" leaves it out
+# and it is turned on by name ("all,check"): an owner who set "all" for
+# the reads did not choose it.
+EBAY_LISTING_API_SHADOW_NAMES = EBAY_LISTING_API_SHADOW_READS + ("check",)
+
+
+def _shadow_reads(raw: str) -> frozenset:
+    names = {w.strip().lower() for w in (raw or "").split(",") if w.strip()}
+    out = set(EBAY_LISTING_API_SHADOW_READS) if "all" in names else set()
+    names.discard("all")
+    unknown = sorted(names - set(EBAY_LISTING_API_SHADOW_NAMES))
+    if unknown:
+        log.warning("EBAY_LISTING_API_SHADOW names reads this app doesn't have "
+                    "(%s); it knows %s", ", ".join(unknown),
+                    ", ".join(EBAY_LISTING_API_SHADOW_NAMES))
+    return frozenset(out | (names & set(EBAY_LISTING_API_SHADOW_NAMES)))
+
+
+EBAY_LISTING_API_SHADOW = _shadow_reads(os.getenv("EBAY_LISTING_API_SHADOW", ""))
+# How many shadow calls this process may send to eBay a minute, the reads
+# and the check together. A store sync asks for every listing one by one,
+# and eBay's call limits for the newer APIs are not known yet (the plan's
+# unknown 7): past the cap a comparison is skipped and counted, never queued.
+EBAY_LISTING_API_SHADOW_PER_MINUTE = max(0, _env_int("EBAY_LISTING_API_SHADOW_PER_MINUTE", 30))
+
+# Which listing writes the Listing API MAKES, in place of Trading
+# (services/listing_api_route, PB-13 step 5). Unlike the shadow above, the
+# answer is the one the app uses: a listing can't be ended twice to compare.
+# A comma list of "end", "edit" and "publish", turned on in that order;
+# there is no "all". Empty (the default) leaves every write on Trading. Only
+# a seller whose connection asked for sell.listing is moved; everyone else,
+# and any call the Listing API refuses or can't be asked, goes to Trading as
+# before. Turn one on only after the "listing" shadow read agrees, which
+# shows the Listing API knows the listings by the item ids the app stores;
+# "publish" also only after the "find" shadow read agrees.
+EBAY_LISTING_API_WRITE_NAMES = ("end", "edit", "publish")
+
+
+def _listing_api_writes(raw: str) -> frozenset:
+    names = {w.strip().lower() for w in (raw or "").split(",") if w.strip()}
+    unknown = sorted(names - set(EBAY_LISTING_API_WRITE_NAMES))
+    if unknown:
+        log.warning("EBAY_LISTING_API_WRITES names writes this app can't move "
+                    "(%s); it knows %s", ", ".join(unknown),
+                    ", ".join(EBAY_LISTING_API_WRITE_NAMES))
+    return frozenset(names & set(EBAY_LISTING_API_WRITE_NAMES))
+
+
+EBAY_LISTING_API_WRITES = _listing_api_writes(os.getenv("EBAY_LISTING_API_WRITES", ""))
 
 
 # Whether the pre-publish checklist BLOCKS a revise of an already-live listing,
@@ -1065,6 +1344,220 @@ def _marketplace_warnings() -> list[str]:
     return warnings
 
 
+# --- AI guard: who may use AI, how much, and what it may cost --------------
+# Package ai-guard (services/ai_guard.py, services/ai_consent.py,
+# services/body_limit.py). Everything here holds whether or not
+# TOKENS_ENABLED is set: billing is the price, these are the controls.
+_OFF_WORDS = ("0", "false", "no", "off")
+
+# The operator's switch. Off answers every AI route with 503 ai_paused and
+# stops provider calls already queued; uploads and manual listing go on.
+AI_ENABLED = os.getenv("AI_ENABLED", "true").strip().lower() not in _OFF_WORDS
+# The seller's recorded agreement (GET/POST /api/ai-consent) is required
+# before anything of theirs goes to an AI provider. ON by default, as the
+# owner requires. Turning it off during a rollout lets app builds that do not
+# yet ask for it keep drafting: login, limits and the budget still hold.
+AI_CONSENT_REQUIRED = (os.getenv("AI_CONSENT_REQUIRED", "true").strip().lower()
+                       not in _OFF_WORDS)
+# A server with no database has no accounts, so nobody can sign in to it and
+# AI is refused there. Local development only: on lets AI run there for
+# whoever calls. Off by default, and ignored in production.
+AI_WITHOUT_ACCOUNTS = (os.getenv("AI_WITHOUT_ACCOUNTS", "false").strip().lower()
+                       in ("1", "true", "yes", "on"))
+# The most the app spends on AI providers (Anthropic, Gemini, SerpApi) in a
+# calendar month (UTC), across every seller. Unset or 0: no cap. Reached, AI
+# pauses for everyone (503 ai_paused) until the month turns.
+AI_MONTHLY_BUDGET_USD = _env_money("AI_MONTHLY_BUDGET_USD", None) or None
+# What the spend above is counted in: dollars per million tokens, and per
+# SerpApi search. Estimates from each provider's list price; set them to the
+# account's real rates.
+AI_COST_ANTHROPIC_INPUT_PER_MTOK = _env_money("AI_COST_ANTHROPIC_INPUT_PER_MTOK", 3.0) or 0.0
+AI_COST_ANTHROPIC_OUTPUT_PER_MTOK = _env_money("AI_COST_ANTHROPIC_OUTPUT_PER_MTOK", 15.0) or 0.0
+AI_COST_GEMINI_INPUT_PER_MTOK = _env_money("AI_COST_GEMINI_INPUT_PER_MTOK", 1.25) or 0.0
+AI_COST_GEMINI_OUTPUT_PER_MTOK = _env_money("AI_COST_GEMINI_OUTPUT_PER_MTOK", 10.0) or 0.0
+SERPAPI_COST_PER_SEARCH = _env_money("SERPAPI_COST_PER_SEARCH", 0.015) or 0.0
+# Provider calls in flight at once, app-wide. A call that finds them all
+# taken waits: a request at most AI_BUSY_WAIT_SECONDS (then 429
+# ai_rate_limited with Retry-After), a background job at most
+# AI_WORKER_WAIT_SECONDS.
+AI_MAX_CONCURRENCY_ANTHROPIC = max(1, _env_int("AI_MAX_CONCURRENCY_ANTHROPIC", 8))
+AI_MAX_CONCURRENCY_GEMINI = max(1, _env_int("AI_MAX_CONCURRENCY_GEMINI", 8))
+AI_MAX_CONCURRENCY_SERPAPI = max(1, _env_int("AI_MAX_CONCURRENCY_SERPAPI", 4))
+AI_BUSY_WAIT_SECONDS = max(0.0, env_float("AI_BUSY_WAIT_SECONDS", 10.0))
+AI_WORKER_WAIT_SECONDS = max(1.0, env_float("AI_WORKER_WAIT_SECONDS", 300.0))
+# Calls already waiting for one provider beyond which a new AI request is
+# answered 429 at once rather than joining the queue.
+AI_MAX_WAITING = max(1, _env_int("AI_MAX_WAITING", 32))
+# How many signed-in sellers the per-account counters keep at once. Those
+# counters never forgive a count to make room (they guard money), so this
+# must stay above the number of sellers active in any 15 minutes.
+AI_ACCOUNT_ROOM = max(64, _env_int("AI_ACCOUNT_ROOM", 4096))
+
+
+def _env_limits(name: str, default: tuple[int, int, int]) -> tuple[int, int, int]:
+    """Three whole numbers "a,b,c": per account per 15 minutes, per account
+    per day (UTC), per address per 15 minutes. 0 means no limit there. A
+    value that is not three numbers keeps the default, logged."""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        a, b, c = (int(x) for x in raw.split(","))
+        if min(a, b, c) < 0:
+            raise ValueError
+        return a, b, c
+    except ValueError:
+        log.warning("%s=%r is not three numbers 'a,b,c' — using %s", name,
+                    raw, ",".join(str(x) for x in default))
+        return default
+
+
+# What each kind of AI work may cost one seller, and one address. One unit:
+#   draft  — an item identified and drafted (an upload with the drafting
+#            pipeline, identify, a split, each listing of enrich/finish-all,
+#            each item of a bulk batch). Sized so a full bulk batch of
+#            250 photos always fits in one window.
+#   group  — a pile of photos sorted into items (bulk upload, re-split)
+#   scan   — a shelf scan
+#   text   — a rewrite: refine, item specifics, relist copy, Etsy category,
+#            each listing of a cross-post review
+#   search — a Google image search (first ask and every re-ask)
+#   fetch  — a reference link added or refreshed for an expert
+#   photo_pass — a photo of a plain upload shown to the orientation screen
+#            (only for a seller who has agreed; past the limit the photos
+#            simply stay as shot, the upload is never refused for it)
+AI_LIMITS = {
+    "draft": _env_limits("AI_LIMIT_DRAFT", (300, 1500, 600)),
+    "group": _env_limits("AI_LIMIT_GROUP", (12, 60, 24)),
+    "scan": _env_limits("AI_LIMIT_SCAN", (40, 200, 80)),
+    "text": _env_limits("AI_LIMIT_TEXT", (240, 1200, 480)),
+    "search": _env_limits("AI_LIMIT_SEARCH", (240, 1000, 480)),
+    "fetch": _env_limits("AI_LIMIT_FETCH", (20, 60, 40)),
+    "photo_pass": _env_limits("AI_LIMIT_PHOTO_PASS", (400, 2000, 800)),
+}
+
+# Request intake (services/body_limit.py): the largest body each kind of
+# route takes, refused from Content-Length before a byte is read and counted
+# again as the body streams. Bytes.
+_MIB = 1024 * 1024
+REQUEST_MAX_BYTES = max(64 * 1024, _env_int("REQUEST_MAX_BYTES", 4 * _MIB))
+# /api/upload, /api/upload-more, /api/bulk/upload: 400 MB of photos (the
+# batch cap) plus the multipart framing.
+REQUEST_MAX_UPLOAD_BYTES = max(_MIB, _env_int("REQUEST_MAX_UPLOAD_BYTES", 404 * _MIB))
+# One photo per part on those routes (the handlers' 60 MB per image).
+REQUEST_MAX_PHOTO_BYTES = max(_MIB, _env_int("REQUEST_MAX_PHOTO_BYTES", 60 * _MIB))
+# The single-photo studio and cutout routes: a photo plus a mask.
+REQUEST_MAX_IMAGE_BYTES = max(_MIB, _env_int("REQUEST_MAX_IMAGE_BYTES", 80 * _MIB))
+# A listing video (eBay's own cap is 150 MB).
+REQUEST_MAX_VIDEO_BYTES = max(_MIB, _env_int("REQUEST_MAX_VIDEO_BYTES", 151 * _MIB))
+# The shelf scan: up to 8 frames, each at most SHELF_SCAN_FRAME_BYTES, and
+# each re-encoded to at most SHELF_SCAN_SIDE pixels before it is sent.
+SHELF_SCAN_FRAME_BYTES = max(256 * 1024, _env_int("SHELF_SCAN_FRAME_BYTES", 8 * _MIB))
+SHELF_SCAN_SIDE = max(256, _env_int("SHELF_SCAN_SIDE", 1024))
+
+
+def _env_pair(name: str, default: tuple[int, int]) -> tuple[int, int]:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        a, b = (int(x) for x in raw.split(","))
+        if min(a, b) < 0:
+            raise ValueError
+        return a, b
+    except ValueError:
+        log.warning("%s=%r is not two numbers 'a,b' — using %s", name, raw,
+                    ",".join(str(x) for x in default))
+        return default
+
+
+# Upload throttles (/api/upload, /api/upload-more, /api/bulk/upload), per
+# signed-in seller and per address, per 15 minutes: requests, and megabytes
+# (counted in 8 MB steps, a step rounded up). "account,address"; 0 means no
+# limit there.
+UPLOAD_LIMIT_REQUESTS = _env_pair("UPLOAD_LIMIT_REQUESTS", (300, 600))
+UPLOAD_LIMIT_MB = _env_pair("UPLOAD_LIMIT_MB", (4096, 8192))
+
+# --- Media access: who may fetch a listing's photos and videos -------------
+# (package media-access; services/media_access.py holds the rules.)
+#
+# A draft's photos and every video are the seller's own until they publish,
+# and the /media URL that names them is not a secret: it is handed to eBay,
+# echoed back by the store sync and written into CSV exports. The switch
+# decides what happens to a fetch by someone else:
+#
+#   off      serve it, as every version before this one did;
+#   report   serve it, and log the fetch that `enforce` would refuse -- the
+#            default, and the step that shows who really fetches what;
+#   enforce  refuse it with the same 404 a missing file gets.
+#
+# Roll out in that order: deploy (report), ship the app builds that attach a
+# media ticket to their <img> and <video> URLs, read the "would refuse" lines
+# until only strangers are left in them, then set enforce. An installed app
+# without tickets cannot show a draft's photos once this says enforce.
+# Anything else in the variable is read as report, and said so at boot.
+MEDIA_ACCESS_MODES = ("off", "report", "enforce")
+MEDIA_ACCESS_MODE = os.getenv("MEDIA_ACCESS_MODE", "").strip().lower() or "report"
+if MEDIA_ACCESS_MODE not in MEDIA_ACCESS_MODES:
+    log.warning("MEDIA_ACCESS_MODE=%r is not one of %s -- using report",
+                MEDIA_ACCESS_MODE, ", ".join(MEDIA_ACCESS_MODES))
+    MEDIA_ACCESS_MODE = "report"
+# How long a signed photo link works: the links handed to eBay and Depop at
+# publish and written into an export. Rounded up to a whole UTC day, so every
+# link minted on one day is the same link and eBay is not made to download an
+# unchanged photo again. A published listing's photos stay public after the
+# signature runs out, so this only bounds how long a link to a DRAFT works.
+# Lowering it retires every link minted under the longer lifetime at once:
+# the lever on links that went further than meant, short of a new SECRET_KEY.
+MEDIA_LINK_TTL_DAYS = min(90, max(1, _env_int("MEDIA_LINK_TTL_DAYS", 7)))
+# How long a media ticket (the native shell's key for its own photos and
+# videos) lasts: between this many hours and twice it. Deterministic within
+# a period, so an image cache keyed by URL stays warm across app launches.
+MEDIA_TICKET_HOURS = min(168, max(1, _env_int("MEDIA_TICKET_HOURS", 12)))
+
+
+# --- Media pipeline: erasure queue, photo intake, storage --------------------
+# (package media-pipeline: services/deletion_queue.py, services/images.py,
+# services/workload.py.)
+#
+# A photo purge or an eBay deletion notice that failed waits before its next
+# try: this many minutes after the first failure, doubling, never longer than
+# ERASURE_RETRY_MAX_HOURS. A forced pass (main._finish_pending_deletions(
+# force=True), meant for boot and the console's "Run the queues now") skips
+# the wait.
+ERASURE_RETRY_FIRST_MINUTES = max(1, _env_int("ERASURE_RETRY_FIRST_MINUTES", 15))
+ERASURE_RETRY_MAX_HOURS = max(1, _env_int("ERASURE_RETRY_MAX_HOURS", 24))
+# How long one drain pass may spend on each half of the queue (photos, then
+# eBay notices) before it leaves the rest for the next pass.
+ERASURE_PASS_SECONDS = max(10, _env_int("ERASURE_PASS_SECONDS", 300))
+# This many purges in a row refused by the bucket itself (unreachable, or
+# latched off) ends the photo half of a pass: the rest wait, uncharged.
+ERASURE_BUCKET_DOWN_AFTER = max(1, _env_int("ERASURE_BUCKET_DOWN_AFTER", 3))
+# An erasure still outstanding after this many hours is counted as overdue on
+# the console's Compliance tab.
+ERASURE_OVERDUE_HOURS = max(1, _env_int("ERASURE_OVERDUE_HOURS", 24))
+# Days a carried-out eBay deletion notice is kept (without the eBay id, which
+# goes the moment it is carried out) before the drain pass removes it. The
+# retention period is the owner's legal choice; 0 keeps them for ever.
+DELETION_NOTICE_TTL_DAYS = max(0, _env_int("DELETION_NOTICE_TTL_DAYS", 30))
+# How many photos are decoded at once, across the whole process, when the
+# decode cannot be done at a reduced scale: a PNG, HEIC, WebP, AVIF, TIFF,
+# GIF or BMP, or any photo still over IMAGE_DECODE_HEAVY_PIXELS once drafted.
+# A 12MP HEIC takes about 120MB to decode, on a 2GB machine. A JPEG does not
+# wait. Keep it above 1: a photo waiting its turn still holds a server
+# thread. One that waits longer than IMAGE_DECODE_WAIT_SECONDS is refused as
+# "busy" rather than queued for ever.
+IMAGE_DECODE_CONCURRENCY = max(1, _env_int("IMAGE_DECODE_CONCURRENCY", 2))
+IMAGE_DECODE_WAIT_SECONDS = max(1, _env_int("IMAGE_DECODE_WAIT_SECONDS", 120))
+IMAGE_DECODE_HEAVY_PIXELS = max(1_000_000,
+                                _env_int("IMAGE_DECODE_HEAVY_PIXELS", 16_000_000))
+# How much one account may keep: listings (Shop Mode scans, which the seller
+# never sees, are not counted) and the videos its listings hold. Checked by
+# services/workload.storage_refusal when an upload would add one. The numbers
+# are the owner's to set, per plan if plans differ; 0 means no limit.
+ACCOUNT_MAX_LISTINGS = max(0, _env_int("ACCOUNT_MAX_LISTINGS", 10000))
+ACCOUNT_MAX_VIDEOS = max(0, _env_int("ACCOUNT_MAX_VIDEOS", 250))
+
 # --- Config warnings -------------------------------------------------------
 # The credentials an operator types by hand into `fly secrets`. Each is paired
 # with the value this module actually resolved, so a name that has a working
@@ -1240,6 +1733,37 @@ def config_warnings() -> list[str]:
             "readiness check passes. (A publishable pk_... key belongs in "
             "STRIPE_PUBLISHABLE_KEY.)")
     warnings += _marketplace_warnings()
+    # Production only: off it, an unset mail provider is the console one on
+    # purpose, and a short key is the test suite's. Neither line may name
+    # the thing being recovered: /api/health is checked for that word.
+    if IS_PRODUCTION:
+        mail = mail_status()
+        if not mail["configured"]:
+            warnings.append(
+                "Mail is not set up (missing: " + ", ".join(mail["missing"])
+                + "), so a seller locked out of their account cannot get a "
+                "reset link: the request answers that it is unavailable.")
+        if len(SECRET_KEY.encode()) < 32:
+            warnings.append(
+                "SECRET_KEY is shorter than 32 bytes. The keys that sign "
+                "sessions, connect tickets and OAuth states are derived from "
+                "it, and so, while TOKEN_ENCRYPTION_KEY is unset, is the key "
+                "that encrypts stored marketplace tokens -- so do not just "
+                "replace it: that signs everyone out and disconnects every "
+                "marketplace account. Follow the key-custody steps instead.")
+        token_key = (TOKEN_ENCRYPTION_KEY or "").strip()
+        if token_key:
+            import base64
+            try:
+                usable = len(base64.urlsafe_b64decode(token_key.encode())) == 32
+            except ValueError:
+                usable = False
+            if not usable:
+                warnings.append(
+                    "TOKEN_ENCRYPTION_KEY is not a Fernet key (32 url-safe "
+                    "base64-encoded bytes), so it is ignored and stored "
+                    "marketplace tokens stay under the key derived from "
+                    "SECRET_KEY. Generate one with Fernet.generate_key().")
     return warnings
 
 

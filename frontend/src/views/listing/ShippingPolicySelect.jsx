@@ -84,7 +84,7 @@ export function ShippingPolicySelect({ value, onChange, ...rest }) {
       <option value="">
         {defaultPolicy
           ? `Default — ${policyLabel(defaultPolicy)}`
-          : "Default from Settings"}
+          : "Default from Account settings"}
       </option>
       {policies.map((p) => (
         <option key={p.id} value={p.id}>

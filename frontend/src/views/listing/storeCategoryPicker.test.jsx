@@ -150,6 +150,14 @@ describe("the store category picker", () => {
       expect(host.textContent).toContain("not in your store any more");
     });
 
+  it("says in view what happens to a listing on a shelf the store no longer has", async () => {
+    serve({ store: true, checked: true, categories: SHELVES });
+    await render(stub([], { store_category_id: "77", store_category_name: "Old Shelf" }));
+    const said = (picker().getAttribute("aria-describedby") || "").split(/\s+/)
+      .map((id) => document.getElementById(id)?.textContent || "").join(" ");
+    expect(said).toContain("goes to the top level of your store");
+  });
+
   it("draws nothing at all for a seller with no eBay Store", async () => {
     serve({ store: false, checked: true, categories: [] });
     await render(stub([]));

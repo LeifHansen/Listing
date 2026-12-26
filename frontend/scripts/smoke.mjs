@@ -26,7 +26,7 @@ const BASE = process.env.SMOKE_BASE || 'http://127.0.0.1:8099';
 // Every top-level screen the nav can reach. The real nav labels — clicked,
 // not faked, so this exercises each screen's own render and data fetching
 // rather than the landing screen four times.
-const VIEWS = ['Home', 'List', 'Manage', 'Shop', 'Settings'];
+const VIEWS = ['Home', 'List', 'Manage', 'Shop', 'Account'];
 const PASSWORD = 'smoke-password-123';
 
 const browser = await chromium.launch(
@@ -45,12 +45,14 @@ function watch(page, errs) {
   page.on('console', m => {
     const t = m.text();
     if (m.type() !== 'error') return;
-    if (/ERR_CONNECTION_RESET|fonts\.googleapis/.test(t)) return;
+    if (/ERR_CONNECTION_RESET/.test(t)) return;
     if (expected && expected.test(t)) return;
     errs.push(`console: ${t.slice(0, 200)}`);
   });
-  // Same-origin only: this sandbox blocks the Google Fonts CDN, which is an
-  // egress policy here and not an app fault.
+  // Same-origin only: a third-party host a sandbox cannot reach is an egress
+  // policy and not an app fault. (The app itself asks no third party for
+  // anything at load -- its fonts are its own files -- so in practice this
+  // is every request there is.)
   page.on('requestfailed', r => {
     if (!r.url().startsWith(BASE)) return;
     const text = `${r.url()} ${r.failure()?.errorText}`;
@@ -67,6 +69,14 @@ function watch(page, errs) {
  * started; the short sleep after it covers the React render they feed. Kept
  * generous rather than tight -- it costs nothing when things are fast.
  */
+// A dialog takes no pointer tap until it has settled: half a second after it
+// opens (components/ui/pressGuard.js SETTLE_MS), so the second half of a
+// double tap cannot answer a question the seller never saw. A script taps at
+// machine speed, so after anything that opens a dialog it waits that out the
+// way a thumb does -- or its first tap inside is dropped, on purpose.
+const DIALOG_SETTLE_MS = 650;
+const dialogOpened = (page) => page.waitForTimeout(DIALOG_SETTLE_MS);
+
 async function settle(page, ms = 400) {
   await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
   await page.waitForTimeout(ms);
@@ -81,7 +91,7 @@ async function visit(page, view, errs) {
   if (bodyText.trim().length < 20) errs.push('rendered an empty page');
   // The BODY is not a strict enough question, and a seller found out why: the
   // nav bars render outside <main>, so a screen with nothing at all in it
-  // still leaves a body full of "Home List Manage Shop Settings" and sails
+  // still leaves a body full of "Home List Manage Shop Account" and sails
   // check above. That is precisely what "clicking home brings me to a dead
   // screen" looked like — nav bar there, everything under it blank, no crash
   // and no error to report. So the screen itself has to say something.
@@ -130,6 +140,7 @@ let signedIn = false;
 try {
   await page.goto(BASE, { waitUntil: 'networkidle', timeout: 30000 });
   await page.getByRole('button', { name: 'Log in', exact: true }).first().click();
+  await dialogOpened(page);
   await page.getByRole('tab', { name: 'Sign up' }).click();
   await page.locator('input[type=email]').fill(email);
   await page.locator('input[type=password]').fill(PASSWORD);
@@ -299,7 +310,7 @@ if (signedIn) {
       body: JSON.stringify({ detail: "We couldn't read your saved settings." }),
     }));
     await page.reload({ waitUntil: 'networkidle', timeout: 30000 });
-    await visit(page, 'Settings', prefsOut);
+    await visit(page, 'Account', prefsOut);
     await settle(page);
 
     const body = (await page.textContent('body')) || '';
@@ -578,7 +589,7 @@ if (signedIn) {
                                remaining: 1 }) });
     });
     await page.reload({ waitUntil: 'networkidle', timeout: 30000 });
-    await visit(page, 'Settings', foreign);
+    await visit(page, 'Account', foreign);
     await settle(page);
 
     const before = (await page.textContent('body')) || '';
@@ -593,6 +604,7 @@ if (signedIn) {
       foreign.push('nothing offered a way out of the old account');
     } else {
       await unlink.first().click();
+      await dialogOpened(page);
       // Its own confirm first: unlinking drops the eBay link on real records.
       await page.getByRole('button', { name: 'Unlink them' }).first().click();
       await settle(page);
@@ -686,6 +698,7 @@ if (signedIn) {
       unknown.push('a live listing did not offer to update itself');
     } else {
       await update.first().click();
+      await dialogOpened(page);
       // It asks before spending a revise; the confirm is part of the flow.
       const go = page.getByRole('button', { name: /Update|Publish|Yes/ });
       if (await go.count() > 1) await go.last().click();
@@ -750,9 +763,10 @@ if (signedIn) {
       status: 503, contentType: 'application/json',
       body: JSON.stringify({ detail: "We couldn't count your listings." }),
     }));
-    await visit(page, 'Settings', del);
+    await visit(page, 'Account', del);
     await page.getByRole('button', { name: /Delete my account/ }).first().click();
     await settle(page);
+    await dialogOpened(page);
 
     // Scoped to the dialog, not the page. The card BEHIND it carries the same
     // sentence permanently, so a body-wide match would pass on a dialog that
@@ -847,8 +861,14 @@ watch(mpage, merrs);
 try {
   await mpage.goto(BASE, { waitUntil: 'networkidle', timeout: 30000 });
   await mpage.waitForTimeout(1000);
-  const scrollW = await mpage.evaluate(() => document.documentElement.scrollWidth);
-  if (scrollW > 400) merrs.push(`horizontal overflow at 390px: scrollWidth=${scrollW}`);
+  // Exactly the screen's width, with no allowance: a page 10px too wide is a
+  // page that scrolls sideways, and on a phone a too-wide page also drags the
+  // tab bar below the visible screen.
+  const [scrollW, innerW] = await mpage.evaluate(
+    () => [document.documentElement.scrollWidth, window.innerWidth]);
+  if (innerW !== 390 || scrollW > innerW) {
+    merrs.push(`horizontal overflow at 390px: scrollWidth=${scrollW}, innerWidth=${innerW}`);
+  }
 } catch (e) {
   merrs.push(`navigation: ${e.message.slice(0, 200)}`);
 }

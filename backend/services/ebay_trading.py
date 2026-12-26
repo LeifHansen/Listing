@@ -21,6 +21,7 @@ message on failure — no XML leaks past this module.
 """
 from __future__ import annotations
 
+import datetime as _dt
 import hashlib
 import html
 import logging
@@ -847,14 +848,15 @@ _PAGE_SIZE = 100
 _MAX_PAGES = 25
 
 
-def _my_ebay_pages(token: str, container: str, sort: str, max_pages: int):
+def _my_ebay_pages(token: str, container: str, sort: str, max_pages: int,
+                   page_size: int = _PAGE_SIZE):
     """Yield one GetMyeBaySelling container element per page, following eBay's
     own PaginationResult. Callers `break` out early when they have enough."""
     page = 1
     while page <= max_pages:
         body = (
             f"<{container}><Include>true</Include>"
-            f"<Pagination><EntriesPerPage>{_PAGE_SIZE}</EntriesPerPage>"
+            f"<Pagination><EntriesPerPage>{page_size}</EntriesPerPage>"
             f"<PageNumber>{page}</PageNumber></Pagination>"
             + (f"<Sort>{sort}</Sort>" if sort else "")
             + f"</{container}>"
@@ -1316,6 +1318,224 @@ def item_id_for_sku(token: str, sku: str) -> str:
     return _text(item, "ItemID") if item is not None else ""
 
 
+# The ErrorCodes eBay answers a GetItem with when there is no item to find.
+# Deliberately short: a code that is not here reads "could not tell", which
+# leaves an unknown publish unknown (safe), where a wrong entry here would
+# let a create be sent again on the strength of a lookup that merely failed.
+# To be confirmed against the sandbox for a lookup by SKU.
+_NOT_FOUND_CODES = frozenset({"17"})
+
+
+def find_by_sku(token: str, sku: str) -> tuple:
+    """Whether eBay has a listing carrying this SKU, in three answers:
+    ("found", item_id), ("absent",) when eBay said there is none, and
+    ("error", reason) when the lookup itself could not tell -- a transport
+    failure, a refused token, or an answer this client cannot read.
+
+    item_id_for_sku answers "" for both of the last two, which is right for
+    its callers (a "" leaves a lost publish unknown) and is not enough to
+    ever settle one as "not created". This is that third answer.
+    """
+    if not sku:
+        return ("error", "There is no key to look this listing up by.")
+    try:
+        root = _call("GetItem", token, f"<SKU>{_esc(sku)}</SKU>")
+    except TradingError as exc:
+        definite = not exc.unreachable and not exc.outcome_unknown
+        if definite and set(exc.codes or []) & _NOT_FOUND_CODES:
+            return ("absent",)
+        log.info("trading: lookup by sku %s could not tell (%s)", sku, exc)
+        return ("error", str(exc))
+    item = _find(root, "Item")
+    item_id = _text(item, "ItemID") if item is not None else ""
+    if not item_id:
+        return ("error", "eBay answered without naming a listing.")
+    return ("found", item_id)
+
+
+# --- finding a lost auction ---------------------------------------------------
+#
+# GetItem looks a SKU up only for a listing made with AddFixedPriceItem (or
+# RelistFixedPriceItem) and InventoryTrackingMethod=SKU, which an auction
+# cannot be. The seller's active list can find one: GetMyeBaySelling hands
+# back each listing's SKU and start time, sorted newest first
+# (StartTimeDescending), so a walk from the top reaches everything that went
+# up since a create was sent and can stop there. GetSellerList's SKU filter
+# would ask the same question more directly, but eBay deprecated it on
+# November 30, 2026 (decommissioned June 30, 2027); GetMyeBaySelling carries
+# no such notice and the store sync already depends on it.
+#
+# Small pages: the answer is almost always in the first few rows.
+_RECENT_PAGE_SIZE = 25
+_RECENT_MAX_PAGES = 8
+# eBay stamps StartTime by its clock, the attempt was stamped by ours. Reading
+# a little further back than the attempt costs a few rows; stopping short of
+# it would call a listing absent that is merely a minute older than our clock.
+_RECENT_CLOCK_SLACK = _dt.timedelta(minutes=15)
+
+
+def _utc(raw: str) -> Optional[_dt.datetime]:
+    """eBay's ISO-8601 instant ("2026-12-21T19:04:11.000Z") as an aware UTC
+    datetime; None for anything else."""
+    if not raw:
+        return None
+    try:
+        when = _dt.datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=_dt.timezone.utc)
+
+
+def find_recent_by_sku(token: str, sku: str,
+                       since: Optional[_dt.datetime] = None) -> tuple:
+    """Whether a listing the seller has active on eBay carries this SKU,
+    read from the active list newest first. The same three answers as
+    find_by_sku:
+
+      ("found", item_id)  a listing carries it;
+      ("absent",)         the walk passed every listing that started since
+                          `since` (less _RECENT_CLOCK_SLACK), or read the
+                          whole active list, and none carries it;
+      ("error", reason)   anything short of that: eBay could not be asked,
+                          the list did not come back newest first, or more
+                          listings went up since then than the walk reads.
+
+    With no `since` there is nothing to stop at, so it never answers
+    "absent": only "found" or "error". Sends nothing."""
+    sku = (sku or "")[:50]
+    if not sku:
+        return ("error", "There is no key to look this listing up by.")
+    floor = None
+    if since is not None:
+        if since.tzinfo is None:
+            since = since.replace(tzinfo=_dt.timezone.utc)
+        floor = since - _RECENT_CLOCK_SLACK
+    previous: Optional[_dt.datetime] = None
+    pages = 0
+    total_pages = 1
+    try:
+        for cont in _my_ebay_pages(token, "ActiveList", "StartTimeDescending",
+                                   _RECENT_MAX_PAGES,
+                                   page_size=_RECENT_PAGE_SIZE):
+            pages += 1
+            total_pages = max(1, _int(cont, "PaginationResult/TotalNumberOfPages", 1))
+            # Past the floor, the rest of the page (already in hand) is still
+            # read: "absent" rests on the order, and a list that came back in
+            # some other order shows it within a page. Only a page that holds
+            # up end to end lets the walk stop.
+            crossed = False
+            for item in _findall(cont, "ItemArray/Item"):
+                if _text(item, "SKU") == sku:
+                    item_id = _text(item, "ItemID")
+                    if not item_id:
+                        return ("error", "eBay answered without naming a listing.")
+                    return ("found", item_id)
+                started = _utc(_text(item, "ListingDetails/StartTime"))
+                if started is None:
+                    continue
+                if previous is not None and started > previous:
+                    log.warning("trading: active list not newest first "
+                                "(%s after %s); can't tell about sku %s",
+                                started.isoformat(), previous.isoformat(), sku)
+                    return ("error", "eBay's list of your listings didn't come "
+                                     "back in order.")
+                previous = started
+                if floor is not None and started < floor:
+                    crossed = True
+            if crossed:
+                return ("absent",)
+    except TradingError as exc:
+        log.info("trading: recent lookup by sku %s could not tell (%s)", sku, exc)
+        return ("error", str(exc))
+    if floor is None:
+        return ("error", "No listing on the first pages carries this key.")
+    if pages == 0 or pages >= total_pages:
+        # eBay answered and there is no further page: every active listing has
+        # been read (none at all when it sent no list), and none carries it.
+        return ("absent",)
+    return ("error", "More listings went up since then than this reads.")
+
+
+def find_created(token: str, listing: Listing, sku: str,
+                 since: Optional[_dt.datetime] = None) -> tuple:
+    """found / absent / error for a create of `listing` sent under `sku`:
+    GetItem by SKU for fixed price (tracked by SKU since the create), the
+    active list for an auction (find_recent_by_sku). `since` is when that
+    create was sent; only the auction walk uses it."""
+    if _is_auction_listing(listing):
+        return find_recent_by_sku(token, sku, since)
+    return find_by_sku(token, sku)
+
+
+def item_id_for_created(token: str, listing: Listing, sku: str,
+                        since: Optional[_dt.datetime] = None) -> str:
+    """item_id_for_sku for either format: the item id of the listing a
+    create of `listing` under `sku` made, or "" (not found, or couldn't
+    tell). Never raises."""
+    if not _is_auction_listing(listing):
+        return item_id_for_sku(token, sku)
+    found = find_recent_by_sku(token, sku, since)
+    return found[1] if found[0] == "found" else ""
+
+
+def aspect_groups(listing: Listing, sending_specifics: bool
+                  ) -> list[tuple[str, list[str]]]:
+    """The listing's item specifics as (name, values) pairs, ready to send.
+
+    Shared by this client's <ItemSpecifics> and the Listing API's
+    `product.aspects` (services/ebay_listing_api.py), so the two can never
+    disagree about which aspects a listing carries. Plain strings: each
+    caller escapes for its own wire format.
+
+    `sending_specifics` is whether the request carries the specifics at all.
+    False returns nothing, brand included -- see the comment below.
+    """
+    specifics = ([s for s in listing.item_specifics
+                  if s.name.strip() and s.value.strip()]
+                 if sending_specifics else [])
+    # CRITICAL: identify, the maker double-check, and the editor's Brand field
+    # all write the brand to listing.brand — not to a specifics row. The old
+    # Inventory path seeded the Brand aspect from it (services/ebay.py); this
+    # Trading path must too, or every publish goes out brand-less: invisible
+    # to brand filters and rejected outright in Brand-required categories.
+    # First value only — Brand is a SINGLE-value aspect on eBay.
+    #
+    # Gated on `sending_specifics` with everything else. Outside the gate — as
+    # this was — a listing with a brand put a one-row <ItemSpecifics> into
+    # EVERY revise, however unrelated the edit: the gate above emptied the
+    # list and this filled it straight back in. Two harms, and the second
+    # locked sellers out of their own listings:
+    #
+    #   * <ItemSpecifics> on a revise REPLACES the aspect set. A price edit
+    #     was quietly overwriting the live listing's specifics with a
+    #     one-aspect snapshot — the clobber-by-omission that `only` exists to
+    #     prevent, arriving through the one field that skipped it.
+    #   * eBay freezes item specifics while a Best Offer is pending (or an
+    #     auction has a bid, or ends within 12 hours) and refuses any revise
+    #     carrying them. So on a listing with a brand and an offer waiting,
+    #     every save failed — a price, a title, anything — and the seller was
+    #     told an item specific was missing.
+    if sending_specifics and listing.brand and not any(
+            s.name.strip().lower() == "brand" for s in specifics):
+        specifics.insert(0, ItemSpecific(
+            name="Brand", value=listing.brand.split(",")[0].strip()[:65]))
+    # One entry PER NAME, with every value under it. A multi-select aspect
+    # (eBay's item-specifics checkboxes: Features, Style, Season...) holds
+    # several values and reaches us as several rows — sending those as
+    # separate names is a duplicate-name error that rejects the whole
+    # publish, so group them here instead.
+    grouped: dict[str, list[str]] = {}
+    for s in specifics:
+        # Cleaned the way _esc cleans (characters XML can't carry), so two
+        # names that would reach eBay as the same name are one name here.
+        values = grouped.setdefault(_xml_text(s.name.strip()[:40]), [])
+        value = _xml_text(s.value.strip()[:65])
+        # eBay caps an aspect at 30 values; exact repeats never earn a slot.
+        if value not in values and len(values) < 30:
+            values.append(value)
+    return list(grouped.items())[:60]
+
+
 def _item_fields(listing: Listing, image_urls: Optional[list[str]] = None,
                  only: Optional[set[str]] = None) -> list[str]:
     """The <Item> children shared by create and revise: the listing's content.
@@ -1380,55 +1600,13 @@ def _item_fields(listing: Listing, image_urls: Optional[list[str]] = None,
     # Is this request carrying the listing's specifics at all? A create always
     # does; a revise only when the seller edited them (`brand` counts — it is
     # emitted as the Brand aspect, so it lives in the same block).
-    sending_specifics = wanted("item_specifics") or wanted("brand")
-    specifics = ([s for s in listing.item_specifics
-                  if s.name.strip() and s.value.strip()]
-                 if sending_specifics else [])
-    # CRITICAL: identify, the maker double-check, and the editor's Brand field
-    # all write the brand to listing.brand — not to a specifics row. The old
-    # Inventory path seeded the Brand aspect from it (services/ebay.py); this
-    # Trading path must too, or every publish goes out brand-less: invisible
-    # to brand filters and rejected outright in Brand-required categories.
-    # First value only — Brand is a SINGLE-value aspect on eBay.
-    #
-    # Gated on `sending_specifics` with everything else. Outside the gate — as
-    # this was — a listing with a brand put a one-row <ItemSpecifics> into
-    # EVERY revise, however unrelated the edit: the gate above emptied the
-    # list and this filled it straight back in. Two harms, and the second
-    # locked sellers out of their own listings:
-    #
-    #   * <ItemSpecifics> on a revise REPLACES the aspect set. A price edit
-    #     was quietly overwriting the live listing's specifics with a
-    #     one-aspect snapshot — the clobber-by-omission that `only` exists to
-    #     prevent, arriving through the one field that skipped it.
-    #   * eBay freezes item specifics while a Best Offer is pending (or an
-    #     auction has a bid, or ends within 12 hours) and refuses any revise
-    #     carrying them. So on a listing with a brand and an offer waiting,
-    #     every save failed — a price, a title, anything — and the seller was
-    #     told an item specific was missing.
-    if sending_specifics and listing.brand and not any(
-            s.name.strip().lower() == "brand" for s in specifics):
-        specifics.insert(0, ItemSpecific(
-            name="Brand", value=listing.brand.split(",")[0].strip()[:65]))
-    if specifics:
-        # One NameValueList PER NAME, with a <Value> per value. A multi-select
-        # aspect (eBay's item-specifics checkboxes: Features, Style, Season...)
-        # holds several values and reaches us as several rows — emitting those
-        # as separate NameValueLists is a duplicate-name error that rejects the
-        # whole publish, so group them here instead.
-        grouped: dict[str, list[str]] = {}
-        for s in specifics:
-            name = _esc(s.name.strip()[:40])
-            value = _esc(s.value.strip()[:65])
-            values = grouped.setdefault(name, [])
-            # eBay caps an aspect at 30 values; exact repeats never earn a slot.
-            if value not in values and len(values) < 30:
-                values.append(value)
+    groups = aspect_groups(listing, wanted("item_specifics") or wanted("brand"))
+    if groups:
         rows = "".join(
-            f"<NameValueList><Name>{name}</Name>"
-            + "".join(f"<Value>{v}</Value>" for v in values)
+            f"<NameValueList><Name>{_esc(name)}</Name>"
+            + "".join(f"<Value>{_esc(v)}</Value>" for v in values)
             + "</NameValueList>"
-            for name, values in list(grouped.items())[:60])
+            for name, values in groups)
         parts.append(f"<ItemSpecifics>{rows}</ItemSpecifics>")
     # PictureDetails REPLACES the listing's whole photo set, so sending it on
     # an unrelated edit silently discards anything the seller added on eBay
@@ -1646,30 +1824,43 @@ def _best_offer_prices(listing: Listing, terms: Optional[dict]) -> str:
     pair sends the accept price alone rather than fail the whole publish on
     a pair the prefs route should already have refused.
     """
+    accept, decline = best_offer_amounts(listing, terms)
+    cur = _esc(listing.currency or config.EBAY_CURRENCY)
+    out = ""
+    if accept:
+        out += (f'<BestOfferAutoAcceptPrice currencyID="{cur}">{accept:.2f}'
+                "</BestOfferAutoAcceptPrice>")
+    if decline:
+        out += (f'<MinimumBestOfferPrice currencyID="{cur}">{decline:.2f}'
+                "</MinimumBestOfferPrice>")
+    return out
+
+
+def best_offer_amounts(listing: Listing, terms: Optional[dict]
+                       ) -> tuple[float, float]:
+    """(auto-accept, auto-decline) as amounts off this listing's price, each
+    0.0 when it is not to be sent. The rules are _best_offer_prices', and
+    the Listing API's bestOfferTerms (services/ebay_listing_api.py) asks the
+    same question, so both read the answer from here.
+    """
     t = terms or {}
     try:
         price = float(listing.price or 0)
         accept_pct = float(t.get("auto_accept_pct") or 0)
         decline_pct = float(t.get("auto_decline_pct") or 0)
     except (TypeError, ValueError):
-        return ""
+        return 0.0, 0.0
     if price <= 0:
-        return ""
-    cur = _esc(listing.currency or config.EBAY_CURRENCY)
+        return 0.0, 0.0
     accept = round(price * accept_pct / 100, 2) if 0 < accept_pct <= 100 else 0.0
     decline = round(price * decline_pct / 100, 2) if 0 < decline_pct <= 100 else 0.0
     if accept and decline and decline >= accept:
         log.warning("best offer: auto-decline %.2f is not below auto-accept "
                     "%.2f; sending the accept price alone", decline, accept)
         decline = 0.0
-    out = ""
-    if accept and accept < price:
-        out += (f'<BestOfferAutoAcceptPrice currencyID="{cur}">{accept:.2f}'
-                "</BestOfferAutoAcceptPrice>")
-    if decline and decline < price:
-        out += (f'<MinimumBestOfferPrice currencyID="{cur}">{decline:.2f}'
-                "</MinimumBestOfferPrice>")
-    return out
+    # A limit at or above the asking price is not a limit eBay will take.
+    return (accept if accept < price else 0.0,
+            decline if decline < price else 0.0)
 
 
 def build_add_item(listing: Listing, image_urls: list[str],
@@ -1782,10 +1973,17 @@ def build_add_item(listing: Listing, image_urls: list[str],
         # never succeed. SKU + InventoryTrackingMethod=SKU is the real
         # pairing, and BOTH must be set on the create — ReviseFixedPriceItem
         # drops InventoryTrackingMethod, so it cannot be retrofitted later.
-        # Fixed-price only; auctions keep UUID alone.
         # https://developer.ebay.com/support/kb-article?KBid=1462
+        #
+        # An auction carries the SKU too, as the plain seller label it is in
+        # Seller Hub ("Custom label (SKU)"), without the tracking method, which
+        # eBay documents for the fixed-price calls only. GetItem cannot look
+        # an auction up by it; the seller's active list can, and that is how a
+        # lost auction is found (find_recent_by_sku). The store sync reads it
+        # off GetItem as well, so a lost auction comes home to its draft there
+        # instead of importing as a second card.
+        parts.append(f"<SKU>{_esc(idempotency_key[:50])}</SKU>")
         if not is_auction:
-            parts.append(f"<SKU>{_esc(idempotency_key[:50])}</SKU>")
             parts.append("<InventoryTrackingMethod>SKU"
                          "</InventoryTrackingMethod>")
         parts.append(f"<UUID>{_esc(_uuid_form(idempotency_key))}</UUID>")

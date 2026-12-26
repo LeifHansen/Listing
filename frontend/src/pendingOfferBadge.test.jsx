@@ -46,7 +46,11 @@ function server(listings, metrics) {
   return (url) => {
     const path = String(url);
     if (path.startsWith("/api/ebay/listing-metrics")) {
-      return json({ metrics, traffic_ok: true, needs_reconnect: false });
+      // A copy, for the same reason as the listings below: a real answer is
+      // a new object every time, and handing back the one the store already
+      // holds would make an unchanged read and a changed one look the same.
+      return json({ metrics: structuredClone(metrics), traffic_ok: true,
+                    needs_reconnect: false });
     }
     if (path.startsWith("/api/listings")) {
       // A fresh array each time, as a real response is: the app holds the

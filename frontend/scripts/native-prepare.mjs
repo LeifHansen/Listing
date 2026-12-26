@@ -33,6 +33,10 @@
 //   THRYFT_ANDROID_KEYSTORE    upload keystore for --bundle (unsigned without)
 //   THRYFT_ANDROID_KEYSTORE_PASSWORD, THRYFT_ANDROID_KEY_ALIAS (default
 //   "upload"), THRYFT_ANDROID_KEY_PASSWORD (default: the keystore password)
+//   THRYFT_NATIVE_PURCHASES    "1" builds a binary that may offer token
+//                              purchases (VITE_NATIVE_PURCHASES=1 in the
+//                              bundle). Anything else, or unset, builds one
+//                              that offers none -- see bundleEnv().
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -57,6 +61,16 @@ const ASSETS_CLI = "@capacitor/assets@3.0.5";
 const ICON_BG = "#101a2e";
 const SPLASH_BG = "#f8f3e7";
 const SPLASH_BG_DARK = "#101a2e";
+
+// The app's own URL scheme. A marketplace sign-in runs in the system browser
+// and comes back to the app through a link in it,
+// com.thryftshop.app://connect?result=<note>, which the server's callback
+// writes (backend/services/connect_result.py; its APP_URL_SCHEME must match).
+// The reverse-DNS form of the app id, so no other app has a reason to claim
+// it -- and nothing in the link is of use to one that does: the note is
+// redeemed with the signed-in app's own token.
+export const URL_SCHEME = "com.thryftshop.app";
+export const CONNECT_HOST = "connect";
 
 // ---------------------------------------------------------------------------
 // iOS
@@ -97,6 +111,54 @@ export function setPlistValue(xml, key, value) {
   const close = xml.lastIndexOf("</dict>");
   if (close < 0) throw new Error("Info.plist has no root <dict>");
   return `${xml.slice(0, close)}\t<key>${key}</key>\n\t${element}\n${xml.slice(close)}`;
+}
+
+// The [start, end) of the <array> that is the value of a top-level plist
+// key, nested arrays included, or null when the key is absent.
+function arrayValue(xml, key) {
+  const found = new RegExp(`<key>${key}</key>\\s*<array>`).exec(xml);
+  if (!found) return null;
+  const start = found.index + found[0].length - "<array>".length;
+  const tags = /<array>|<\/array>|<array\s*\/>/g;
+  tags.lastIndex = start;
+  let depth = 0;
+  for (let tag; (tag = tags.exec(xml));) {
+    if (tag[0] === "<array>") depth += 1;
+    else if (tag[0] === "</array>") depth -= 1;
+    if (depth === 0) return [start, tag.index + tag[0].length];
+  }
+  throw new Error(`Info.plist: ${key} is not a closed <array>`);
+}
+
+// Register the app's URL scheme (CFBundleURLTypes) so iOS hands
+// <scheme>://... links to the app. Adds one entry, or nothing when the
+// scheme is already registered; other entries are left as they are.
+export function setUrlScheme(xml, scheme) {
+  if (!/^[a-z][a-z0-9+.-]*$/.test(scheme)) throw new Error(`"${scheme}" is not a URL scheme`);
+  const entry = [
+    "\t\t<dict>",
+    "\t\t\t<key>CFBundleURLName</key>",
+    `\t\t\t<string>${scheme}</string>`,
+    "\t\t\t<key>CFBundleURLSchemes</key>",
+    "\t\t\t<array>",
+    `\t\t\t\t<string>${scheme}</string>`,
+    "\t\t\t</array>",
+    "\t\t</dict>",
+  ].join("\n");
+  const empty = /<key>CFBundleURLTypes<\/key>\s*<array\s*\/>/;
+  if (empty.test(xml)) {
+    return xml.replace(empty, `<key>CFBundleURLTypes</key>\n\t<array>\n${entry}\n\t</array>`);
+  }
+  const types = arrayValue(xml, "CFBundleURLTypes");
+  if (types) {
+    const [start, end] = types;
+    if (xml.slice(start, end).includes(`<string>${scheme}</string>`)) return xml;
+    const at = start + "<array>".length;
+    return `${xml.slice(0, at)}\n${entry}${xml.slice(at)}`;
+  }
+  const close = xml.lastIndexOf("</dict>");
+  if (close < 0) throw new Error("Info.plist has no root <dict>");
+  return `${xml.slice(0, close)}\t<key>CFBundleURLTypes</key>\n\t<array>\n${entry}\n\t</array>\n${xml.slice(close)}`;
 }
 
 // What the app collects, for App Store Connect's privacy report. Every item
@@ -257,7 +319,14 @@ export function buildNumber(now = Date.now()) {
 // app nothing can reach a file the bundle does not reference, so it is only
 // download size. The brand master (1254x1254, 574 KB) was more than a quarter
 // of the whole 2 MB bundle -- more than the app's own JavaScript.
-export const NOT_IN_THE_APP = ["thryft-shop-logo-final.png"];
+//
+// The three legal pages (about, privacy policy, terms) are the server's: the
+// app opens them there (components/ui/SiteLink.jsx), so the copies the web
+// build carries are never loaded inside the app -- and a stale one would be a
+// second, unreviewed version of the policy inside the binary.
+export const NOT_IN_THE_APP = [
+  "thryft-shop-logo-final.png", "about.html", "privacy-policy.html", "terms.html",
+];
 
 /** Remove NOT_IN_THE_APP from a built bundle; returns the bytes saved. A file
     that is not there is not an error (it may have been deleted from public/). */
@@ -278,6 +347,108 @@ function run(cmd, args, opts = {}) {
   execFileSync(cmd, args, { cwd: ROOT, stdio: "inherit", ...opts });
 }
 
+// Let Android hand <scheme>://<host> links to the app: a VIEW intent filter
+// on the activity that launches it (Capacitor's MainActivity, singleTask, so
+// the link brings the running app forward instead of starting a second one).
+// Added once; the launcher filter and everything else are left alone.
+export function addDeepLinkFilter(manifest, { scheme, host }) {
+  if (!/^[a-z][a-z0-9+.-]*$/.test(scheme)) throw new Error(`"${scheme}" is not a URL scheme`);
+  if (!/^[a-z0-9.-]+$/.test(host)) throw new Error(`"${host}" is not a host`);
+  const activities = [...manifest.matchAll(/<activity\b[\s\S]*?<\/activity>/g)];
+  const main = activities.find((a) => a[0].includes("android.intent.action.MAIN")
+    && a[0].includes("android.intent.category.LAUNCHER"));
+  if (!main) throw new Error("AndroidManifest.xml has no launcher activity (is this Capacitor's template?)");
+  const data = `<data android:scheme="${scheme}" android:host="${host}" />`;
+  if (main[0].includes(data)) return manifest;
+  const filter = [
+    "            <intent-filter>",
+    '                <action android:name="android.intent.action.VIEW" />',
+    '                <category android:name="android.intent.category.DEFAULT" />',
+    '                <category android:name="android.intent.category.BROWSABLE" />',
+    `                ${data}`,
+    "            </intent-filter>",
+    "",
+    "",
+  ].join("\n");
+  const close = main.index + main[0].lastIndexOf("</activity>");
+  // Indented like the template's own filter, ahead of the activity's close.
+  const lineStart = manifest.lastIndexOf("\n", close) + 1;
+  return `${manifest.slice(0, lineStart)}${filter}${manifest.slice(lineStart)}`;
+}
+
+// Android backs an app up to the seller's Google account, and copies it to a
+// new phone, unless told not to -- the template says allowBackup="true". For
+// this app that is the signed-in session (secure storage's encrypted token,
+// which falls back to plain text where the Keystore will not open), the
+// webview's own storage, and every photo the camera took for a listing.
+// None of it belongs in a backup: the session is not worth restoring (the
+// key that decrypts it stays on the old phone) and the rest is the server's.
+// So backup is off (Android 11 and before) and both of Android 12+'s routes,
+// cloud backup and device-to-device transfer, exclude every domain.
+export const DATA_EXTRACTION_RULES = `<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/native-prepare.mjs: nothing of this app is backed up
+     or carried to a new phone. The seller signs in again; their listings and
+     photos are on the server. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+    </device-transfer>
+</data-extraction-rules>
+`;
+
+/** The manifest with backup switched off and the extraction rules named on
+    <application>. Idempotent; refuses a manifest with no <application>. */
+export function disableBackup(manifest) {
+  const app = manifest.match(/<application\b[^>]*>/);
+  if (!app) throw new Error("AndroidManifest.xml has no <application> (is this Capacitor's template?)");
+  let tag = app[0];
+  const set = (attr, value) => {
+    const re = new RegExp(`\\s${attr.replace(":", "\\:")}="[^"]*"`);
+    tag = re.test(tag)
+      ? tag.replace(re, ` ${attr}="${value}"`)
+      : tag.replace(/<application\b/, `<application\n        ${attr}="${value}"`);
+  };
+  set("android:allowBackup", "false");
+  set("android:dataExtractionRules", "@xml/data_extraction_rules");
+  return manifest.replace(app[0], tag);
+}
+
+// The environment the web bundle is built with. Purchases are off unless
+// THIS build was asked for them: THRYFT_NATIVE_PURCHASES=1 sets
+// VITE_NATIVE_PURCHASES=1, which lib/platform.js tokenPurchasesAllowed reads
+// (and the older Android flag beside it, which it also still honours). A
+// purchase flag that merely happens to be in
+// the build machine's environment is overridden, never passed on: the whole
+// environment used to go into the build, so one stray
+// VITE_ANDROID_EXTERNAL_PURCHASES=1 switched purchases on in a store binary.
+// Both flags are always set, "" for off, never left out: Vite reads .env
+// files as well (.env.local is gitignored, so one can sit unseen on a release
+// machine), and only a key the environment has outranks them.
+export function bundleEnv(env, { platform, apiBase, sha }) {
+  const out = { ...env };
+  const purchases = (env.THRYFT_NATIVE_PURCHASES || "").trim() === "1";
+  out.VITE_NATIVE_PURCHASES = purchases ? "1" : "";
+  out.VITE_ANDROID_EXTERNAL_PURCHASES = purchases && platform === "android" ? "1" : "";
+  const dropped = ["VITE_NATIVE_PURCHASES", "VITE_ANDROID_EXTERNAL_PURCHASES"]
+    .filter((name) => name in env && env[name] !== out[name]);
+  // VITE_NATIVE compiles the browser's background-remover (onnxruntime-web,
+  // ~29 MB of WebAssembly) out of the app: the app has its own on-device
+  // engine in the native plugin (frontend/native/thryft-cutout).
+  Object.assign(out, { VITE_API_BASE: apiBase, VITE_NATIVE: "1", VITE_BUILD_SHA: sha });
+  return { env: out, purchases, dropped };
+}
+
 function edit(file, fn) {
   const before = readFileSync(file, "utf8");
   const after = fn(before);
@@ -294,8 +465,8 @@ function gitSha() {
 
 function prepareIos({ version, build }) {
   const plist = path.join(ROOT, "ios/App/App/Info.plist");
-  edit(plist, (xml) => Object.entries(IOS_PLIST)
-    .reduce((acc, [key, value]) => setPlistValue(acc, key, value), xml));
+  edit(plist, (xml) => setUrlScheme(Object.entries(IOS_PLIST)
+    .reduce((acc, [key, value]) => setPlistValue(acc, key, value), xml), URL_SCHEME));
 
   writeFileSync(path.join(ROOT, "ios/App/App/PrivacyInfo.xcprivacy"), privacyManifest());
   const pbx = path.join(ROOT, "ios/App/App.xcodeproj/project.pbxproj");
@@ -308,6 +479,7 @@ function prepareIos({ version, build }) {
 
   console.log(`
 ==> iOS project ready: version ${version} (${build}).
+    Opens links: ${URL_SCHEME}://${CONNECT_HOST}
     npx cap open ios
     ${process.env.THRYFT_APPLE_TEAM_ID ? "" : "Signing & Capabilities → pick your Team (or set THRYFT_APPLE_TEAM_ID),\n    "}destination "Any iOS Device (arm64)" → Product → Archive → Distribute App.`);
 }
@@ -338,6 +510,13 @@ function bundleAndroid() {
 
 function prepareAndroid({ version, build }, { bundle }) {
   edit(path.join(ROOT, "android/app/build.gradle"), (g) => configureGradle(g, { version, build }));
+  edit(path.join(ROOT, "android/app/src/main/AndroidManifest.xml"),
+    (xml) => disableBackup(addDeepLinkFilter(xml, { scheme: URL_SCHEME, host: CONNECT_HOST })));
+  console.log(`==> Opens links: ${URL_SCHEME}://${CONNECT_HOST}`);
+  const rules = path.join(ROOT, "android/app/src/main/res/xml/data_extraction_rules.xml");
+  mkdirSync(path.dirname(rules), { recursive: true });
+  writeFileSync(rules, DATA_EXTRACTION_RULES);
+  console.log("==> Backup off: nothing is backed up or moved to a new phone");
   if (bundle) {
     bundleAndroid();
   } else {
@@ -377,14 +556,14 @@ function main(argv) {
   if (!/^\d+$/.test(build)) throw new Error(`build number "${build}" is not a whole number`);
 
   const apiBase = process.env.THRYFT_API_BASE || DEFAULT_API_BASE;
+  const { env, purchases, dropped } = bundleEnv(process.env, {
+    platform, apiBase, sha: process.env.VITE_BUILD_SHA || gitSha() });
+  for (const name of dropped) {
+    console.log(`==> Ignoring ${name} from the environment: purchases come from THRYFT_NATIVE_PURCHASES alone`);
+  }
   console.log(`==> Building the web bundle (API at ${apiBase})`);
-  run("npm", ["run", "build"], {
-    // VITE_NATIVE compiles the browser's background-remover (onnxruntime-web,
-    // ~29 MB of WebAssembly) out of the app: the app has its own on-device
-    // engine in the native plugin (frontend/native/thryft-cutout).
-    env: { ...process.env, VITE_API_BASE: apiBase, VITE_NATIVE: "1",
-           VITE_BUILD_SHA: process.env.VITE_BUILD_SHA || gitSha() },
-  });
+  console.log(`==> Purchases in this build: ${purchases ? "ON (THRYFT_NATIVE_PURCHASES=1)" : "off"}`);
+  run("npm", ["run", "build"], { env });
 
   const saved = pruneBundle(path.join(ROOT, "dist"));
   if (saved) console.log(`==> Left ${Math.round(saved / 1024)} KB the app never loads out of the bundle`);

@@ -1,0 +1,7761 @@
+# eBay Listing API (GraphQL) schema, CUT DOWN for tests. Not served, not
+# imported by the app: backend/tests/test_listing_api_client_schema.py
+# validates every document and variable set services/ebay_listing_api.py can
+# send against it.
+#
+# Source: https://developer.ebay.com/develop/api/spec/listing.graphqls
+#         (eBay's published schema), downloaded 2026-12-21.
+# Cut:    the Query and Mutation types keep only the fields the client calls
+#         (createListing, updateListing, endListing, sellerListings,
+#         sellerListingSearch, sellerNegotiationHistory, orders), every type
+#         those reach is kept whole, and so is every object type
+#         implementing a kept interface (an answer names one of them). Descriptions are removed. Nothing else is
+#         changed, so the @authorize scopes below are eBay's own.
+#
+# To refresh: download the source again and cut it the same way. A field
+# eBay renames or removes then fails the schema test, which is the point.
+
+schema {
+  query: Query
+  mutation: Mutation
+}
+
+directive @authorize(scopes: [String!]!) on OBJECT | FIELD_DEFINITION
+
+type ActiveBidMetadata implements BidMetadata {
+  isAutomaticBid: Boolean!
+  isHighestBid: Boolean!
+  placedAt: DateTime!
+}
+
+type Address implements ReturnAddress & ProfileAddress & ShippingZone {
+  addressContact: AddressContact
+  addressId: ID
+  addressLine1: String
+  addressLine2: String
+  city: String
+  countryCode: CountryAlpha2Code
+  county: String
+  postalCode: String
+  stateOrProvince: String
+}
+
+type AddressContact {
+  name: String!
+  phone: Phone
+}
+
+type AddToWatchListFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failedItems: [WatchListAddFailure!]!
+  watchListCount: Int!
+  watchListMaximum: Int!
+}
+
+type AddToWatchListPartialFailure implements BusinessError {
+  addedItems: [Item!]!
+  errorCode: String!
+  errorMessage: String!
+  failedItems: [WatchListAddFailure!]!
+  watchListCount: Int!
+  watchListMaximum: Int!
+}
+
+type Amount {
+  currency: CurrencyAlpha3Code
+  value: Decimal!
+}
+
+type AmountSet {
+  exchangeScenario(scenario: ExchangeAmountScenario!): ExchangeScenarioResult
+  exchangeScenarioByName(scenario: String!): ExchangeScenarioResult
+  original: Amount!
+}
+
+type ApplePay implements PaymentMethodType {
+  code: ID!
+  descriptiveName: String!
+  displayName: String!
+}
+
+type ApproveContractCancellationAction implements ContractCancellationAction {
+  code: String!
+  displayText: String!
+}
+
+type ApproveReturnAction implements ReturnAction {
+  code: String!
+  displayText: String!
+}
+
+type ApproveReturnInputValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  violations: [ApproveReturnInputViolation!]!
+}
+
+interface ApproveReturnInputViolation {
+  code: String!
+  displayMessage: String!
+}
+
+type ArrivedLate implements ReturnReason {
+  code: String!
+  displayText: String!
+}
+
+type AttachReturnShipmentLabelInputValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  violations: [AttachReturnShipmentLabelInputViolation!]!
+}
+
+interface AttachReturnShipmentLabelInputViolation {
+  code: String!
+  displayMessage: String!
+}
+
+type AuctionDataSummary {
+  bidStatistics: BidStatistics!
+  bidderAuctionDetails: BidderAuctionDetails!
+  biddingEndedAt: DateTime
+  endAtOrAfter: DateTime!
+  extendedBiddingEligible: Boolean!
+  itemId: ID!
+  leadingBid: BidRecord
+  reservePriceMet: Boolean
+}
+
+type AuthenticityVerificationAddOnService {
+  serviceCost: AmountSet
+  verificationState: AuthenticityVerificationState
+}
+
+type AuthenticityVerificationFailed implements Labeled {
+  label: String!
+}
+
+type AuthenticityVerificationPassed implements Labeled {
+  hasException: Boolean!
+  hasPartialFailure: Boolean!
+  label: String!
+}
+
+union AuthenticityVerificationState = AuthenticityVerificationFailed | AuthenticityVerificationPassed
+
+type AutoPaymentCompleted implements Labeled {
+  label: String!
+}
+
+type AutoPaymentFailed implements Labeled {
+  label: String!
+}
+
+type AutoPaymentScheduled implements Labeled {
+  label: String!
+}
+
+type AutoPaymentScheduleDetails {
+  autoPaymentRequired: Boolean!
+  autoPaymentState: AutoPaymentState!
+  delayReason: ID
+  processingScheduledAt: DateTime!
+}
+
+union AutoPaymentState = AutoPaymentCompleted | AutoPaymentFailed | AutoPaymentScheduled
+
+type AvailableReturnActions {
+  respondByAction: ReturnRespondByAction
+  secondaryActions: [ReturnAction!]
+}
+
+type AwaitingReturnFulfillmentDetails implements ReturnFulfillmentStatus {
+  actionDueFrom: PostPurchaseActorRole!
+  code: String!
+  displayText: String!
+}
+
+type AwaitingReturnFulfillmentInitiation implements ReturnFulfillmentStatus {
+  actionDueFrom: PostPurchaseActorRole!
+  code: String!
+  displayText: String!
+}
+
+type BestOfferTerms {
+  acceptBestOffer: Boolean
+  autoAcceptThresholdAmount: ConvertedAmount
+  autoDeclineThresholdAmount: ConvertedAmount
+}
+
+type BidderAuctionDetails {
+  maxBid: ConvertedAmount
+  minimumQualifyingBidForMaxBid: ConvertedAmount!
+  userBiddingStatus: BidStatus
+  userPowerBids: [ConvertedAmount!]!
+}
+
+interface BidMetadata {
+  placedAt: DateTime!
+}
+
+type BidRecord {
+  bidAmount: ConvertedAmount!
+  bidMetadata: BidMetadata!
+  bidder: User!
+  buyerBiddingSummary: BuyerBiddingSummary!
+}
+
+type BidStatistics {
+  userSubmittedBidCount: Int!
+}
+
+enum BidStatus {
+  OUTBID
+  WINNING
+}
+
+scalar BigIntAsString
+
+type BulkUpdateInventoryFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [UpdateInventoryFailure!]!
+}
+
+type BulkUpdateInventoryPartialFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [UpdateInventoryFailure!]!
+  successes: [UpdateInventorySuccess!]!
+}
+
+type BulkUpdateItemCommitmentTagsCompleteFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [UpdateItemCommitmentError!]!
+}
+
+type BulkUpdateItemCommitmentTagsPartialFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [UpdateItemCommitmentError!]!
+  updatedItemCommitments: [ItemCommitment!]!
+}
+
+type BulkUpdateOrderTagsCompleteFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [UpdateOrderError!]!
+}
+
+type BulkUpdateOrderTagsPartialFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [UpdateOrderError!]!
+  updatedOrders: [Order!]!
+}
+
+type BulkUpdatePurchaseQuotesCompleteFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [UpdatePurchaseQuoteError!]!
+}
+
+type BulkUpdatePurchaseQuotesPartialFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [UpdatePurchaseQuoteError!]!
+  updatedPurchaseQuotes: [PurchaseQuote!]!
+}
+
+type BusinessEntityAddress {
+  addressLine1: String
+  addressLine2: String
+  city: String
+  country: CountryAlpha2Code
+  postalCode: String
+  stateOrProvince: String
+}
+
+type BusinessEntityContact {
+  contactUrl: HttpOrHttpsUrl
+  email: String
+  phone: String
+}
+
+interface BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+type BusinessIdentityProfile {
+  businessEmail: String
+  businessName: String
+  businessPrimaryPhone: Phone
+  businessProfileAddress: ProfileAddress
+}
+
+type BusinessPolicy {
+  businessPolicyId: ID!
+  description: String
+  marketplace: BusinessPolicyMarketplace
+  name: String
+  policyDetails: PolicyDetails
+}
+
+enum BusinessPolicyMarketplace {
+  EBAY_AT
+  EBAY_AU
+  EBAY_BE
+  EBAY_BEFR
+  EBAY_CA
+  EBAY_CAFR
+  EBAY_CH
+  EBAY_DE
+  EBAY_ES
+  EBAY_FR
+  EBAY_GB
+  EBAY_HK
+  EBAY_IE
+  EBAY_IT
+  EBAY_MY
+  EBAY_NL
+  EBAY_PH
+  EBAY_PL
+  EBAY_SG
+  EBAY_US
+  EBAY_US_MOTORS
+}
+
+type BusinessPolicyMotorVehicleDepositDetails {
+  daysToMakeFullPayment: Int
+  depositAmount: ConvertedAmount
+  hoursToDeposit: Int
+}
+
+type BusinessPolicyShippingServiceDetails {
+  additionalUnitShippingCost: ConvertedAmount
+  includedShipToLocations: [ShippingLocation!]
+  packageHandlingCost: ConvertedAmount
+  rank: Int
+  shippingCost: ConvertedAmount
+  shippingServiceOptionCode: ID
+}
+
+type BusinessStakeholder {
+  firstName: String @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.name.readonly"])
+  lastName: String @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.name.readonly"])
+  middleName: String @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.name.readonly"])
+}
+
+type BuyerBidDetailsOnItem {
+  bidCount: Int!
+  category: Category!
+  mostRecentBidAt: DateTime!
+}
+
+type BuyerBiddingSummary {
+  bidsWithSellerPercentage: Percentage!
+  itemBids: [BuyerBidDetailsOnItem!]!
+  retractedBidCount: Int!
+  totalBidCount: Int!
+  uniqueListingCategoryBidCount: Int!
+  uniqueSellerBidCount: Int!
+}
+
+type BuyerConfirmedDelivery implements PostPurchaseCaseReferralReason {
+  code: String!
+  displayText: String!
+}
+
+type BuyerOfferLimitReached implements OfferBusinessRuleViolation {
+  restrictionExpiresAt: DateTime
+  ruleDescription: String!
+}
+
+type BuyerPaymentAccount implements FundAccount {
+  domain: ID!
+  identifier: ID!
+  user: User
+}
+
+type BuyerRefundBreakdown implements RefundBreakdown {
+  netRefundAmount: AmountSet!
+  refundPriceLines: [PriceLineRollup!]!
+  totalRefundAmount: AmountSet!
+  totalWithholdingAmount: AmountSet
+  withholdings: [RefundWithholding!]
+}
+
+type BuyerRefundDistribution implements PayeeRefundDistribution {
+  distributionExecutions: [RefundDistributionExecution!]
+  distributionState: RefundDistributionState!
+}
+
+type BuyerRefundEstimateBreakdown implements RefundEstimateBreakdown {
+  estimatedWithholdings: [RefundWithholding!]!
+  netEstimatedRefundAmount: AmountSet!
+  refundPriceLines: [PriceLineRollup!]!
+  totalEstimatedRefundAmount: AmountSet!
+  totalEstimatedWithholdingAmount: AmountSet
+}
+
+type BuyerRefundRecoveryBreakdown {
+  netRecoveryAmount: AmountSet!
+  recoveryPriceLines: [PriceLineRollup!]!
+  totalRecoveryAmount: AmountSet!
+}
+
+type BuyerRequestedCancellation implements ContractCancellationReason {
+  code: String!
+  displayText: String!
+}
+
+type BuyerRestrictions {
+  disableBuyerRestrictions: Boolean
+  quantityLimitPerBuyer: Int
+}
+
+type CancellationAdjustment implements OrderAdjustment {
+  adjustmentId: ID!
+  cancellation: OrderCancellation!
+  createdAt: DateTime!
+  state: OrderAdjustmentState!
+  updatedAt: DateTime!
+}
+
+type CancellationConflictWithDispute implements OrderLineItemCancellationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderLineItemIds: [ID!]!
+}
+
+type CancellationConflictWithFulfillment implements OrderLineItemCancellationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderLineItemIds: [ID!]!
+}
+
+type CancellationConflictWithInquiry implements OrderLineItemCancellationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderLineItemIds: [ID!]!
+}
+
+type CancellationConflictWithPaymentIssue implements OrderLineItemCancellationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderLineItemIds: [ID!]!
+}
+
+type CancellationConflictWithRefund implements OrderLineItemCancellationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderLineItemIds: [ID!]!
+}
+
+type CancellationConflictWithReturn implements OrderLineItemCancellationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderLineItemIds: [ID!]!
+}
+
+type CancellationItemCommitmentIneligible implements ItemCommitmentCancellationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  itemCommitmentId: ID!
+}
+
+type CancellationOrderIneligible implements OrderCancellationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderId: ID!
+}
+
+type CancellationPurchaseQuoteIneligible implements PurchaseQuoteCancellationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  purchaseQuoteId: ID!
+}
+
+type CancellationShippedDateConstraint {
+  fromDate: DateTime!
+  toDate: DateTime!
+}
+
+type CancellationShippedDateViolation implements DeclineCancellationViolation {
+  code: String!
+  constraint: CancellationShippedDateConstraint!
+  displayMessage: String!
+}
+
+type CancellationShippingCarrierCodeConstraint {
+  characterLimit: InputTextLengthRange!
+}
+
+type CancellationShippingCarrierCodeViolation implements DeclineCancellationViolation {
+  code: String!
+  constraint: CancellationShippingCarrierCodeConstraint!
+  containsInvalidCharacters: Boolean!
+  displayMessage: String!
+  exceededLength: Boolean!
+}
+
+type CancellationTrackingNumberConstraint {
+  characterLimit: InputTextLengthRange!
+}
+
+type CancellationTrackingNumberViolation implements DeclineCancellationViolation {
+  code: String!
+  constraint: CancellationTrackingNumberConstraint!
+  containsInvalidCharacters: Boolean!
+  displayMessage: String!
+  exceededLength: Boolean!
+}
+
+type CancelledBidMetadata implements BidMetadata {
+  cancelledAt: DateTime!
+  placedAt: DateTime!
+  reason: String!
+}
+
+type Category {
+  ancestors: [Category!]!
+  categoryId: ID!
+  level: Int!
+  name: String!
+  id: ID! @deprecated(reason: "Use 'categoryId' field instead")
+  children: [Category!]!
+  leafCategory: Boolean!
+  parent: Category
+}
+
+type Charity {
+  charityOrganization: CharityOrganization
+  donationPercentage: Int
+}
+
+type CharityAffiliation {
+  charityOrganization: CharityOrganization!
+}
+
+type CharityOrganization {
+  charityOrganizationId: ID! @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/sell.listing.read"])
+  logoImageUrl: HttpOrHttpsUrl! @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/sell.listing.read"])
+  missionStatement: String! @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/sell.listing.read"])
+  name: String! @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/sell.listing.read"])
+  status: CharityStatus! @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/sell.listing.read"])
+}
+
+enum CharityStatus {
+  ACTIVE
+  INACTIVE
+  NO_LONGER_ACTIVE
+}
+
+type CommitmentAdultVerificationRequiredViolation implements CommitmentBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+interface CommitmentBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type CommitmentBuyerAccountPolicyViolation implements CommitmentBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type CommitmentBuyerAccountRestrictionViolation implements CommitmentBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type CommitmentBuyerBlockedBySellerViolation implements CommitmentBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type CommitmentBuyerEligibilityViolation implements CommitmentBusinessRuleViolation {
+  policyViolationMessage: String
+  redirectUrl: String
+  ruleDescription: String!
+}
+
+type CommitmentBuyerItemCountLimitViolation implements CommitmentBusinessRuleViolation {
+  maxItemsAllowed: Int!
+  ruleDescription: String!
+}
+
+type CommitmentBuyerLowFeedbackScoreViolation implements CommitmentBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type CommitmentBuyerUpiStrikeViolation implements CommitmentBusinessRuleViolation {
+  durationInDays: Int!
+  maxAllowedStrikes: Int!
+  ruleDescription: String!
+  strikeCount: Int!
+}
+
+type CommitmentBuyerValidationViolation implements CommitmentBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type CommitmentDailyDealItemLimitReachedViolation implements CommitmentBusinessRuleViolation {
+  alreadyBoughtQuantity: Int!
+  maxItemsAllowed: Int!
+  requestedQuantity: Int!
+  ruleDescription: String!
+}
+
+type CommitmentDefaultBusinessRuleViolation implements CommitmentBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type CommitmentHoldByResolutionViolation implements CommitmentBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type CommitmentItemNotEligibleViolation implements CommitmentBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type CommitmentItemSalePendingViolation implements CommitmentBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type CommitmentPriceMismatchViolation implements CommitmentBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type CommitmentPrivacyUserAgreementNotAcceptedViolation implements CommitmentBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type CommitmentPrivateSaleViolation implements CommitmentBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type CommitmentSaleHasEndedViolation implements CommitmentBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type CommitmentSelfPurchaseViolation implements CommitmentBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type CommitmentSellerStoreOnVacationViolation implements CommitmentBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type CommitmentShipToLocationExclusionViolation implements CommitmentBusinessRuleViolation {
+  buyerShipToCountry: String!
+  ruleDescription: String!
+}
+
+type CommitToPurchaseBusinessRulesViolated implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  violations: [CommitmentBusinessRuleViolation!]!
+}
+
+type ConditionDescriptor {
+  acceptsFreeText: Boolean!
+  category: Category!
+  conditionDescriptorId: ID!
+  conditionDescriptorValues: [ConditionDescriptorValue!]!
+  displayName: String!
+  maximumLength: Int
+  multipleValuesSupported: Boolean!
+  parentDescriptor: ConditionDescriptor
+  required: Boolean!
+}
+
+type ConditionDescriptorValue {
+  category: Category!
+  conditionDescriptorValueId: ID!
+  displayName: String!
+}
+
+type ConfirmedDelivery implements PostPurchaseCaseReferralReason {
+  code: String!
+  displayText: String!
+}
+
+enum ContinentCode {
+  AFRICA
+  ASIA
+  EUROPE
+  NORTH_AMERICA
+  SOUTH_AMERICA
+}
+
+type ContractCancelCompleted implements Labeled {
+  completedAt: DateTime!
+  label: String!
+  refundOutcome: String
+}
+
+interface ContractCancellation {
+  buyer: User!
+  buyerAvailableActions: ContractCancellationActions
+  cancellationId: ID!
+  closedAt: DateTime
+  lineItems: [ContractCancellationLineItem!]!
+  reason: ContractCancellationReason!
+  refunds: [Refund!]
+  requestedAt: DateTime!
+  requester: PostPurchaseActorRole!
+  requesterNote: String
+  seller: User!
+  sellerAvailableActions: ContractCancellationActions
+  status: ContractCancellationStatus!
+}
+
+interface ContractCancellationAction {
+  code: String!
+  displayText: String!
+}
+
+type ContractCancellationActionNotPermittedError implements BusinessError {
+  availableActions: [ContractCancellationAction!]
+  errorCode: String!
+  errorMessage: String!
+}
+
+type ContractCancellationActions {
+  primaryActions: [ContractCancellationAction!]!
+  responseDueAt: DateTime!
+}
+
+type ContractCancellationAwaitingActionFromSeller implements ContractCancellationStatus {
+  code: String!
+  displayText: String!
+}
+
+type ContractCancellationCompleted implements ContractCancellationStatus {
+  code: String!
+  displayText: String!
+}
+
+type ContractCancellationDeclined implements ContractCancellationStatus {
+  code: String!
+  displayText: String!
+}
+
+type ContractCancellationInvalidDateRangeError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+type ContractCancellationInvalidPageSizeError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  maxAllowedPageSize: Int!
+}
+
+type ContractCancellationInvalidSearchInputError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+union ContractCancellationItemReference = Item
+
+interface ContractCancellationLineItem {
+  cancellationLineItemId: ID!
+  cancelledQuantity: Int
+  item: ContractCancellationItemReference
+  listingRestockTasks: [PostPurchaseListingRestockTask!]
+  requestedQuantity: Int!
+}
+
+type ContractCancellationNotFoundError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  requestedContractCancellationId: ID!
+}
+
+type ContractCancellationPending implements ContractCancellationStatus {
+  code: String!
+  displayText: String!
+}
+
+interface ContractCancellationReason {
+  code: String!
+  displayText: String!
+}
+
+interface ContractCancellationStatus {
+  code: String!
+  displayText: String!
+}
+
+type ContractCancelPending implements Labeled {
+  label: String!
+  startedAt: DateTime!
+}
+
+type ContractCancelRejected implements Labeled {
+  label: String!
+  reason: String
+  rejectedAt: DateTime
+}
+
+type ContractCancelRequested implements Labeled {
+  label: String!
+  requestedAt: DateTime
+}
+
+union ContractCancelState = ContractCancelCompleted | ContractCancelPending | ContractCancelRejected | ContractCancelRequested
+
+type ContractFullyRefunded implements Labeled {
+  label: String!
+  refundedAt: DateTime!
+}
+
+type ContractListingItem {
+  item: Item!
+  itemSku: ItemSku
+  purchaseFlow: PurchaseFlowType
+  quantity: Int!
+}
+
+type ContractPartiallyRefunded implements Labeled {
+  label: String!
+  lineItemReferences: [LineItemReference!]
+}
+
+type ContractPlacedByMistakeCancellation implements ContractCancellationReason {
+  code: String!
+  displayText: String!
+}
+
+union ContractRefundState = ContractFullyRefunded | ContractPartiallyRefunded
+
+type ContractReturnApproved implements Labeled {
+  approvedAt: DateTime!
+  label: String!
+}
+
+type ContractReturnClosed implements Labeled {
+  closedAt: DateTime!
+  itemAccepted: Boolean
+  itemReturned: Boolean!
+  label: String!
+  refundIssued: Boolean!
+}
+
+type ContractReturnEscalated implements Labeled {
+  escalatedAt: DateTime!
+  label: String!
+  pendingParty: EscalationPendingParty!
+}
+
+type ContractReturnInTransit implements Labeled {
+  deliveredAt: DateTime
+  inspected: Boolean
+  label: String!
+  shippedAt: DateTime!
+}
+
+type ContractReturnRejected implements Labeled {
+  label: String!
+  reason: String
+  rejectedAt: DateTime!
+}
+
+type ContractReturnRequested implements Labeled {
+  label: String!
+  requestedAt: DateTime!
+}
+
+union ContractReturnState = ContractReturnApproved | ContractReturnClosed | ContractReturnEscalated | ContractReturnInTransit | ContractReturnRejected | ContractReturnRequested
+
+type ConvertedAmount {
+  converted: Amount
+  original: Amount
+}
+
+type Counterfeit implements ReturnReason {
+  code: String!
+  displayText: String!
+}
+
+type CounterOfferLessThanAutoDeclinePrice implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type CounterOfferNotEnabled implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+enum CountryAlpha2Code {
+  AD
+  AE
+  AF
+  AG
+  AI
+  AL
+  AM
+  AO
+  AQ
+  AR
+  AS
+  AT
+  AU
+  AW
+  AX
+  AZ
+  BA
+  BB
+  BD
+  BE
+  BF
+  BG
+  BH
+  BI
+  BJ
+  BL
+  BM
+  BN
+  BO
+  BQ
+  BR
+  BS
+  BT
+  BV
+  BW
+  BY
+  BZ
+  CA
+  CC
+  CD
+  CF
+  CG
+  CH
+  CI
+  CK
+  CL
+  CM
+  CN
+  CO
+  CR
+  CV
+  CW
+  CX
+  CY
+  CZ
+  DE
+  DJ
+  DK
+  DM
+  DO
+  DZ
+  EC
+  EE
+  EG
+  EH
+  ER
+  ES
+  ET
+  FI
+  FJ
+  FK
+  FM
+  FO
+  FR
+  GA
+  GB
+  GD
+  GE
+  GF
+  GG
+  GH
+  GI
+  GL
+  GM
+  GN
+  GP
+  GQ
+  GR
+  GS
+  GT
+  GU
+  GW
+  GY
+  HK
+  HM
+  HN
+  HR
+  HT
+  HU
+  ID
+  IE
+  IL
+  IM
+  IN
+  IO
+  IQ
+  IS
+  IT
+  JE
+  JM
+  JO
+  JP
+  KE
+  KG
+  KH
+  KI
+  KM
+  KN
+  KR
+  KW
+  KY
+  KZ
+  LA
+  LB
+  LC
+  LI
+  LK
+  LR
+  LS
+  LT
+  LU
+  LV
+  LY
+  MA
+  MC
+  MD
+  ME
+  MF
+  MG
+  MH
+  MK
+  ML
+  MM
+  MN
+  MO
+  MP
+  MQ
+  MR
+  MS
+  MT
+  MU
+  MV
+  MW
+  MX
+  MY
+  MZ
+  NA
+  NC
+  NE
+  NF
+  NG
+  NI
+  NL
+  NO
+  NP
+  NR
+  NU
+  NZ
+  OM
+  PA
+  PE
+  PF
+  PG
+  PH
+  PK
+  PL
+  PM
+  PN
+  PR
+  PS
+  PT
+  PW
+  PY
+  QA
+  RE
+  RO
+  RS
+  RU
+  RW
+  SA
+  SB
+  SC
+  SE
+  SG
+  SH
+  SI
+  SJ
+  SK
+  SL
+  SM
+  SN
+  SO
+  SR
+  ST
+  SV
+  SX
+  SZ
+  TC
+  TD
+  TF
+  TG
+  TH
+  TJ
+  TK
+  TL
+  TM
+  TN
+  TO
+  TR
+  TT
+  TV
+  TW
+  TZ
+  UA
+  UG
+  UM
+  US
+  UY
+  UZ
+  VA
+  VC
+  VE
+  VG
+  VI
+  VN
+  VU
+  WF
+  WS
+  YE
+  YT
+  ZA
+  ZM
+  ZW
+}
+
+scalar CountryCode
+
+type CountryPolicy {
+  country: CountryAlpha2Code
+  policyIds: [ID!]
+}
+
+type CreateInStoreReturnInputValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  violations: [CreateInStoreReturnInputViolation!]!
+}
+
+interface CreateInStoreReturnInputViolation {
+  code: String!
+  displayMessage: String!
+}
+
+input CreateListingAuctionPriceInput {
+  reservePrice: Decimal
+  startingBidPrice: Decimal!
+}
+
+input CreateListingBestOfferTermsInput {
+  autoAcceptThreshold: Decimal
+  autoDeclineThreshold: Decimal
+  bestOfferEnabled: Boolean = false
+}
+
+input CreateListingBusinessEntityAddressInput {
+  addressLine1: String!
+  addressLine2: String
+  city: String!
+  country: CountryAlpha2Code!
+  postalCode: String!
+  stateOrProvince: String
+}
+
+input CreateListingBusinessEntityContactInput {
+  contactUrl: HttpOrHttpsUrl
+  email: String
+  phone: String
+}
+
+input CreateListingBuyerRestrictionsInput {
+  disableBuyerRestrictions: Boolean = false
+  quantityLimitPerBuyer: Int
+}
+
+input CreateListingCharityInput {
+  charityOrganizationId: ID!
+  donationPercentage: Int!
+}
+
+input CreateListingCountryPolicyInput {
+  country: CountryAlpha2Code!
+  policyIds: [ID!]!
+}
+
+input CreateListingCustomPoliciesInput {
+  productCompliancePolicyIds: [ID!]
+  regionalProductCompliancePolicies: CreateListingRegionalProductCompliancePoliciesInput
+  regionalTakebackPolicies: CreateListingRegionalTakebackPoliciesInput
+  takebackPolicyId: ID
+}
+
+input CreateListingEnergyEfficiencyLabelInput {
+  imageDescription: String
+  imageUrl: HttpsUrl @deprecated(reason: "Use listingTerms.regulatory.documentsIds field instead to attach documents to a listing, including energy efficiency labels.")
+  productInformationSheetUrl: HttpsUrl @deprecated(reason: "Use listingTerms.regulatory.documentsIds field instead to attach documents to a listing, including product information sheets.")
+}
+
+input CreateListingExtendedProducerResponsibilityInput {
+  ecoParticipationFee: Decimal!
+}
+
+input CreateListingFulfillmentTermsInput {
+  digitalDeliverySupported: Boolean = false
+  globalShippingSupported: Boolean = false
+  packageSpecifications: CreateListingShippingPackageSpecificationsInput
+  shippingTerms: CreateListingShippingTermsInput
+}
+
+input CreateListingGlobalProductIdentifiersInput {
+  ean: ID
+  isbn: ID
+  upc: ID
+}
+
+input CreateListingHazardousMaterialInput {
+  additionalInformation: String
+  pictogramCodes: [ID!]
+  signalWordCode: ID
+  statementCodes: [ID!]!
+}
+
+input CreateListingInput {
+  idempotencyKey: IdempotencyKey!
+  inventoryTrackingBySku: Boolean = true
+  listingItems: CreateListingItemsInput!
+  listingTerms: CreateListingTermsInput!
+  listingVariations: CreateListingVariationsInput
+  marketplace: ListingMarketplace!
+  options: ListingOptionsInput
+  product: CreateListingProductInput!
+  sku: String
+}
+
+input CreateListingItemAvailabilityInput {
+  quantityAvailable: Int!
+}
+
+input CreateListingItemCompatibilitiesInput {
+  itemCompatibilities: [CreateListingItemCompatibilityInput!]
+}
+
+input CreateListingItemCompatibilityInput {
+  compatibilities: [NameValuesPairInput!]!
+  compatibilityNotes: String
+}
+
+input CreateListingItemConditionDescriptorInput {
+  additionalInformation: String
+  name: ID
+  values: [ID!]
+}
+
+input CreateListingItemConditionInput {
+  conditionDescription: String
+  conditionDescriptors: [CreateListingItemConditionDescriptorInput!]
+  conditionId: ID
+}
+
+input CreateListingItemInput {
+  itemTerms: CreateListingItemTermsInput!
+  product: CreateListingItemProductInput
+  sku: String
+}
+
+input CreateListingItemLocationInput {
+  country: CountryAlpha2Code!
+  location: String
+  postalCode: String
+}
+
+input CreateListingItemPricingTermsInput {
+  auctionPrice: CreateListingAuctionPriceInput
+  fixedPrice: Decimal
+  marketingPrice: CreateListingMarketingPriceInput
+}
+
+input CreateListingItemProductInput {
+  productIdentifiers: CreateListingProductIdentifiersInput
+  traits: [NameValuePairInput!]
+}
+
+input CreateListingItemsInput {
+  items: [CreateListingItemInput!]!
+}
+
+input CreateListingItemTermsInput {
+  availability: CreateListingItemAvailabilityInput!
+  extendedProducerResponsibility: CreateListingExtendedProducerResponsibilityInput
+  pricingTerms: CreateListingItemPricingTermsInput!
+}
+
+input CreateListingLifecycleTermsInput {
+  listingDurationInDays: ListingDurationInDays!
+  scheduledToStartAt: DateTime
+}
+
+input CreateListingLocalDistanceInput {
+  distance: Int!
+  distanceUnit: DistanceUnit!
+}
+
+input CreateListingManufacturerInput {
+  address: CreateListingBusinessEntityAddressInput
+  companyName: String!
+  contact: CreateListingBusinessEntityContactInput
+}
+
+input CreateListingMarketingPriceInput {
+  madeForOutletComparisonPrice: Decimal
+  minimumAdvertisedPrice: Decimal
+  minimumAdvertisedPriceExposure: ListingMinimumAdvertisedPriceExposure = PRE_CHECKOUT
+  originalRetailPrice: Decimal
+  soldOffEbay: Boolean = false
+  soldOnEbay: Boolean = false
+}
+
+input CreateListingMotorVehicleDepositInput {
+  daysToMakeFullPayment: ListingTimeDuration
+  depositAmount: Decimal
+  depositRequired: Boolean = false
+  hoursToDeposit: Int
+}
+
+input CreateListingMotorVehicleIdentifierInput {
+  vin: ID
+  vrm: ID
+}
+
+union CreateListingOutput = CreateListingSuccess | CreateListingValidationError | CreateListingValidationSuccess
+
+input CreateListingOverrideShippingOptionInput {
+  additionalUnitShippingCost: Decimal
+  internationalShippingOption: Boolean = false
+  rank: Int!
+  shippingCost: Decimal
+}
+
+input CreateListingPackageDimensionsInput {
+  height: Float!
+  length: Float!
+  width: Float!
+}
+
+input CreateListingPackageWeightInput {
+  majorUnit: Int
+  minorUnit: Int
+}
+
+input CreateListingPaymentTermsInput {
+  businessPolicyId: ID
+  immediatePay: Boolean = false
+  motorVehicleDeposit: CreateListingMotorVehicleDepositInput
+  paymentInstructions: String
+  paymentMethods: [ListingPaymentMethod!]
+}
+
+input CreateListingProductCategoriesInput {
+  primaryCategoryId: ID!
+  secondaryCategoryId: ID
+  storePrimaryCategoryId: ID
+  storeSecondaryCategoryId: ID
+}
+
+input CreateListingProductIdentifiersInput {
+  ebayProductId: ID
+  globalIdentifiers: CreateListingGlobalProductIdentifiersInput
+  includeEbayProductDetails: Boolean = true
+}
+
+input CreateListingProductInput {
+  aspects: [NameValuesPairInput!]
+  categories: CreateListingProductCategoriesInput
+  description: String
+  imageUrls: [HttpsUrl!]
+  itemCondition: CreateListingItemConditionInput
+  listingCompatibilities: CreateListingItemCompatibilitiesInput
+  motorVehicleIdentifier: CreateListingMotorVehicleIdentifierInput
+  title: String
+  videoIds: [ID!]
+}
+
+input CreateListingProductSafetyInput {
+  additionalInformation: String
+  pictogramCodes: [ID!]
+  statementCodes: [ID!]
+}
+
+input CreateListingRegionalProductCompliancePoliciesInput {
+  countryPolicies: [CreateListingCountryPolicyInput!]!
+}
+
+input CreateListingRegionalTakebackPoliciesInput {
+  countryPolicies: [CreateListingCountryPolicyInput!]!
+}
+
+input CreateListingRegulatoryInput {
+  documentIds: [ID!]
+  energyEfficiencyLabel: CreateListingEnergyEfficiencyLabelInput
+  hazardousMaterial: CreateListingHazardousMaterialInput
+  manufacturer: CreateListingManufacturerInput
+  productSafety: CreateListingProductSafetyInput
+  repairIndexScore: Float
+  responsiblePersons: [CreateListingResponsiblePersonInput!]
+}
+
+input CreateListingResponsiblePersonInput {
+  address: CreateListingBusinessEntityAddressInput
+  companyName: String!
+  contact: CreateListingBusinessEntityContactInput
+  personTypes: [String!]!
+}
+
+input CreateListingReturnTermsInput {
+  businessPolicyId: ID
+  domesticReturnTerms: CreateListingReturnTermsOptionsInput
+  internationalReturnTerms: CreateListingReturnTermsOptionsInput
+  returnInstructions: String
+}
+
+input CreateListingReturnTermsOptionsInput {
+  refundMethod: ListingRefundMethod
+  returnAccepted: Boolean = false
+  returnDuration: ListingTimeDuration
+  returnShipmentInvoicee: Invoicee
+}
+
+input CreateListingSellerContactHoursInput {
+  anyTime: Boolean = false
+  supportHoursEndAt: Time
+  supportHoursStartAt: Time
+  supportOnDays: ListingDaysCode
+}
+
+input CreateListingSellerContactInput {
+  addressLine1: String
+  addressLine2: String
+  contactByEmailEnabled: Boolean = false
+  country: CountryAlpha2Code
+  county: String
+  phone: String
+  primarySellerContactHours: CreateListingSellerContactHoursInput
+  secondarySellerContactHours: CreateListingSellerContactHoursInput
+}
+
+input CreateListingShippingOptionsInput {
+  combinedShippingRuleId: ID
+  costType: ListingShippingType
+  packageHandlingCost: Decimal
+  promotionalShipping: Boolean = false
+  shippingRateTableId: ID
+}
+
+input CreateListingShippingPackageSpecificationsInput {
+  irregularPackage: Boolean = false
+  measurementSystem: MeasurementSystem
+  packageDimensions: CreateListingPackageDimensionsInput
+  packageType: ListingPackageType
+  packageWeight: CreateListingPackageWeightInput
+}
+
+input CreateListingShippingServiceInput {
+  additionalUnitShippingCost: Decimal
+  includedShipToLocations: [ListingShippingLocationInput!]
+  rank: Int
+  shippingCost: Decimal
+  shippingServiceCode: ID
+}
+
+input CreateListingShippingTermsInput {
+  businessPolicy: CreateShippingBusinessPolicyInput
+  buyerResponsibleForShipping: Boolean = true
+  excludedShipToLocations: [ListingShippingLocationInput!]
+  handlingTimeDuration: ListingTimeDuration
+  includedShipToLocations: [ListingShippingLocationInput!]
+  marketplaceShippingOptions: CreateListingShippingOptionsInput
+  nonMarketplaceShippingOptions: CreateListingShippingOptionsInput
+  shippingServices: [CreateListingShippingServiceInput!]
+}
+
+type CreateListingSuccess {
+  listing: SellerListing!
+  listingDiscount: [ListingFeeDiscount!]
+  listingFees: [SellerListingFee!]
+  warnings: [ListingWarning!]
+}
+
+input CreateListingTaxTermsInput {
+  salesTaxApplicableToShipping: Boolean = false
+  salesTaxJurisdictionId: String
+  salesTaxPercentage: Decimal
+  salesTaxTableUsed: Boolean = false
+  thirdPartyTaxCategoryCode: String
+  vatPercentage: Decimal
+  vatRecognizedBusinessSeller: Boolean = false
+  vatRestrictedToBusinessUser: Boolean = false
+}
+
+input CreateListingTermsInput {
+  adsSellerContact: CreateListingSellerContactInput
+  bestOfferTerms: CreateListingBestOfferTermsInput
+  buyerRestrictions: CreateListingBuyerRestrictionsInput
+  charity: CreateListingCharityInput
+  customPolicies: CreateListingCustomPoliciesInput
+  fulfillmentTerms: CreateListingFulfillmentTermsInput
+  hideParticipation: Boolean = false
+  internationalSiteVisibility: [CrossBorderTradingRegion!]
+  itemLocation: CreateListingItemLocationInput!
+  lifecycleTerms: CreateListingLifecycleTermsInput!
+  listingFormat: ListingFormatType!
+  localListingDistance: CreateListingLocalDistanceInput
+  lotSize: Int
+  mappingReferenceId: String
+  paymentTerms: CreateListingPaymentTermsInput
+  regulatory: CreateListingRegulatoryInput
+  returnTerms: CreateListingReturnTermsInput
+  sellerCustomData: String
+  taxTerms: CreateListingTaxTermsInput
+  visualEnhancements: CreateListingVisualEnhancementsInput
+}
+
+type CreateListingValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  idempotencyKey: IdempotencyKey
+  violations: [ListingValidationRuleViolation!]!
+  warnings: [ListingWarning!]
+}
+
+type CreateListingValidationSuccess {
+  listing: SellerListing!
+  listingDiscount: [ListingFeeDiscount!]
+  listingFees: [SellerListingFee!]
+  warnings: [ListingWarning!]
+}
+
+input CreateListingVariationImagesVaryByTraitInput {
+  traitName: String!
+  traitValueImages: [CreateListingVariationTraitValueImageInput!]!
+}
+
+input CreateListingVariationsInput {
+  imagesVaryByTrait: CreateListingVariationImagesVaryByTraitInput
+  variationTraits: [NameValuesPairInput!]!
+}
+
+input CreateListingVariationTraitValueImageInput {
+  traitImageUrls: [HttpsUrl!]!
+  traitValue: String!
+}
+
+input CreateListingVisualEnhancementsInput {
+  boldTitle: Boolean = false
+  galleryPlus: Boolean = false
+  subtitle: String
+}
+
+type CreatePurchaseQuoteBusinessError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  retryable: Boolean!
+}
+
+type CreateSecondChanceListingValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  violations: [ListingValidationRuleViolation!]!
+  warnings: [ListingWarning!]
+}
+
+input CreateShippingBusinessPolicyInput {
+  businessPolicyId: ID!
+  overrideShippingOptions: [CreateListingOverrideShippingOptionInput!]
+}
+
+type CreateSubsidiaryListingValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  violations: [ListingValidationRuleViolation!]!
+  warnings: [ListingWarning!]
+}
+
+type CreditCard implements PaymentMethodType {
+  code: ID!
+  descriptiveName: String!
+  displayName: String!
+}
+
+type CreditSellerForRefundChargeDecisionOutcome implements PostPurchaseCaseDecisionOutcome {
+  code: String!
+  decisionAmount: AmountSet!
+  displayText: String!
+}
+
+enum CrossBorderTradingRegion {
+  NORTH_AMERICA
+  UNITED_KINGDOM
+}
+
+enum CurrencyAlpha3Code {
+  AED
+  AFN
+  ALL
+  AMD
+  AOA
+  ARS
+  AUD
+  AWG
+  AZN
+  BAM
+  BBD
+  BDT
+  BGN
+  BHD
+  BIF
+  BMD
+  BND
+  BOB
+  BRL
+  BSD
+  BTN
+  BWP
+  BYN
+  BZD
+  CAD
+  CDF
+  CHF
+  CLP
+  CNY
+  COP
+  CRC
+  CUP
+  CVE
+  CZK
+  DJF
+  DKK
+  DOP
+  DZD
+  EGP
+  ERN
+  ETB
+  EUR
+  FJD
+  FKP
+  GBP
+  GEL
+  GHS
+  GIP
+  GMD
+  GNF
+  GTQ
+  GYD
+  HKD
+  HNL
+  HTG
+  HUF
+  IDR
+  ILS
+  INR
+  IQD
+  IRR
+  ISK
+  JMD
+  JOD
+  JPY
+  KES
+  KGS
+  KHR
+  KMF
+  KRW
+  KWD
+  KYD
+  KZT
+  LAK
+  LBP
+  LKR
+  LRD
+  LSL
+  LYD
+  MAD
+  MDL
+  MGA
+  MKD
+  MMK
+  MNT
+  MOP
+  MRU
+  MUR
+  MVR
+  MWK
+  MXN
+  MYR
+  MZN
+  NAD
+  NGN
+  NIO
+  NOK
+  NPR
+  NZD
+  OMR
+  PAB
+  PEN
+  PGK
+  PHP
+  PKR
+  PLN
+  PYG
+  QAR
+  RON
+  RSD
+  RUB
+  RWF
+  SAR
+  SBD
+  SCR
+  SDG
+  SEK
+  SGD
+  SHP
+  SLE
+  SOS
+  SRD
+  SSP
+  STN
+  SYP
+  SZL
+  THB
+  TJS
+  TMT
+  TND
+  TOP
+  TRY
+  TTD
+  TWD
+  TZS
+  UAH
+  UGX
+  USD
+  UYU
+  UZS
+  VES
+  VND
+  VUV
+  WST
+  XAF
+  XCD
+  XOF
+  XPF
+  YER
+  ZAR
+  ZMW
+}
+
+type CustomListFailure {
+  customListId: ID!
+  reason: CustomListFailureReason!
+}
+
+enum CustomListFailureReason {
+  CUSTOM_LIST_NOT_FOUND
+}
+
+type CustomListItem {
+  addedAt: DateTime!
+  item: Item!
+}
+
+type CustomListItems {
+  pagination: Pagination
+  results: [CustomListItem!]!
+}
+
+input CustomListItemsInput {
+  pagination: PageInfoInput
+}
+
+type CustomPolicies {
+  productCompliancePolicyIds: [ID!]
+  regionalProductCompliancePolicies: RegionalProductCompliancePolicies
+  regionalTakeBackPolicies: RegionalTakeBackPolicies
+  takeBackPolicyId: ID
+}
+
+type DamagedItemReceived implements ReturnReason {
+  code: String!
+  displayText: String!
+}
+
+type DamagedItemReturned implements PostPurchaseCaseReferralReason {
+  code: String!
+  displayText: String!
+}
+
+scalar DateTime
+
+input DateTimeRangeInput {
+  endDateTime: DateTime!
+  startDateTime: DateTime!
+}
+
+scalar Decimal
+
+type DeclineCancellationInputValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  violations: [DeclineCancellationViolation!]!
+}
+
+interface DeclineCancellationViolation {
+  code: String!
+  displayMessage: String!
+}
+
+type DeclineContractCancellationAction implements ContractCancellationAction {
+  code: String!
+  displayText: String!
+}
+
+type DeclineReturnAction implements ReturnAction {
+  code: String!
+  displayText: String!
+}
+
+type DeclineReturnInputValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  violations: [DeclineReturnInputViolation!]!
+}
+
+interface DeclineReturnInputViolation {
+  code: String!
+  displayMessage: String!
+}
+
+type Defective implements ReturnReason {
+  code: String!
+  displayText: String!
+}
+
+type DidNotLikeItem implements ReturnReason {
+  code: String!
+  displayText: String!
+}
+
+type DigitalDeliveryExecution {
+  completedAt: DateTime
+  fulfillmentState: LogisticsFulfillmentState!
+}
+
+type DigitalDeliveryPlan {
+  sendBy: DateTime
+}
+
+union DigitalDeliveryPlanOrExecution = DigitalDeliveryExecution | DigitalDeliveryPlan
+
+type DigitalDeliveryPoint implements LogisticsPoint {
+  address: PurchaseAddress
+  name: String!
+  recipient: DigitalUser!
+  type: DisplayableId!
+}
+
+type DigitalDeliveryStep implements LogisticsStep {
+  deliveryPoint: LogisticsPoint!
+  handler: DisplayableId
+  methodName: DisplayableId!
+  planOrExecution: DigitalDeliveryPlanOrExecution!
+}
+
+type DigitalEmailUser {
+  email: String!
+}
+
+type DigitalSiteUser {
+  name: String!
+}
+
+union DigitalUser = DigitalEmailUser | DigitalSiteUser
+
+enum DimensionUnitType {
+  CENTIMETER
+  FEET
+  INCH
+  METER
+}
+
+type DisplayableId {
+  displayName: String!
+  id: ID!
+}
+
+enum DistanceUnit {
+  MILES
+}
+
+type DomainIdentifier {
+  domain: ID!
+  identifier: ID!
+}
+
+type DomesticShippingPrice implements PriceLine {
+  amount: AmountSet!
+  name: String!
+}
+
+type DomesticShippingTax implements PriceLine {
+  amount: AmountSet!
+  name: String!
+}
+
+type DonationItem {
+  nonProfitOrganization: NonProfitOrganization!
+  organizationName: String!
+  sellerDomicile: DisplayableId!
+}
+
+scalar Duration
+
+type EbayBalance implements PaymentMethodType {
+  code: ID!
+  descriptiveName: String!
+  displayName: String!
+}
+
+type EbayLiabilityAccount implements FundAccount {
+  domain: ID!
+  identifier: ID!
+}
+
+type EbayLiveSource implements PurchaseSource {
+  id: ID!
+}
+
+type EbayPlusAddOnService {
+  poweredBy: ID!
+}
+
+type EbayRevenueAccount implements FundAccount {
+  domain: ID!
+  identifier: ID!
+}
+
+type EbayTaxReference {
+  name: String!
+  value: String!
+}
+
+type EbayVaultAddOnService {
+  fulfillmentType: EbayVaultFulfillmentType!
+  serviceCost: AmountSet
+}
+
+union EbayVaultFulfillmentType = SellerToVault | VaultToBuyer | VaultToVault
+
+input EndListingInput {
+  endListingReason: EndListingReason!
+  listingIdentifier: ListingIdentifierInput!
+}
+
+union EndListingOutput = EndListingSuccess | EndListingValidationError
+
+enum EndListingReason {
+  END_AUCTION_AND_SELL
+  END_ITEM_ON_ZERO_QUANTITY
+  ERROR_IN_LISTING
+  ERROR_IN_PRICE
+  LOST
+  NOT_AVAILABLE
+  SOLD_VEHICLE
+}
+
+type EndListingSuccess {
+  listing: SellerListing!
+  warnings: [ListingWarning!]
+}
+
+type EndListingValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  listingIdentifier: ListingItemIdentifier!
+  violations: [ListingValidationRuleViolation!]!
+  warnings: [ListingWarning!]
+}
+
+type EnergyEfficiencyLabel {
+  image: ListingImage
+  imageDescription: String
+  productInformationSheetUrl: HttpsUrl @deprecated(reason: "refer listingTerms.regulatory.documents field instead.")
+}
+
+scalar Epid
+
+union EscalationPendingParty = EscalationPendingPartyBuyer | EscalationPendingPartyCustomerService | EscalationPendingPartySeller
+
+type EscalationPendingPartyBuyer implements Labeled {
+  label: String!
+}
+
+type EscalationPendingPartyCustomerService implements Labeled {
+  label: String!
+}
+
+type EscalationPendingPartySeller implements Labeled {
+  label: String!
+}
+
+type ExchangeAmount {
+  amount: Amount!
+  exchangeAt: DateTime
+  exchangeRate: Decimal
+}
+
+enum ExchangeAmountScenario {
+  BUYER_CURRENCY
+  SELLER_CURRENCY
+}
+
+union ExchangeScenarioResult = ExchangeAmount | InvalidExchangeScenarioInputError
+
+type ExportsAddOnService {
+  returnManagedBy: ID!
+  serviceLocation: ID
+}
+
+type ExtendedProducerResponsibility {
+  listingEcoParticipationFee: ConvertedAmount
+}
+
+enum FilenameExtension {
+  DOC
+  DOCX
+  GIF
+  JPG
+  PDF
+}
+
+type FitCompatibilityIssue implements ReturnReason {
+  code: String!
+  displayText: String!
+}
+
+type FoundBetterPrice implements ReturnReason {
+  code: String!
+  displayText: String!
+}
+
+type FoundCheaperPriceCancellation implements ContractCancellationReason {
+  code: String!
+  displayText: String!
+}
+
+type FulfillmentAddOnService {
+  fulfilledBy: ID!
+}
+
+type FulfillmentCompleted implements Labeled {
+  completedAt: DateTime
+  label: String!
+}
+
+type FulfillmentInProgress implements Labeled {
+  label: String!
+  startedAt: DateTime!
+}
+
+type FulfillmentNotStarted implements Labeled {
+  label: String!
+}
+
+type FulfillmentPartiallyStarted implements Labeled {
+  label: String!
+  lineItemsNotStarted: [LineItemReference!]!
+  lineItemsStarted: [LineItemReference!]!
+}
+
+type FulfillmentTerms {
+  digitalDeliverySupported: Boolean
+  freeShippingAvailable: Boolean
+  globalShippingSupported: Boolean
+  inStorePickupSupported: Boolean
+  packageSpecifications: ShippingPackageSpec
+  shippingTerms: ShippingTerms
+}
+
+union FulfillmentTermsPolicy = BusinessPolicy | FulfillmentTerms
+
+interface FundAccount {
+  domain: ID!
+  identifier: ID!
+}
+
+type GiftSummary {
+  cardTemplate: String
+  giftMessage: String
+  imageUrl: String
+  recipient: [PurchaseAddress!]
+  sender: [PurchaseAddress!]
+}
+
+type GlobalShippingAddOnService {
+  poweredBy: ID!
+}
+
+type GooglePay implements PaymentMethodType {
+  code: ID!
+  descriptiveName: String!
+  displayName: String!
+}
+
+type GovernmentIssuedId {
+  idType: String
+  idValue: String
+}
+
+type HazardousMaterial {
+  additionalInformation: String
+  pictogramCodes: [ID!]
+  signalWordCode: ID
+  statementCodes: [ID!]
+}
+
+type HeldAtCustoms implements PostPurchaseCaseReferralReason {
+  code: String!
+  displayText: String!
+}
+
+scalar HttpOrHttpsUrl
+
+scalar HttpsUrl
+
+scalar IdempotencyKey
+
+type ImportTax implements PriceLine {
+  amount: AmountSet!
+  name: String!
+}
+
+type IncorrectPaymentMethodCancellation implements ContractCancellationReason {
+  code: String!
+  displayText: String!
+}
+
+type IncorrectShippingAddressCancellation implements ContractCancellationReason {
+  code: String!
+  displayText: String!
+}
+
+type IncorrectShippingMethodCancellation implements ContractCancellationReason {
+  code: String!
+  displayText: String!
+}
+
+type IndividualIdentityProfile {
+  email: String @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.email.readonly"])
+  firstName: String @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.readonly"])
+  lastName: String @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.name.readonly"])
+  middleName: String @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.name.readonly"])
+  primaryPhone: Phone @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.phone.readonly"])
+  profileAddress: ProfileAddress @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.address.readonly"])
+}
+
+type InputPercentageRange {
+  maxValue: Int!
+  minValue: Int!
+}
+
+type InputTextLengthRange {
+  maxLength: Int!
+  minLength: Int!
+}
+
+type InternationalShippingPrice implements PriceLine {
+  amount: AmountSet!
+  name: String!
+}
+
+type InternationalShippingTax implements PriceLine {
+  amount: AmountSet!
+  name: String!
+}
+
+type InvalidExchangeScenarioInputError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+type InvalidOfferMessage implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+scalar Invoicee
+
+type Item {
+  auctionDataSummary: AuctionDataSummary
+  itemId: ID!
+  itemOfferOverview: ItemOfferOverview
+  itemIdRestReference: ID
+  itemSellerProduct: ItemSellerProduct
+  itemTerms: ItemTerms
+  sku: String
+  userNotes: [UserNote!]! @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.usernote"])
+}
+
+type ItemCommitment {
+  itemCommitmentId: ID!
+  autoPaymentScheduleDetails: [AutoPaymentScheduleDetails!]
+  buyer: User!
+  cancellation: ItemCommitmentCancellation
+  committedMarketplace: Marketplace!
+  createdAt: DateTime!
+  itemCommitmentAddOnService: ItemCommitmentAddOnService
+  lineItem: ContractListingItem!
+  logistics: PurchaseLogistics!
+  logisticsOptions: [ItemCommitmentLogisticsOptions!]
+  monetaryDetails: MonetaryDetails
+  order: Order
+  paymentOptions: [ItemCommitmentPaymentOption!]
+  purchaseQuote: [PurchaseQuote!]
+  purchaseSource: PurchaseSource
+  refunds: [Refund!]
+  returns: [OrderReturn!]
+  seller: User!
+  state: ItemCommitmentState!
+  tags: PurchaseTags
+  totals: ItemCommitmentTotals!
+  updatedAt: DateTime!
+}
+
+type ItemCommitmentAbandoned implements Labeled {
+  label: String!
+}
+
+type ItemCommitmentActive implements Labeled {
+  cancelState: ContractCancelState
+  fulfillmentState: LogisticsFulfillmentState!
+  fundingState: PaymentsState!
+  label: String!
+  returnState: ItemCommitmentReturnState
+}
+
+type ItemCommitmentAddOnService {
+  eBayVault: EbayVaultAddOnService
+  exports: ExportsAddOnService
+  fulfillment: FulfillmentAddOnService
+  globalShipping: GlobalShippingAddOnService
+  motorPurchase: MotorPurchaseAddOnService
+}
+
+type ItemCommitmentCancellation implements ContractCancellation {
+  buyer: User!
+  buyerAvailableActions: ContractCancellationActions @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.cancellation.read"
+    "https://api.ebay.com/oauth/api_scope/buy.cancellation"
+  ])
+  cancellationId: ID!
+  closedAt: DateTime
+  itemCommitment: ItemCommitment!
+  lineItems: [ItemCommitmentCancellationLineItem!]!
+  reason: ContractCancellationReason!
+  refunds: [Refund!] @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.refund.read"
+    "https://api.ebay.com/oauth/api_scope/sell.refund.read"
+  ])
+  requestedAt: DateTime!
+  requester: PostPurchaseActorRole!
+  requesterNote: String
+  seller: User!
+  sellerAvailableActions: ContractCancellationActions @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.cancellation.read"
+    "https://api.ebay.com/oauth/api_scope/sell.cancellation"
+  ])
+  status: ContractCancellationStatus!
+}
+
+type ItemCommitmentCancellationConflictWithWindowElapsed implements ItemCommitmentCancellationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  itemCommitmentId: ID!
+}
+
+type ItemCommitmentCancellationEligibilityError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  ineligibilityReasons: [ItemCommitmentCancellationIneligibilityReason!]!
+}
+
+type ItemCommitmentCancellationExistsConflict implements ItemCommitmentCancellationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  itemCommitmentId: ID!
+}
+
+interface ItemCommitmentCancellationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  itemCommitmentId: ID!
+}
+
+type ItemCommitmentCancellationLineItem implements ContractCancellationLineItem {
+  cancellationLineItemId: ID!
+  cancelledQuantity: Int
+  item: ContractCancellationItemReference
+  listingRestockTasks: [PostPurchaseListingRestockTask!] @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.cancellation.read"
+    "https://api.ebay.com/oauth/api_scope/sell.cancellation"
+  ])
+  requestedQuantity: Int!
+}
+
+type ItemCommitmentCancellationReasonNotAllowed implements ItemCommitmentCancellationIneligibilityReason {
+  availableReasons: [ContractCancellationReason]!
+  code: String!
+  displayMessage: String!
+  itemCommitmentId: ID!
+}
+
+type ItemCommitmentCancelled implements Labeled {
+  cancelState: ContractCancelState
+  cancelledAt: DateTime!
+  label: String!
+  reason: String
+}
+
+type ItemCommitmentCompleted implements Labeled {
+  label: String!
+}
+
+type ItemCommitmentLocked implements Labeled {
+  label: String!
+}
+
+interface ItemCommitmentLogisticsOptions {
+  cost: AmountSet
+  displayName: String
+}
+
+type ItemCommitmentNotFoundError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  itemCommitmentId: ID!
+}
+
+type ItemCommitmentPaymentOption {
+  paymentMethod: DisplayableId
+}
+
+type ItemCommitmentReturnClosed implements Labeled {
+  label: String!
+}
+
+type ItemCommitmentReturnRequested implements Labeled {
+  label: String!
+}
+
+union ItemCommitmentReturnState = ItemCommitmentReturnClosed | ItemCommitmentReturnRequested
+
+type ItemCommitments {
+  buyerItemCommitments(input: ItemCommitmentsInput!): PaginatedItemCommitments! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.commitment.read"
+    "https://api.ebay.com/oauth/api_scope/buy.commitment"
+  ])
+  sellerItemCommitments(input: ItemCommitmentsInput!): PaginatedItemCommitments! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.commitment.read"
+    "https://api.ebay.com/oauth/api_scope/sell.commitment"
+  ])
+}
+
+type ItemCommitmentsByIdsCompleteFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [ItemCommitmentsByIdsError!]!
+}
+
+type ItemCommitmentsByIdsError {
+  displayMessage: String!
+  errorCode: String!
+  inputItemCommitmentId: ID!
+  retryable: Boolean!
+}
+
+type ItemCommitmentsByIdsPartialFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [ItemCommitmentsByIdsError!]!
+  itemCommitments: [ItemCommitment!]
+}
+
+input ItemCommitmentsDateRangeInput {
+  dateTimeRange: DateTimeRangeInput!
+  dateType: ItemCommitmentsDateType!
+}
+
+enum ItemCommitmentsDateType {
+  CREATED
+  UPDATED
+}
+
+input ItemCommitmentsFilterInput {
+  includeAbandoned: Boolean! = false
+  includeActive: Boolean! = true
+  includeCancelled: Boolean! = false
+  includeCompleted: Boolean! = false
+  includeLocked: Boolean! = false
+  listingId: ID
+}
+
+input ItemCommitmentsFirstFilterInput {
+  dateRange: ItemCommitmentsDateRangeInput!
+  filter: ItemCommitmentsFilterInput! = {
+    includeAbandoned: false
+    includeActive: true
+    includeCancelled: false
+    includeCompleted: false
+    includeLocked: false
+  }
+  sort: ItemCommitmentsSortInput!
+}
+
+input ItemCommitmentsFirstPageInput {
+  filter: ItemCommitmentsFirstFilterInput!
+  maxPageSize: Int!
+}
+
+type ItemCommitmentShippingLogisticsOption implements ItemCommitmentLogisticsOptions {
+  cost: AmountSet
+  displayName: String
+  maxDeliveryTimeInHours: String
+  minDeliveryTimeInHours: String
+  shippingServiceCode: ID
+}
+
+input ItemCommitmentsInput {
+  itemCommitmentsFirstPage: ItemCommitmentsFirstPageInput
+  itemCommitmentsPage: PageInfoInput
+}
+
+enum ItemCommitmentsSortField {
+  CREATED_AT
+  UPDATED_AT
+}
+
+input ItemCommitmentsSortInput {
+  sortField: ItemCommitmentsSortField!
+  sortOrder: SortOrder!
+}
+
+union ItemCommitmentState = ItemCommitmentAbandoned | ItemCommitmentActive | ItemCommitmentCancelled | ItemCommitmentCompleted | ItemCommitmentLocked
+
+type ItemCommitmentTotals {
+  committedTotal: AmountSet!
+  deposit: AmountSet
+}
+
+type ItemCompatibility {
+  compatibilities: [NameValuesPair]
+  compatibilityNotes: String
+}
+
+type ItemCondition {
+  category: Category!
+  descriptors: [ConditionDescriptor!]!
+  displayName: String!
+  itemConditionId: ID!
+  shortDisplayName: String
+  shortHelpText: String
+  conditionDescription: String
+  conditionDescriptors: [ListingConditionDescriptor!]
+}
+
+type ItemLocation {
+  country: CountryAlpha2Code
+  location: String
+  postalCode: String
+}
+
+type ItemMiscategorized implements ReturnReason {
+  code: String!
+  displayText: String!
+}
+
+type ItemNegotiation {
+  item: Item!
+  negotiations: [Negotiation!]!
+}
+
+type ItemNotEligibleForOffer implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type ItemNotPickedUp implements ReturnReason {
+  code: String!
+  displayText: String!
+}
+
+type ItemNotReceivedInquiry implements OrderInquiry {
+  cases: [PostPurchaseCase!] @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.resolution.read"
+    "https://api.ebay.com/oauth/api_scope/sell.resolution.read"
+  ])
+  closedAt: DateTime
+  createdAt: DateTime!
+  initiator: PostPurchaseActorRole!
+  inquirers: [PostPurchaseActorRole!]!
+  inquiryId: ID!
+  lineItems: [OrderInquiryLineItem!]!
+  providedInformation: [OrderInquiryInformation!]!
+  refunds: [Refund!] @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.refund.read"
+    "https://api.ebay.com/oauth/api_scope/sell.refund.read"
+  ])
+  requestedInformation: [OrderInquiryInformationRequested!]
+  resolutionEstimate: DateTime
+  responder: PostPurchaseActorRole!
+  sellerAvailableActions: OrderInquiryActions @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.inquiry.read"
+    "https://api.ebay.com/oauth/api_scope/sell.inquiry"
+  ])
+  status: OrderInquiryStatus!
+  refundEstimate: RefundEstimate
+}
+
+type ItemOfferOverview {
+  negotiationCount: Int!
+  negotiationHistory(filters: NegotiationHistoryFilters): NegotiationHistoryResult! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.offer"
+    "https://api.ebay.com/oauth/api_scope/buy.offer.read"
+    "https://api.ebay.com/oauth/api_scope/sell.offer"
+    "https://api.ebay.com/oauth/api_scope/sell.offer.read"
+  ])
+}
+
+type ItemPrice implements PriceLine {
+  amount: AmountSet!
+  name: String!
+}
+
+type ItemPriceRefundWithholdConstraint {
+  allowedPercentageRange: InputPercentageRange!
+}
+
+type ItemPriceRefundWithholdViolation implements ProcessReturnRefundInputViolation {
+  code: String!
+  constraint: ItemPriceRefundWithholdConstraint!
+  displayMessage: String!
+}
+
+type ItemSellerProduct {
+  productIdentifiers: ListingProductIdentifiers
+  traits: [NameValuePair!]
+}
+
+type ItemSku {
+  sellerSku: String
+  storeSku: String
+}
+
+type ItemTax implements PriceLine {
+  amount: AmountSet!
+  name: String!
+}
+
+type ItemTerms {
+  availability: ListingItemAvailability
+  extendedProducerResponsibility: ExtendedProducerResponsibility
+  pricingTerms: ListingItemPricingTerms
+}
+
+type KeepItemPartialRefundTerm {
+  itemPriceRefundPercentage: Int
+  itemShippingPriceWaived: Boolean
+  refundAmount: AmountSet!
+  returnLineItem: ReturnLineItem!
+}
+
+type KlarnaInstallment implements PaymentMethodType {
+  code: ID!
+  descriptiveName: String!
+  displayName: String!
+}
+
+type KlarnaInvoice implements PaymentMethodType {
+  code: ID!
+  descriptiveName: String!
+  displayName: String!
+}
+
+type KlarnaPaymentMethod implements PaymentMethodType {
+  code: ID!
+  descriptiveName: String!
+  displayName: String!
+}
+
+interface Labeled {
+  label: String!
+}
+
+type LabelPurchaseWithholding implements RefundWithholding {
+  amount: AmountSet!
+  name: String!
+}
+
+type LateDeliveryCancellation implements ContractCancellationReason {
+  code: String!
+  displayText: String!
+}
+
+type LineItemAddOnService {
+  authenticityVerification: AuthenticityVerificationAddOnService
+  eBayVault: EbayVaultAddOnService
+  exports: ExportsAddOnService
+  fulfillment: FulfillmentAddOnService
+  globalShipping: GlobalShippingAddOnService
+  motorPurchase: MotorPurchaseAddOnService
+}
+
+union LineItemReference = ItemCommitment | OrderLineItem | PurchaseQuoteLineItem
+
+type LineItemsByIdsError {
+  displayMessage: String!
+  errorCode: String!
+  inputLineItemId: ID!
+  retryable: Boolean!
+}
+
+interface LineItemTotals {
+  lineItemTotal: AmountSet!
+  subtotal: AmountSet!
+}
+
+type LinkedLineItem {
+  linkedLineItem: LineItemReference
+  linkedOrderId: String!
+  linkedOrderLineItemId: String!
+}
+
+type ListingCategory {
+  primaryCategory: Category!
+  secondaryCategory: Category
+  storePrimaryCategory: StoreCategory
+  storeSecondaryCategory: StoreCategory
+}
+
+type ListingConditionDescriptor {
+  additionalInformation: String
+  conditionDescriptor: ConditionDescriptor
+  conditionDescriptorValues: [ConditionDescriptorValue!]
+}
+
+enum ListingDaysCode {
+  EVERYDAY
+  WEEKDAYS
+  WEEKENDS
+}
+
+type ListingDistance {
+  distance: Int
+  distanceUnit: DistanceUnit
+}
+
+enum ListingDurationInDays {
+  DAYS_1
+  DAYS_10
+  DAYS_120
+  DAYS_14
+  DAYS_21
+  DAYS_3
+  DAYS_30
+  DAYS_5
+  DAYS_60
+  DAYS_7
+  DAYS_90
+  GTC
+}
+
+enum ListingFeeDiscount {
+  PROMOTION
+  SPECIAL_OFFER
+}
+
+enum ListingFeeType {
+  BOLD
+  BUYITNOW
+  DESIGNER
+  EXTENDED_DURATION_LISTING
+  GALLERY
+  GALLERY_PLUS
+  INSERTION
+  INTERNATIONAL_LISTING
+  PHOTO_COUNT
+  PRIVATE_LISTING
+  RESERVE
+  SCHEDULED
+  SUBTITLE
+}
+
+enum ListingFormatType {
+  AUCTION
+  CLASSIFIED_AD
+  FIXED_PRICE
+}
+
+type ListingGlobalProductIdentifiers {
+  ean: ID
+  isbn: ID
+  upc: ID
+}
+
+input ListingIdentifierInput {
+  listingId: ID
+  sku: String
+}
+
+type ListingIdsExceedMaxError implements SellerListingSearchInputError {
+  actualCount: Int!
+  errorDescription: String!
+  maxAllowed: Int!
+  remedy: String!
+}
+
+type ListingIdsMaxLimitError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  maxAllowed: Int!
+}
+
+type ListingImage {
+  ebayImageUrl: HttpsUrl
+  externalImageUrl: HttpsUrl
+  order: Int
+}
+
+type ListingItem {
+  itemId: ID
+  itemSellerProduct: ItemSellerProduct
+  itemTerms: ItemTerms
+  sku: String
+}
+
+type ListingItemAuctionPrice {
+  reservePrice: ConvertedAmount
+  startingBidPrice: ConvertedAmount
+}
+
+type ListingItemAvailability {
+  quantityAvailable: Int
+  quantitySold: Int
+}
+
+type ListingItemIdentifier {
+  listingId: ID
+  sku: ID
+}
+
+type ListingItemMarketingPrice {
+  madeForOutletComparisonPrice: ConvertedAmount
+  minimumAdvertisedPrice: ConvertedAmount
+  minimumAdvertisedPriceExposure: ListingMinimumAdvertisedPriceExposure
+  originalRetailPrice: ConvertedAmount
+  soldOffEbay: Boolean
+  soldOnEbay: Boolean
+}
+
+type ListingItemPricingTerms {
+  auctionPrice: ListingItemAuctionPrice
+  fixedPrice: ConvertedAmount
+  marketingPrice: ListingItemMarketingPrice
+}
+
+type ListingLifecycle {
+  actualEndAt: DateTime
+  createdAt: DateTime
+  endListingReason: EndListingReason
+  listingDurationInDays: ListingDurationInDays
+  listingStatus: ListingStatusEnum
+  onHold: Boolean
+  scheduledEndAt: DateTime
+  startAt: DateTime
+}
+
+enum ListingMarketplace {
+  EBAY_AT
+  EBAY_AU
+  EBAY_BE @deprecated(reason: "Ambiguous - may represent either Dutch or French Belgian marketplace. Do not use as input. Use EBAY_BENL (Dutch) or EBAY_BEFR (French)  instead.")
+  EBAY_BEFR
+  EBAY_BENL
+  EBAY_CA
+  EBAY_CAFR
+  EBAY_CH
+  EBAY_DE
+  EBAY_ES
+  EBAY_FR
+  EBAY_GB
+  EBAY_HK
+  EBAY_IE
+  EBAY_IT
+  EBAY_MOTORS_US
+  EBAY_MY
+  EBAY_NL
+  EBAY_PH
+  EBAY_PL
+  EBAY_SG
+  EBAY_US
+}
+
+enum ListingMinimumAdvertisedPriceExposure {
+  DURING_CHECKOUT
+  PRE_CHECKOUT
+}
+
+type ListingMotorVehicleIdentifier {
+  vin: ID
+  vrm: ID
+}
+
+type ListingOnHoldError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+type ListingOnHoldPolicies {
+  listingId: ID!
+  onHoldPolicies: [ListingOnHoldPolicy!]!
+}
+
+type ListingOnHoldPolicy {
+  policyId: ID!
+  policyName: String!
+  policyViolationMessage: String!
+}
+
+input ListingOptionsInput {
+  operationMode: OperationMode = EXECUTE
+}
+
+type ListingPackageDimensions {
+  height: Float
+  length: Float
+  unit: DimensionUnitType
+  width: Float
+}
+
+enum ListingPackageType {
+  BULKY_GOODS
+  CARAVAN
+  CARS
+  EURO_PALLET
+  EXPANDABLE_TOUGH_BAGS
+  EXTRA_LARGE_PACK
+  FURNITURE
+  INDUSTRY_VEHICLES
+  LARGE_CANADA_POST_BOX
+  LARGE_CANADA_POST_BUBBLE_MAILER
+  LARGE_ENVELOPE
+  LETTER
+  MAILING_BOXES
+  MEDIUM_CANADA_POST_BOX
+  MEDIUM_CANADA_POST_BUBBLE_MAILER
+  MOTORBIKES
+  NONE
+  ONE_WAY_PALLET
+  PACKAGE_THICK_ENVELOPE
+  PADDED_BAGS
+  PARCEL_OR_PADDED_ENVELOPE
+  ROLL
+  SMALL_CANADA_POST_BOX
+  SMALL_CANADA_POST_BUBBLE_MAILER
+  TOUGH_BAGS
+  UPS_LETTER
+  USPS_FLAT_RATE_ENVELOPE
+  USPS_LARGE_PACK
+  VERY_LARGE_PACK
+  WINE_PAK
+}
+
+type ListingPackageWeight {
+  majorUnit: Int
+  minorUnit: Int
+  unit: WeightUnitType
+}
+
+type ListingPartialSuccess {
+  errors: [BusinessError!]!
+  listing: ListingV2
+  listingId: ID!
+}
+
+enum ListingPaymentMethod {
+  CASH_ON_DELIVERY
+  CASH_ON_PICKUP
+  MONEY_ORDER_CASHIERS_CHECK
+  PAYMENT_SEE_DESCRIPTION
+  PERSONAL_CHECK
+}
+
+type ListingProductIdentifiers {
+  ebayProduct: Product
+  globalIdentifiers: ListingGlobalProductIdentifiers
+  includeEbayProductDetails: Boolean
+}
+
+type ListingReference {
+  listing: ListingV2
+  listingId: ID!
+}
+
+enum ListingRefundMethod {
+  MONEY_BACK
+  MONEY_BACK_OR_REPLACEMENT
+}
+
+type ListingSellerContact {
+  addressLine1: String
+  addressLine2: String
+  companyName: String @deprecated(reason: "Company name is no longer supported")
+  contactByEmailEnabled: Boolean
+  country: CountryAlpha2Code
+  county: String
+  phone: String
+  primarySellerContactHours: ListingSellerContactHours
+  secondarySellerContactHours: ListingSellerContactHours
+}
+
+type ListingSellerContactHours {
+  anyTime: Boolean
+  supportHoursEndAt: Time
+  supportHoursStartAt: Time
+  supportOnDays: SellerSupportListingDaysCode
+}
+
+enum ListingShippingCostType {
+  CALCULATED
+  FLAT
+  FREIGHT
+  NOT_SPECIFIED
+}
+
+input ListingShippingLocationInput {
+  continent: ContinentCode
+  country: CountryAlpha2Code
+  sellerShippingRegion: SellerShippingRegionCode
+}
+
+type ListingShippingService {
+  shippingServiceCode: String!
+  displayName: String
+  expeditedService: Boolean
+  maxEstimatedDeliveryTimeHours: Int
+  minEstimatedDeliveryTimeHours: Int
+}
+
+enum ListingShippingType {
+  CALCULATED
+  FLAT
+  FREIGHT
+  NOT_SPECIFIED
+}
+
+type ListingsSuccess {
+  listings: [SellerListingOutput!]!
+}
+
+enum ListingStatusEnum {
+  ACTIVE
+  ENDED
+  SCHEDULED
+}
+
+type ListingSubtotal implements PriceLineRollup {
+  amount: AmountSet!
+  name: String!
+  priceLines: [PriceLine!]!
+}
+
+type ListingSuccess {
+  listing: ListingV2
+  listingId: ID!
+}
+
+type ListingTerms {
+  adsSellerContact: ListingSellerContact
+  bestOfferTerms: BestOfferTerms
+  buyerRestrictions: BuyerRestrictions
+  charity: Charity
+  customPolicies: CustomPolicies
+  fulfillmentTerms: FulfillmentTermsPolicy @deprecated(reason: "use listingFulfillmentTerms")
+  hideParticipation: Boolean
+  internationalSiteVisibility: [CrossBorderTradingRegion!]
+  itemLocation: ItemLocation
+  lifecycleTerms: ListingLifecycle
+  listingFormat: ListingFormatType
+  listingFulfillmentTerms: FulfillmentTerms
+  listingPaymentTerms: PaymentTerms
+  listingReturnTerms: ReturnTerms
+  localListingDistance: ListingDistance
+  lotSize: Int
+  paymentTerms: PaymentTermsPolicy @deprecated(reason: "use listingPaymentTerms")
+  programsSupported: [String!]
+  regulatory: RegulatoryInfo
+  returnTerms: ReturnTermsPolicy @deprecated(reason: "use listingReturnTerms")
+  sellerCustomData: String
+  taxTerms: TaxInfo
+  totalQuantityAvailable: Int
+  visualEnhancements: ListingVisualEnhancements
+}
+
+enum ListingTimeDuration {
+  DAYS_0
+  DAYS_1
+  DAYS_10
+  DAYS_14
+  DAYS_15
+  DAYS_2
+  DAYS_20
+  DAYS_25
+  DAYS_3
+  DAYS_30
+  DAYS_4
+  DAYS_40
+  DAYS_5
+  DAYS_6
+  DAYS_60
+  DAYS_7
+  MONTHS_1
+  NOT_SPECIFIED
+}
+
+interface ListingV2 {
+  items: [Item!]!
+  listingId: ID!
+  unansweredQuestions: UnansweredQuestions
+  listingOnHoldPolicies: ListingOnHoldPolicies
+  listingTerms: ListingTerms
+  marketplace: ListingMarketplace
+  relistParentListingId: ID
+  sellerProduct: SellerProduct
+}
+
+interface ListingValidationRuleViolation {
+  additionalInformation: [NameValuePair!]
+  inputPath: [String!]!
+  violationCode: String!
+  violationDescription: String!
+}
+
+type ListingValidationWarning implements ListingWarning {
+  additionalInformation: [NameValuePair!]
+  inputPath: [String!]!
+  warningCode: String!
+  warningMessage: String!
+}
+
+type ListingVariationImagesVaryByTrait {
+  traitName: String
+  traitValueImages: [ListingVariationTraitImage!]
+}
+
+type ListingVariations {
+  imagesVaryByTrait: ListingVariationImagesVaryByTrait
+  variationTraits: [NameValuesPair!]
+}
+
+type ListingVariationTraitImage {
+  traitImages: [ListingImage!]
+  traitValue: String
+}
+
+type ListingVisualEnhancements {
+  boldTitle: Boolean
+  galleryPlus: Boolean
+  subtitle: String
+}
+
+interface ListingWarning {
+  additionalInformation: [NameValuePair!]
+  warningCode: String!
+  warningMessage: String!
+}
+
+type LogisticsFulfillmentEstimate {
+  earliestFulfillmentAt: DateTime
+  latestFulfillmentAt: DateTime
+  maxFulfillmentDays: Int
+  minFulfillmentDays: Int
+}
+
+type LogisticsFulfillmentExecution {
+  fulfillmentState: LogisticsFulfillmentState!
+  logisticsExecutionSteps: [LogisticsStep!]
+  planType: ID!
+}
+
+type LogisticsFulfillmentPlan {
+  logisticsPlanSteps: [LogisticsStep!]
+  planType: ID!
+}
+
+union LogisticsFulfillmentState = FulfillmentCompleted | FulfillmentInProgress | FulfillmentNotStarted | FulfillmentPartiallyStarted
+
+enum LogisticsOptionType {
+  CALCULATED
+  FLAT
+  FREIGHT
+  NOT_SPECIFIED
+}
+
+interface LogisticsPoint {
+  address: PurchaseAddress
+  name: String!
+  type: DisplayableId!
+}
+
+interface LogisticsStep {
+  handler: DisplayableId
+  methodName: DisplayableId!
+}
+
+scalar Long
+
+type Manufacturer {
+  address: BusinessEntityAddress
+  companyName: String
+  contact: BusinessEntityContact
+}
+
+enum Marketplace {
+  EBAY_AT
+  EBAY_AU
+  EBAY_BEFR
+  EBAY_BENL
+  EBAY_CA
+  EBAY_CAFR
+  EBAY_CH
+  EBAY_DE
+  EBAY_ES
+  EBAY_FR
+  EBAY_GB
+  EBAY_HK
+  EBAY_IE
+  EBAY_IT
+  EBAY_MY
+  EBAY_NL
+  EBAY_PH
+  EBAY_PL
+  EBAY_SG
+  EBAY_US
+  EBAY_US_MOTORS
+}
+
+type MarkItemCommitmentsPaidCompleteFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [UpdateItemCommitmentError!]!
+}
+
+type MarkItemCommitmentsPaidPartialFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [UpdateItemCommitmentError!]!
+  markPaidItemCommitments: [ItemCommitment!]!
+}
+
+type MarkOrdersPaidCompleteFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [UpdateOrderError!]!
+}
+
+type MarkOrdersPaidPartialFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [UpdateOrderError!]!
+  markPaidOrders: [Order!]!
+}
+
+enum MeasurementSystem {
+  ENGLISH
+  METRIC
+}
+
+type MinPriceExceedsMaxPriceError implements SellerListingSearchInputError {
+  errorDescription: String!
+  maxPrice: Decimal!
+  minPrice: Decimal!
+  remedy: String!
+}
+
+type MissingParts implements ReturnReason {
+  code: String!
+  displayText: String!
+}
+
+type MonetaryDetails {
+  payeeExecution: PayeeMonetaryExecutionUnion!
+  payeePlans: [MonetaryPlan!]!
+  payerExecution: PayerMonetaryExecutionUnion!
+  payerPlans: [MonetaryPlan!]!
+}
+
+type MonetaryExecution {
+  executionOfPlans: [MonetaryPlan!]
+  payments: [PaymentExecution!]!
+  state: PaymentsState!
+}
+
+type MonetaryExecutionPaymentState implements Labeled {
+  id: ID!
+  label: String!
+}
+
+type MonetaryPlan {
+  payments: [PaymentPlan!]!
+  state: MonetaryPlanState!
+}
+
+type MonetaryPlanActive implements Labeled {
+  label: String!
+}
+
+type MonetaryPlanCancelled implements Labeled {
+  label: String!
+}
+
+union MonetaryPlanState = MonetaryPlanActive | MonetaryPlanCancelled
+
+type MotorPurchaseAddOnService {
+  buyerStep: ID
+  facilitator: ID!
+  facilitatorReferenceID: ID!
+  sellerStep: ID
+  serviceCost: AmountSet
+  state: MotorPurchaseState!
+}
+
+type MotorPurchaseState {
+  displayString: String!
+  id: ID!
+}
+
+type MotorVehicleDeposit {
+  daysToMakeFullPayment: ListingTimeDuration
+  depositAmount: ConvertedAmount
+  depositRequired: Boolean
+  hoursToDeposit: Int
+}
+
+type MultipleLineItemReturnNotSupportedError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  maxAllowed: Int!
+  providedCount: Int!
+}
+
+type MultipleRefundTermsNotAllowedError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  maxAllowed: Int!
+  providedCount: Int!
+}
+
+type MultipleRefundWithholdingsNotAllowedError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  maxAllowed: Int!
+  providedCount: Int!
+}
+
+type MultipleReturnLabelsNotSupportedError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+type Mutation {
+  createListing(input: CreateListingInput!): CreateListingOutput @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/sell.listing"])
+  endListing(input: EndListingInput!): EndListingOutput @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/sell.listing"])
+  updateListing(input: UpdateListingInput!): UpdateListingOutput @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/sell.listing"])
+}
+
+type NameValuePair {
+  name: String!
+  value: String!
+}
+
+input NameValuePairInput {
+  name: String!
+  value: String!
+}
+
+type NameValuesPair {
+  name: String
+  values: [String!]
+}
+
+input NameValuesPairInput {
+  name: String!
+  values: [String!]!
+}
+
+type NeedItemToBeShippedCancellation implements ContractCancellationReason {
+  code: String!
+  displayText: String!
+}
+
+type NegotiateOnReturnAction implements ReturnAction {
+  code: String!
+  displayText: String!
+}
+
+type Negotiation {
+  latestOffer: NegotiationOfferDetails!
+  negotiationId: ID!
+  offerCapabilities: [NegotiationOfferCapabilities!]!
+  offers: [NegotiationOfferDetails!]!
+  target: OfferTarget!
+}
+
+enum NegotiationCreatorRoleFilter {
+  ALL
+  BUYER
+  SELLER
+}
+
+input NegotiationHistoryFilters {
+  activeAfter: DateTime
+  activeBefore: DateTime
+  negotiationCreatorRole: NegotiationCreatorRoleFilter = BUYER
+  pagination: PageInfoInput
+  statusFilter: NegotiationStatusFilter = ACTIONABLE
+}
+
+type NegotiationHistoryResult {
+  negotiations: [Negotiation!]
+  pagination: Pagination!
+}
+
+type NegotiationOfferCapabilities {
+  negotiable: Boolean!
+}
+
+type NegotiationOfferDetails {
+  createdAt: DateTime!
+  expiresAt: DateTime
+  message: String
+  offerCreatorRole: NegotiationParticipantRole!
+  offerCreatorUser: User!
+  offerId: ID!
+  offerPrice: ConvertedAmount!
+  quantity: Int!
+  status: OfferStatus!
+  updatedAt: DateTime!
+}
+
+enum NegotiationParticipantRole {
+  BUYER
+  SELLER
+}
+
+enum NegotiationStatusFilter {
+  ACCEPTED
+  ACTIONABLE
+  ALL
+  COMPLETED
+  DECLINED
+  EXPIRED
+  PENDING
+}
+
+type NoLongerNeedItem implements ReturnReason {
+  code: String!
+  displayText: String!
+}
+
+type NonProfitOrganization {
+  id: ID!
+}
+
+type NoRefundForReturnShipping implements PostPurchaseCaseReferralReason {
+  code: String!
+  displayText: String!
+}
+
+type NotAsDescribed implements ReturnReason {
+  code: String!
+  displayText: String!
+}
+
+type OfferBusinessRulesViolated implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  violations: [OfferBusinessRuleViolation!]!
+}
+
+interface OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferBuyerBlockedBySeller implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferBuyerLowFeedbackBlock implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferBuyerNotPreApproved implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferBuyerUPIStrike implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferBuyerWonItemCountLimitExceeded implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferBuyingOwnItem implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferContentModerationBlock implements OfferBusinessRuleViolation {
+  blockMessage: String
+  blockShortMessage: String
+  ruleDescription: String!
+}
+
+type OfferGuestUserAccountNotAllowed implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferItemAlreadyPurchased implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferItemEnded implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferItemPending implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferItemRevisionLimitExceeded implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferLowerThanMinimumListingPrice implements OfferBusinessRuleViolation {
+  minimumListingPrice: Amount
+  ruleDescription: String!
+}
+
+type OfferMessagingNotAllowed implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferMultiSKUNotAllowed implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferNoLongerAvailable implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferNotAllowedOnUserAccountHoldByResolution implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferNotAllowedOnUserAccountOnHold implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferNotAvailableForAccept implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferPolicyViolationError implements OfferBusinessRuleViolation {
+  correlationId: String
+  policyViolationMessage: String
+  redirectionUrl: String
+  ruleDescription: String!
+}
+
+type OfferPriceGreaterThanBinPrice implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferPriceMaxLimitExceeded implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferPriceNotWhole implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferPriceThresholdNotMet implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferQuantityNotAvailable implements OfferBusinessRuleViolation {
+  alreadyBoughtQuantity: Int
+  availableQuantity: Int
+  offerQuantity: Int
+  perBuyerMaximumAllowedQuantity: Int
+  ruleDescription: String!
+}
+
+type OfferShipToLocationExclusion implements OfferBusinessRuleViolation {
+  buyerShipToCountry: CountryAlpha2Code
+  ruleDescription: String!
+}
+
+enum OfferStatus {
+  ACCEPTED
+  ADMIN_ENDED
+  AUTO_ACCEPTED
+  AUTO_DECLINED
+  CANCELED
+  COUNTERED
+  DECLINED
+  EXPIRED
+  PAYMENT_PENDING
+  PENDING
+  RETRACTED
+  SELLER_ACCEPTED
+}
+
+union OfferTarget = Item
+
+type OfferUPIPurchaseOrderBlock implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferUserAccountNotActive implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferUserNotValid implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+type OfferUserSuspended implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+enum OperationMode {
+  EXECUTE
+  VALIDATE
+}
+
+type Order {
+  orderId: ID
+  buyer: User!
+  cancellations: [CancellationAdjustment!]
+  checkoutMarketplace: Marketplace!
+  confirmedAt: DateTime
+  logistics: PurchaseLogistics!
+  monetaryDetails: MonetaryDetails!
+  orderAddOnService: OrderAddOnService!
+  orderLineItems: [OrderLineItem!]!
+  orderState: OrderState!
+  orderTags: PurchaseTags
+  paymentAdjustments: [PaymentAdjustment!]
+  placedAt: DateTime!
+  refunds: [RefundAdjustment!]
+  returns: [ReturnAdjustment!]
+  taxes: OrderTaxes!
+  totals: OrderTotals!
+  updatedAt: DateTime!
+}
+
+type OrderAbandoned implements Labeled {
+  abandonedAt: DateTime!
+  label: String!
+  reason: String
+}
+
+type OrderAddOnService {
+  eBayPlus: EbayPlusAddOnService
+  exports: ExportsAddOnService
+  globalShipping: GlobalShippingAddOnService
+}
+
+interface OrderAdjustment {
+  adjustmentId: ID!
+  createdAt: DateTime!
+  state: OrderAdjustmentState!
+  updatedAt: DateTime!
+}
+
+type OrderAdjustmentAbandoned implements Labeled {
+  label: String!
+}
+
+type OrderAdjustmentCancelled implements Labeled {
+  label: String!
+}
+
+type OrderAdjustmentCompleted implements Labeled {
+  label: String!
+}
+
+type OrderAdjustmentCreated implements Labeled {
+  label: String!
+}
+
+union OrderAdjustmentState = OrderAdjustmentAbandoned | OrderAdjustmentCancelled | OrderAdjustmentCompleted | OrderAdjustmentCreated
+
+type OrderCancellation implements ContractCancellation {
+  buyer: User!
+  buyerAvailableActions: ContractCancellationActions @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.cancellation.read"
+    "https://api.ebay.com/oauth/api_scope/buy.cancellation"
+  ])
+  cancellationId: ID!
+  closedAt: DateTime
+  lineItems: [OrderCancellationLineItem!]!
+  reason: ContractCancellationReason!
+  refunds: [Refund!] @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.refund.read"
+    "https://api.ebay.com/oauth/api_scope/sell.refund.read"
+  ])
+  requestedAt: DateTime!
+  requester: PostPurchaseActorRole!
+  requesterNote: String
+  seller: User!
+  sellerAvailableActions: ContractCancellationActions @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.cancellation.read"
+    "https://api.ebay.com/oauth/api_scope/sell.cancellation"
+  ])
+  status: ContractCancellationStatus!
+}
+
+type OrderCancellationConflictWithWindowElapsed implements OrderCancellationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderId: ID!
+}
+
+type OrderCancellationEligibilityError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  ineligibilityReasons: [OrderCancellationIneligibilityReason!]!
+}
+
+type OrderCancellationExistsConflict implements OrderCancellationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderId: ID!
+}
+
+interface OrderCancellationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderId: ID!
+}
+
+type OrderCancellationLineItem implements ContractCancellationLineItem {
+  cancellationLineItemId: ID!
+  cancelledQuantity: Int
+  item: ContractCancellationItemReference
+  listingRestockTasks: [PostPurchaseListingRestockTask!] @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.cancellation.read"
+    "https://api.ebay.com/oauth/api_scope/sell.cancellation"
+  ])
+  orderLineItem: OrderLineItem!
+  requestedQuantity: Int!
+}
+
+type OrderCancellationReasonNotAllowed implements OrderCancellationIneligibilityReason {
+  availableReasons: [ContractCancellationReason]!
+  code: String!
+  displayMessage: String!
+  orderId: ID!
+}
+
+type OrderCancelled implements Labeled {
+  cancelState: ContractCancelState
+  cancelledAt: DateTime!
+  label: String!
+  reason: String
+}
+
+union OrderCheckoutSource = ItemCommitment | PurchaseQuote
+
+type OrderConfirmed implements Labeled {
+  cancelState: ContractCancelState
+  confirmedAt: DateTime!
+  fulfillmentState: LogisticsFulfillmentState!
+  fundingState: PaymentsState!
+  label: String!
+  paymentHoldState: PaymentHoldState
+  refundState: ContractRefundState
+  returnState: ContractReturnState
+}
+
+type OrderDestinationAddress {
+  city: String
+  country: CountryCode
+  postalCode: String
+  stateOrProvince: String
+}
+
+type OrderedAccidentally implements ReturnReason {
+  code: String!
+  displayText: String!
+}
+
+type OrderedWrongSize implements ReturnReason {
+  code: String!
+  displayText: String!
+}
+
+type OrderExportsDutyAccount implements FundAccount {
+  domain: ID!
+  identifier: ID!
+}
+
+type OrderFeeAccount implements FundAccount {
+  domain: ID!
+  identifier: ID!
+}
+
+type OrderIncentiveAccount implements FundAccount {
+  domain: ID!
+  identifier: ID!
+  incentiveDetails: [OrderIncentiveDetails!]
+}
+
+type OrderIncentiveDetails {
+  appliedOfferCode: ID!
+  offerFulfillmentId: String!
+  paymentMethod: PurchasePaymentMethod!
+}
+
+interface OrderInquiry {
+  closedAt: DateTime
+  createdAt: DateTime!
+  initiator: PostPurchaseActorRole!
+  inquirers: [PostPurchaseActorRole!]!
+  inquiryId: ID!
+  lineItems: [OrderInquiryLineItem!]!
+  providedInformation: [OrderInquiryInformation!]!
+  requestedInformation: [OrderInquiryInformationRequested!]
+  responder: PostPurchaseActorRole!
+  sellerAvailableActions: OrderInquiryActions
+  status: OrderInquiryStatus!
+  refundEstimate: RefundEstimate
+}
+
+interface OrderInquiryAction {
+  code: String!
+  displayText: String!
+}
+
+type OrderInquiryActionNotPermittedError implements BusinessError {
+  availableActions: [OrderInquiryAction!]
+  errorCode: String!
+  errorMessage: String!
+}
+
+type OrderInquiryActions {
+  respondByAction: OrderInquiryRespondByAction
+  secondaryActions: [OrderInquiryAction!]
+}
+
+type OrderInquiryCloseAction implements OrderInquiryAction {
+  code: String!
+  displayText: String!
+}
+
+type OrderInquiryClosed implements OrderInquiryStatus {
+  code: String!
+  displayText: String!
+}
+
+type OrderInquiryDocument {
+  documentId: ID!
+  documentName: String!
+  filenameExtension: FilenameExtension!
+  uploadedAt: DateTime!
+}
+
+type OrderInquiryInformation {
+  submittedAt: DateTime!
+  submittedInformation: [OrderInquiryInformationProvided!]!
+  submitter: PostPurchaseActorRole!
+}
+
+union OrderInquiryInformationProvided = OrderInquiryShipmentTracking | OrderInquirySignatureConfirmation
+
+interface OrderInquiryInformationRequested {
+  requestedAt: DateTime!
+  requester: PostPurchaseActorRole!
+}
+
+type OrderInquiryInvalidDateRangeError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+type OrderInquiryInvalidPageSizeError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  maxAllowedPageSize: Int!
+  minAllowedPageSize: Int!
+  requestedPageSize: Int!
+}
+
+type OrderInquiryInvalidSearchInputError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+type OrderInquiryLineItem {
+  inquiryLineItemId: ID!
+  orderLineItem: OrderLineItem!
+  quantity: Int
+}
+
+type OrderInquiryMessageConstraint {
+  characterLimit: InputTextLengthRange!
+}
+
+type OrderInquiryMessageFieldViolation implements SendOrderInquiryMessageInputViolation & SubmitOrderInquiryReferralInputViolation {
+  code: String!
+  constraint: OrderInquiryMessageConstraint!
+  containsInvalidCharacters: Boolean!
+  displayMessage: String!
+  exceededLength: Boolean!
+}
+
+type OrderInquiryNotFoundError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  inquiryId: ID!
+}
+
+type OrderInquiryOpen implements OrderInquiryStatus {
+  code: String!
+  displayText: String!
+}
+
+type OrderInquiryProvideInfoAction implements OrderInquiryAction {
+  code: String!
+  displayText: String!
+}
+
+type OrderInquiryReferralAction implements OrderInquiryAction {
+  code: String!
+  displayText: String!
+  referralReasons: [OrderInquiryReferralReason!]!
+}
+
+type OrderInquiryReferralConstraint {
+  validReferralReasons: [OrderInquiryReferralReason!]!
+}
+
+union OrderInquiryReferralReason = BuyerConfirmedDelivery | ConfirmedDelivery | HeldAtCustoms | OtherReferral | RefundNotReceived | RefundedBuyer | ReplacementSent | SellerConfirmedShipment | UnableToReachAgreement | UnresponsiveTradingPartner
+
+type OrderInquiryReferralViolation implements SubmitOrderInquiryReferralInputViolation {
+  code: String!
+  constraint: OrderInquiryReferralConstraint!
+  displayMessage: String!
+}
+
+type OrderInquiryRefundAction implements OrderInquiryAction {
+  code: String!
+  displayText: String!
+}
+
+type OrderInquiryRespondByAction {
+  respondAction: OrderInquiryAction!
+  responseDueAt: DateTime!
+}
+
+type OrderInquiryShipmentTracking {
+  shippingCarrier: ShippingCarrier!
+  trackingNumber: String!
+}
+
+type OrderInquiryShippingCarrierConstraint {
+  characterLimit: InputTextLengthRange!
+}
+
+type OrderInquiryShippingCarrierNameViolation implements ProvideShipmentInfoForInquiryInputViolation {
+  code: String!
+  constraint: OrderInquiryShippingCarrierConstraint!
+  containsInvalidCharacters: Boolean!
+  displayMessage: String!
+  exceededLength: Boolean!
+}
+
+type OrderInquirySignatureConfirmation {
+  signatureConfirmationProof: OrderInquiryDocument!
+  trackingNumber: String!
+}
+
+interface OrderInquiryStatus {
+  code: String!
+  displayText: String!
+}
+
+type OrderInquiryTrackingNumberConstraint {
+  characterLimit: InputTextLengthRange!
+}
+
+type OrderInquiryTrackingNumberFieldViolation implements ProvideShipmentInfoForInquiryInputViolation {
+  code: String!
+  constraint: OrderInquiryTrackingNumberConstraint!
+  containsInvalidCharacters: Boolean!
+  displayMessage: String!
+  duplicateTrackingNumber: Boolean!
+  exceededLength: Boolean!
+}
+
+type OrderLineItem {
+  orderLineItemId: ID!
+  buyerNotes: String
+  cancellations: [CancellationAdjustment!]
+  checkoutSource: OrderCheckoutSource
+  createdAt: DateTime!
+  finalDestinationAddress: OrderDestinationAddress
+  fulfillmentExecution: [LogisticsFulfillmentExecution!]
+  giftSummary: GiftSummary
+  inquiries: [OrderInquiry!]
+  lineItem: OrderLineItemSource!
+  lineItemAddOn: LineItemAddOnService
+  lineItemTags: PurchaseTags
+  lineItemTotals: OrderLineItemTotals!
+  linkedLineItems: [LinkedLineItem!]
+  orderReference: Order!
+  priceDiscounts: [PriceDiscount!]
+  purchaseMarketplace: Marketplace!
+  purchaseSource: PurchaseSource
+  refunds: [RefundAdjustment!]
+  returns: [ReturnAdjustment!]
+  reward: [OrderReward!]
+  seller: User!
+  taxes: OrderTaxes!
+  updatedAt: DateTime!
+}
+
+type OrderLineItemCancellationEligibilityError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  ineligibilityReasons: [OrderLineItemCancellationIneligibilityReason!]!
+}
+
+interface OrderLineItemCancellationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderLineItemIds: [ID!]!
+}
+
+type OrderLineItemNotFoundError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  requestedLineItemIds: [ID!]!
+}
+
+type OrderLineItemsByIdsCompleteFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [LineItemsByIdsError!]!
+}
+
+type OrderLineItemsByIdsPartialFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [LineItemsByIdsError!]!
+  lineItems: [OrderLineItem!]!
+}
+
+union OrderLineItemSource = ContractListingItem | DonationItem | ShippingLabelItem
+
+type OrderLineItemTotals implements LineItemTotals {
+  lineItemTotal: AmountSet!
+  packageHandlingTotal: AmountSet!
+  shippingTotal: AmountSet!
+  subtotal: AmountSet!
+  taxTotal: AmountSet!
+}
+
+type OrderNotFoundError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  orderId: ID!
+}
+
+type OrderPlaced implements Labeled {
+  label: String!
+}
+
+type OrderReturn {
+  returnId: ID!
+  buyerAvailableActions: AvailableReturnActions @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.return.read"
+    "https://api.ebay.com/oauth/api_scope/buy.return"
+  ])
+  cases: [PostPurchaseCase!] @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.resolution.read"
+    "https://api.ebay.com/oauth/api_scope/buy.resolution.read"
+  ])
+  closedAt: DateTime
+  refunds: [Refund!] @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.refund.read"
+    "https://api.ebay.com/oauth/api_scope/buy.refund.read"
+  ])
+  requestedAt: DateTime!
+  requester: PostPurchaseActorRole!
+  returnFulfillment: ReturnFulfillment
+  returnLineItems: [ReturnLineItem!]!
+  returnNegotiation: ReturnNegotiation
+  sellerAvailableActions: AvailableReturnActions @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.return.read"
+    "https://api.ebay.com/oauth/api_scope/sell.return"
+  ])
+  status: ReturnStatus!
+  refundEstimate: RefundEstimate
+}
+
+type OrderReturnDocument {
+  documentId: ID!
+  documentName: String!
+  uploadedAt: DateTime!
+}
+
+type OrderReward {
+  bonuses: [OrderRewardBonus!]
+  expiringAt: DateTime
+  message: String
+  programName: String
+  programType: String
+}
+
+type OrderRewardBonus {
+  amount: AmountSet!
+  description: String
+}
+
+type Orders {
+  buyerOrders(input: OrdersInput!): PaginatedOrders! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.order.read"
+    "https://api.ebay.com/oauth/api_scope/buy.order"
+  ])
+  sellerOrders(input: OrdersInput!): PaginatedOrders! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.order.read"
+    "https://api.ebay.com/oauth/api_scope/sell.order"
+  ])
+}
+
+type OrdersByIdsCompleteFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [OrdersByIdsError!]!
+}
+
+type OrdersByIdsError {
+  displayMessage: String!
+  errorCode: String!
+  inputOrderId: ID!
+  retryable: Boolean!
+}
+
+type OrdersByIdsPartialFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [OrdersByIdsError!]!
+  orders: [Order!]!
+}
+
+input OrdersDateRangeInput {
+  dateTimeRange: DateTimeRangeInput!
+  dateType: OrdersDateType!
+}
+
+enum OrdersDateType {
+  CONFIRMED
+  UPDATED
+}
+
+type OrderServicePartnerAccount implements FundAccount {
+  domain: ID!
+  identifier: ID!
+}
+
+input OrdersFilterInput {
+  fulfilled: Boolean
+  funded: Boolean
+  includeAbandoned: Boolean! = false
+  includeCancelled: Boolean! = false
+  includeConfirmed: Boolean! = true
+  includePlaced: Boolean! = false
+  listingId: ID
+}
+
+input OrdersFirstFilterInput {
+  dateRange: OrdersDateRangeInput!
+  filter: OrdersFilterInput! = {
+    includeAbandoned: false
+    includeCancelled: false
+    includeConfirmed: true
+    includePlaced: false
+  }
+  sort: OrdersSortInput!
+}
+
+input OrdersFirstPageInput {
+  filter: OrdersFirstFilterInput!
+  maxPageSize: Int!
+}
+
+type OrderShippingPartnerAccount implements FundAccount {
+  domain: ID!
+  identifier: ID!
+}
+
+input OrdersInput {
+  ordersFirstPage: OrdersFirstPageInput
+  ordersPage: PageInfoInput
+}
+
+type OrdersOutput {
+  buyerOrders(input: OrdersInput!): PaginatedOrders! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.order.read"
+    "https://api.ebay.com/oauth/api_scope/buy.order"
+  ])
+  sellerOrders(input: OrdersInput!): PaginatedOrders! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.order.read"
+    "https://api.ebay.com/oauth/api_scope/sell.order"
+  ])
+}
+
+enum OrdersSortField {
+  CONFIRMED_AT
+  UPDATED_AT
+}
+
+input OrdersSortInput {
+  sortField: OrdersSortField!
+  sortOrder: SortOrder!
+}
+
+union OrderState = OrderAbandoned | OrderCancelled | OrderConfirmed | OrderPlaced
+
+type OrderTax {
+  name: String!
+  salesTaxMethod: String
+  salesTaxPercentage: Decimal
+  salesTaxProvinceOrState: DisplayableId
+  taxAmount: AmountSet!
+}
+
+type OrderTaxAccount implements FundAccount {
+  domain: ID!
+  identifier: ID!
+  taxJurisdiction: OrderTaxJurisdiction!
+}
+
+type OrderTaxes {
+  eBayCollectAndRemitTax: Boolean!
+  ebayTaxReference: EbayTaxReference
+  taxAddress: PurchaseAddress
+  taxBreakdown: [OrderTax!]
+}
+
+type OrderTaxJurisdiction {
+  city: String
+  countryCode: CountryCode
+  id: ID!
+  postalCode: String
+  provinceOrStateCode: String
+}
+
+type OrderTotals {
+  buyerRunningTotal: AmountSet @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.order.read"
+    "https://api.ebay.com/oauth/api_scope/buy.order"
+  ])
+  orderTotal: AmountSet!
+  packageHandlingTotal: AmountSet!
+  sellerRunningTotal: AmountSet @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.order.read"
+    "https://api.ebay.com/oauth/api_scope/sell.order"
+  ])
+  shippingTotal: AmountSet!
+  subtotal: AmountSet!
+  taxTotal: AmountSet!
+}
+
+type OtherCancellation implements ContractCancellationReason {
+  code: String!
+  displayText: String!
+}
+
+type OtherReferral implements PostPurchaseCaseReferralReason {
+  code: String!
+  displayText: String!
+}
+
+type OtherReferralReason implements PostPurchaseCaseReferralReason {
+  code: String!
+  displayText: String!
+}
+
+type OtherReturnReason implements ReturnReason {
+  code: String!
+  displayText: String!
+}
+
+type OutOfStockCancellation implements ContractCancellationReason {
+  code: String!
+  displayText: String!
+}
+
+type OverallUserFeedbackRatingSummary {
+  positiveFeedbackReceivedPercentNeutralExcluded: Float @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/commerce.feedback.readonly"
+    "https://api.ebay.com/oauth/api_scope/commerce.feedback"
+  ])
+  score: Long @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/commerce.feedback.readonly"
+    "https://api.ebay.com/oauth/api_scope/commerce.feedback"
+  ])
+}
+
+type OverrideShippingOptions {
+  additionalUnitShippingCostAmount: ConvertedAmount
+  internationalShippingOption: Boolean
+  rank: Int
+  shippingCostAmount: ConvertedAmount
+}
+
+type PackageDropOffPoint implements LogisticsPoint {
+  address: PurchaseAddress
+  name: String!
+  type: DisplayableId!
+}
+
+type PackageDropOffStep implements LogisticsStep {
+  dropOffLocation: LogisticsPoint!
+  handler: DisplayableId
+  methodName: DisplayableId!
+}
+
+input PageInfoInput {
+  maxPageSize: Int!
+  pageCursor: String
+}
+
+type PaginatedItemCommitments {
+  itemCommitments: [ItemCommitment!]!
+  pagination: Pagination!
+}
+
+type PaginatedOrders {
+  orders: [Order!]!
+  pagination: Pagination!
+}
+
+type PaginatedPurchaseQuotes {
+  pagination: Pagination!
+  purchaseQuotes: [PurchaseQuote!]!
+}
+
+type Pagination {
+  nextCursor: String
+  previousCursor: String
+}
+
+input PaginationInput {
+  maxPageSize: Int
+  pageCursor: String
+  pageIndex: Int
+}
+
+type PaginationOutput {
+  nextCursor: String
+  previousCursor: String
+  totalElements: Int
+  totalPages: Int
+}
+
+type PaginationPageSizeExceedError implements SellerListingSearchInputError {
+  actualPageSize: Int!
+  errorDescription: String!
+  maxPageSize: Int!
+  remedy: String!
+}
+
+type PaginationTotalFetchLimitExceedError implements SellerListingSearchInputError {
+  calculatedFetchCount: Int!
+  errorDescription: String!
+  maxFetchLimit: Int!
+  pageIndex: Int!
+  pageSize: Int!
+  remedy: String!
+}
+
+type PartialRefundItemPriceViolation implements ProposeKeepItemWithPartialRefundInputViolation {
+  code: String!
+  constraint: ReturnPartialRefundTermConstraint!
+  displayMessage: String!
+}
+
+type PayeeMarkedPaid {
+  markedAt: DateTime
+}
+
+type PayeeMonetaryExecution {
+  payeeBalance: Amount
+  payeeExecutions: [MonetaryExecution!]
+  receivedAmount: Amount
+  receivedState: MonetaryExecutionPaymentState
+}
+
+union PayeeMonetaryExecutionUnion = PayeeMarkedPaid | PayeeMonetaryExecution
+
+type PayeePaymentExecution implements PaymentExecution {
+  attemptedAt: DateTime
+  completedAt: DateTime
+  destinationAccount: FundAccount!
+  paymentHoldState: PaymentHoldState
+  paymentMethod: PurchasePaymentMethod!
+  state: PaymentsState!
+  total: AmountSet!
+}
+
+type PayeePaymentPlan implements PaymentPlan {
+  destinationAccount: FundAccount!
+  paymentDeadline: DateTime
+  paymentMethods: [PurchasePaymentMethod!]
+  scheduledFor: DateTime
+  total: AmountSet!
+}
+
+interface PayeeRefundDistribution {
+  distributionExecutions: [RefundDistributionExecution!]
+  distributionState: RefundDistributionState!
+}
+
+type PayerMarkedPaid {
+  markedAt: DateTime
+}
+
+type PayerMonetaryExecution {
+  paidAmount: Amount
+  paidState: MonetaryExecutionPaymentState
+  payerBalance: Amount
+  payerExecutions: [MonetaryExecution!]
+}
+
+union PayerMonetaryExecutionUnion = PayerMarkedPaid | PayerMonetaryExecution
+
+type PayerPaymentExecution implements PaymentExecution {
+  attemptedAt: DateTime
+  completedAt: DateTime
+  paymentMethod: PurchasePaymentMethod!
+  sourceAccount: FundAccount!
+  state: PaymentsState!
+  total: AmountSet!
+}
+
+type PayerPaymentPlan implements PaymentPlan {
+  paymentDeadline: DateTime
+  paymentMethods: [PurchasePaymentMethod!]
+  scheduledFor: DateTime
+  sourceAccount: FundAccount!
+  total: AmountSet!
+}
+
+interface PayerRefundFunding {
+  fundingExecutions: [RefundFundingExecution!]
+  fundingState: RefundFundingState!
+}
+
+type PaymentAdjustment implements OrderAdjustment {
+  adjustmentId: ID!
+  createdAt: DateTime!
+  externalReference: DomainIdentifier!
+  monetaryDetails: MonetaryDetails
+  orderLineItems: [OrderLineItem!]!
+  state: OrderAdjustmentState!
+  updatedAt: DateTime!
+}
+
+interface PaymentExecution {
+  attemptedAt: DateTime
+  completedAt: DateTime
+  paymentMethod: PurchasePaymentMethod!
+  state: PaymentsState!
+  total: AmountSet!
+}
+
+union PaymentHoldState = PaymentOnHold | PaymentReleased
+
+enum PaymentMethods {
+  CASH_IN_PERSON
+  CASH_ON_PICKUP
+  MONEY_ORDER
+  PERSONAL_CHECK
+}
+
+interface PaymentMethodType {
+  code: ID!
+  descriptiveName: String!
+  displayName: String!
+}
+
+type PaymentOnHold implements Labeled {
+  expectedReleaseAt: DateTime
+  holdPlacedAt: DateTime!
+  label: String!
+  reason: DisplayableId
+}
+
+interface PaymentPlan {
+  paymentDeadline: DateTime
+  paymentMethods: [PurchasePaymentMethod!]
+  scheduledFor: DateTime
+  total: AmountSet!
+}
+
+type PaymentPolicyDetails {
+  acceptedPaymentMethods: [PaymentMethods]
+  depositDetails: BusinessPolicyMotorVehicleDepositDetails
+  immediatePaymentRequired: Boolean
+  motorVehiclePolicy: Boolean
+  paymentInstructions: String
+}
+
+type PaymentReleased implements Labeled {
+  label: String!
+  reason: DisplayableId
+  releasedAt: DateTime
+}
+
+type PaymentsCompleted implements Labeled {
+  label: String!
+}
+
+type PaymentsFailure implements Labeled {
+  label: String!
+}
+
+type PaymentsInProgress implements Labeled {
+  label: String!
+}
+
+type PaymentsNotStarted implements Labeled {
+  label: String!
+}
+
+union PaymentsState = PaymentsCompleted | PaymentsFailure | PaymentsInProgress | PaymentsNotStarted
+
+enum PaymentState {
+  CANCELLED
+  COMPLETED
+  FAILURE
+  IN_PROGRESS
+  NOT_STARTED
+}
+
+type PaymentTerms {
+  businessPolicy: BusinessPolicy
+  immediatePay: Boolean
+  listingPaymentMethods: [ListingPaymentMethod!]
+  motorVehicleDeposit: MotorVehicleDeposit
+  paymentInstructions: String
+}
+
+union PaymentTermsPolicy = BusinessPolicy | PaymentTerms
+
+type PayPal implements PaymentMethodType {
+  code: ID!
+  descriptiveName: String!
+  displayName: String!
+}
+
+type PendingOffer implements OfferBusinessRuleViolation {
+  ruleDescription: String!
+}
+
+scalar Percentage
+
+type Phone {
+  countryCode: CountryAlpha2Code
+  dialCode: String
+  phoneNumber: String
+  phoneNumberType: String
+}
+
+type PickupExecution {
+  lineItemReferences: [LineItemReference!]
+  pickedUpAt: DateTime
+  pickupState: LogisticsFulfillmentState
+}
+
+type PickupLogisticsOption implements PurchaseQuoteLogisticsOption {
+  cost: AmountSet!
+  displayName: String!
+}
+
+type PickupPlan {
+  pickupBy: DateTime
+  scheduledAt: DateTime
+}
+
+union PickupPlanOrExecution = PickupExecution | PickupPlan
+
+type PickupPoint implements LogisticsPoint {
+  address: PurchaseAddress
+  name: String!
+  pickupLocationId: ID
+  storeId: ID
+  type: DisplayableId!
+}
+
+type PickupStep implements LogisticsStep {
+  handler: DisplayableId
+  methodName: DisplayableId!
+  pickupCode: ID
+  pickupLocation: LogisticsPoint!
+  planOrExecution: PickupPlanOrExecution!
+}
+
+type PickupUnavailableCancellation implements ContractCancellationReason {
+  code: String!
+  displayText: String!
+}
+
+union PolicyDetails = PaymentPolicyDetails | ReturnPolicyDetails | ShippingPolicyDetails
+
+input PostalCodeInput {
+  type: String = "DISPLAY"
+}
+
+enum PostPurchaseActorRole {
+  BUYER
+  EBAY
+  SELLER
+}
+
+type PostPurchaseCase {
+  caseId: ID!
+  decisionHistory: [PostPurchaseCaseDecision!]!
+  initiator: PostPurchaseActorRole!
+  latestDecision: PostPurchaseCaseDecision
+  reason: PostPurchaseCaseReferralReason!
+  status: PostPurchaseCaseStatus!
+}
+
+type PostPurchaseCaseClosed implements PostPurchaseCaseStatus {
+  code: String!
+  displayText: String!
+}
+
+type PostPurchaseCaseDecision {
+  decidedAt: DateTime!
+  decisionId: ID!
+  inFavorOf: PostPurchaseCaseDecisionFavor!
+  note: String
+  outcomes: [PostPurchaseCaseDecisionOutcome!]!
+  reviewRequest: PostPurchaseCaseDecisionReview
+}
+
+enum PostPurchaseCaseDecisionFavor {
+  BOTH
+  BUYER
+  NONE
+  SELLER
+}
+
+interface PostPurchaseCaseDecisionOutcome {
+  code: String!
+  displayText: String!
+}
+
+type PostPurchaseCaseDecisionReview {
+  reason: PostPurchaseCaseReferralReason!
+  requestedAt: DateTime!
+  requester: PostPurchaseActorRole!
+  requesterNote: String
+}
+
+type PostPurchaseCaseOnHold implements PostPurchaseCaseStatus {
+  code: String!
+  displayText: String!
+}
+
+type PostPurchaseCaseOpen implements PostPurchaseCaseStatus {
+  code: String!
+  displayText: String!
+}
+
+interface PostPurchaseCaseReferralReason {
+  code: String!
+  displayText: String!
+}
+
+interface PostPurchaseCaseStatus {
+  code: String!
+  displayText: String!
+}
+
+type PostPurchaseListingRelistTask {
+  relistStatus: PostPurchaseRelistTaskStatus
+  relistedListing: ListingReference
+}
+
+union PostPurchaseListingRestockTask = PostPurchaseListingRelistTask
+
+type PostPurchaseRelistTaskCompleted implements PostPurchaseRelistTaskStatus {
+  code: String!
+  displayText: String!
+}
+
+type PostPurchaseRelistTaskFailed implements PostPurchaseRelistTaskStatus {
+  code: String!
+  displayText: String!
+}
+
+type PostPurchaseRelistTaskInitiated implements PostPurchaseRelistTaskStatus {
+  code: String!
+  displayText: String!
+}
+
+interface PostPurchaseRelistTaskStatus {
+  code: String!
+  displayText: String!
+}
+
+type PriceDiscount {
+  amount: AmountSet!
+  source: PriceDiscountSource!
+}
+
+type PriceDiscountSource {
+  code: String
+  domain: String!
+  message: String
+  name: String!
+  type: String!
+}
+
+interface PriceLine {
+  amount: AmountSet!
+  name: String!
+}
+
+interface PriceLineRollup {
+  amount: AmountSet!
+  name: String!
+  priceLines: [PriceLine!]!
+}
+
+type PrimaryCategoryExceedMaxError implements SellerListingSearchInputError {
+  actualCount: Int!
+  errorDescription: String!
+  maxAllowed: Int!
+  remedy: String!
+}
+
+type PrimaryShippingZone implements ShippingZone {
+  countryCode: CountryAlpha2Code
+  postalCode(input: PostalCodeInput): String
+  stateOrProvince: String
+}
+
+type PrimaryStoreCategoryExceedMaxError implements SellerListingSearchInputError {
+  actualCount: Int!
+  errorDescription: String!
+  maxAllowed: Int!
+  remedy: String!
+}
+
+type ProcessReturnRefundAction implements ReturnAction {
+  code: String!
+  displayText: String!
+}
+
+type ProcessReturnRefundInputValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  violations: [ProcessReturnRefundInputViolation!]!
+}
+
+interface ProcessReturnRefundInputViolation {
+  code: String!
+  displayMessage: String!
+}
+
+type Product {
+  epid: Epid @deprecated(reason: "This field is deprecated and has been superseded by the **id** field.")
+  id: ID! @deprecated(reason: "Use 'productId' field instead")
+  aspects: [ProductAspect!]!
+  category: Category!
+  imageUrls: [String!]
+  productId: ID!
+  title: String!
+}
+
+type ProductAspect {
+  aspectValues: [String!]!
+  displayName: String!
+}
+
+type ProductSafety {
+  additionalInformation: String
+  pictogramCodes: [ID!]
+  statementCodes: [ID!]
+}
+
+interface ProfileAddress {
+  addressLine1: String
+  addressLine2: String
+  city: String
+  countryCode: CountryAlpha2Code
+  postalCode: String
+  stateOrProvince: String
+}
+
+type ProposeKeepItemWithPartialRefundInputValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  violations: [ProposeKeepItemWithPartialRefundInputViolation!]!
+}
+
+interface ProposeKeepItemWithPartialRefundInputViolation {
+  code: String!
+  displayMessage: String!
+}
+
+type ProvideRmaNumberInputValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  violations: [ProvideRmaNumberInputViolation!]!
+}
+
+interface ProvideRmaNumberInputViolation {
+  code: String!
+  displayMessage: String!
+}
+
+type ProvideRmaNumberReturnAction implements ReturnAction {
+  code: String!
+  displayText: String!
+}
+
+type ProvideShipmentInfoForInquiryInputValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  violations: [ProvideShipmentInfoForInquiryInputViolation!]!
+}
+
+interface ProvideShipmentInfoForInquiryInputViolation {
+  code: String!
+  displayMessage: String!
+}
+
+type ProvideShipmentInfoReturnAction implements ReturnAction {
+  code: String!
+  displayText: String!
+}
+
+type ProvisionedReturnLabel {
+  provisionOption: ReturnLabelProvisionOption!
+  returnLabels: [ReturnLabel!]
+}
+
+type PublicUserProfile {
+  address: ProfileAddress
+  businessName: String
+  email: String
+  fax: String
+  firstName: String
+  governmentIssuedIds: [GovernmentIssuedId]
+  lastName: String
+  legalInvoiceProvided: Boolean
+  phone: Phone
+  termsAndConditions: String
+}
+
+type PurchaseAddress {
+  addressLine1: String
+  addressLine2: String
+  city: String
+  country: CountryCode
+  email: String
+  phone: String
+  postalCode: String
+  stateOrProvince: String
+}
+
+type PurchaseContractWithdrawal implements ReturnReason {
+  code: String!
+  displayText: String!
+}
+
+type PurchaseFlowAuction implements Labeled {
+  label: String!
+}
+
+type PurchaseFlowBestOffer implements Labeled {
+  label: String!
+}
+
+type PurchaseFlowBuyItNow implements Labeled {
+  label: String!
+}
+
+type PurchaseFlowCommitToBuy implements Labeled {
+  label: String!
+}
+
+type PurchaseFlowRequestTotal implements Labeled {
+  label: String!
+}
+
+type PurchaseFlowSellerInitiatedOffer implements Labeled {
+  label: String!
+}
+
+union PurchaseFlowType = PurchaseFlowAuction | PurchaseFlowBestOffer | PurchaseFlowBuyItNow | PurchaseFlowCommitToBuy | PurchaseFlowRequestTotal | PurchaseFlowSellerInitiatedOffer
+
+type PurchaseLogistics {
+  fulfillmentExecution: [LogisticsFulfillmentExecution!]
+  fulfillmentPlan: [LogisticsFulfillmentPlan!]
+}
+
+type PurchasePaymentMethod {
+  paymentType: PaymentMethodType!
+}
+
+type PurchaseQuote {
+  purchaseQuoteId: ID!
+  buyer: User!
+  cancellation: PurchaseQuoteCancellation
+  createdAt: DateTime!
+  lineItems: [PurchaseQuoteLineItem!]!
+  logisticsOptions: [PurchaseQuoteLogisticsOption!]
+  messages: [PurchaseQuoteMessage!]
+  monetaryDetails: MonetaryDetails
+  order: Order
+  seller: User!
+  shippingAddress: PurchaseAddress!
+  state: PurchaseQuoteState!
+  totals: PurchaseQuoteTotals!
+  updatedAt: DateTime!
+}
+
+type PurchaseQuoteActive implements Labeled {
+  label: String!
+}
+
+type PurchaseQuoteCancellation implements ContractCancellation {
+  buyer: User!
+  buyerAvailableActions: ContractCancellationActions @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.cancellation.read"
+    "https://api.ebay.com/oauth/api_scope/buy.cancellation"
+  ])
+  cancellationId: ID!
+  closedAt: DateTime
+  lineItems: [PurchaseQuoteCancellationLineItem!]!
+  purchaseQuote: PurchaseQuote!
+  reason: ContractCancellationReason!
+  refunds: [Refund!] @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.refund.read"
+    "https://api.ebay.com/oauth/api_scope/sell.refund.read"
+  ])
+  requestedAt: DateTime!
+  requester: PostPurchaseActorRole!
+  requesterNote: String
+  seller: User!
+  sellerAvailableActions: ContractCancellationActions @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.cancellation.read"
+    "https://api.ebay.com/oauth/api_scope/sell.cancellation"
+  ])
+  status: ContractCancellationStatus!
+}
+
+type PurchaseQuoteCancellationConflictWithWindowElapsed implements PurchaseQuoteCancellationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  purchaseQuoteId: ID!
+}
+
+type PurchaseQuoteCancellationEligibilityError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  ineligibilityReasons: [PurchaseQuoteCancellationIneligibilityReason!]!
+}
+
+type PurchaseQuoteCancellationExistsConflict implements PurchaseQuoteCancellationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  purchaseQuoteId: ID!
+}
+
+interface PurchaseQuoteCancellationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  purchaseQuoteId: ID!
+}
+
+type PurchaseQuoteCancellationLineItem implements ContractCancellationLineItem {
+  cancellationLineItemId: ID!
+  cancelledQuantity: Int
+  item: ContractCancellationItemReference
+  listingRestockTasks: [PostPurchaseListingRestockTask!] @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.cancellation.read"
+    "https://api.ebay.com/oauth/api_scope/sell.cancellation"
+  ])
+  purchaseQuoteLineItem: PurchaseQuoteLineItem!
+  requestedQuantity: Int!
+}
+
+type PurchaseQuoteCancellationReasonNotAllowed implements PurchaseQuoteCancellationIneligibilityReason {
+  availableReasons: [ContractCancellationReason]!
+  code: String!
+  displayMessage: String!
+  purchaseQuoteId: ID!
+}
+
+type PurchaseQuoteCancelled implements Labeled {
+  cancelledAt: DateTime!
+  label: String!
+  reason: DisplayableId
+}
+
+type PurchaseQuoteCompleted implements Labeled {
+  label: String!
+}
+
+input PurchaseQuoteDateRangeInput {
+  dateTimeRange: DateTimeRangeInput
+  dateType: PurchaseQuoteDateType!
+}
+
+enum PurchaseQuoteDateType {
+  CREATED
+  UPDATED
+}
+
+input PurchaseQuoteFilterInput {
+  includeActive: Boolean! = true
+  includeCancelled: Boolean! = false
+  includeCompleted: Boolean! = false
+  includeInvalid: Boolean! = false
+  includeLocked: Boolean! = false
+  includeRequested: Boolean! = false
+  listingId: ID
+}
+
+input PurchaseQuoteFirstFilterInput {
+  dateRange: PurchaseQuoteDateRangeInput!
+  filter: PurchaseQuoteFilterInput! = {
+    includeActive: true
+    includeCancelled: false
+    includeCompleted: false
+    includeInvalid: false
+    includeLocked: false
+    includeRequested: false
+  }
+  sort: PurchaseQuoteSortInput!
+}
+
+type PurchaseQuoteInvalid implements Labeled {
+  label: String!
+  reason: DisplayableId
+}
+
+type PurchaseQuoteLineItem {
+  purchaseQuoteLineItemId: ID!
+  cancellation: PurchaseQuoteCancellation
+  lineItem: ContractListingItem!
+  lineItemSource: PurchaseQuoteLineItemSource!
+  purchaseQuoteReference: PurchaseQuote!
+  return: PurchaseQuoteReturn
+  totals: PurchaseQuoteTotals!
+}
+
+type PurchaseQuoteLineItemsByIdsCompleteFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [PurchaseQuoteLineItemsByIdsError!]!
+}
+
+type PurchaseQuoteLineItemsByIdsError {
+  displayMessage: String!
+  errorCode: String!
+  inputPurchaseQuoteLineItemId: ID!
+  retryable: Boolean!
+}
+
+type PurchaseQuoteLineItemsByIdsPartialFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [PurchaseQuoteLineItemsByIdsError!]!
+  purchaseQuoteLineItems: [PurchaseQuoteLineItem!]!
+}
+
+union PurchaseQuoteLineItemSource = ItemCommitment
+
+type PurchaseQuoteLocked implements Labeled {
+  label: String!
+}
+
+interface PurchaseQuoteLogisticsOption {
+  cost: AmountSet!
+  displayName: String!
+}
+
+type PurchaseQuoteMessage {
+  message: String!
+  sentAt: DateTime
+  sentByBuyer: Boolean!
+  sentBySeller: Boolean!
+}
+
+type PurchaseQuoteNotFoundError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  purchaseQuoteId: ID!
+}
+
+type PurchaseQuoteRequested implements Labeled {
+  label: String!
+}
+
+type PurchaseQuoteReturn {
+  return: [OrderReturn]
+}
+
+type PurchaseQuotes {
+  buyerPurchaseQuotes(input: PurchaseQuotesInput!): PaginatedPurchaseQuotes! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.purchase.quote.read"
+    "https://api.ebay.com/oauth/api_scope/buy.purchase.quote"
+  ])
+  sellerPurchaseQuotes(input: PurchaseQuotesInput!): PaginatedPurchaseQuotes! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.purchase.quote.read"
+    "https://api.ebay.com/oauth/api_scope/sell.purchase.quote"
+  ])
+}
+
+type PurchaseQuotesByIdsCompleteFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [PurchaseQuotesByIdsError!]!
+}
+
+type PurchaseQuotesByIdsError {
+  displayMessage: String!
+  errorCode: String!
+  inputPurchaseQuoteId: ID!
+  retryable: Boolean!
+}
+
+type PurchaseQuotesByIdsPartialFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failures: [PurchaseQuotesByIdsError!]!
+  purchaseQuotes: [PurchaseQuote!]!
+}
+
+input PurchaseQuotesFirstPageInput {
+  filter: PurchaseQuoteFirstFilterInput!
+  maxPageSize: Int!
+}
+
+input PurchaseQuotesInput {
+  purchaseQuotesFirstPage: PurchaseQuotesFirstPageInput
+  purchaseQuotesPage: PageInfoInput
+}
+
+enum PurchaseQuoteSortField {
+  CREATED_AT
+  UPDATED_AT
+}
+
+input PurchaseQuoteSortInput {
+  sortField: PurchaseQuoteSortField!
+  sortOrder: SortOrder!
+}
+
+union PurchaseQuoteState = PurchaseQuoteActive | PurchaseQuoteCancelled | PurchaseQuoteCompleted | PurchaseQuoteInvalid | PurchaseQuoteLocked | PurchaseQuoteRequested
+
+type PurchaseQuoteTotals {
+  additionalCharge: AmountSet!
+  shippingDiscount: AmountSet!
+  taxes: OrderTaxes
+  total: AmountSet!
+}
+
+interface PurchaseSource {
+  id: ID!
+}
+
+type PurchaseTags {
+  sellerAcknowledged: Boolean
+  tags: [String!]
+}
+
+type Query {
+  sellerListingSearch: SellerListingSearchOutput! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.listing.read"
+    "https://api.ebay.com/oauth/api_scope/sell.listing"
+  ])
+  sellerNegotiationHistory(input: SellerNegotiationHistoryInput!): SellerNegotiationHistoryOutput! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.offer"
+    "https://api.ebay.com/oauth/api_scope/sell.offer.read"
+  ])
+  orders: OrdersOutput! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.order.read"
+    "https://api.ebay.com/oauth/api_scope/buy.order"
+    "https://api.ebay.com/oauth/api_scope/sell.order.read"
+    "https://api.ebay.com/oauth/api_scope/sell.order"
+  ])
+  sellerListings(input: SellerListingsInput!): SellerListingsOutput @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.listing.read"
+    "https://api.ebay.com/oauth/api_scope/sell.listing"
+  ])
+}
+
+type ReceivedEmptyBox implements PostPurchaseCaseReferralReason {
+  code: String!
+  displayText: String!
+}
+
+type RecordReturnLabelSentOfflineInputValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  violations: [RecordReturnLabelSentOfflineInputViolation!]!
+}
+
+interface RecordReturnLabelSentOfflineInputViolation {
+  code: String!
+  displayMessage: String!
+}
+
+type RecordReturnReceivedAction implements ReturnAction {
+  code: String!
+  displayText: String!
+}
+
+type ReferenceArgumentsNotFound implements BusinessError {
+  argumentNames: [String!]!
+  errorCode: String!
+  errorMessage: String!
+}
+
+type Refund {
+  refundId: ID!
+  buyerRefundBreakdown: BuyerRefundBreakdown!
+  distributions: [PayeeRefundDistribution!]!
+  fundings: [PayerRefundFunding!]!
+  provisionalRefundProvided: Boolean!
+  refundRecoveries: [RefundRecovery!]!
+  refundStatus: RefundStatus!
+  sellerRefundBreakdown: SellerRefundBreakdown!
+}
+
+type RefundAdjustment implements OrderAdjustment {
+  adjustmentId: ID!
+  createdAt: DateTime!
+  refund: Refund!
+  state: OrderAdjustmentState!
+  updatedAt: DateTime!
+}
+
+type RefundAuthorizationFailedError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+type RefundBlockedByPaymentDisputeError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+interface RefundBreakdown {
+  refundPriceLines: [PriceLineRollup!]!
+  totalRefundAmount: AmountSet!
+  totalWithholdingAmount: AmountSet
+  withholdings: [RefundWithholding!]
+}
+
+type RefundCompleted implements RefundStatus {
+  code: String!
+  displayText: String!
+}
+
+type RefundDecisionOutcome implements PostPurchaseCaseDecisionOutcome {
+  code: String!
+  decisionAmount: AmountSet!
+  displayText: String!
+}
+
+type RefundDistributionCancelled implements RefundDistributionState {
+  code: String!
+  displayText: String!
+}
+
+type RefundDistributionCompleted implements RefundDistributionState {
+  code: String!
+  displayText: String!
+}
+
+type RefundDistributionExecution {
+  amount: AmountSet!
+  attemptedAt: DateTime!
+  completedAt: DateTime
+  paymentMethod: RefundPaymentMethod
+  state: PaymentState!
+}
+
+type RefundDistributionFailed implements RefundDistributionState {
+  code: String!
+  displayText: String!
+}
+
+type RefundDistributionInitiated implements RefundDistributionState {
+  code: String!
+  displayText: String!
+}
+
+type RefundDistributionInProgress implements RefundDistributionState {
+  code: String!
+  displayText: String!
+}
+
+interface RefundDistributionState {
+  code: String!
+  displayText: String!
+}
+
+type RefundedBuyer implements PostPurchaseCaseReferralReason {
+  code: String!
+  displayText: String!
+}
+
+type RefundEstimate {
+  buyerRefundEstimateBreakdown: BuyerRefundEstimateBreakdown!
+  sellerRefundEstimateBreakdown: SellerRefundEstimateBreakdown!
+}
+
+interface RefundEstimateBreakdown {
+  estimatedWithholdings: [RefundWithholding!]!
+  refundPriceLines: [PriceLineRollup!]!
+  totalEstimatedRefundAmount: AmountSet!
+  totalEstimatedWithholdingAmount: AmountSet
+}
+
+type RefundFailed implements RefundStatus {
+  code: String!
+  displayText: String!
+}
+
+type RefundFundingCancelled implements RefundFundingState {
+  code: String!
+  displayText: String!
+}
+
+type RefundFundingCompleted implements RefundFundingState {
+  code: String!
+  displayText: String!
+}
+
+type RefundFundingExecution {
+  amount: AmountSet!
+  attemptedAt: DateTime!
+  completedAt: DateTime
+  paymentMethod: RefundPaymentMethod
+  state: PaymentState!
+}
+
+type RefundFundingFailed implements RefundFundingState {
+  code: String!
+  displayText: String!
+}
+
+type RefundFundingInitiated implements RefundFundingState {
+  code: String!
+  displayText: String!
+}
+
+type RefundFundingInProgress implements RefundFundingState {
+  code: String!
+  displayText: String!
+}
+
+interface RefundFundingState {
+  code: String!
+  displayText: String!
+}
+
+type RefundInProgress implements RefundStatus {
+  code: String!
+  displayText: String!
+}
+
+type RefundInstrumentDeclinedError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+type RefundInstrumentInsufficientFundsError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+type RefundInstrumentInvalidError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+type RefundNotReceived implements PostPurchaseCaseReferralReason {
+  code: String!
+  displayText: String!
+}
+
+type RefundPaymentMethod {
+  paymentType: PaymentMethodType!
+}
+
+type RefundProcessingError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+type RefundRecovery {
+  buyerRefundRecoveryBreakdown: BuyerRefundRecoveryBreakdown
+  refundRecoveryId: ID!
+  refundRecoveryStatus: RefundRecoveryStatus!
+}
+
+type RefundRecoveryCompleted implements RefundRecoveryStatus {
+  code: String!
+  displayText: String!
+}
+
+type RefundRecoveryFailed implements RefundRecoveryStatus {
+  code: String!
+  displayText: String!
+}
+
+type RefundRecoveryInProgress implements RefundRecoveryStatus {
+  code: String!
+  displayText: String!
+}
+
+interface RefundRecoveryStatus {
+  code: String!
+  displayText: String!
+}
+
+type RefundScheduled implements RefundStatus {
+  code: String!
+  displayText: String!
+}
+
+interface RefundStatus {
+  code: String!
+  displayText: String!
+}
+
+enum RefundType {
+  MONEY_BACK
+  MONEY_BACK_OR_REPLACEMENT
+}
+
+interface RefundWithholding {
+  amount: AmountSet!
+  name: String!
+}
+
+type RegionalProductCompliancePolicies {
+  countryPolicies: [CountryPolicy!]
+}
+
+type RegionalTakeBackPolicies {
+  countryPolicies: [CountryPolicy!]
+}
+
+type RegulatoryDocument {
+  id: ID
+}
+
+type RegulatoryInfo {
+  documents: [RegulatoryDocument!]
+  energyEfficiencyLabel: EnergyEfficiencyLabel
+  hazardousMaterial: HazardousMaterial
+  manufacturer: Manufacturer
+  productSafety: ProductSafety
+  repairIndexScore: Decimal
+  responsiblePersons: [ResponsiblePerson!]
+}
+
+type RegulatoryTaxFee implements PriceLine {
+  amount: AmountSet!
+  name: String!
+}
+
+type RelistListingValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  idempotencyKey: IdempotencyKey
+  violations: [ListingValidationRuleViolation!]!
+  warnings: [ListingWarning!]
+}
+
+type RemorseCancellation implements ContractCancellationReason {
+  code: String!
+  displayText: String!
+}
+
+type RemoveFromWatchListFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failedItems: [WatchListRemoveFailure!]!
+  watchListCount: Int!
+  watchListMaximum: Int!
+}
+
+type RemoveFromWatchListPartialFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failedItems: [WatchListRemoveFailure!]!
+  numberOfItemsUnwatched: Int!
+  removedItems: [Item!]!
+  watchListCount: Int!
+  watchListMaximum: Int!
+}
+
+type ReplacementSent implements PostPurchaseCaseReferralReason {
+  code: String!
+  displayText: String!
+}
+
+type RequestPurchaseQuoteBusinessError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  retryable: Boolean!
+}
+
+type ResponsiblePerson {
+  address: BusinessEntityAddress
+  companyName: String
+  contact: BusinessEntityContact
+  personTypes: [String!]
+}
+
+type RetractedBidMetadata implements BidMetadata {
+  placedAt: DateTime!
+  reason: String!
+  retractedAt: DateTime!
+}
+
+type RetryRefundContractCancellationAction implements ContractCancellationAction {
+  code: String!
+  displayText: String!
+}
+
+interface ReturnAction {
+  code: String!
+  displayText: String!
+}
+
+type ReturnActionNotPermittedError implements BusinessError {
+  availableActions: [ReturnAction!]
+  errorCode: String!
+  errorMessage: String!
+}
+
+interface ReturnAddress {
+  addressContact: AddressContact
+  addressId: ID
+  addressLine1: String
+  addressLine2: String
+  city: String
+  countryCode: CountryAlpha2Code
+  postalCode: String
+  stateOrProvince: String
+}
+
+type ReturnAdjustment implements OrderAdjustment {
+  adjustmentId: ID!
+  createdAt: DateTime!
+  return: OrderReturn!
+  state: OrderAdjustmentState!
+  updatedAt: DateTime!
+}
+
+type ReturnCancelled implements ReturnStatus {
+  code: String!
+  displayText: String!
+}
+
+type ReturnClosed implements ReturnStatus {
+  code: String!
+  displayText: String!
+}
+
+interface ReturnCreationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderLineItem: OrderLineItem!
+}
+
+type ReturnCreationNotAllowedError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  returnIneligibilityReasons: [ReturnCreationIneligibilityReason!]!
+}
+
+type ReturnDeclined implements ReturnStatus {
+  code: String!
+  displayText: String!
+}
+
+type ReturnedWrongItem implements PostPurchaseCaseReferralReason {
+  code: String!
+  displayText: String!
+}
+
+type ReturnFulfillment {
+  finalDestinationAddress: ReturnAddress! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.return.read"
+    "https://api.ebay.com/oauth/api_scope/sell.return"
+  ])
+  fulfillmentStatus: ReturnFulfillmentStatus!
+  returnFulfillmentSummary: ReturnFulfillmentSummary
+  rmaDetails: [RmaDetail!]
+  sellerFulfillmentInitiation: ReturnFulfillmentInitiation @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.return.read"
+    "https://api.ebay.com/oauth/api_scope/sell.return"
+  ])
+}
+
+type ReturnFulfillmentComplete implements ReturnFulfillmentStatus {
+  code: String!
+  completedAt: DateTime!
+  displayText: String!
+}
+
+type ReturnFulfillmentException implements ReturnFulfillmentStatus {
+  code: String!
+  displayText: String!
+}
+
+type ReturnFulfillmentInitiation {
+  destinationAddress: ReturnAddress!
+  labelProvisionOptions: [ReturnLabelProvisionOption!]
+  originAddress: ReturnAddress!
+  provisionedLabels: [ProvisionedReturnLabel!]
+}
+
+type ReturnFulfillmentInProgress implements ReturnFulfillmentStatus {
+  code: String!
+  displayText: String!
+}
+
+interface ReturnFulfillmentStatus {
+  code: String!
+  displayText: String!
+}
+
+type ReturnFulfillmentSummary {
+  latestPackageEvents: [ReturnLogisticEvent!]!
+}
+
+type ReturnIneligibleCancellationExists implements ReturnCreationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderLineItem: OrderLineItem!
+}
+
+type ReturnIneligibleInquiryExists implements ReturnCreationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderLineItem: OrderLineItem!
+}
+
+type ReturnIneligibleInStoreReturnNotSupported implements ReturnCreationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderLineItem: OrderLineItem!
+}
+
+type ReturnIneligiblePaymentDisputeExists implements ReturnCreationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderLineItem: OrderLineItem!
+}
+
+type ReturnIneligibleQuantityExceeded implements ReturnCreationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderLineItem: OrderLineItem!
+  requestedQuantity: Int!
+  returnableQuantity: Int!
+}
+
+type ReturnIneligibleReasonNotAllowed implements ReturnCreationIneligibilityReason {
+  allowedReasons: [ReturnReason!]!
+  code: String!
+  displayMessage: String!
+  orderLineItem: OrderLineItem!
+}
+
+type ReturnIneligibleRefundIssued implements ReturnCreationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderLineItem: OrderLineItem!
+}
+
+type ReturnIneligibleReturnExists implements ReturnCreationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderLineItem: OrderLineItem!
+}
+
+type ReturnIneligibleReturnNotAccepted implements ReturnCreationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderLineItem: OrderLineItem!
+}
+
+type ReturnIneligibleReturnWindowElapsed implements ReturnCreationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderLineItem: OrderLineItem!
+}
+
+type ReturnIneligibleTooEarly implements ReturnCreationIneligibilityReason {
+  code: String!
+  displayMessage: String!
+  orderLineItem: OrderLineItem!
+}
+
+type ReturnInvalidDateRangeError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+type ReturnInvalidPageSizeError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  maxAllowedPageSize: Int!
+  minAllowedPageSize: Int!
+  requestedPageSize: Int!
+}
+
+type ReturnInvalidSearchInputError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+type ReturnItemCategoryCondition {
+  categories: [Category!]!
+}
+
+type ReturnItemLocationCountryCondition {
+  itemLocationCountries: [CountryAlpha2Code!]!
+}
+
+type ReturnLabel {
+  labelDocument: OrderReturnDocument
+  shippingCarrier: ShippingCarrier!
+  totalLabelCost: AmountSet
+  trackingNumber: String
+}
+
+enum ReturnLabelProvisionOption {
+  ATTACH_LABEL_TO_RETURN
+  RECORD_LABEL_SENT_OFFLINE
+  USE_PLATFORM_LABEL
+}
+
+type ReturnLineItem {
+  listingRestockTasks: [PostPurchaseListingRestockTask!] @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/sell.return.read"
+    "https://api.ebay.com/oauth/api_scope/sell.return"
+  ])
+  orderLineItem: OrderLineItem!
+  requestedQuantity: Int
+  returnCreationDocuments: [OrderReturnDocument!]
+  returnLineItemId: ID!
+  returnNote: String
+  returnReason: ReturnReason!
+}
+
+type ReturnLineItemNotFoundError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  requestedLineItemIds: [ID!]!
+}
+
+type ReturnListingGroupCondition {
+  returnRuleListingGroupId: ID!
+}
+
+interface ReturnLogisticEvent {
+  occurredAt: DateTime!
+  returnLineItems: [ReturnLineItem!]!
+}
+
+type ReturnNegotiation {
+  latestReturnOffer: ReturnOffer!
+}
+
+type ReturnNoteConstraint {
+  characterLimit: InputTextLengthRange!
+}
+
+type ReturnNoteViolation implements ApproveReturnInputViolation & CreateInStoreReturnInputViolation & DeclineReturnInputViolation & SendMessageInputViolation {
+  code: String!
+  constraint: ReturnNoteConstraint!
+  displayMessage: String!
+  exceededLength: Boolean!
+}
+
+type ReturnNotFoundError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  requestedReturnId: ID!
+}
+
+type ReturnNotReceived implements PostPurchaseCaseReferralReason {
+  code: String!
+  displayText: String!
+}
+
+type ReturnOffer {
+  proposedTerm: [ReturnOfferTerm!]!
+  status: ReturnOfferStatus!
+}
+
+type ReturnOfferAccepted implements ReturnOfferStatus {
+  code: String!
+  displayText: String!
+}
+
+type ReturnOfferDeclined implements ReturnOfferStatus {
+  code: String!
+  displayText: String!
+}
+
+type ReturnOfferExpired implements ReturnOfferStatus {
+  code: String!
+  displayText: String!
+}
+
+type ReturnOfferPending implements ReturnOfferStatus {
+  code: String!
+  displayText: String!
+}
+
+interface ReturnOfferStatus {
+  code: String!
+  displayText: String!
+}
+
+union ReturnOfferTerm = KeepItemPartialRefundTerm
+
+type ReturnOpen implements ReturnStatus {
+  code: String!
+  displayText: String!
+}
+
+type ReturnOptions {
+  refundMethod: RefundType
+  returnPeriodInDays: Int
+  returnShippingPaidBy: Invoicee
+  returnsAccepted: Boolean!
+}
+
+type ReturnPartialRefundTermConstraint {
+  allowedPercentageRange: InputPercentageRange!
+}
+
+type ReturnPolicyDetails {
+  domesticReturnOptions: ReturnOptions!
+  internationalReturnOptions: ReturnOptions!
+  returnInstructions: String
+}
+
+type ReturnPreferenceNotFoundError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+interface ReturnReason {
+  code: String!
+  displayText: String!
+}
+
+type ReturnReasonCondition {
+  returnReasonList: [ReturnReason!]!
+}
+
+type ReturnReasonUndisclosed implements ReturnReason {
+  code: String!
+  displayText: String!
+}
+
+type ReturnReferralAction implements ReturnAction {
+  code: String!
+  displayText: String!
+  referralReasons: [ReturnReferralReason!]!
+}
+
+type ReturnReferralConstraint {
+  validReferralReasons: [ReturnReferralReason!]!
+}
+
+union ReturnReferralReason = DamagedItemReturned | NoRefundForReturnShipping | OtherReferralReason | ReceivedEmptyBox | RefundNotReceived | RefundedBuyer | ReplacementSent | ReturnNotReceived | ReturnedWrongItem | UnableToReachAgreement | UnresponsiveTradingPartner
+
+type ReturnReferralReasonViolation implements SubmitReturnReferralInputViolation {
+  code: String!
+  constraint: ReturnReferralConstraint!
+  displayMessage: String!
+  invalidReferralReason: Boolean!
+}
+
+type ReturnRefundRangeCondition {
+  maxRefundAmount: Amount
+  minRefundAmount: Amount!
+}
+
+type ReturnRefundTermsRequiredError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+type ReturnRequested implements ReturnStatus {
+  code: String!
+  displayText: String!
+}
+
+type ReturnRequestLineItemRequiredError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+type ReturnRespondByAction {
+  respondAction: ReturnAction!
+  responseDueAt: DateTime!
+}
+
+type ReturnRmaNumberConstraint {
+  characterLimit: InputTextLengthRange!
+  rmaNumberRequired: Boolean!
+}
+
+type ReturnRmaNumberViolation implements ProvideRmaNumberInputViolation {
+  code: String!
+  constraint: ReturnRmaNumberConstraint!
+  containsInvalidCharacters: Boolean!
+  displayMessage: String!
+  exceededLength: Boolean!
+}
+
+union ReturnRuleCondition = ReturnItemCategoryCondition | ReturnItemLocationCountryCondition | ReturnListingGroupCondition | ReturnReasonCondition | ReturnRefundRangeCondition | ReturnShipmentOriginCountryCondition
+
+interface ReturnRuleConditionViolation {
+  code: String!
+  displayMessage: String!
+}
+
+type ReturnRuleDuplicateConditionViolation implements ReturnRuleConditionViolation {
+  code: String!
+  displayMessage: String!
+  duplicateCondition: [ReturnRuleCondition!]!
+}
+
+type ReturnRuleDuplicateRuleIdsError implements BusinessError {
+  duplicateRuleIds: [ID!]!
+  errorCode: String!
+  errorMessage: String!
+}
+
+type ReturnRuleFeatureNotEnabledError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+type ReturnRuleInvalidConditionsError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  ruleConditionViolation: [ReturnRuleConditionViolation!]!
+}
+
+type ReturnRuleInvalidRuleIdsError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  invalidRuleIds: [ID!]!
+}
+
+type ReturnRuleItemCategoryConditionConstraint {
+  maxAllowedCategory: Int!
+}
+
+type ReturnRuleItemCategoryConditionViolation implements ReturnRuleConditionViolation {
+  code: String!
+  constraint: ReturnRuleItemCategoryConditionConstraint!
+  displayMessage: String!
+  duplicateCategoryIds: [ID!]
+  exceedsAllowedThreshold: Boolean!
+  invalidCategoryIds: [ID!]
+}
+
+type ReturnRuleItemLocationCountryViolation implements ReturnRuleConditionViolation {
+  code: String!
+  displayMessage: String!
+  duplicateCountryCodes: [CountryAlpha2Code!]
+  invalidCountryCodes: [CountryAlpha2Code!]
+}
+
+type ReturnRuleLimitExceededError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  maxAllowed: Int!
+}
+
+type ReturnRuleListingGroupConditionViolation implements ReturnRuleConditionViolation {
+  code: String!
+  displayMessage: String!
+  invalidReturnRuleListingGroupId: ID!
+}
+
+type ReturnRuleListingGroupDuplicateListingError implements BusinessError {
+  duplicateListingIds: [ID!]!
+  errorCode: String!
+  errorMessage: String!
+}
+
+type ReturnRuleListingGroupInvalidNameError implements BusinessError {
+  containsInvalidCharacters: Boolean!
+  duplicateGroupName: Boolean!
+  errorCode: String!
+  errorMessage: String!
+  nameConstraint: ReturnRuleNameConstraint!
+}
+
+type ReturnRuleListingGroupMaxSizeExceededError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  groupListingLimit: Int!
+}
+
+type ReturnRuleListingGroupNotFoundError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  returnRuleListingGroupId: ID!
+}
+
+type ReturnRuleListingGroupQuotaExceededError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  maxAllowedLists: Int!
+}
+
+type ReturnRuleListingIdsPerRequestLimitExceededError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  perRequestLimit: Int!
+  requestedCount: Int!
+}
+
+type ReturnRuleMissingConditionError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+type ReturnRuleMissingRuleIdsError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  missingRuleIds: [ID!]!
+}
+
+type ReturnRuleNameConstraint {
+  allowedPattern: String!
+  characterLimit: InputTextLengthRange!
+}
+
+type ReturnRuleNameError implements BusinessError {
+  containsInvalidCharacters: Boolean!
+  duplicateRuleName: Boolean!
+  errorCode: String!
+  errorMessage: String!
+  nameConstraint: ReturnRuleNameConstraint!
+}
+
+type ReturnRuleNotFoundError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  requestedRuleId: ID!
+}
+
+type ReturnRuleRefundRangeConditionViolation implements ReturnRuleConditionViolation {
+  code: String!
+  displayMessage: String!
+  invalidRange: Boolean
+  negativeValuesProvided: Boolean
+  providedRefundRangeCondition: ReturnRefundRangeCondition!
+}
+
+type ReturnRuleShipmentOriginCountryViolation implements ReturnRuleConditionViolation {
+  code: String!
+  displayMessage: String!
+  duplicateCountryCodes: [CountryAlpha2Code!]
+  invalidCountryCodes: [CountryAlpha2Code!]
+}
+
+type ReturnRuleStatusUpdateBlockedError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  requestedRuleId: ID!
+}
+
+type ReturnShipmentLabelNotFoundError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  requestedDocumentId: [ID!]!
+}
+
+type ReturnShipmentOriginCountryCondition {
+  returnShipmentOriginCountries: [CountryAlpha2Code!]!
+}
+
+type ReturnShipmentTrackingEvent implements ReturnLogisticEvent {
+  occurredAt: DateTime!
+  returnLineItems: [ReturnLineItem!]!
+  status: ShippingTrackingStatus!
+  tracking: ShippingCarrierTracking!
+}
+
+type ReturnShippingCarrierConstraint {
+  characterLimit: InputTextLengthRange!
+}
+
+type ReturnShippingCarrierNameViolation implements AttachReturnShipmentLabelInputViolation & RecordReturnLabelSentOfflineInputViolation {
+  code: String!
+  constraint: ReturnShippingCarrierConstraint!
+  containsInvalidCharacters: Boolean!
+  displayMessage: String!
+  exceededLength: Boolean!
+}
+
+type ReturnShippingLabelRequiredError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+}
+
+interface ReturnStatus {
+  code: String!
+  displayText: String!
+}
+
+type ReturnTerms {
+  businessPolicy: BusinessPolicy
+  domesticReturnTerms: ReturnTermsDetails
+  internationalReturnTerms: ReturnTermsDetails
+  returnInstructions: String
+}
+
+type ReturnTermsDetails {
+  listingRefundMethod: ListingRefundMethod
+  returnAccepted: Boolean
+  returnDuration: ListingTimeDuration
+  returnShipmentInvoicee: Invoicee
+}
+
+union ReturnTermsPolicy = BusinessPolicy | ReturnTerms
+
+type ReturnToAddressRequiredError implements BusinessError {
+  addressRoutingStrategy: ReturnToAddressRoutingStrategy!
+  errorCode: String!
+  errorMessage: String!
+}
+
+interface ReturnToAddressRoutingStrategy {
+  code: String!
+  displayText: String!
+}
+
+type ReturnToAddressValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  invalidAddressId: String!
+}
+
+type ReturnToNearestSellerAddressStrategy implements ReturnToAddressRoutingStrategy {
+  code: String!
+  displayText: String!
+}
+
+type ReturnToOriginalShipFromAddressStrategy implements ReturnToAddressRoutingStrategy {
+  code: String!
+  displayText: String!
+}
+
+type ReturnToSpecificAddressStrategy implements ReturnToAddressRoutingStrategy {
+  code: String!
+  displayText: String!
+  returnAddress: Address!
+}
+
+type ReturnTrackingNumberConstraint {
+  characterLimit: InputTextLengthRange!
+}
+
+type ReturnTrackingNumberViolation implements AttachReturnShipmentLabelInputViolation & RecordReturnLabelSentOfflineInputViolation {
+  code: String!
+  constraint: ReturnTrackingNumberConstraint!
+  containsInvalidCharacters: Boolean!
+  displayMessage: String!
+  duplicateTrackingNumber: Boolean!
+  exceededLength: Boolean!
+}
+
+type RmaDetail {
+  rmaNumber: String
+  rmaRequirementWaived: Boolean!
+}
+
+input SellerActiveListingSearchFilterInput {
+  endAtRange: SellerListingDateTimeRangeInput
+  formatType: ListingFormatType
+  listingIds: [ID!]
+  marketplaces: [ListingMarketplace!]
+  modifiedAtRange: SellerListingDateTimeRangeInput
+  priceRange: SellerListingPriceRangeInput
+  primaryCategoryIds: [ID!]
+  skus: [String!]
+  startAtRange: SellerListingDateTimeRangeInput
+}
+
+input SellerActiveListingSearchInput {
+  filters: SellerActiveListingSearchFilterInput
+  pagination: PaginationInput
+  sort: SellerListingSortField
+}
+
+type SellerAppliedShippingPreference {
+  combinedShippingRuleId: ID
+  promotionalShipping: Boolean
+  shippingRateTableId: ID
+  combinedShippingRule: SellerCombinedShippingRule
+  promotionalShippingRule: SellerPromotionalShippingRule
+  shippingRateTable: SellerShippingRateTable
+}
+
+type SellerCombinedShippingRule {
+  amount: Amount
+  amountReduction: Amount
+  combinedShippingRuleId: ID!
+  mappedActiveRuleId: ID
+  percentageReduction: Decimal
+  ruleName: String
+  ruleSubType: String!
+  ruleType: String!
+}
+
+type SellerConfirmedShipment implements PostPurchaseCaseReferralReason {
+  code: String!
+  displayText: String!
+}
+
+type SellerDonationCredit implements SellerRefundCredit {
+  creditAmount: AmountSet!
+  name: String!
+}
+
+input SellerEndedListingSearchFilterInput {
+  endAtRange: SellerListingDateTimeRangeInput
+  formatType: ListingFormatType
+  listingIds: [ID!]
+  marketplaces: [ListingMarketplace!]
+  modifiedAtRange: SellerListingDateTimeRangeInput
+  primaryCategoryIds: [ID!]
+  skus: [String!]
+  startAtRange: SellerListingDateTimeRangeInput
+}
+
+input SellerEndedListingSearchInput {
+  filters: SellerEndedListingSearchFilterInput
+  pagination: PaginationInput
+  sort: SellerListingSortField
+}
+
+type SellerFeeCredit implements SellerRefundCredit {
+  creditAmount: AmountSet!
+  name: String!
+}
+
+type SellerListing {
+  idempotencyKey: IdempotencyKey
+  items: [ListingItem!]
+  listingId: ID!
+  listingTerms: ListingTerms
+  listingVariations: ListingVariations
+  marketplace: ListingMarketplace
+  sellerProduct: SellerProduct
+  sku: String
+}
+
+input SellerListingDateTimeRangeInput {
+  endAt: DateTime!
+  startAt: DateTime!
+}
+
+type SellerListingFee {
+  feeAmount: Amount
+  listingFeeType: ListingFeeType
+  promotionalDiscount: Amount
+}
+
+input SellerListingInput {
+  itemsFilter: [SellerListingItemsSelectionInput!]
+  listingId: ID!
+}
+
+input SellerListingItemsSelectionInput {
+  sku: String
+}
+
+union SellerListingOutput = ListingPartialSuccess | ListingSuccess
+
+input SellerListingPriceRangeInput {
+  maxPrice: Decimal
+  minPrice: Decimal
+}
+
+type SellerListings {
+  listings: [ListingReference!]
+  pagination: PaginationOutput
+}
+
+interface SellerListingSearchInputError {
+  errorDescription: String!
+  remedy: String!
+}
+
+type SellerListingSearchInvalidInput implements BusinessError {
+  displayableErrorMessage: String!
+  errorCode: String!
+  errorMessage: String!
+  validationErrors: [SellerListingSearchInputError!]!
+}
+
+type SellerListingSearchInvalidPageCursorError implements SellerListingSearchInputError {
+  errorDescription: String!
+  pageCursor: String!
+  remedy: String!
+}
+
+type SellerListingSearchOutput {
+  activeListings(searchInput: SellerActiveListingSearchInput): SellerListingSearchResult!
+  endedListings(searchInput: SellerEndedListingSearchInput): SellerListingSearchResult!
+  scheduledListings(searchInput: SellerScheduledListingSearchInput): SellerListingSearchResult!
+}
+
+union SellerListingSearchResult = SellerListingSearchInvalidInput | SellerListings
+
+input SellerListingsInput {
+  listings: [SellerListingInput!]!
+}
+
+input SellerListingSortField {
+  field: SellerListingSortFieldEnum!
+  sortOrder: SortOrder = ASC
+}
+
+enum SellerListingSortFieldEnum {
+  AVAILABLE_QUANTITY
+  BID_COUNT
+  CURRENT_PRICE
+  CUSTOM_LABEL_SKU
+  DURATION
+  END_TIME
+  FORMAT
+  LISTED_QUANTITY
+  LISTING_ID
+  RESERVE_PRICE
+  SHIPPING_COST
+  SOLD_QUANTITY
+  START_PRICE
+  START_TIME
+  TIME_LEFT
+  TITLE
+  WATCH_COUNT
+}
+
+union SellerListingsOutput = ListingIdsMaxLimitError | ListingsSuccess
+
+input SellerNegotiationHistoryInput {
+  filters: NegotiationHistoryFilters
+}
+
+union SellerNegotiationHistoryOutput = SellerNegotiationHistorySuccess
+
+type SellerNegotiationHistorySuccess {
+  itemNegotiations: [ItemNegotiation!]!
+  pagination: Pagination!
+}
+
+type SellerPaymentAccount implements FundAccount {
+  domain: ID!
+  identifier: ID!
+}
+
+type SellerProduct {
+  aspects: [NameValuesPair!]
+  categories: ListingCategory
+  description: String
+  ebayGeneratedTitle: String
+  images: [ListingImage!]
+  includesCompatibilities: Boolean
+  itemCompatibilities: [ItemCompatibility!]
+  itemCondition: ItemCondition
+  motorVehicleIdentifier: ListingMotorVehicleIdentifier
+  title: String
+  videos: [Video!]
+}
+
+type SellerProfile {
+  charityAffiliation: CharityAffiliation
+  user: User!
+  sellerStore: SellerStore @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/sell.stores.readonly"])
+  subscriptions: [SellerSubscriptionPlan!] @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/sell.account.readonly"])
+}
+
+type SellerPromotionalShippingRule {
+  minItemCount: Int
+  minOrderAmount: Decimal
+  promotionalShippingType: String!
+  shippingCost: Decimal!
+}
+
+type SellerRefundBreakdown implements RefundBreakdown {
+  credits: [SellerRefundCredit!]
+  eBayProtectionCoveredAmount: AmountSet
+  netRefundAmount: AmountSet!
+  plannedBuyerRecoveryAmount: AmountSet
+  refundPriceLines: [PriceLineRollup!]!
+  totalCreditAmount: AmountSet
+  totalRefundAmount: AmountSet!
+  totalWithholdingAmount: AmountSet
+  withholdings: [RefundWithholding!]
+}
+
+interface SellerRefundCredit {
+  creditAmount: AmountSet!
+  name: String!
+}
+
+type SellerRefundEstimateBreakdown implements RefundEstimateBreakdown {
+  estimatedCredits: [SellerRefundCredit!]
+  estimatedWithholdings: [RefundWithholding!]!
+  netEstimatedRefundAmount: AmountSet!
+  refundPriceLines: [PriceLineRollup!]!
+  totalEstimatedCreditAmount: AmountSet
+  totalEstimatedRefundAmount: AmountSet!
+  totalEstimatedWithholdingAmount: AmountSet
+}
+
+type SellerRefundFunding implements PayerRefundFunding {
+  fundingExecutions: [RefundFundingExecution!]
+  fundingState: RefundFundingState!
+}
+
+input SellerScheduledListingSearchFilterInput {
+  formatType: ListingFormatType
+  listingIds: [ID!]
+  marketplaces: [ListingMarketplace!]
+  modifiedAtRange: SellerListingDateTimeRangeInput
+  primaryCategoryIds: [ID!]
+  skus: [String!]
+  startAtRange: SellerListingDateTimeRangeInput
+}
+
+input SellerScheduledListingSearchInput {
+  filters: SellerScheduledListingSearchFilterInput
+  pagination: PaginationInput
+  sort: SellerListingSortField
+}
+
+type SellerShippingRateTable {
+  name: String!
+  shippingRateTableId: ID!
+}
+
+enum SellerShippingRegionCode {
+  ADELAIDE_METRO
+  ALASKA_HAWAII
+  AMERICAS
+  APO_FPO
+  BRISBANE_METRO
+  CENTRAL_AMERICA_AND_CARIBBEAN
+  CHANNEL_ISLANDS
+  EUROPEAN_UNION
+  GREATER_CHINA
+  HIDDENSEE
+  ISLE_OF_WIGHT
+  MELBOURNE_METRO
+  MIDDLE_EAST
+  NONE
+  NORDFRIESISCHE_INSELN
+  NORTHERN_IRELAND
+  NORTHERN_TERRITORY
+  NSW_REGIONAL
+  OCEANIA
+  OSTFRIESISCHE_INSELN
+  PACK_STATION
+  PERTH_METRO
+  PO_BOX
+  QLD_FAR_NORTH
+  QLD_REGIONAL
+  QLD_SOUTH_EAST
+  REST_OF_ASIA
+  SA_REGIONAL
+  SCILLY_ISLES
+  SCOTTISH_HIGHLANDS
+  SCOTTISH_ISLANDS
+  SOUTHEAST_ASIA
+  SYDNEY_METRO
+  TASMANIA
+  US_PROTECTORATES
+  VIC_REGIONAL
+  WA_REGIONAL
+  WA_REMOTE
+  WORLDWIDE
+}
+
+type SellerStore {
+  name: String @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/sell.stores.readonly"])
+  url: String @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/sell.stores.readonly"])
+}
+
+type SellerSubscriptionPlan {
+  planType: SellerSubscriptionPlanType!
+}
+
+enum SellerSubscriptionPlanType {
+  EBAY_STORE_ANCHOR
+  EBAY_STORE_BASIC
+  EBAY_STORE_ENTERPRISE
+  EBAY_STORE_FEATURED
+  EBAY_STORE_STARTER
+}
+
+enum SellerSupportListingDaysCode {
+  EVERYDAY
+  WEEKDAYS
+  WEEKENDS
+}
+
+type SellerToVault implements Labeled {
+  label: String!
+}
+
+type SellerWithholding implements RefundWithholding {
+  amount: AmountSet!
+  name: String!
+}
+
+interface SendMessageInputViolation {
+  code: String!
+  displayMessage: String!
+}
+
+type SendMessageReturnAction implements ReturnAction {
+  code: String!
+  displayText: String!
+}
+
+type SendOrderInquiryMessageInputValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  violations: [SendOrderInquiryMessageInputViolation!]!
+}
+
+interface SendOrderInquiryMessageInputViolation {
+  code: String!
+  displayMessage: String!
+}
+
+type SendReturnMessageInputValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  violations: [SendMessageInputViolation!]!
+}
+
+type ServiceCancelled implements Labeled {
+  label: String!
+  reason: String
+}
+
+type ServiceCompleted implements Labeled {
+  complicated: Boolean!
+  label: String!
+  modificationInvolved: Boolean!
+}
+
+type ServiceExecution {
+  completedAt: DateTime
+  serviceState: ServiceState!
+  startedAt: DateTime
+}
+
+type ServiceExecutionList {
+  executions: [ServiceExecution!]!
+  serviceState: ServiceState!
+}
+
+type ServiceFee implements PriceLine {
+  amount: AmountSet!
+  name: String!
+}
+
+type ServiceFeeSubtotal implements PriceLineRollup {
+  amount: AmountSet!
+  name: String!
+  priceLines: [PriceLine!]!
+}
+
+type ServiceFeeTax implements PriceLine {
+  amount: AmountSet!
+  name: String!
+}
+
+type ServiceInProgress implements Labeled {
+  complicated: Boolean!
+  label: String!
+}
+
+type ServicePartiallyCompleted implements Labeled {
+  complicated: Boolean!
+  label: String!
+}
+
+type ServicePartiallyStarted implements Labeled {
+  complicated: Boolean!
+  label: String!
+}
+
+type ServicePlan {
+  scheduledAt: DateTime
+}
+
+type ServicePoint implements LogisticsPoint {
+  address: PurchaseAddress
+  name: String!
+  serviceDetails: ServicePointInfo!
+  type: DisplayableId!
+}
+
+union ServicePointInfo = ServiceExecutionList | ServicePlan
+
+union ServiceState = ServiceCancelled | ServiceCompleted | ServiceInProgress | ServicePartiallyCompleted | ServicePartiallyStarted
+
+type ServiceStep implements LogisticsStep {
+  handler: DisplayableId
+  methodName: DisplayableId!
+  servicePoint: ServicePoint!
+}
+
+type ShipmentTrackingInformationRequested implements OrderInquiryInformationRequested {
+  requestedAt: DateTime!
+  requester: PostPurchaseActorRole!
+}
+
+type ShippingAddressIssuesCancellation implements ContractCancellationReason {
+  code: String!
+  displayText: String!
+}
+
+type ShippingBusinessPolicy {
+  businessPolicy: BusinessPolicy
+  overrideShippingOptions: [OverrideShippingOptions!]
+}
+
+type ShippingCarrier {
+  carrierCode: String!
+  unsupportedCarrierName: String
+}
+
+type ShippingCarrierTracking {
+  shippingCarrier: ShippingCarrier!
+  trackingNumber: String
+}
+
+type ShippingDelivered implements ShippingTrackingStatus {
+  code: String!
+  displayText: String!
+}
+
+type ShippingExecution {
+  deliveredAt: DateTime
+  lineItemReferences: [LineItemReference!]
+  shippedAt: DateTime
+  shippingCarrier: String
+  shippingState: LogisticsFulfillmentState!
+  trackingNumber: String
+  trackingProvidedAt: DateTime
+}
+
+type ShippingExecutionList {
+  executions: [ShippingExecution!]!
+  shippingState: LogisticsFulfillmentState!
+}
+
+type ShippingFulfillmentHoldDetails {
+  holdUntil: DateTime!
+}
+
+type ShippingFulfillmentOptions {
+  BusinessPolicyShippingServices: [BusinessPolicyShippingServiceDetails]
+  combinedShippingRuleId: ID
+  freeShippingAvailable: Boolean
+  promotionalShipping: Boolean
+  shippingRateTableId: ID
+  shippingType: LogisticsOptionType
+}
+
+type ShippingHandlingPrice implements PriceLine {
+  amount: AmountSet!
+  name: String!
+}
+
+type ShippingHandlingTax implements PriceLine {
+  amount: AmountSet!
+  name: String!
+}
+
+type ShippingInTransit implements ShippingTrackingStatus {
+  code: String!
+  displayText: String!
+}
+
+type ShippingLabelItem {
+  carrier: String!
+  shippingService: String
+  trackingNumber: String!
+}
+
+type ShippingLocation {
+  continent: ContinentCode
+  country: CountryAlpha2Code
+  sellerShippingRegion: SellerShippingRegionCode
+}
+
+type ShippingLogisticsOption implements PurchaseQuoteLogisticsOption {
+  cost: AmountSet!
+  displayName: String!
+  shippingCarrierCode: ID
+  shippingServiceCode: ID
+}
+
+type ShippingOptionDetails {
+  shippingCostType: ListingShippingCostType
+  shippingPreference: SellerAppliedShippingPreference
+}
+
+type ShippingPackageSpec {
+  irregularPackage: Boolean
+  listingPackageType: ListingPackageType
+  listingUnitOfMeasure: MeasurementSystem
+  packageDimensions: ListingPackageDimensions
+  packageWeight: ListingPackageWeight
+}
+
+type ShippingPlan {
+  shipBy: DateTime
+  shippingHoldDetail: ShippingFulfillmentHoldDetails
+}
+
+union ShippingPlanOrExecution = ShippingExecutionList | ShippingPlan
+
+type ShippingPoint implements LogisticsPoint {
+  address: PurchaseAddress
+  name: String!
+  type: DisplayableId!
+}
+
+type ShippingPolicyDetails {
+  buyerResponsibleForShipping: Boolean
+  domesticShippingOptions: ShippingFulfillmentOptions
+  eligibleForPickupDropOff: Boolean
+  excludedShipToLocations: [ShippingLocation!]
+  globalShippingProgramParticipant: Boolean
+  handlingTime: Int
+  includedShipToLocations: [ShippingLocation!]
+  internationalShippingOptions: ShippingFulfillmentOptions
+  motorVehiclePolicy: Boolean
+}
+
+type ShippingPrice implements PriceLine {
+  amount: AmountSet!
+  name: String!
+}
+
+type ShippingPriceRefundWithholdViolation implements ProcessReturnRefundInputViolation {
+  code: String!
+  displayMessage: String!
+}
+
+type ShippingPriceWaiverViolation implements ProposeKeepItemWithPartialRefundInputViolation {
+  code: String!
+  displayMessage: String!
+}
+
+type ShippingServiceDetails {
+  additionalUnitShippingCostAmount: ConvertedAmount
+  includedShipToLocations: [ShippingLocation!]
+  listingPackageHandlingCost: ConvertedAmount
+  rank: Int
+  shippingCostAmount: ConvertedAmount
+  shippingService: ListingShippingService
+}
+
+type ShippingStep implements LogisticsStep {
+  estimate: LogisticsFulfillmentEstimate
+  handler: DisplayableId
+  methodName: DisplayableId!
+  planOrExecution: ShippingPlanOrExecution!
+  shipFrom: LogisticsPoint
+  shipTo: LogisticsPoint!
+}
+
+type ShippingSubtotal implements PriceLineRollup {
+  amount: AmountSet!
+  name: String!
+  priceLines: [PriceLine!]!
+}
+
+type ShippingTax implements PriceLine {
+  amount: AmountSet!
+  name: String!
+}
+
+type ShippingTerms {
+  buyerResponsibleForShipping: Boolean
+  excludedShipToLocations: [ShippingLocation!]
+  handlingTimeDuration: ListingTimeDuration
+  includedShipToLocations: [ShippingLocation!]
+  marketplaceShippingOptions: ShippingOptionDetails
+  nonMarketplaceShippingOptions: ShippingOptionDetails
+  shippingBusinessPolicy: ShippingBusinessPolicy
+  shippingServices: [ShippingServiceDetails!]
+}
+
+interface ShippingTrackingStatus {
+  code: String!
+  displayText: String!
+}
+
+interface ShippingZone {
+  countryCode: CountryAlpha2Code
+  postalCode: String
+  stateOrProvince: String
+}
+
+type SignatureConfirmationRequested implements OrderInquiryInformationRequested {
+  requestedAt: DateTime!
+  requester: PostPurchaseActorRole!
+}
+
+type SingleSkuListing implements ListingV2 {
+  items: [Item!]!
+  listingId: ID!
+  itemCommitments: ItemCommitments! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.commitment.read"
+    "https://api.ebay.com/oauth/api_scope/buy.commitment"
+    "https://api.ebay.com/oauth/api_scope/sell.commitment.read"
+    "https://api.ebay.com/oauth/api_scope/sell.commitment"
+  ])
+  unansweredQuestions: UnansweredQuestions @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/sell.listing.read"])
+  orders: Orders! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.order.read"
+    "https://api.ebay.com/oauth/api_scope/buy.order"
+    "https://api.ebay.com/oauth/api_scope/sell.order.read"
+    "https://api.ebay.com/oauth/api_scope/sell.order"
+  ])
+  purchaseQuotes: PurchaseQuotes! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.purchase.quote.read"
+    "https://api.ebay.com/oauth/api_scope/sell.purchase.quote.read"
+    "https://api.ebay.com/oauth/api_scope/buy.purchase.quote"
+    "https://api.ebay.com/oauth/api_scope/sell.purchase.quote"
+  ])
+  listingOnHoldPolicies: ListingOnHoldPolicies
+  listingTerms: ListingTerms
+  marketplace: ListingMarketplace
+  relistParentListingId: ID
+  sellerProduct: SellerProduct
+}
+
+type SkusExceedMaxCountError implements SellerListingSearchInputError {
+  actualCount: Int!
+  errorDescription: String!
+  maxAllowed: Int!
+  remedy: String!
+}
+
+type SkusExceedMaxLengthError implements SellerListingSearchInputError {
+  errorDescription: String!
+  maxLength: Int!
+  remedy: String!
+  violatingSkus: [String!]!
+}
+
+type Sofort implements PaymentMethodType {
+  code: ID!
+  descriptiveName: String!
+  displayName: String!
+}
+
+enum SortOrder {
+  ASC
+  DESC
+}
+
+type StandardListingValidationRuleViolation implements ListingValidationRuleViolation {
+  additionalInformation: [NameValuePair!]
+  inputPath: [String!]!
+  violationCode: String!
+  violationDescription: String!
+}
+
+type StandardListingWarning implements ListingWarning {
+  additionalInformation: [NameValuePair!]
+  warningCode: String!
+  warningMessage: String!
+}
+
+type StartDateAfterEndDateError implements SellerListingSearchInputError {
+  endDate: DateTime!
+  errorDescription: String!
+  remedy: String!
+  startDate: DateTime!
+}
+
+type StoreCategory {
+  id: ID!
+}
+
+type SubmitOrderInquiryReferralInputValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  violations: [SubmitOrderInquiryReferralInputViolation!]!
+}
+
+interface SubmitOrderInquiryReferralInputViolation {
+  code: String!
+  displayMessage: String!
+}
+
+type SubmitReturnReferralInputValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  violations: [SubmitReturnReferralInputViolation!]!
+}
+
+interface SubmitReturnReferralInputViolation {
+  code: String!
+  displayMessage: String!
+}
+
+type SubsidiaryListingViolation implements ListingValidationRuleViolation {
+  additionalInformation: [NameValuePair!]
+  inputPath: [String!]!
+  violationCode: String!
+  violationDescription: String!
+}
+
+type SubsidiaryListingWarning implements ListingWarning {
+  additionalInformation: [NameValuePair!]
+  warningCode: String!
+  warningMessage: String!
+}
+
+type TaxInfo {
+  salesTaxApplicableToShipping: Boolean
+  salesTaxJurisdictionId: String
+  salesTaxPercentage: Decimal
+  salesTaxTableUsed: Boolean
+  thirdPartyTaxCategoryCode: String
+  vatPercentage: Decimal
+  vatRecognizedBusinessSeller: Boolean
+  vatRestrictedToBusinessUser: Boolean
+}
+
+type TaxSubtotal implements PriceLineRollup {
+  amount: AmountSet!
+  name: String!
+  priceLines: [PriceLine!]!
+}
+
+scalar Time
+
+type UnableToReachAgreement implements PostPurchaseCaseReferralReason {
+  code: String!
+  displayText: String!
+}
+
+type UnansweredQuestions {
+  count: Int!
+}
+
+type UndisclosedCancellation implements ContractCancellationReason {
+  code: String!
+  displayText: String!
+}
+
+type UnknownPaymentMethod implements PaymentMethodType {
+  code: ID!
+  descriptiveName: String!
+  displayName: String!
+}
+
+type UnpaidContractCancellation implements ContractCancellationReason {
+  code: String!
+  displayText: String!
+}
+
+type UnresponsiveTradingPartner implements PostPurchaseCaseReferralReason {
+  code: String!
+  displayText: String!
+}
+
+type UpdateInventoryFailure {
+  listingItemIdentifier: ListingItemIdentifier!
+  violations: [ListingValidationRuleViolation!]!
+  warnings: [ListingWarning!]
+}
+
+type UpdateInventorySuccess {
+  listingItemIdentifier: ListingItemIdentifier!
+  warnings: [ListingWarning!]
+}
+
+type UpdateItemCommitmentError {
+  displayMessage: String!
+  errorCode: String!
+  inputItemCommitmentId: ID!
+  retryable: Boolean!
+}
+
+input UpdateListingAuctionPriceInput {
+  reservePrice: Decimal
+  startingBidPrice: Decimal
+}
+
+input UpdateListingBestOfferTermsInput {
+  autoAcceptThreshold: Decimal
+  autoDeclineThreshold: Decimal
+  bestOfferEnabled: Boolean
+}
+
+input UpdateListingBusinessEntityAddressInput {
+  addressLine1: String
+  addressLine2: String
+  city: String
+  country: CountryAlpha2Code
+  postalCode: String
+  stateOrProvince: String
+}
+
+input UpdateListingBusinessEntityContactInput {
+  contactUrl: HttpOrHttpsUrl
+  email: String
+  phone: String
+}
+
+input UpdateListingBuyerRestrictionsInput {
+  disableBuyerRestrictions: Boolean
+  quantityLimitPerBuyer: Int
+}
+
+input UpdateListingCharityInput {
+  charityOrganizationId: ID
+  donationPercentage: Int
+}
+
+input UpdateListingCountryPolicyInput {
+  country: CountryAlpha2Code!
+  policyIds: [ID!]!
+}
+
+input UpdateListingCustomPoliciesInput {
+  productCompliancePolicyIds: [ID!]
+  regionalProductCompliancePolicies: UpdateListingRegionalProductCompliancePoliciesInput
+  regionalTakebackPolicies: UpdateListingRegionalTakebackPoliciesInput
+  takebackPolicyId: ID
+}
+
+input UpdateListingEnergyEfficiencyLabelInput {
+  imageDescription: String
+  imageUrl: HttpsUrl @deprecated(reason: "Use listingTerms.regulatory.documentsIds field instead to attach documents to a listing, including energy efficiency labels.")
+  productInformationSheetUrl: HttpsUrl @deprecated(reason: "Use listingTerms.regulatory.documentsIds field instead to attach documents to a listing, including product information sheets.")
+}
+
+input UpdateListingExtendedProducerResponsibilityInput {
+  ecoParticipationFee: Decimal!
+}
+
+input UpdateListingFulfillmentTermsInput {
+  digitalDeliverySupported: Boolean
+  globalShippingSupported: Boolean
+  packageSpecifications: UpdateListingShippingPackageSpecificationsInput
+  shippingTerms: UpdateListingShippingTermsInput
+}
+
+input UpdateListingGlobalProductIdentifiersInput {
+  ean: ID
+  isbn: ID
+  upc: ID
+}
+
+input UpdateListingHazardousMaterialInput {
+  additionalInformation: String
+  pictogramCodes: [ID!]
+  signalWordCode: ID
+  statementCodes: [ID!]
+}
+
+input UpdateListingInput {
+  listingIdentifier: ListingIdentifierInput!
+  listingItems: UpdateListingItemsInput
+  listingTerms: UpdateListingTermsInput
+  listingVariations: UpdateListingVariationsInput
+  marketplace: ListingMarketplace!
+  options: ListingOptionsInput
+  product: UpdateListingProductInput
+}
+
+input UpdateListingItemAvailabilityInput {
+  quantityAvailable: Int!
+}
+
+input UpdateListingItemCompatibilitiesInput {
+  itemCompatibilities: [UpdateListingItemCompatibilityInput!]
+  replaceAll: Boolean
+}
+
+input UpdateListingItemCompatibilityInput {
+  compatibilities: [NameValuesPairInput!]!
+  compatibilityNotes: String
+  removeCompatibilityFromListing: Boolean
+}
+
+input UpdateListingItemConditionDescriptorInput {
+  additionalInformation: String
+  name: ID
+  values: [ID!]
+}
+
+input UpdateListingItemConditionInput {
+  conditionDescription: String
+  conditionDescriptors: [UpdateListingItemConditionDescriptorInput!]
+  conditionId: ID
+}
+
+input UpdateListingItemInput {
+  itemTerms: UpdateListingItemTermsInput
+  product: UpdateListingItemProductInput
+  removeItemFromListing: Boolean
+  sku: String
+}
+
+input UpdateListingItemLocationInput {
+  country: CountryAlpha2Code
+  location: String
+  postalCode: String
+}
+
+input UpdateListingItemPricingTermsInput {
+  auctionPrice: UpdateListingAuctionPriceInput
+  fixedPrice: Decimal
+  marketingPrice: UpdateListingMarketingPriceInput
+}
+
+input UpdateListingItemProductInput {
+  productIdentifiers: UpdateListingProductIdentifiersInput
+  traits: [NameValuePairInput!]
+}
+
+input UpdateListingItemsInput {
+  items: [UpdateListingItemInput!]!
+}
+
+input UpdateListingItemTermsInput {
+  availability: UpdateListingItemAvailabilityInput
+  extendedProducerResponsibility: UpdateListingExtendedProducerResponsibilityInput
+  pricingTerms: UpdateListingItemPricingTermsInput
+}
+
+input UpdateListingLifecycleTermsInput {
+  listingDurationInDays: ListingDurationInDays
+  scheduledToStartAt: DateTime
+}
+
+input UpdateListingLocalDistanceInput {
+  distance: Int!
+  distanceUnit: DistanceUnit
+}
+
+input UpdateListingManufacturerInput {
+  address: UpdateListingBusinessEntityAddressInput
+  companyName: String
+  contact: UpdateListingBusinessEntityContactInput
+}
+
+input UpdateListingMarketingPriceInput {
+  madeForOutletComparisonPrice: Decimal
+  minimumAdvertisedPrice: Decimal
+  minimumAdvertisedPriceExposure: ListingMinimumAdvertisedPriceExposure
+  originalRetailPrice: Decimal
+  soldOffEbay: Boolean
+  soldOnEbay: Boolean
+}
+
+input UpdateListingMotorVehicleDepositInput {
+  daysToMakeFullPayment: ListingTimeDuration
+  depositAmount: Decimal
+  depositRequired: Boolean
+  hoursToDeposit: Int
+}
+
+input UpdateListingMotorVehicleIdentifierInput {
+  vin: ID
+  vrm: ID
+}
+
+union UpdateListingOutput = UpdateListingSuccess | UpdateListingValidationError | UpdateListingValidationSuccess
+
+input UpdateListingOverrideShippingOptionInput {
+  additionalUnitShippingCost: Decimal
+  internationalShippingOption: Boolean = false
+  rank: Int!
+  shippingCost: Decimal
+}
+
+input UpdateListingPackageDimensionsInput {
+  height: Float
+  length: Float
+  width: Float
+}
+
+input UpdateListingPackageWeightInput {
+  majorUnit: Int
+  minorUnit: Int
+}
+
+input UpdateListingPaymentTermsInput {
+  businessPolicyId: ID
+  immediatePay: Boolean
+  motorVehicleDeposit: UpdateListingMotorVehicleDepositInput
+  paymentInstructions: String
+  paymentMethods: [ListingPaymentMethod!]
+}
+
+input UpdateListingProductCategoriesInput {
+  primaryCategoryId: ID
+  secondaryCategoryId: ID
+  storePrimaryCategoryId: ID
+  storeSecondaryCategoryId: ID
+}
+
+input UpdateListingProductIdentifiersInput {
+  ebayProductId: ID
+  globalIdentifiers: UpdateListingGlobalProductIdentifiersInput
+  includeEbayProductDetails: Boolean
+}
+
+input UpdateListingProductInput {
+  aspects: [NameValuesPairInput]
+  categories: UpdateListingProductCategoriesInput
+  description: String
+  imageUrls: [HttpsUrl!]
+  itemCondition: UpdateListingItemConditionInput
+  listingCompatibilities: UpdateListingItemCompatibilitiesInput
+  motorVehicleIdentifier: UpdateListingMotorVehicleIdentifierInput
+  title: String
+  videoIds: [ID!]
+}
+
+input UpdateListingProductSafetyInput {
+  additionalInformation: String
+  pictogramCodes: [ID!]
+  statementCodes: [ID!]
+}
+
+input UpdateListingRegionalProductCompliancePoliciesInput {
+  countryPolicies: [UpdateListingCountryPolicyInput!]!
+}
+
+input UpdateListingRegionalTakebackPoliciesInput {
+  countryPolicies: [UpdateListingCountryPolicyInput!]!
+}
+
+input UpdateListingRegulatoryInput {
+  documentIds: [ID!]
+  energyEfficiencyLabel: UpdateListingEnergyEfficiencyLabelInput
+  hazardousMaterial: UpdateListingHazardousMaterialInput
+  manufacturer: UpdateListingManufacturerInput
+  productSafety: UpdateListingProductSafetyInput
+  repairIndexScore: Float
+  responsiblePersons: [UpdateListingResponsiblePersonInput!]
+}
+
+input UpdateListingResponsiblePersonInput {
+  address: UpdateListingBusinessEntityAddressInput
+  companyName: String!
+  contact: UpdateListingBusinessEntityContactInput
+  personTypes: [String!]!
+}
+
+input UpdateListingReturnTermsInput {
+  businessPolicyId: ID
+  domesticReturnTerms: UpdateListingReturnTermsOptionsInput
+  internationalReturnTerms: UpdateListingReturnTermsOptionsInput
+  returnInstructions: String
+}
+
+input UpdateListingReturnTermsOptionsInput {
+  refundMethod: ListingRefundMethod
+  returnAccepted: Boolean
+  returnDuration: ListingTimeDuration
+  returnShipmentInvoicee: Invoicee
+}
+
+input UpdateListingSellerContactHoursInput {
+  anyTime: Boolean
+  supportHoursEndAt: Time
+  supportHoursStartAt: Time
+  supportOnDays: ListingDaysCode
+}
+
+input UpdateListingSellerContactInput {
+  addressLine1: String
+  addressLine2: String
+  contactByEmailEnabled: Boolean
+  country: CountryAlpha2Code
+  county: String
+  phone: String
+  primarySellerContactHours: UpdateListingSellerContactHoursInput
+  secondarySellerContactHours: UpdateListingSellerContactHoursInput
+}
+
+input UpdateListingShippingOptionsInput {
+  combinedShippingRuleId: ID
+  costType: ListingShippingType
+  packageHandlingCost: Decimal
+  promotionalShipping: Boolean
+  shippingRateTableId: ID
+}
+
+input UpdateListingShippingPackageSpecificationsInput {
+  irregularPackage: Boolean
+  measurementSystem: MeasurementSystem
+  packageDimensions: UpdateListingPackageDimensionsInput
+  packageType: ListingPackageType
+  packageWeight: UpdateListingPackageWeightInput
+}
+
+input UpdateListingShippingServiceInput {
+  additionalUnitShippingCost: Decimal
+  includedShipToLocations: [ListingShippingLocationInput!]
+  rank: Int
+  shippingCost: Decimal
+  shippingServiceCode: ID
+}
+
+input UpdateListingShippingTermsInput {
+  businessPolicy: UpdateShippingBusinessPolicyInput
+  buyerResponsibleForShipping: Boolean
+  excludedShipToLocations: [ListingShippingLocationInput!]
+  handlingTimeDuration: ListingTimeDuration
+  includedShipToLocations: [ListingShippingLocationInput!]
+  marketplaceShippingOptions: UpdateListingShippingOptionsInput
+  nonMarketplaceShippingOptions: UpdateListingShippingOptionsInput
+  shippingServices: [UpdateListingShippingServiceInput!]
+}
+
+type UpdateListingSuccess {
+  listing: SellerListing!
+  listingDiscount: [ListingFeeDiscount!]
+  listingFees: [SellerListingFee!]
+  warnings: [ListingWarning!]
+}
+
+input UpdateListingTaxTermsInput {
+  salesTaxApplicableToShipping: Boolean
+  salesTaxJurisdictionId: String
+  salesTaxPercentage: Decimal
+  salesTaxTableUsed: Boolean
+  thirdPartyTaxCategoryCode: String
+  vatPercentage: Decimal
+  vatRecognizedBusinessSeller: Boolean
+  vatRestrictedToBusinessUser: Boolean
+}
+
+input UpdateListingTermsInput {
+  adsSellerContact: UpdateListingSellerContactInput
+  bestOfferTerms: UpdateListingBestOfferTermsInput
+  buyerRestrictions: UpdateListingBuyerRestrictionsInput
+  charity: UpdateListingCharityInput
+  customPolicies: UpdateListingCustomPoliciesInput
+  fulfillmentTerms: UpdateListingFulfillmentTermsInput
+  hideParticipation: Boolean
+  internationalSiteVisibility: [CrossBorderTradingRegion!]
+  itemLocation: UpdateListingItemLocationInput
+  lifecycleTerms: UpdateListingLifecycleTermsInput
+  localListingDistance: UpdateListingLocalDistanceInput
+  lotSize: Int
+  mappingReferenceId: String
+  paymentTerms: UpdateListingPaymentTermsInput
+  regulatory: UpdateListingRegulatoryInput
+  returnTerms: UpdateListingReturnTermsInput
+  sellerCustomData: String
+  taxTerms: UpdateListingTaxTermsInput
+  visualEnhancements: UpdateListingVisualEnhancementsInput
+}
+
+type UpdateListingValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  listingIdentifier: ListingItemIdentifier!
+  violations: [ListingValidationRuleViolation!]!
+  warnings: [ListingWarning!]
+}
+
+type UpdateListingValidationSuccess {
+  listing: SellerListing!
+  listingDiscount: [ListingFeeDiscount!]
+  listingFees: [SellerListingFee!]
+  warnings: [ListingWarning!]
+}
+
+input UpdateListingVariationImagesVaryByTraitInput {
+  traitName: String!
+  traitValueImages: [UpdateListingVariationTraitValueImageInput!]!
+}
+
+input UpdateListingVariationsInput {
+  imagesVaryByTrait: UpdateListingVariationImagesVaryByTraitInput
+  variationTraitRenames: [UpdateListingVariationTraitRenameInput!]
+  variationTraits: [NameValuesPairInput!]
+}
+
+input UpdateListingVariationTraitRenameInput {
+  name: String!
+  newName: String
+}
+
+input UpdateListingVariationTraitValueImageInput {
+  traitImageUrls: [HttpsUrl!]!
+  traitValue: String!
+}
+
+input UpdateListingVisualEnhancementsInput {
+  boldTitle: Boolean
+  galleryPlus: Boolean
+  subtitle: String
+}
+
+type UpdateOrderError {
+  displayMessage: String!
+  errorCode: String!
+  inputOrderId: ID!
+  retryable: Boolean!
+}
+
+type UpdatePurchaseQuoteError {
+  displayMessage: String!
+  errorCode: String!
+  inputPurchaseQuoteId: ID!
+  retryable: Boolean!
+}
+
+input UpdateShippingBusinessPolicyInput {
+  businessPolicyId: ID!
+  overrideShippingOptions: [UpdateListingOverrideShippingOptionInput!]
+}
+
+type UpdateSubsidiaryListingValidationError implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  violations: [ListingValidationRuleViolation!]!
+  warnings: [ListingWarning!]
+}
+
+type UpholdPreviousDecisionOutcome implements PostPurchaseCaseDecisionOutcome {
+  code: String!
+  displayText: String!
+}
+
+type User {
+  shippingZone: PrimaryShippingZone
+  itemCommitments: ItemCommitments! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.commitment.read"
+    "https://api.ebay.com/oauth/api_scope/buy.commitment"
+    "https://api.ebay.com/oauth/api_scope/sell.commitment.read"
+    "https://api.ebay.com/oauth/api_scope/sell.commitment"
+  ])
+  feedback: UserFeedback
+  userBenefitMemberships: [UserBenefitMembership!]
+  orders: Orders! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.order.read"
+    "https://api.ebay.com/oauth/api_scope/buy.order"
+    "https://api.ebay.com/oauth/api_scope/sell.order.read"
+    "https://api.ebay.com/oauth/api_scope/sell.order"
+  ])
+  purchaseQuotes: PurchaseQuotes! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.purchase.quote.read"
+    "https://api.ebay.com/oauth/api_scope/sell.purchase.quote.read"
+    "https://api.ebay.com/oauth/api_scope/buy.purchase.quote"
+    "https://api.ebay.com/oauth/api_scope/sell.purchase.quote"
+  ])
+  businessIdentityProfile: BusinessIdentityProfile @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.readonly"])
+  businessStakeholders: [BusinessStakeholder] @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.readonly"])
+  individualIdentityProfile: IndividualIdentityProfile @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.readonly"])
+  newUser: Boolean @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.readonly"])
+  publicUserProfile: PublicUserProfile @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.readonly"])
+  registrationMarketPlace: UserRegistrationMarketplace @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.readonly"])
+  sellerProfile: SellerProfile @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.readonly"])
+  userCreatedAt: DateTime @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.readonly"])
+  userId: ID! @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.readonly"])
+  userIdChanged: Boolean @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.readonly"])
+  userIdLastChangedAt: DateTime @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.readonly"])
+  userStatus: UserStatus @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.status.readonly"])
+  userType: UserAccountType @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.readonly"])
+  username: String @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/commerce.identity.readonly"])
+}
+
+interface UserAccountType {
+  displayName: String
+}
+
+type UserAccountTypeBusiness implements UserAccountType {
+  displayName: String
+}
+
+type UserAccountTypeIndividual implements UserAccountType {
+  displayName: String
+}
+
+type UserBenefitMembership {
+  expiresAt: DateTime!
+  membershipMarketplace: UserRegistrationMarketplace!
+  programType: UserBenefitMembershipType!
+}
+
+enum UserBenefitMembershipType {
+  EBAY_PLUS
+}
+
+type UserCustomList {
+  customListId: ID!
+  itemCount: Int!
+  items(input: CustomListItemsInput): CustomListItems!
+  name: String!
+}
+
+type UserCustomListsFailure implements BusinessError {
+  errorCode: String!
+  errorMessage: String!
+  failedCustomLists: [CustomListFailure!]!
+}
+
+type UserCustomListsPartialFailure implements BusinessError {
+  customLists: [UserCustomList!]!
+  errorCode: String!
+  errorMessage: String!
+  failedCustomLists: [CustomListFailure!]!
+  totalCount: Int!
+}
+
+type UserFeedback {
+  overallRatingSummaryDistribution(ratingSummaryInput: UserFeedbackRatingSummaryInput!): OverallUserFeedbackRatingSummary
+  user: User!
+}
+
+input UserFeedbackRatingSummaryInput {
+  userFeedbackTimeDuration: UserFeedbackTimeDuration! = DAYS_30
+}
+
+enum UserFeedbackTimeDuration {
+  DAYS_180
+  DAYS_30
+  DAYS_365
+  DAYS_7
+  DAYS_90
+  LIFETIME
+}
+
+type UserNote {
+  note: String!
+  orderLineItemId: ID
+}
+
+enum UserRegistrationMarketplace {
+  EBAY_AT
+  EBAY_AU
+  EBAY_BE
+  EBAY_BENL
+  EBAY_CA
+  EBAY_CH
+  EBAY_DE
+  EBAY_ES
+  EBAY_FR
+  EBAY_GB
+  EBAY_HK
+  EBAY_IE
+  EBAY_IT
+  EBAY_MY
+  EBAY_NL
+  EBAY_PH
+  EBAY_PL
+  EBAY_SG
+  EBAY_TW
+  EBAY_US
+}
+
+interface UserStatus {
+  displayName: String
+}
+
+type UserStatusAccountOnHold implements UserStatus {
+  displayName: String
+}
+
+type UserStatusConfirmed implements UserStatus {
+  displayName: String
+}
+
+type UserStatusSuspended implements UserStatus {
+  displayName: String
+}
+
+type UserStatusUnconfirmed implements UserStatus {
+  displayName: String
+}
+
+type UserStatusUndetermined implements UserStatus {
+  displayName: String
+}
+
+type VariationListing implements ListingV2 {
+  items: [Item!]!
+  listingId: ID!
+  itemCommitments: ItemCommitments! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.commitment.read"
+    "https://api.ebay.com/oauth/api_scope/buy.commitment"
+    "https://api.ebay.com/oauth/api_scope/sell.commitment.read"
+    "https://api.ebay.com/oauth/api_scope/sell.commitment"
+  ])
+  unansweredQuestions: UnansweredQuestions @authorize(scopes: ["https://api.ebay.com/oauth/api_scope/sell.listing.read"])
+  orders: Orders! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.order.read"
+    "https://api.ebay.com/oauth/api_scope/buy.order"
+    "https://api.ebay.com/oauth/api_scope/sell.order.read"
+    "https://api.ebay.com/oauth/api_scope/sell.order"
+  ])
+  purchaseQuotes: PurchaseQuotes! @authorize(scopes: [
+    "https://api.ebay.com/oauth/api_scope/buy.purchase.quote.read"
+    "https://api.ebay.com/oauth/api_scope/sell.purchase.quote.read"
+    "https://api.ebay.com/oauth/api_scope/buy.purchase.quote"
+    "https://api.ebay.com/oauth/api_scope/sell.purchase.quote"
+  ])
+  listingOnHoldPolicies: ListingOnHoldPolicies
+  listingTerms: ListingTerms
+  listingVariations: ListingVariations
+  marketplace: ListingMarketplace
+  relistParentListingId: ID
+  sellerProduct: SellerProduct
+  sku: String
+}
+
+type VaultToBuyer implements Labeled {
+  label: String!
+}
+
+type VaultToVault implements Labeled {
+  label: String!
+}
+
+type Venmo implements PaymentMethodType {
+  code: ID!
+  descriptiveName: String!
+  displayName: String!
+}
+
+type Video {
+  videoId: ID!
+  description: String
+  expiresAt: DateTime!
+  height: Int
+  moderation: VideoModeration
+  playlists: [VideoPlaylist!]
+  processingFailure: VideoProcessingFailureReason
+  size: BigIntAsString!
+  status: VideoStatusEnum!
+  thumbnail: VideoThumbnail
+  title: String
+  videoDuration: Duration
+  width: Int
+}
+
+type VideoCorruptedError implements VideoProcessingError {
+  category: VideoProcessingFailureCategoryEnum!
+  message: String!
+}
+
+type VideoInternalProcessingError implements VideoProcessingError {
+  category: VideoProcessingFailureCategoryEnum!
+  message: String!
+}
+
+type VideoInvalidInputValidationError implements VideoProcessingError {
+  category: VideoProcessingFailureCategoryEnum!
+  message: String!
+}
+
+type VideoInvalidMediaStreamError implements VideoProcessingError {
+  category: VideoProcessingFailureCategoryEnum!
+  message: String!
+}
+
+type VideoModeration {
+  rejectReasons: [VideoRejectReasonEnum!]!
+}
+
+type VideoModerationFailedError implements VideoProcessingError {
+  category: VideoProcessingFailureCategoryEnum!
+  message: String!
+}
+
+type VideoPlaylist {
+  playUrl: HttpOrHttpsUrl!
+  protocol: VideoPlaylistProtocolEnum!
+}
+
+type VideoPlaylistGenerationError implements VideoProcessingError {
+  category: VideoProcessingFailureCategoryEnum!
+  message: String!
+}
+
+enum VideoPlaylistProtocolEnum {
+  DASH
+  HLS
+}
+
+interface VideoProcessingError {
+  category: VideoProcessingFailureCategoryEnum!
+  message: String!
+}
+
+enum VideoProcessingFailureCategoryEnum {
+  INTERNAL
+  REQUEST
+}
+
+union VideoProcessingFailureReason = VideoCorruptedError | VideoInternalProcessingError | VideoInvalidInputValidationError | VideoInvalidMediaStreamError | VideoModerationFailedError | VideoPlaylistGenerationError | VideoProcessingTimeoutError | VideoSystemResourceError | VideoThumbnailGenerationError
+
+type VideoProcessingTimeoutError implements VideoProcessingError {
+  category: VideoProcessingFailureCategoryEnum!
+  message: String!
+}
+
+enum VideoRejectReasonEnum {
+  BLURRED
+  DIRECTS_OFF_EBAY
+  DISTORTED_AUDIO
+  FREEZES
+  INAPPROPRIATE_DEPICTION
+  MAX_LENGTH_EXCEEDED
+  NUDITY
+  OFFENSIVE_CONTENT
+  OTHER_POLICY_VIOLATION
+  PIXELATED
+}
+
+enum VideoStatusEnum {
+  BLOCKED
+  LIVE
+  PENDING_UPLOAD
+  PROCESSING
+  PROCESSING_FAILED
+}
+
+type VideoSystemResourceError implements VideoProcessingError {
+  category: VideoProcessingFailureCategoryEnum!
+  message: String!
+}
+
+type VideoThumbnail {
+  imageUrl: HttpOrHttpsUrl!
+}
+
+type VideoThumbnailGenerationError implements VideoProcessingError {
+  category: VideoProcessingFailureCategoryEnum!
+  message: String!
+}
+
+type WatchListAddFailure {
+  item: Item!
+  reason: WatchListAddFailureReason!
+}
+
+enum WatchListAddFailureReason {
+  ITEM_ALREADY_WATCHED
+  ITEM_NOT_ACTIVE
+  ITEM_NOT_FOUND
+  WATCHLIST_FULL
+}
+
+type WatchListRemoveFailure {
+  item: Item!
+  reason: WatchListRemoveFailureReason!
+}
+
+enum WatchListRemoveFailureReason {
+  ITEM_NOT_WATCHED
+}
+
+enum WeightUnitType {
+  GRAM
+  KILOGRAM
+  OUNCE
+  POUND
+}
+
+type WireTransfer implements PaymentMethodType {
+  code: ID!
+  descriptiveName: String!
+  displayName: String!
+}
+
+type WrongItemReceived implements ReturnReason {
+  code: String!
+  displayText: String!
+}
+
+type ZIP implements PaymentMethodType {
+  code: ID!
+  descriptiveName: String!
+  displayName: String!
+}

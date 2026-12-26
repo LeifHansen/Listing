@@ -72,7 +72,7 @@ export function AdminAudit() {
             return (
               <div key={e.id} className="flex items-center gap-3 px-4 py-2.5">
                 <TagPill tone={actionTone(e.action)}>{actionLabel(e.action)}</TagPill>
-                <span className="flex-1 min-w-0 text-[13px] text-ink-secondary truncate">
+                <span className="flex-1 min-w-0 text-13 text-ink-secondary truncate">
                   <span className="font-semibold text-ink">{e.actor_email || e.actor_id}</span>
                   {e.target_id && (
                     <span className="font-mono text-xs"> → {e.target_type} {e.target_id}</span>

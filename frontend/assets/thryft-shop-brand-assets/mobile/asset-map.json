@@ -1,0 +1,156 @@
+{
+  "schemaVersion": 1,
+  "basePath": "/brand/mobile/",
+  "displayGuidance": {
+    "defaultWidth": 144,
+    "largerOnboardingWidth": 240,
+    "decorativeAlt": "",
+    "note": "Use visible, accessible sibling headings and text to describe each state; never communicate state with artwork alone."
+  },
+  "assets": {
+    "onboarding-capture": {
+      "src": "/brand/mobile/onboarding-capture.webp",
+      "width": 512,
+      "height": 512,
+      "category": "onboarding",
+      "description": "Photograph an item",
+      "usage": "Onboarding: capture or import product photos.",
+      "animation": null
+    },
+    "onboarding-identify": {
+      "src": "/brand/mobile/onboarding-identify.webp",
+      "width": 512,
+      "height": 512,
+      "category": "onboarding",
+      "description": "Generate a listing",
+      "usage": "Onboarding: AI drafts an item listing.",
+      "animation": null
+    },
+    "onboarding-publish": {
+      "src": "/brand/mobile/onboarding-publish.webp",
+      "width": 512,
+      "height": 512,
+      "category": "onboarding",
+      "description": "Publish your listing",
+      "usage": "Onboarding: review and publish to a connected marketplace.",
+      "animation": null
+    },
+    "empty-inventory": {
+      "src": "/brand/mobile/empty-inventory.webp",
+      "width": 512,
+      "height": 512,
+      "category": "empty",
+      "description": "Empty inventory",
+      "usage": "Inventory has no items.",
+      "animation": null
+    },
+    "empty-drafts": {
+      "src": "/brand/mobile/empty-drafts.webp",
+      "width": 512,
+      "height": 512,
+      "category": "empty",
+      "description": "No drafts yet",
+      "usage": "Draft list is empty.",
+      "animation": null
+    },
+    "empty-search": {
+      "src": "/brand/mobile/empty-search.webp",
+      "width": 512,
+      "height": 512,
+      "category": "empty",
+      "description": "No search results",
+      "usage": "Search or filters have no matches.",
+      "animation": null
+    },
+    "empty-messages": {
+      "src": "/brand/mobile/empty-messages.webp",
+      "width": 512,
+      "height": 512,
+      "category": "empty",
+      "description": "No messages",
+      "usage": "Buyer inbox has no messages.",
+      "animation": null
+    },
+    "offline": {
+      "src": "/brand/mobile/offline.webp",
+      "width": 512,
+      "height": 512,
+      "category": "recovery",
+      "description": "Offline",
+      "usage": "Network is unavailable; show recoverable status without promising offline functionality.",
+      "animation": null
+    },
+    "connection-error": {
+      "src": "/brand/mobile/connection-error.webp",
+      "width": 512,
+      "height": 512,
+      "category": "recovery",
+      "description": "Connection problem",
+      "usage": "Marketplace connection failed or needs attention.",
+      "animation": null
+    },
+    "camera-permission": {
+      "src": "/brand/mobile/camera-permission.webp",
+      "width": 512,
+      "height": 512,
+      "category": "recovery",
+      "description": "Camera permission needed",
+      "usage": "Camera access was denied or is unavailable; accompany with actionable permission guidance.",
+      "animation": null
+    },
+    "processing-identification": {
+      "src": "/brand/mobile/processing-identification.webp",
+      "width": 512,
+      "height": 512,
+      "category": "processing",
+      "description": "Identifying item",
+      "usage": "AI item identification is in progress.",
+      "animation": "thryft-mobile-asset--processing"
+    },
+    "processing-price-research": {
+      "src": "/brand/mobile/processing-price-research.webp",
+      "width": 512,
+      "height": 512,
+      "category": "processing",
+      "description": "Researching prices",
+      "usage": "Comparable price research is in progress.",
+      "animation": "thryft-mobile-asset--processing"
+    },
+    "processing-background-removal": {
+      "src": "/brand/mobile/processing-background-removal.webp",
+      "width": 512,
+      "height": 512,
+      "category": "processing",
+      "description": "Removing background",
+      "usage": "Background removal is in progress.",
+      "animation": "thryft-mobile-asset--processing"
+    },
+    "success-published": {
+      "src": "/brand/mobile/success-published.webp",
+      "width": 512,
+      "height": 512,
+      "category": "success",
+      "description": "Listing published",
+      "usage": "Show only after verified successful publishing.",
+      "animation": "thryft-mobile-asset--success"
+    },
+    "success-bulk-complete": {
+      "src": "/brand/mobile/success-bulk-complete.webp",
+      "width": 512,
+      "height": 512,
+      "category": "success",
+      "description": "Bulk listing complete",
+      "usage": "Show only when the batch completes successfully, with separate partial-failure treatment.",
+      "animation": "thryft-mobile-asset--success"
+    },
+    "success-marketplace-connected": {
+      "src": "/brand/mobile/success-marketplace-connected.webp",
+      "width": 512,
+      "height": 512,
+      "category": "success",
+      "description": "Marketplace connected",
+      "usage": "Show only after a successful verified connection.",
+      "animation": "thryft-mobile-asset--success"
+    }
+  }
+}

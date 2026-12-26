@@ -85,8 +85,9 @@ async function mount() {
     text: () => host.textContent || "",
     abroad: () => find("Use eBay International Shipping on new listings")
       ?.querySelector("input[type=checkbox]"),
-    tips: () => [...host.querySelectorAll("[aria-label]")]
-      .map((el) => el.getAttribute("aria-label")).join(" | "),
+    // What the switch is described by: the consequence under its label.
+    described: (input) => (input?.getAttribute("aria-describedby") || "").split(" ")
+      .map((id) => document.getElementById(id)?.textContent || "").join(" "),
   };
 }
 
@@ -102,11 +103,13 @@ describe("the eBay International Shipping switch", () => {
 
     expect(s.abroad()).toBeTruthy();
     expect(s.abroad().checked).toBe(true);
-    // The terms ride in the ⓘ beside the switch, never as a visible line.
-    expect(s.tips()).toContain("US shipping hub");
-    expect(s.tips()).toContain("Requires enrollment on eBay");
-    expect(s.tips()).toContain("Live listings unchanged");
-    expect(s.text()).not.toContain("US shipping hub");
+    // The terms are a consequence of turning it on, so they are in plain
+    // sight under the switch (they used to hide in a hover tooltip a phone
+    // cannot open) and are read out with it as its description.
+    expect(s.text()).toContain("US shipping hub");
+    expect(s.described(s.abroad())).toContain("US shipping hub");
+    expect(s.described(s.abroad())).toContain("Requires enrollment on eBay");
+    expect(s.described(s.abroad())).toContain("Live listings unchanged");
     await act(async () => { s.root.unmount(); });
   });
 

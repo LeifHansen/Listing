@@ -45,6 +45,7 @@ pytest.importorskip("PIL")
 from fastapi.testclient import TestClient  # noqa: E402
 
 from backend import config, main, objstore, storage  # noqa: E402
+from backend.services import vitals  # noqa: E402
 
 # The threshold health-watch.yml passes. Kept as a literal rather than parsed
 # out of the YAML: the point of the tests below is the SHAPE of the exchange,
@@ -92,6 +93,12 @@ def healthy(monkeypatch):
                         lambda: {"configured": True, "connected": True})
     monkeypatch.setattr(config, "r2_configured", lambda: True)
     monkeypatch.setattr(objstore, "last_error", lambda: None)
+    # Nothing owed and no restarts recorded, whatever other tests in this
+    # process have booted or queued.
+    monkeypatch.setattr(vitals, "_boots", [])
+    monkeypatch.setattr(vitals, "_backlog", {
+        "checked_at": None, "oldest_erasure_at": None,
+        "oldest_refund_at": None, "errors": {}})
 
 
 # ------------------------------------------------------- the join
@@ -190,6 +197,73 @@ def test_an_edge_error_page_reads_as_down_not_as_a_traceback(checker, tmp_path):
     page.write_text("<html><body>error</body></html>")
 
     assert checker.load(str(page)) is None
+
+
+# --------------------------- promises kept waiting, and a restart loop
+
+def _ready(**extra) -> dict:
+    """A healthy body, plus whatever the case adds."""
+    return {"ready": True,
+            "checks": {"storage_writable": True, "disk_space": True,
+                       "database": True},
+            "disk_free_mb": 9000,
+            "object_storage": {"configured": True, "degraded": False},
+            **extra}
+
+
+def test_an_erasure_kept_waiting_for_a_day_is_reported(checker):
+    """Somebody asked to be forgotten, the app said yes, and the queue has
+    held it for a day: stuck, not busy -- and nothing else pages for it."""
+    found = checker.problems(_ready(backlog={"erasures_overdue": True,
+                                             "refunds_overdue": False}),
+                             MIN_FREE_MB)
+
+    assert any("erasure" in p and "diagnostics" in p for p in found)
+
+
+def test_a_refund_kept_waiting_for_a_day_is_reported(checker):
+    found = checker.problems(_ready(backlog={"erasures_overdue": False,
+                                             "refunds_overdue": True}),
+                             MIN_FREE_MB)
+
+    assert any("refund" in p and "diagnostics" in p for p in found)
+
+
+def test_a_restart_loop_is_reported(checker):
+    """A process killed for memory runs no shutdown, so it leaves no
+    clean-stop marker; three boots in a day without one is a loop."""
+    found = checker.problems(_ready(restarts={"unclean_24h": 3}), MIN_FREE_MB)
+
+    assert any("restarted 3 times" in p for p in found)
+
+
+def test_one_crash_in_a_day_is_not_a_loop(checker):
+    assert checker.problems(_ready(restarts={"unclean_24h": 1}),
+                            MIN_FREE_MB) == []
+
+
+def test_a_build_from_before_these_keys_raises_nothing_about_them(checker):
+    """The 2026-08-31 lesson the other way round: an alarm deployed ahead of
+    the app it reads must not page on every run for keys the running build
+    does not serve yet."""
+    assert checker.problems(_ready(), MIN_FREE_MB) == []
+
+
+def test_the_real_payload_carries_what_the_alarm_fires_on(client, checker,
+                                                          healthy,
+                                                          monkeypatch):
+    """The join again, for the new keys: from the real route."""
+    monkeypatch.setattr(vitals, "_backlog", {
+        "checked_at": time.time(), "oldest_erasure_at": time.time() - 90_000,
+        "oldest_refund_at": None, "errors": {}})
+    monkeypatch.setattr(vitals, "_boots",
+                        [{"at": time.time(), "clean": False}] * 3)
+
+    found = checker.problems(client.get("/api/ready").json(), MIN_FREE_MB)
+
+    assert any("erasure" in p for p in found)
+    assert any("restarted 3 times" in p for p in found)
+    assert not any("refund" in p for p in found)
 
 
 # ------------------------------------- what it must not have cost

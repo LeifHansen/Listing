@@ -35,6 +35,47 @@ const EDITOR_FIELDS = [
 
 export const AUTOSAVE_FIELDS = [...CARD_FIELDS, ...EDITOR_FIELDS];
 
+// What the seller calls each of them, for the one place the editor has to
+// name a field in a sentence rather than show it in its card: "Title was
+// also changed on another device".
+const LABELS = {
+  fulfillment_policy_id: "Shipping policy",
+  category_id: "Category",
+  category_suggestion: "Category",
+  price: "Price",
+  quantity: "Quantity",
+  condition: "Condition",
+  condition_descriptors: "Condition details",
+  listing_format: "Selling format",
+  auction_start_price: "Starting bid",
+  title: "Title",
+  subtitle: "Subtitle",
+  brand: "Brand",
+  description: "Description",
+  condition_description: "Condition notes",
+  item_specifics: "Item specifics",
+  package_weight_lb: "Package weight",
+  package_weight_oz: "Package weight",
+  package_length_in: "Package size",
+  package_width_in: "Package size",
+  package_height_in: "Package size",
+  purchase_price: "What you paid",
+  retail_price: "Retail price",
+  promote: "Promoted listing",
+  ad_rate_percent: "Ad rate",
+  auction_duration: "Auction length",
+  store_category_id: "Store category",
+  store_category_name: "Store category",
+  etsy: "Etsy details",
+  depop: "Depop details",
+  currency: "Currency",
+};
+
+/** The field's name as the seller knows it. */
+export function fieldLabel(field) {
+  return LABELS[field] || String(field || "").replace(/_/g, " ");
+}
+
 const MONEY = new Set(["price", "purchase_price", "retail_price", "auction_start_price"]);
 const MEASURE = new Set([
   "package_weight_lb", "package_weight_oz",

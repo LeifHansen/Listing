@@ -46,7 +46,8 @@ export function JumpNav({ sections, className }) {
     <nav
       aria-label="Settings sections"
       className={cn(
-        "sticky top-0 z-10 -mx-4 px-4 sm:-mx-6 sm:px-6",
+        // Under the status bar and the phone's app bar, not under the glass.
+        "sticky top-header z-10 bleed",
         "bg-bg/90 backdrop-blur",
         className,
       )}
@@ -59,7 +60,7 @@ export function JumpNav({ sections, className }) {
             onClick={() => jump(s.id)}
             aria-current={active === s.id ? "location" : undefined}
             className={cn(
-              "shrink-0 h-10 px-3 text-[13px] font-semibold cursor-pointer",
+              "shrink-0 h-10 px-3 text-13 font-semibold cursor-pointer",
               "border-b-2 -mb-px transition-colors duration-150",
               active === s.id
                 ? "border-blue text-ink"

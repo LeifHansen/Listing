@@ -27,6 +27,16 @@ from backend import objstore
 from backend.services import logarchive
 
 
+def _nothing_archived_yet(monkeypatch):
+    """The day has no object yet: what boto3 raises for a GET of a key that
+    is not there. Any other failure to read it skips the write."""
+    client_error = pytest.importorskip("botocore.exceptions").ClientError
+
+    def _get(_key):
+        raise client_error({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+    monkeypatch.setattr(objstore, "get_bytes", _get)
+
+
 def test_the_key_is_dated_and_sorts():
     key = logarchive.key_for(datetime.date(2026, 9, 1))
     assert key == "ops/errors/2026/09/01.jsonl.gz"
@@ -64,8 +74,14 @@ def test_it_does_nothing_when_there_is_no_object_store(monkeypatch):
 def test_a_failed_upload_is_not_an_incident(dbmod, monkeypatch):
     """It runs inside the thread recording live failures. Raising there would
     trade the whole error log for a missed backup."""
+    # Seen yesterday, the day archive_day() writes: a day holds only its own
+    # failures, so a failure seen today would never reach the upload.
+    yesterday = (datetime.datetime.now(datetime.timezone.utc)
+                 - datetime.timedelta(days=1))
+    monkeypatch.setattr(dbmod, "_now", lambda: yesterday)
     dbmod.record_error_event(fingerprint="aa11", message="x", severity="high")
     monkeypatch.setattr(objstore, "enabled", lambda: True)
+    _nothing_archived_yet(monkeypatch)
     monkeypatch.setattr(objstore, "put_bytes",
                         lambda *_a, **_k: (_ for _ in ()).throw(
                             RuntimeError("R2 is unreachable")))
@@ -74,9 +90,13 @@ def test_a_failed_upload_is_not_an_incident(dbmod, monkeypatch):
 
 
 def test_it_writes_the_day_it_was_asked_for(dbmod, monkeypatch):
+    # Seen on the day asked for: a day's object holds that day's failures.
+    monkeypatch.setattr(dbmod, "_now", lambda: datetime.datetime(
+        2026, 9, 1, 12, tzinfo=datetime.timezone.utc))
     dbmod.record_error_event(fingerprint="aa11", message="x", severity="high")
     written = {}
     monkeypatch.setattr(objstore, "enabled", lambda: True)
+    _nothing_archived_yet(monkeypatch)
     monkeypatch.setattr(objstore, "put_bytes",
                         lambda data, key, ctype: written.update(
                             data=data, key=key, ctype=ctype))

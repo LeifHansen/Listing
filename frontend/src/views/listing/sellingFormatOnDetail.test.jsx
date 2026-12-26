@@ -87,27 +87,41 @@ describe("the selling format in the editor", () => {
   });
 
   // The heading used to be a <label>, and a label hands its clicks to its
-  // first control: tapping "Selling format", or the ⓘ beside it to read
-  // what the formats mean, quietly switched the listing to Buy It Now.
-  it("changes nothing when the heading or its ⓘ is tapped", () => {
+  // first control: tapping "Selling format" quietly switched the listing to
+  // Buy It Now. What the formats mean is no longer behind an ⓘ beside it
+  // (see the next test), so the heading is the only thing left to tap.
+  it("changes nothing when the heading is tapped", () => {
     const sets = [];
     render(stub(sets, { listing_format: "AUCTION_BIN" }));
     expect(formatButtons().some((b) => b.closest("label"))).toBe(false);
     const heading = [...host.querySelectorAll("span")]
-      .find((el) => el.firstChild?.textContent === "Selling format");
+      .find((el) => el.textContent === "Selling format");
     act(() => heading.click());
-    act(() => heading.querySelector("[aria-label]").click());
     expect(sets).toEqual([]);
-    expect(host.querySelector('[role="group"][aria-label="Selling format"]'))
-      .toBe(formatButtons()[0].parentElement);
+    // The group is named by that heading.
+    const group = formatButtons()[0].parentElement;
+    expect(group.getAttribute("role")).toBe("group");
+    expect(document.getElementById(group.getAttribute("aria-labelledby"))).toBe(heading);
   });
 
-  // The whole point of "Both" being a word rather than "Auction + BIN".
-  it("says what each format means", () => {
+  // The whole point of "Both" being a word rather than "Auction + BIN". It is
+  // said in view, under the buttons, and it describes the group: a tooltip
+  // on the button was a hover nobody with a finger could do (decision D1).
+  it("says what the chosen format means, in view", () => {
     render(stub([], { listing_format: "AUCTION_BIN" }));
-    const both = formatButtons()[2];
-    expect(both.getAttribute("title")).toContain("Buy It Now");
-    expect(both.getAttribute("title")).toContain("bid");
+    const note = host.querySelector("[data-format-note]");
+    expect(note.textContent).toContain("Buy It Now");
+    expect(note.textContent).toContain("bid");
+    expect(formatButtons()[2].parentElement.getAttribute("aria-describedby")).toBe(note.id);
+    expect(host.querySelector("[title]")).toBeNull();
+  });
+
+  // The chosen one is marked by a tick as well as the lifted colour.
+  it("marks the chosen format by more than colour", () => {
+    render(stub([], { listing_format: "AUCTION" }));
+    const [bin, auction] = formatButtons();
+    expect(auction.querySelector("svg")).not.toBeNull();
+    expect(bin.querySelector("svg")).toBeNull();
   });
 
   describe("once the listing is live on eBay", () => {
@@ -122,11 +136,11 @@ describe("the selling format in the editor", () => {
       expect(sets).toEqual([]);
     });
 
-    it("says why, rather than just going grey", () => {
+    it("says why, in view, rather than just going grey", () => {
       const w = stub([]);
       w.isLive = true;
       render(w);
-      expect(formatButtons()[0].getAttribute("title")).toContain("relist");
+      expect(host.querySelector("[data-format-note]").textContent).toContain("relist");
     });
 
     it("locks the starting bid and the auction length too", () => {

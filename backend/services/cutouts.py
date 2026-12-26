@@ -55,7 +55,7 @@ from typing import Optional
 
 from PIL import Image, ImageFilter
 
-from . import images
+from . import images, workload
 
 MAX_SIDE = 4096
 # Clamp below/above these to fully transparent/opaque; linear between.
@@ -114,7 +114,7 @@ def read_mask(data: bytes) -> Image.Image:
     if not data:
         raise MaskRefused(BAD_MASK)
     try:
-        img = Image.open(BytesIO(data))
+        img = images.open_image(BytesIO(data))
         if max(img.size) > MAX_SIDE:
             raise MaskRefused(BAD_MASK)
         img.load()
@@ -194,11 +194,14 @@ def sha256(data: bytes) -> str:
 def decode(data: bytes) -> Image.Image:
     """Source bytes as an opaque RGB image. Refused from its header past
     images.MAX_PIXELS: the studio's preview takes these bytes from the
-    client."""
-    img = Image.open(BytesIO(data))
+    client. Opened and decoded as the photo pass does it (images.open_image,
+    images.decode_whole), in one of the process's decode slots when it needs
+    one."""
+    img = images.open_image(BytesIO(data))
     images.check_pixels(img)
-    img.load()
-    return images.flatten(img)
+    with workload.decode_slot(images.heavy(img)):
+        images.decode_whole(img)
+        return images.flatten(img)
 
 
 def source_path(path: Path) -> Path:

@@ -79,7 +79,49 @@ def _client() -> Anthropic:
                 _CLIENT = Anthropic(api_key=config.ANTHROPIC_API_KEY,
                                     timeout=_AI_TIMEOUT_SECONDS,
                                     max_retries=_AI_MAX_RETRIES)
-    return _CLIENT
+    return _Guarded(_CLIENT)
+
+
+class _Guarded:
+    """The shared client as every caller gets it: each messages.create held
+    to the AI guard (services/ai_guard) -- refused while AI is paused or the
+    seller of the drafting job running it has withdrawn, waiting its turn
+    under the ceiling on calls in flight, and metered (tokens and estimated
+    cost) into the month's AI usage whether or not billing is on. The one
+    place every Anthropic call passes, so no caller can forget it.
+
+    with_options keeps the guard; anything else is the client's own."""
+    __slots__ = ("_inner",)
+
+    def __init__(self, inner) -> None:
+        self._inner = inner
+
+    @property
+    def messages(self) -> "_GuardedMessages":
+        return _GuardedMessages(self._inner.messages)
+
+    def with_options(self, **options) -> "_Guarded":
+        return _Guarded(self._inner.with_options(**options))
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+class _GuardedMessages:
+    __slots__ = ("_inner",)
+
+    def __init__(self, inner) -> None:
+        self._inner = inner
+
+    def create(self, *args, **kwargs):
+        from . import ai_guard
+        with ai_guard.call("anthropic"):
+            resp = self._inner.create(*args, **kwargs)
+        ai_guard.record_anthropic(resp)
+        return resp
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
 
 
 def ai_error_message(exc: Exception) -> tuple[int, str]:
@@ -88,7 +130,18 @@ def ai_error_message(exc: Exception) -> tuple[int, str]:
     Turns raw SDK errors into a clear reason the UI can show — especially the
     two limits a seller actually hits: rate limits and an exhausted credit
     balance. Uses status_code + message text so it survives SDK version drift.
+
+    An AI guard refusal (paused, busy, agreement withdrawn) keeps its own
+    status and sentence; the request's middleware puts its code back on the
+    answer (services/body_limit).
     """
+    from . import ai_guard
+    refusal = ai_guard.as_refusal(exc)
+    if refusal is not None:
+        return refusal.status_code, str(refusal.detail)
+    if isinstance(exc, UnreadableFrame):
+        return 400, ("One of those frames isn't a picture the scan can read. "
+                     "Try scanning again.")
     google = google_ai.error_message(exc)
     if google is not None:
         return google
@@ -102,8 +155,9 @@ def ai_error_message(exc: Exception) -> tuple[int, str]:
         return 402, ("The Anthropic account is out of credits. Top it up at "
                      "console.anthropic.com to keep generating listings.")
     if status in (401, 403) or "authentication" in body or "x-api-key" in body:
-        return 400, ("The AI credentials on the server are missing or invalid "
-                     "(check ANTHROPIC_API_KEY).")
+        return 400, ("The AI service isn't set up correctly on the server "
+                     "right now. Try again later, or write the listing "
+                     "yourself.")
     if "connection" in body or "timed out" in body or "timeout" in body:
         return 503, ("Couldn't reach the AI service — check the connection and "
                      "try again in a moment.")
@@ -1483,12 +1537,52 @@ Rules:
 """
 
 
+class UnreadableFrame(ValueError):
+    """A shelf-scan frame that does not decode as a picture."""
+
+
+# A frame bigger than this many pixels is refused rather than decoded: the
+# client samples video frames, which are a few megapixels at most.
+_SHELF_MAX_PIXELS = 50_000_000
+
+
+def _shelf_frame(data: bytes) -> bytes:
+    """One shelf-scan frame as the AI is shown it (audit AI-11): decoded,
+    turned upright, at most config.SHELF_SCAN_SIDE pixels on its longer side
+    and re-encoded as a plain JPEG -- so what leaves the server is a picture
+    and only a picture, without the EXIF (a phone's location) it may have
+    carried. Raises UnreadableFrame for anything that does not decode."""
+    from io import BytesIO
+
+    from PIL import Image, ImageOps
+
+    side = max(256, int(config.SHELF_SCAN_SIDE))
+    try:
+        with Image.open(BytesIO(data)) as img:
+            width, height = img.size
+            if width * height > _SHELF_MAX_PIXELS:
+                raise UnreadableFrame("frame has too many pixels")
+            img.draft("RGB", (side, side))
+            upright = ImageOps.exif_transpose(img).convert("RGB")
+        upright.thumbnail((side, side))
+        upright.info.clear()        # no EXIF, ICC or comment rides along
+        out = BytesIO()
+        upright.save(out, "JPEG", quality=85)
+        return out.getvalue()
+    except UnreadableFrame:
+        raise
+    except Exception as exc:  # noqa: BLE001 - Pillow raises many kinds
+        raise UnreadableFrame(type(exc).__name__) from exc
+
+
 def scan_shelf(images: list[bytes]) -> dict:
     """Triage a shelf: look across sampled video frames and flag items that
-    might be worth reselling. No pricing — just narrows where to look."""
+    might be worth reselling. No pricing — just narrows where to look.
+    Every frame is re-encoded (_shelf_frame) before any is sent."""
+    frames = [_shelf_frame(data) for data in images[:8]]
     client = _client()
     content: list[dict] = []
-    for data in images[:8]:
+    for data in frames:
         b64 = base64.standard_b64encode(data).decode("ascii")
         content.append({"type": "image", "source": {
             "type": "base64", "media_type": "image/jpeg", "data": b64}})
@@ -1645,6 +1739,17 @@ def refine(listing: Listing, prompt: str) -> Listing:
 # The price, the specifics, the condition and the category are the facts the
 # seller already sold this item under, and a relist that moved any of them
 # would be a different listing rather than the same one with fresh words.
+# What the relist rewrite is shown (audit AI-10): the copy, and the facts
+# the copy states. Not the price, what the seller paid or sold it for, the
+# eBay account, listing id, link or SKU, the photos or the bookkeeping --
+# the rewrite needs none of it, and all of it used to go. The package size
+# and weight are shipping, which the description must not talk about.
+RELIST_FIELDS = (
+    "title", "subtitle", "brand", "condition", "condition_description",
+    "category_suggestion", "description", "item_specifics",
+)
+
+
 def fresh_copy(listing: Listing) -> dict:
     """A new title and description for a listing that is being relisted.
 
@@ -1664,12 +1769,9 @@ def fresh_copy(listing: Listing) -> dict:
     see: a fact not in the current copy or the specifics stays out.
     """
     client = _client()
-    current = listing.model_dump()
-    current.pop("images", None)
-    # The eBay bookkeeping is not copy and only distracts from what is.
-    for name in ("marketplaces", "dirty_fields", "remote_shadow", "conflicts",
-                 "videos", "image_urls", "presentation"):
-        current.pop(name, None)
+    # Only the copy and the facts it states (RELIST_FIELDS): an allow-list,
+    # so nothing added to the listing later goes along by default.
+    current = listing.model_dump(include=set(RELIST_FIELDS))
     msg = (
         "An eBay seller is ending this live listing and relisting the same "
         "item as a NEW listing. Write a fresh title and a fresh description "

@@ -36,6 +36,13 @@ pytest.importorskip("sqlalchemy")
 # The schema as it stands. Not a description of what SHOULD exist — a record
 # of what does, so that growth is visible.
 SHIPPED = {
+    # New with the publish attempt ledger: create_all makes it.
+    "publish_attempts": ("client_key", "error", "id", "listing_id",
+                         "marketplace", "operation", "remote_id",
+                         "remote_key", "result", "started_at", "state",
+                         "updated_at", "user_id"),
+    # New with the upload owner record: create_all makes it.
+    "session_owners": ("created_at", "session_id", "user_id"),
     # New with on-device background removal: create_all makes them.
     "cutout_photos": (
         "created_at", "error", "kind", "name", "platform", "provider",
@@ -56,7 +63,7 @@ SHIPPED = {
     ),
     "ebay_accounts": (
         "ebay_email", "ebay_user_id", "ebay_username",
-        "fulfillment_policy_id", "merchant_location_key",
+        "fulfillment_policy_id", "granted_scopes", "merchant_location_key",
         "payment_policy_id", "refresh_token", "return_policy_id",
         "ship_from_postal", "updated_at", "user_id",
     ),
@@ -88,6 +95,19 @@ SHIPPED = {
         "enabled", "expert", "fetch_error", "id", "last_fetched", "note",
         "scope", "url", "url_hash",
     ),
+    # Password recovery by emailed link: create_all makes it.
+    "password_resets": (
+        "created_at", "expires_at", "id", "token_hash", "used_at", "user_id",
+    ),
+    # Connect tickets already used, until they expire: create_all makes it.
+    "spent_tickets": ("expires_at", "jti"),
+    # AI consent answers and the AI usage meter (ai-guard): create_all
+    # makes them.
+    "ai_consent_events": (
+        "action", "build", "created_at", "id", "platform", "policy_rev",
+        "recipients", "user_id", "version",
+    ),
+    "ai_usage": ("kind", "micros", "period", "scope", "units", "updated_at"),
     "notifications": (
         "body", "created_at", "data", "dedupe_key", "id", "kind",
         "listing_id", "read_at", "title", "user_id",
@@ -109,6 +129,9 @@ SHIPPED = {
         "created_at", "display_name", "email", "id", "last_sweep_at",
         "password_hash", "prefs", "sessions_valid_from",
     ),
+    # New with the app's return from a marketplace sign-in by link
+    # (services/connect_result.py): create_all makes it.
+    "spent_connect_results": ("expires_at", "jti"),
 }
 
 

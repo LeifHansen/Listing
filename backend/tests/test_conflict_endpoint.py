@@ -6,6 +6,8 @@ that never reaches eBay and never explains itself.
 """
 from __future__ import annotations
 
+import copy
+
 import pytest
 
 pytest.importorskip("fastapi")
@@ -36,6 +38,18 @@ def api(monkeypatch, tmp_path):
     monkeypatch.setattr(db, "enabled", lambda: True)
     monkeypatch.setattr(db, "upsert_listing",
                         lambda lid, data, **k: saved.update(data) or True)
+
+    # The answer is written onto the row as it is under its lock, so the
+    # stand-in row takes it the same way: what the route hands back is what
+    # the row now holds.
+    def mutate(lid, fn, status=None, **k):
+        if lid != "lst1":
+            return None
+        data = fn(copy.deepcopy(RECORD["listing"]))
+        saved.update(data)
+        return data
+
+    monkeypatch.setattr(db, "mutate_listing_data", mutate)
     monkeypatch.setattr(main.deps, "uid", lambda _r: "u1")
     return TestClient(main.app), saved
 
@@ -103,6 +117,10 @@ def test_a_choice_that_did_not_commit_is_not_reported_as_saved(api, monkeypatch)
 
     client, _ = api
     monkeypatch.setattr(db, "upsert_listing", lambda *a, **k: False)
+    # The locked write it goes through fails the same way, on a row that is
+    # there.
+    monkeypatch.setattr(db, "mutate_listing_data", lambda *a, **k: None)
+    monkeypatch.setattr(db, "get_listing_strict", lambda lid: dict(RECORD))
 
     resp = client.post("/api/listings/lst1/resolve-conflict",
                        json={"field": "title", "choice": "mine"})

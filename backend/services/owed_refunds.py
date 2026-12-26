@@ -17,15 +17,24 @@ same moment, and the recovery would be no more durable than the thing it is
 recovering. services/jobstore.py mirrors job status to the volume for exactly
 this reason.
 
-Retrying is safe by construction rather than by bookkeeping: a full refund is
-keyed in the ledger by the spend's own entry id, and a partial one by entry id
-plus amount, so the database rejects a second attempt instead of paying the
-seller twice. That means this file needs no "already settled" flag of its own
-and a crash mid-settle costs nothing.
+Retrying a full refund is safe by construction rather than by bookkeeping: it
+is keyed in the ledger by the spend's own entry id, so the database rejects a
+second attempt instead of paying the seller twice. A partial one is keyed by
+entry id, amount AND how much had come back before it, so only an exact
+replay is rejected; that is why one settling pass runs at a time (_SETTLING).
+
+When to stop owing (package media-pipeline). A debt whose refund keeps being
+refused is checked against the ledger: if everything the spend cost has come
+back already, or the spend is gone (its account was deleted), the file is
+cleared, because no later pass can ever pay it and the backlog the operator
+watches would never return to zero. Only an answer read from the ledger
+clears one. A deleted account's debts are cleared at once (forget_user), and
+one pass runs at a time.
 """
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -103,12 +112,32 @@ def pending() -> list[dict]:
     return out
 
 
+# One settling pass at a time. Boot runs one on its own thread and the
+# housekeeping loop's first turn another a moment later. A full refund paid
+# twice is refused by the ledger, but a partial one is not: its key includes
+# how much of the spend had come back before it, so a second pass that waited
+# on the first's lock on the account row would read the first's refund, key
+# the same debt differently, and pay it again.
+_SETTLING = threading.Lock()
+
+
 def settle() -> int:
-    """Pay back whatever is still owed. Returns how many succeeded.
+    """Pay back whatever is still owed. Returns how many were paid.
 
     Never raises: this runs from the housekeeping loop and at startup, and a
-    failure here must not take either down.
+    failure here must not take either down. A second caller while a pass is
+    running returns 0 at once and leaves the debts to that pass.
     """
+    if not _SETTLING.acquire(blocking=False):
+        log.info("owed-refunds: a settling pass is already running")
+        return 0
+    try:
+        return _settle()
+    finally:
+        _SETTLING.release()
+
+
+def _settle() -> int:
     done = 0
     for debt in pending():
         try:
@@ -119,20 +148,64 @@ def settle() -> int:
                         debt["entry_id"], exc)
             continue
         if not paid:
-            # Kept. The ledger rejects a duplicate, so a debt that is actually
-            # already settled costs one no-op call per pass — cheaper than the
-            # alternative, which is deleting a refund the seller never got.
+            # Refused again. Kept, unless the ledger itself says no pass can
+            # ever pay it: deleting a refund the seller never got is the one
+            # mistake this file exists to prevent, so a ledger that cannot
+            # be read keeps the debt too.
+            state = _ledger_says(debt)
+            if state in ("already_settled", "gone"):
+                _clear(debt)
+                log.info("owed-refunds: %s cleared without paying: the ledger "
+                         "says it is %s", debt["entry_id"],
+                         state.replace("_", " "))
             continue
-        try:
-            Path(debt["_path"]).unlink(missing_ok=True)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("owed-refunds: paid %s but couldn't clear the record: "
-                        "%s", debt["entry_id"], exc)
+        _clear(debt)
         done += 1
     if done:
         log.info("owed-refunds: settled %d refund(s) that had not committed",
                  done)
     return done
+
+
+def _ledger_says(debt: dict) -> str:
+    """db.owed_refund_state for one debt; "unavailable" when it could not be
+    read, which keeps the debt."""
+    try:
+        return db.owed_refund_state(debt["user_id"], debt["entry_id"])
+    except Exception as exc:  # noqa: BLE001 - an unread ledger writes nothing off
+        log.warning("owed-refunds: couldn't check %s against the ledger: %s",
+                    debt["entry_id"], exc)
+        return "unavailable"
+
+
+def _clear(debt: dict) -> None:
+    try:
+        Path(debt["_path"]).unlink(missing_ok=True)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("owed-refunds: couldn't clear the record for %s: %s",
+                    debt["entry_id"], exc)
+
+
+def forget_user(user_id: str) -> int:
+    """Drop every refund owed to this account. Returns how many went. Never
+    raises.
+
+    For a deleted account: its ledger went with it, so nothing could ever
+    pay these, and each file names the account on the volume after the
+    account is gone."""
+    if not user_id:
+        return 0
+    gone = 0
+    for debt in pending():
+        if str(debt.get("user_id") or "") != str(user_id):
+            continue
+        try:
+            Path(debt["_path"]).unlink(missing_ok=True)
+            gone += 1
+        except Exception as exc:  # noqa: BLE001 - the next pass clears it as gone
+            log.warning("owed-refunds: couldn't drop %s for a deleted "
+                        "account: %s", debt["entry_id"], exc)
+    return gone
 
 
 def backlog() -> int:

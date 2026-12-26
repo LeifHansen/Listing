@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, RefreshCw, Trash2 } from "lucide-react";
 import { api, patchJson, postJson } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
@@ -30,6 +30,7 @@ export function ExpertKnowledge() {
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [retrying, setRetrying] = useState("");   // the id being re-read
+  const noteRef = useRef(null);
 
   const load = useCallback(() => {
     api("/api/expert-knowledge")
@@ -44,7 +45,13 @@ export function ExpertKnowledge() {
       .catch(() => setExperts([{ name: "art" }]));
   }, [load]);
 
+  const ready = Boolean(url.trim() && note.trim());
+  // A ref as well as the state: two Returns inside one frame both read
+  // `saving` from before the first, and would save the reference twice.
+  const inFlight = useRef(false);
   const add = async () => {
+    if (inFlight.current || !ready) return;
+    inFlight.current = true;
     setSaving(true);
     try {
       await postJson("/api/expert-knowledge", { expert, url, note });
@@ -54,6 +61,7 @@ export function ExpertKnowledge() {
     } catch (e) {
       toast(`Couldn't save: ${e.message}`, { kind: "error" });
     } finally {
+      inFlight.current = false;
       setSaving(false);
     }
   };
@@ -103,7 +111,13 @@ export function ExpertKnowledge() {
   return (
     <div className="flex flex-col gap-4">
 
-      <div className="flex flex-col gap-3 max-w-lg">
+      {/* A form, so Return on the last field saves -- and Return in the
+          address moves on to the note instead of doing nothing. */}
+      <form
+        noValidate
+        className="flex flex-col gap-3 max-w-lg"
+        onSubmit={(e) => { e.preventDefault(); add(); }}
+      >
         <Field label="Which expert">
           <Select value={expert} onChange={(e) => setExpert(e.target.value)}>
             {experts.map((x) => (
@@ -113,23 +127,31 @@ export function ExpertKnowledge() {
         </Field>
         <Field label="Page address" note="https:// only.">
           <Input value={url} onChange={(e) => setUrl(e.target.value)}
-                 placeholder="https://…" inputMode="url" />
+                 name="url" type="url" inputMode="url" autoComplete="url"
+                 autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                 enterKeyHint="next" placeholder="https://…"
+                 onKeyDown={(e) => {
+                   if (e.key !== "Enter" || note.trim()) return;
+                   e.preventDefault();
+                   noteRef.current?.focus();
+                 }} />
         </Field>
         <Field label="What it’s for">
-          <Input value={note} onChange={(e) => setNote(e.target.value)}
+          <Input ref={noteRef} value={note} onChange={(e) => setNote(e.target.value)}
+                 name="note" enterKeyHint="done"
                  placeholder="Use this to date Fenton glass marks." />
         </Field>
-        <div>
-          <Button onClick={add} disabled={saving || !url.trim() || !note.trim()}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <Button type="submit" disabled={!ready} loading={saving}>
             {saving ? "Saving…" : "Save reference"}
           </Button>
           {state.cap ? (
-            <span className="text-[12px] text-ink-secondary ml-3">
+            <span className="text-13 text-ink-secondary">
               {mine.length} of {state.cap} saved
             </span>
           ) : null}
         </div>
-      </div>
+      </form>
 
       {rows.length === 0 ? (
         <EmptyState title="No references yet" />
@@ -147,8 +169,8 @@ export function ExpertKnowledge() {
                     ) : null}
                     {!row.enabled ? <TagPill>Off</TagPill> : null}
                   </div>
-                  <p className="text-[13px] mt-1 break-words">{row.note}</p>
-                  <SiteLink path={row.url} className="text-[12px] break-all">
+                  <p className="text-13 mt-1 break-words">{row.note}</p>
+                  <SiteLink path={row.url} className="text-12 break-all">
                     {row.url}
                   </SiteLink>
                 </div>
@@ -171,22 +193,22 @@ export function ExpertKnowledge() {
                   same place. */}
               {row.fetch_error ? (
                 <div className="flex flex-col gap-1.5 items-start">
-                  <p className="text-[12px] text-amber-700 flex items-start gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                    <span>{row.fetch_error}</span>
+                  <p className="text-13 text-warning-ink flex items-start gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden />
+                    <span className="break-words min-w-0">{row.fetch_error}</span>
                   </p>
                   {row.editable ? (
-                    <Button variant="ghost" className="text-[12px]"
+                    <Button variant="secondary" size="sm"
                             disabled={retrying === row.id}
                             onClick={() => retry(row)}>
-                      <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+                      <RefreshCw aria-hidden />
                       {retrying === row.id ? "Reading…" : "Try again"}
                     </Button>
                   ) : null}
                 </div>
               ) : row.distillate ? (
-                <details className="text-[12px] text-ink-secondary">
-                  <summary className="cursor-pointer">
+                <details className="text-13 text-ink-secondary">
+                  <summary className="cursor-pointer py-3 -my-2 touch:py-3.5">
                     What the AI read from this page
                   </summary>
                   <p className="mt-1.5">{row.distillate}</p>
@@ -195,7 +217,7 @@ export function ExpertKnowledge() {
                   </p>
                 </details>
               ) : (
-                <p className="text-[12px] text-ink-secondary">Reading the page…</p>
+                <p className="text-12 text-ink-secondary">Reading the page…</p>
               )}
             </li>
           ))}

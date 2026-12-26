@@ -68,7 +68,7 @@ function render(w) {
 
 /** The clickable comp rows, in the order the card draws them. */
 function rows() {
-  return [...host.querySelectorAll('[role="button"]')];
+  return [...host.querySelectorAll("[data-comp-row]")];
 }
 
 afterEach(() => {
@@ -98,7 +98,7 @@ describe("a price taken off the market", () => {
     // The median is $25 and says so; what it would SET is named beside it, so
     // the number that lands in the field is never a surprise.
     expect(host.textContent).toContain("$25");
-    expect(host.textContent).toContain("Click to price at $24.99.");
+    expect(host.textContent).toContain("Price it at $24.99.");
   });
 
   it("marks the row the current price came from", () => {

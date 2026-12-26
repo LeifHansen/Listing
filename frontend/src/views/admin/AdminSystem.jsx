@@ -11,11 +11,11 @@ function Ready({ label, ok, missing }) {
   return (
     <li className="flex items-center gap-2 py-1.5">
       {ok ? (
-        <CheckCircle2 size={15} className="text-green shrink-0" aria-hidden />
+        <CheckCircle2 size={15} className="text-success-ink shrink-0" aria-hidden />
       ) : (
-        <XCircle size={15} className="text-error shrink-0" aria-hidden />
+        <XCircle size={15} className="text-error-ink shrink-0" aria-hidden />
       )}
-      <span className="text-[13px] font-semibold text-ink">{label}</span>
+      <span className="text-13 font-semibold text-ink">{label}</span>
       {!ok && missing?.length > 0 && (
         <span className="text-xs text-ink-faint truncate" title={missing.join(", ")}>
           missing: {missing.join(", ")}
@@ -100,7 +100,7 @@ function BackgroundRemoval({ pr, usage }) {
       </div>
       {f && (
         <div className="mt-3 flex flex-col gap-1">
-          <p className={`text-sm ${pr.failing ? "text-error" : "text-ink-secondary"}`}>
+          <p className={`text-sm ${pr.failing ? "text-error-ink" : "text-ink-secondary"}`}>
             {pr.failing ? "Failing" : "Last failure"}
             {f.status ? ` (HTTP ${f.status})` : ""}: {f.reason}
           </p>
@@ -184,7 +184,7 @@ export function AdminSystem() {
           <TagPill tone="neutral">eBay env: {d.ebay_env}</TagPill>
         </div>
         {d.objstore_error && (
-          <p className="mt-3 text-xs text-error">R2: {d.objstore_error}</p>
+          <p className="mt-3 text-xs text-error-ink">R2: {d.objstore_error}</p>
         )}
       </Card>
 
@@ -197,7 +197,7 @@ export function AdminSystem() {
               configured, "the AI is configured" stopped being one bit. */}
           <li className="flex items-center gap-2 py-1.5">
             <ServerCog size={15} className="text-ink-faint shrink-0" aria-hidden />
-            <span className="text-[13px] font-semibold text-ink">Identifier</span>
+            <span className="text-13 font-semibold text-ink">Identifier</span>
             <span className="text-xs text-ink-faint">
               {d.identify_provider === "google" ? "Gemini" : "Claude"}
             </span>

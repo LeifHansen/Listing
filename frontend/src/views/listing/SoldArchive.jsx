@@ -44,13 +44,13 @@ const dateLong = (iso) => {
 function Fact({ label, value, tone, hint }) {
   return (
     <div className="flex flex-col gap-0.5 min-w-0">
-      <span className="text-[12px] font-semibold text-ink-faint inline-flex items-center gap-1">
+      <span className="text-12 font-semibold text-ink-secondary inline-flex items-center gap-1">
         {label}{hint && <InfoTip text={hint} />}
       </span>
       <span className={cn(
         "font-display text-lg font-bold tabular-nums truncate",
-        tone === "success" ? "text-success"
-          : tone === "warning" ? "text-warning" : "text-ink",
+        tone === "success" ? "text-success-ink"
+          : tone === "warning" ? "text-warning-ink" : "text-ink",
       )}>
         {value}
       </span>
@@ -66,7 +66,7 @@ function ArchivePhotos({ sessionId, listing }) {
   const shots = local.length ? local : (listing.image_urls || []);
   if (!shots.length) {
     return (
-      <p className="text-[13px] text-ink-faint">
+      <p className="text-13 text-ink-secondary">
         Photos released after the sale — eBay still has them.
       </p>
     );
@@ -82,6 +82,24 @@ function ArchivePhotos({ sessionId, listing }) {
           className="size-24 sm:size-28 rounded-tile object-cover border border-line shrink-0 bg-bg-sunken"
         />
       ))}
+    </div>
+  );
+}
+
+// What the record is: sold on eBay, when, and that it is kept as it was.
+// Said, not hidden in a tooltip a finger cannot raise. One line beside the
+// desktop title; on a phone the note takes its own line rather than
+// wrapping to start with a stray "·".
+function SoldLine({ soldOn, stacked = false, className }) {
+  return (
+    <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-1", className)}>
+      <TagPill tone="green">
+        <PackageCheck size={12} aria-hidden /> Sold on eBay
+      </TagPill>
+      {soldOn && <span className="text-13 text-ink-secondary">{soldOn}</span>}
+      {stacked
+        ? <span className="basis-full text-13 text-ink-secondary">Kept as it was when it sold.</span>
+        : <span className="text-13 text-ink-secondary">· kept as it was when it sold</span>}
     </div>
   );
 }
@@ -111,6 +129,7 @@ export function SoldArchive({ w }) {
   const soldOn = dateLong(listing.sold_at);
   const itemUrl = listing.view_url
     || (w.ebayListingId ? `https://www.ebay.com/itm/${w.ebayListingId}` : "");
+  const exit = () => { setSession(null); setView("dashboard"); };
 
   return (
     <motion.div
@@ -118,35 +137,45 @@ export function SoldArchive({ w }) {
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.25, ease: "easeOut" }}
       className="flex flex-col gap-4"
+      data-sold-archive=""
     >
       {w.aiBusy && <LoadingOverlay messages={w.aiBusy} />}
 
-      <div className="flex flex-wrap items-center gap-3">
+      {/* The record's header. On a phone it sticks under the status bar
+          (flow-header) and is the only way back, so it is one short row:
+          Back, the title, Exit. What the record is -- sold on eBay, when,
+          kept as it was -- reads just under it and scrolls away with the
+          page. All four stacked in the sticky row took 240px of a 568px
+          screen and squeezed the title to two words a line. The desktop
+          shell keeps the row it always had. */}
+      <div className="flow-header flex items-center gap-2 desk:flex-wrap desk:gap-3">
+        <Button variant="ghost" size="icon" className="desk:hidden"
+          onClick={() => openListings("inactive")} aria-label="Back to sold listings">
+          <ArrowLeft aria-hidden />
+        </Button>
         <div className="min-w-0 flex-1">
-          <h1 className="text-xl sm:text-2xl font-bold text-ink truncate">
+          <h1 className="text-lg sm:text-xl desk:text-2xl font-bold text-ink max-desk:line-clamp-2 max-desk:break-words desk:truncate">
             {listing.title || "Sold listing"}
           </h1>
-          <div className="flex items-center gap-2 mt-1">
-            <span title="This sale is finished — the record is kept as it was">
-              <TagPill tone="green">
-                <PackageCheck size={12} aria-hidden /> Sold on eBay
-              </TagPill>
-            </span>
-            {soldOn && (
-              <span className="text-[13px] text-ink-secondary">{soldOn}</span>
-            )}
-          </div>
+          <SoldLine soldOn={soldOn} className="mt-1 max-desk:hidden" />
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 max-desk:hidden">
           <Button variant="ghost" onClick={() => openListings("inactive")}>
             <ArrowLeft aria-hidden /> Sold
           </Button>
-          <Button variant="ghost" onClick={() => { setSession(null); setView("dashboard"); }}
-            aria-label="Close this listing">
+          {/* Named by its words: a different spoken name ("Close this
+              listing") is a button voice control cannot find by saying
+              what it reads. */}
+          <Button variant="ghost" onClick={exit}>
             <X aria-hidden /> Exit
           </Button>
         </div>
+        <Button variant="ghost" size="icon" className="desk:hidden" onClick={exit}
+          aria-label="Close this listing">
+          <X aria-hidden />
+        </Button>
       </div>
+      <SoldLine soldOn={soldOn} stacked className="-mt-1 desk:hidden" />
 
       {/* What the sale was. */}
       <Card className="flex flex-col gap-5">
@@ -178,9 +207,10 @@ export function SoldArchive({ w }) {
         {itemUrl && (
           <a
             href={itemUrl} target="_blank" rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-blue hover:underline w-fit"
+            className="inline-flex items-center gap-1.5 min-h-9 touch:min-h-12 px-3 -mx-3 rounded-button text-13 font-semibold text-blue-ink hover:underline hover:bg-bg-sunken w-fit"
           >
             View the sold listing on eBay <ExternalLink size={13} aria-hidden />
+            <span className="sr-only">(opens in a new tab)</span>
           </a>
         )}
       </Card>
@@ -191,7 +221,7 @@ export function SoldArchive({ w }) {
       <Card className="flex flex-col gap-4">
         <div>
           <h2 className="font-bold text-ink inline-flex items-center gap-2">
-            <Tag size={16} className="text-blue" aria-hidden /> Sale figures
+            <Tag size={16} className="text-blue-ink" aria-hidden /> Sale figures
           </h2>
         </div>
         <div className="grid sm:grid-cols-2 gap-4">
@@ -240,10 +270,10 @@ export function SoldArchive({ w }) {
           </p>
         )}
         {(listing.item_specifics || []).some((s) => (s.value || "").trim()) && (
-          <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-1.5 text-[13px]">
+          <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-1.5 text-13">
             {listing.item_specifics.filter((s) => (s.value || "").trim()).map((s) => (
               <div key={s.name} className="flex gap-2 min-w-0">
-                <dt className="text-ink-faint shrink-0">{s.name}</dt>
+                <dt className="text-ink-secondary shrink-0">{s.name}</dt>
                 <dd className="text-ink font-medium truncate">{s.value}</dd>
               </div>
             ))}
@@ -252,18 +282,18 @@ export function SoldArchive({ w }) {
       </Card>
 
       {/* Got another one? That's a NEW listing — the sold record stays put. */}
-      {/* Clear of the bottom nav the way the publish bar is (PublishBar.jsx
-          explains the 6rem): at bottom-20 the nav's raised centre button sat
-          over "Relist as new listing" on a phone with a home indicator, so a
-          tap there started a new listing instead. */}
-      <div className="sticky bottom-[calc(6rem_+_env(safe-area-inset-bottom))] md:bottom-4 z-30 pt-1">
+      {/* Clear of the bottom of the screen the way the publish bar is
+          (PublishBar.jsx explains `--bottom-chrome`): at a hand-measured
+          offset the tab bar's raised centre button once sat over "Relist as
+          new listing", so a tap there started a new listing instead. */}
+      <div className="sticky bottom-[calc(var(--bottom-chrome)+0.75rem)] z-30 pt-1">
         <div className="rounded-card border-2 border-success/45 backdrop-blur shadow-float p-3.5 sm:p-4 bg-card/95 flex flex-col gap-3 sm:flex-row sm:items-center">
           <span className="flex items-center gap-3 min-w-0 flex-1">
-            <span className="grid place-items-center size-10 rounded-full shrink-0 bg-success-soft text-success">
+            <span className="grid place-items-center size-10 rounded-full shrink-0 bg-success-soft text-success-ink">
               <PackageCheck size={20} aria-hidden />
             </span>
             <span className="min-w-0">
-              <span className="block text-[15px] sm:text-base font-bold text-ink leading-tight">
+              <span className="block text-15 sm:text-base font-bold text-ink leading-tight">
                 This one's sold
               </span>
             </span>

@@ -188,8 +188,11 @@ jobs:
       # python-multipart, each found one CI run at a time. Deriving it from the
       # real file means a new dependency cannot drift out of sync with what the
       # app actually needs to boot.
+      # graphql-core is for tests only: test_listing_api_client_schema.py
+      # checks every request the eBay Listing API client builds against
+      # eBay's published schema. The app itself sends plain JSON.
       - name: Server deps
-        run: pip install -r requirements.txt pytest pytest-xdist
+        run: pip install -r requirements.txt pytest pytest-xdist 'graphql-core>=3.2,<4'
       # THE WHOLE SUITE, against the dependencies the app actually ships with.
       #
       # This is the only job with fastapi AND Pillow AND anthropic together,

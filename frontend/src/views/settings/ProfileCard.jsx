@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { api, postJson } from "@/lib/api";
 import { useApp } from "@/store";
@@ -26,7 +26,12 @@ export function ProfileCard() {
     setName(displayName);
   }
 
+  // A ref as well as the state: two Returns inside one frame both read
+  // `saving` from before the first, and would save twice.
+  const inFlight = useRef(false);
   const save = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setSaving(true);
     try {
       const res = await postJson("/api/profile", { display_name: name.trim() });
@@ -35,6 +40,7 @@ export function ProfileCard() {
     } catch (e) {
       toast(`Couldn't save profile: ${e.message}`, { kind: "error" });
     } finally {
+      inFlight.current = false;
       setSaving(false);
     }
   };
@@ -53,10 +59,18 @@ export function ProfileCard() {
     }
   };
 
+  // A form, so Return in the name saves it.
   return (
-    <div className="flex flex-col gap-4 max-w-lg">
+    <form
+      noValidate
+      className="flex flex-col gap-4 max-w-lg"
+      onSubmit={(e) => { e.preventDefault(); save(); }}
+    >
       <Field label="Display name" note={`Signed in as ${user?.email || ""}.`}>
         <Input
+          name="nickname"
+          autoComplete="nickname"
+          enterKeyHint="done"
           maxLength={80}
           placeholder="e.g. your shop name"
           value={name}
@@ -64,13 +78,13 @@ export function ProfileCard() {
         />
       </Field>
       <div className="flex flex-wrap gap-2.5">
-        <Button variant="primary" onClick={save} loading={saving}>Save profile</Button>
+        <Button type="submit" variant="primary" loading={saving}>Save profile</Button>
         {ebay.connected && (
           <Button variant="secondary" onClick={sync} loading={syncing}>
             <RefreshCw aria-hidden /> Sync from eBay
           </Button>
         )}
       </div>
-    </div>
+    </form>
   );
 }

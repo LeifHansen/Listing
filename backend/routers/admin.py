@@ -21,8 +21,9 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
 
-from .. import config, db, errors, objstore, storage
+from .. import config, crypto, db, errors, objstore, storage
 from ..services import cutout_api, deletion_queue, errorlog, owed_refunds
+from ..services import ai_guard, listing_api_route, listing_shadow
 from ..services.cards import service as card_service
 from . import deps
 
@@ -51,6 +52,7 @@ def _cutout_usage() -> Optional[dict]:
 def _diagnostics() -> dict:
     """Everything an operator needs to tell "not configured" apart from
     "misconfigured". Served only from the two admin routes below."""
+    mail = config.mail_status()
     return {
         "ok": True,
         # The commit actually running. A deploy can report success while the
@@ -118,9 +120,38 @@ def _diagnostics() -> dict:
         # cost against PHOTOROOM_MONTHLY_BUDGET_USD. From the database, so it
         # is best-effort: None when it cannot be read, never a month of zero.
         "cutout_usage": _cutout_usage(),
+        # AI (services/ai_guard): whether it runs and, if not, whether the
+        # operator's switch or the monthly budget stopped it; this month's
+        # provider calls and estimated cost; the calls in flight; and the
+        # agreement version sellers are asked for. Counts only.
+        "ai": ai_guard.diagnostics(),
+        # The move off eBay's Trading API (PB-13): which reads also ask the
+        # newer APIs in shadow, and since the last restart how many of those
+        # agreed with Trading, differed (with the field names of the latest
+        # difference), failed or were skipped by the per-minute cap. Counts
+        # and names only.
+        "listing_api_shadow": listing_shadow.health(),
+        # And the writes it has moved (services/listing_api_route): which
+        # are switched on, how many each API made, and what the Listing API
+        # said each time Trading was asked instead. Item ids and codes only.
+        "listing_api_writes": listing_api_route.health(),
         "tokens_enabled": config.tokens_enabled(),
         "tokens_missing": config.tokens_missing(),
         "stripe_live_mode": config.stripe_live_mode(),
+        # Mail, which carries the reset link a locked-out seller needs:
+        # whether it can be sent, through whom, and which settings stand in
+        # the way (names, never values). Unconfigured in production, the
+        # reset request answers 503 mail_not_configured.
+        "mail_configured": mail["configured"],
+        "mail_provider": mail["provider"] or None,
+        "mail_missing": mail["missing"],
+        # Key custody (AU-13). SECRET_KEY is the root every signing key is
+        # derived from, so it should be a real key's length; and whether the
+        # stored marketplace tokens are under a key of their own
+        # (TOKEN_ENCRYPTION_KEY, set and usable) or still under one derived
+        # from SECRET_KEY.
+        "secret_key_long_enough": len(config.SECRET_KEY.encode()) >= 32,
+        "token_key_separate": crypto.explicit_key_in_use(),
         # Misconfigurations that look exactly like "not configured yet": a
         # secret set under a name one word off from the one the code reads, or
         # an on/off flag set to something that isn't on. Every `*_missing` list
@@ -139,6 +170,10 @@ def _diagnostics() -> dict:
         # backlog, a number here that does not come back down is a promise
         # already made to somebody — in this case, their money.
         "owed_refunds": owed_refunds.backlog(),
+        # How old the oldest of those is, memory, restarts, the database
+        # timeouts in force and the bucket's health since boot. See
+        # _runtime_diagnostics at the end of this file.
+        "runtime": _runtime_diagnostics(),
     }
 
 
@@ -385,13 +420,22 @@ def admin_ledger_view(request: Request, kind: str = "", user_id: str = "",
 def admin_compliance(request: Request) -> dict:
     """The two obligation queues. The counts raise on a read failure (a zero
     here is a claim that nothing is owed), so an outage 503s the tab rather
-    than rendering 'Nothing owed' over queue rows nobody could read."""
+    than rendering 'Nothing owed' over queue rows nobody could read.
+
+    `overdue` is the alarm: how many have waited past
+    config.ERASURE_OVERDUE_HOURS and when the oldest was asked for. The rows
+    come most-failed first, each with when it was asked for and when it is
+    next tried. A notice's eBay user id stays out: the operator triages by
+    notification id, and the subject is someone who asked to be forgotten."""
     deps.require_superadmin(request)
+    notices = [{k: v for k, v in n.items() if k != "ebay_user_id"}
+               for n in db.pending_deletion_notices(100, stuck_first=True)]
     return {
         "deletion_backlog": db.count_pending_deletion_notices(),
         "media_purge_backlog": db.count_pending_media_purges(),
-        "deletion_notices": db.pending_deletion_notices(100),
-        "media_purges": db.pending_media_purges(100),
+        "overdue": deletion_queue.overdue(),
+        "deletion_notices": notices,
+        "media_purges": db.pending_media_purges(100, stuck_first=True),
     }
 
 
@@ -499,3 +543,14 @@ def admin_audit_view(request: Request, before: str = "",
         db.admin_audit_list(limit=limit + 1, before=cursor),
         limit, "created_at")
     return {"entries": rows, "next_cursor": next_cursor}
+
+
+def _runtime_diagnostics() -> dict:
+    """What monitoring could not see before (services/vitals): never raises,
+    so one unreadable piece cannot take the diagnostics page down with it."""
+    from ..services import vitals
+
+    try:
+        return vitals.diagnostics()
+    except Exception as exc:  # noqa: BLE001 - the page is for outages too
+        return {"error": f"could not collect the runtime state: {exc}"[:200]}

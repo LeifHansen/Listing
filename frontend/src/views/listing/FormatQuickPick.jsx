@@ -4,7 +4,7 @@ import { Select } from "@/components/ui/fields";
 import {
   FORMAT_HELP, LISTING_FORMATS, listingFormat,
 } from "@/lib/listingFormat";
-import { useDraftPatch } from "./CategoryQuickPick";
+import { UnsavedEdits, useDraftPatch } from "./CategoryQuickPick";
 
 /* How a draft SELLS — Buy It Now, auction, or both — on the face of the card.
  *
@@ -48,7 +48,10 @@ export function FormatQuickPick({ listing, onPick, saving, className }) {
       <Gavel size={14} className="shrink-0 text-ink-faint" aria-hidden />
       <Select
         aria-label="Selling format"
-        className="h-9 text-[13px]"
+        // 16px and 48px on a phone (iOS zooms the page into anything
+        // smaller); the compact 36px / 13px with a mouse.
+        className="h-9 text-13 touch:text-15"
+        data-draft-field="listing_format"
         disabled={saving}
         value={fmt}
         onChange={(e) => pickFormat(e.target.value)}
@@ -68,9 +71,16 @@ export function FormatQuickPick({ listing, onPick, saving, className }) {
  * isDraft the way it already gates DraftCategoryEdit.
  */
 export function DraftFormatEdit({ item, className }) {
-  const { saving, save } = useDraftPatch(item, "the selling format");
+  const { saving, save, failed, retry, dismiss } = useDraftPatch(item, "the selling format");
+  const pick = (patch) => {
+    const label = LISTING_FORMATS.find(([value]) => value === patch.listing_format)?.[1];
+    return save(patch, `selling format “${label || patch.listing_format}”`);
+  };
   return (
-    <FormatQuickPick listing={item.listing} onPick={save} saving={saving}
-      className={className} />
+    <div className={className}>
+      <FormatQuickPick listing={item.listing} onPick={pick} saving={saving} />
+      <UnsavedEdits failed={failed} onRetry={retry} onDismiss={dismiss}
+        saving={saving} className="mt-1.5" />
+    </div>
   );
 }

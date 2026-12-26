@@ -66,6 +66,9 @@ MIRROR_FIELDS = (
     # originals live, whether the seller asked for cutouts, and how many times
     # we have already tried. See main._resume_interrupted_batches.
     "_staging_id", "_strip_bg", "_resumes",
+    # How many of those restarts were deploys rather than crashes, which do
+    # not spend `_resumes` (bounded on their own; see note_clean_stop).
+    "_clean_stops",
     # What a restart needs to pick a batch back up while it is DRAFTING: the
     # grouping and the photo order it was working from, every item finished
     # so far (a saved listing — never drafted or billed again), and the one
@@ -655,3 +658,191 @@ def reset() -> None:
         _BRIEFS.clear()
     with _MIRROR_LOCK:
         _WRITTEN.clear()
+
+
+# --- infra: a deploy is not the batch's fault ---------------------------------
+# A restart used to spend a batch's resume budget whatever ended the process,
+# so a long batch caught by three deploys was abandoned and refunded although
+# nothing was wrong with it. A process that stops on purpose (a stop signal,
+# or the server's own shutdown) now leaves a marker naming the jobs it was
+# still running; the next boot reads it once, deletes it, and does not count
+# those restarts against them. A crash or an out-of-memory kill leaves no
+# marker, so the guard against a batch that keeps killing the machine still
+# holds. The marker is not a job mirror: it is named so that neither of
+# adopt_mirrors' globs (*.json, *.tmp) ever touches it.
+CLEAN_STOP = "clean-stop.marker"
+# How many restarts one batch may be excused over its whole life: the count
+# is kept in its mirror and never handed back, a crash in between included.
+# A deploy cannot be the batch's fault, but a marker that kept being written
+# for the same batch (a batch that hangs the machine until the platform
+# restarts it, say) must not keep it alive for ever: past this, its restarts
+# count again.
+MAX_CLEAN_STOPS = 5
+# Which process wrote a marker, for whoever reads the file. A PID cannot
+# tell: a fresh container starts the server under the same PID every time.
+# Nothing decides on it (see note_clean_stop).
+_BOOT = os.urandom(8).hex()
+# The stop-watch thread writes the marker when the signal arrives and the
+# server's shutdown writes it again after the drain; one at a time.
+_STOP_LOCK = threading.Lock()
+
+
+def _read_clean_stop(path: Path) -> Optional[dict]:
+    try:
+        data = json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+    except Exception:  # noqa: BLE001 - torn or hand-edited: excuse nothing
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _marker_jobs(data: dict) -> set[str]:
+    jobs = data.get("jobs")
+    if not isinstance(jobs, list):
+        return set()
+    return {job_id for job_id in jobs if isinstance(job_id, str) and job_id}
+
+
+def note_clean_stop() -> None:
+    """Record that this process is stopping on purpose, and which jobs it is
+    leaving unfinished. Idempotent; best-effort; never raises."""
+    with _LOCK:
+        running = {job_id for job_id, record in _JOBS.items()
+                   if not record.get("done")}
+    path = _mirror_dir() / CLEAN_STOP
+    part = path.with_name(path.name + ".part")
+    try:
+        with _STOP_LOCK:
+            earlier = _read_clean_stop(path)
+            if earlier:
+                # A marker nobody has read yet keeps its jobs. It may be the
+                # last process's (this one was told to stop while it was
+                # still booting: those jobs are still owed their excuse), or
+                # this process's own from the signal, which the shutdown
+                # writes again -- and that second write must not drop what
+                # the first carried over. A job named here that has since
+                # finished is never resumed, so the name excuses nothing.
+                running |= _marker_jobs(earlier)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            part.write_text(json.dumps({"at": time.time(), "boot": _BOOT,
+                                        "jobs": sorted(running)}))
+            os.replace(part, path)
+    except Exception as exc:  # noqa: BLE001 - a full volume must not block a stop
+        log.warning("jobstore: could not record the clean stop: %s", exc)
+        return
+    if running:
+        log.info("jobstore: stopping with %d job(s) unfinished; the next boot "
+                 "picks them up without counting this restart", len(running))
+
+
+def take_clean_stop() -> set[str]:
+    """The jobs the last process left unfinished when it stopped on purpose.
+
+    Read once: the marker is deleted as it is read, so it can excuse one
+    restart and no more. Empty when the last process did not stop cleanly."""
+    path = _mirror_dir() / CLEAN_STOP
+    data = _read_clean_stop(path)
+    if data is None:
+        return set()
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:  # read-only volume: MAX_CLEAN_STOPS still bounds it
+        log.warning("jobstore: could not remove the clean-stop marker: %s", exc)
+    return _marker_jobs(data)
+
+
+def clean_stop_recorded() -> bool:
+    """Whether the last process left the marker, without taking it: for the
+    boot record (services/vitals), which has to look before the resume pass
+    reads and removes it."""
+    try:
+        return (_mirror_dir() / CLEAN_STOP).exists()
+    except OSError:
+        return False
+
+
+# --- a deleted account's jobs (package media-pipeline) -----------------------
+
+# The owner a deleted account's job is left with. Never a real account id, and
+# set, so `snapshot` and every other reader refuse it to everyone.
+_FORGOTTEN_UID = "(deleted account)"
+
+
+class _Forgotten(dict):
+    """A deleted account's job record, left in memory only so that a worker
+    still holding the job sees the stop at its next checkpoint.
+
+    It takes nothing new. The item a worker had in flight still reports in
+    when it finishes (`update` with its title, the listing it saved), and a
+    plain record would carry that onto the volume again, under the mirror
+    the deletion has just removed."""
+
+    def __setitem__(self, key, value) -> None:
+        if key == "_rev":  # the stores' own bookkeeping, not content
+            super().__setitem__(key, value)
+
+    def update(self, *_args, **_kwargs) -> None:
+        return None
+
+
+def forget_user(uid: str) -> int:
+    """Remove what the job store holds about a deleted account. Returns how
+    many job records went. Never raises.
+
+    A record names its account (`_uid`) and carries the drafted titles, the
+    item notes and the search answers, in memory and in its mirror on the
+    volume, and mirrors are pruned only at boot, after a week. So each of
+    the account's jobs in memory is stopped as Stop stops one (a worker
+    walks away at its next checkpoint), keeps nothing but that (see
+    _Forgotten), can no longer be read by anyone, and loses its mirror, with
+    a write of it already on its way dropped. Mirrors an earlier boot wrote,
+    which this process never loaded, are read and removed when they are the
+    account's.
+    """
+    if not uid:
+        return 0
+    gone: list[str] = []
+    with _LOCK:
+        for job_id, job in list(_JOBS.items()):
+            if job.get("_uid") != uid:
+                continue
+            _JOBS[job_id] = _Forgotten(
+                id=job_id, kind=job.get("kind"), phase="stopped", done=True,
+                cancelled=True, _cancel=True, _uid=_FORGOTTEN_UID,
+                _rev=job.get("_rev", 0) + 1)
+            _SNAPSHOTS.pop(job_id, None)
+            _BRIEFS.pop(job_id, None)
+            gone.append(job_id)
+        # Newer than every snapshot taken so far, so a mirror write of one of
+        # these jobs that is still on its way lands as stale and is dropped.
+        fence = next(_SEQ)
+    with _MIRROR_LOCK:
+        for job_id in gone:
+            _WRITTEN[job_id] = fence
+            try:
+                _mirror_path(job_id).unlink(missing_ok=True)
+            except Exception as exc:  # noqa: BLE001 - the rest still go
+                log.warning("jobstore: couldn't remove the mirror of %s: %s",
+                            job_id, exc)
+    older = 0
+    try:
+        paths = sorted(_mirror_dir().glob("*.json"))
+    except Exception:  # noqa: BLE001 - no mirror directory yet
+        paths = []
+    for path in paths:
+        try:
+            record = json.loads(path.read_text())
+        except Exception:  # noqa: BLE001 - torn, or removed meanwhile
+            continue
+        if not isinstance(record, dict) or record.get("_uid") != uid:
+            continue
+        try:
+            with _MIRROR_LOCK:
+                path.unlink(missing_ok=True)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("jobstore: couldn't remove %s: %s", path.name, exc)
+            continue
+        if record.get("id") not in gone:
+            older += 1
+    return len(gone) + older

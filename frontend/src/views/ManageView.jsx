@@ -1,14 +1,17 @@
 import { useEffect, useState } from "react";
-import { Download, RefreshCw, Tags } from "lucide-react";
+import {
+  Download, LayoutGrid, Loader2, MoreHorizontal, RefreshCw, Rows3, Tags,
+} from "lucide-react";
 import { motion } from "framer-motion";
 import { useApp } from "@/store";
 import { useToast } from "@/components/ui/Toaster";
 import { Button } from "@/components/ui/Button";
+import { Menu } from "@/components/ui/Menu";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Segmented } from "@/components/ui/Segmented";
 import { canSaveFiles, exportListingsCsv } from "@/lib/listingExport";
 import { openSaleEvents } from "@/lib/saleEvents";
-import { ListingsView } from "./ListingsView";
+import { ListingsView, useListingsLayout } from "./ListingsView";
 import { SalesView } from "./sales/SalesView";
 import { Workflow } from "./NewListing";
 
@@ -23,11 +26,18 @@ import { Workflow } from "./NewListing";
    the one rule the split needed: an open listing renders HERE rather than
    sending the seller to the List tab. Tapping a live listing on Manage and
    being dropped onto the photo uploader would be a worse answer than the
-   merged screen ever gave. */
+   merged screen ever gave.
+
+   On a phone the header row goes: the app bar already says "Manage", and the
+   two whole-store actions join the layout choice in one ⋯ at the end of the
+   Listings / Sales row, which is a finger tall. That is a row of chrome less
+   above the first card (MG-12). A desktop keeps the header exactly as it
+   was. */
 export function ManageView({ search = "" }) {
   const {
     session, user, ebay, manageSection, setManageSection, saleEvents, loadSaleEvents,
   } = useApp();
+  const [layout, chooseLayout] = useListingsLayout();
   // The sales are read when Manage opens, not only when Sales does: the
   // listing cards show which of them are on sale, and the bulk bar offers
   // "Add to sale…" from the Listings side.
@@ -37,6 +47,7 @@ export function ManageView({ search = "" }) {
 
   // Same gate NewListing uses, for the same reason: a session IS the editor.
   // Both tabs render it so a listing opens, and closes, where you already are.
+  // (The layout hook is called before this return, with every other hook.)
   if (session) return <Workflow />;
 
   const active = openSaleEvents(saleEvents.items).length;
@@ -47,20 +58,27 @@ export function ManageView({ search = "" }) {
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.22, ease: "easeOut" }}
-      className="flex flex-col gap-4"
+      className="flex flex-col gap-3 desk:gap-4"
     >
-      <PageHeader icon={Tags} title="Manage" action={<ManageActions />} />
+      <PageHeader icon={Tags} title="Manage" className="max-desk:sr-only"
+        action={<div className="contents max-desk:hidden"><ManageActions /></div>} />
       {/* Listings, or the seller's eBay sales (discounts). One screen, two
           halves, rather than a seventh nav item: a sale is something done TO
           listings, and the two are a tap apart. */}
+      {/* Wraps rather than overflows: at the largest text sizes on a small
+          phone the switch and the ⋯ do not fit side by side, and the ⋯ (its
+          ml-auto) then takes its own line at the right edge. */}
       {user && (
-        <Segmented size="md" label="Manage" value={section} onChange={setManageSection}
-          className="self-start"
-          options={[
-            { id: "listings", label: "Listings" },
-            { id: "sales", label: "Sales", count: active,
-              title: "Your eBay sales — a percentage off, for a few days" },
-          ]} />
+        <div className="flex flex-wrap items-center gap-2">
+          <Segmented size="md" label="Manage" value={section} onChange={setManageSection}
+            className="self-start touch:[&>button]:h-12 touch:[&>button]:px-5"
+            options={[
+              { id: "listings", label: "Listings" },
+              { id: "sales", label: "Sales", count: active,
+                title: "Your eBay sales — a percentage off, for a few days" },
+            ]} />
+          <ManageMenu section={section} layout={layout} onLayout={chooseLayout} />
+        </div>
       )}
       {section === "sales" ? <SalesView /> : <ListingsView search={search} />}
     </motion.div>
@@ -73,7 +91,7 @@ export function ManageView({ search = "" }) {
    reads the seller's eBay store and the export writes every listing on the
    account — which is exactly why they belong up here and not beside the tab
    pills. */
-function ManageActions() {
+function useManageActions() {
   const { user, ebay, listingsState, storeSync, syncStore } = useApp();
   const { toast } = useToast();
   const [exporting, setExporting] = useState(false);
@@ -158,22 +176,36 @@ function ManageActions() {
     }
   };
 
+  return {
+    user,
+    canSync: ebay.connected,
+    syncing: storeSync.syncing,
+    importFromEbay,
+    // Offered once there is something to put in the file. Keyed off the
+    // whole store rather than the open tab: the export ignores the tabs, so
+    // a seller on an empty Inactive tab must not be told there is nothing to
+    // export when their store is full. Left out where a file cannot leave
+    // the app at all (the Android app's WebView has no share sheet to hand
+    // it to): the button would report an export that never reached the
+    // phone.
+    canExport: listingsState.items.length > 0 && canSaveFiles(),
+    exporting,
+    exportCsv,
+  };
+}
+
+function ManageActions() {
+  const { user, canSync, syncing, importFromEbay, canExport, exporting, exportCsv } =
+    useManageActions();
   if (!user) return null;
   return (
     <>
-      {ebay.connected && (
-        <Button variant="soft" size="sm" onClick={importFromEbay} loading={storeSync.syncing}>
+      {canSync && (
+        <Button variant="soft" size="sm" onClick={importFromEbay} loading={syncing}>
           <RefreshCw aria-hidden /> Sync with eBay
         </Button>
       )}
-      {/* Offered once there is something to put in the file. Keyed off the
-          whole store rather than the open tab: the export ignores the tabs,
-          so a seller on an empty Inactive tab must not be told there is
-          nothing to export when their store is full. Left out where a file
-          cannot leave the app at all (the Android app's WebView has no share
-          sheet to hand it to): the button would report an export that never
-          reached the phone. */}
-      {listingsState.items.length > 0 && canSaveFiles() && (
+      {canExport && (
         <Button variant="ghost" size="iconSm" onClick={exportCsv} loading={exporting}
           aria-label="Export CSV"
           title="Download every listing on your account as a CSV spreadsheet">
@@ -181,5 +213,67 @@ function ManageActions() {
         </Button>
       )}
     </>
+  );
+}
+
+/* The ⋯'s name says what is behind it, and only that: a screen reader hears
+   it before the menu opens, and the Sales half has no layout to pick, nor a
+   seller without eBay anything to sync. ["sync", "export"] → "Sync and
+   export". */
+function menuName(parts) {
+  const words = parts.filter(Boolean);
+  const said = words.length > 1
+    ? `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`
+    : words[0] || "";
+  return said.charAt(0).toUpperCase() + said.slice(1);
+}
+
+/* The phone's ⋯ on the Listings / Sales row: the header's two whole-store
+   actions, and the layout choice that sat at the end of the tabs row on a
+   desktop (the dense list is a phone's default until the seller picks).
+   While a sync or an export runs, the row says so in words beside it, since
+   the spinner it had lived on the header's button. */
+function ManageMenu({ section, layout, onLayout }) {
+  const { user, canSync, syncing, importFromEbay, canExport, exporting, exportCsv } =
+    useManageActions();
+  if (!user) return null;
+  const row = "touch:[&>button]:min-h-12";
+  const items = [
+    canSync && {
+      key: "sync", label: syncing ? "Syncing with eBay…" : "Sync with eBay",
+      icon: <RefreshCw aria-hidden />, onSelect: importFromEbay, disabled: syncing,
+    },
+    canExport && {
+      key: "export", label: exporting ? "Exporting…" : "Export CSV",
+      icon: <Download aria-hidden />, onSelect: exportCsv, disabled: exporting,
+    },
+    section === "listings" && {
+      key: "list", label: "Show as a list", icon: <Rows3 aria-hidden />,
+      checked: layout === "list", onSelect: () => onLayout("list"), divider: true,
+    },
+    section === "listings" && {
+      key: "grid", label: "Show as a grid", icon: <LayoutGrid aria-hidden />,
+      checked: layout === "grid", onSelect: () => onLayout("grid"),
+    },
+  ].filter(Boolean).map((item) => ({ ...item, className: row }));
+  if (!items.length) return null;
+  return (
+    <div className="desk:hidden ml-auto flex items-center gap-2 min-w-0">
+      <span role="status" className="text-13 text-ink-secondary inline-flex items-center gap-1.5 min-w-0">
+        {(syncing || exporting) && (
+          <>
+            <Loader2 size={14} className="animate-spin shrink-0" aria-hidden />
+            <span className="truncate">{syncing ? "Syncing with eBay…" : "Exporting…"}</span>
+          </>
+        )}
+      </span>
+      {/* Never wider than the screen at the largest text sizes (see the
+          card's menu in ListingCard, which has the same edge to keep). */}
+      <Menu label={menuName([canSync && "sync", canExport && "export",
+        section === "listings" && "layout"])} items={items} size="icon"
+        className="[&>ul]:min-w-[min(14rem,calc(100vw-2.5rem))] [&>ul]:max-w-[calc(100vw-2.5rem)]">
+        <MoreHorizontal aria-hidden />
+      </Menu>
+    </div>
   );
 }

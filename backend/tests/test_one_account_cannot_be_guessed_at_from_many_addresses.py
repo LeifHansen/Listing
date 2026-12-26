@@ -28,7 +28,7 @@ pytest.importorskip("PIL")
 
 from fastapi.testclient import TestClient
 
-from backend import main, ratelimit
+from backend import config, main, ratelimit
 
 EMAIL = "target@example.com"
 PASSWORD = "the-real-password"
@@ -37,6 +37,9 @@ PASSWORD = "the-real-password"
 @pytest.fixture()
 def client(dbmod, monkeypatch):
     monkeypatch.setattr(main, "db", dbmod)
+    # The addresses below arrive as Fly-Client-IP, which names the client
+    # only on Fly (test_the_client_address_header_is_trusted_only_on_fly).
+    monkeypatch.setattr(config, "ON_FLY", True)
     ratelimit.reset()
     c = TestClient(main.app)
     assert c.post("/api/auth/signup",

@@ -59,6 +59,11 @@ def connect(monkeypatch):
                                          "email": ""})
         monkeypatch.setattr(main.db, "get_ebay_account",
                             lambda uid: {"ebay_username": stored_username})
+        # The callback now refuses a state for an account that does not
+        # exist (test_a_ticket_outranks_the_browsers_session.py); "u1" is
+        # one here.
+        monkeypatch.setattr(main.db, "get_user_by_id",
+                            lambda uid: {"id": uid, "email": "u1@example.com"})
         monkeypatch.setattr(main.db, "save_ebay_account",
                             lambda uid, **kw: saved.update(kw))
         # Reconciled(changes, conclusive, absent) — the REAL shape. This used
@@ -155,3 +160,11 @@ def test_an_unknown_account_still_lands_cleanly(connect, monkeypatch):
                         lambda request, path: seen.setdefault("path", path))
     connect(identity_works=False, stored_username="")
     assert seen["path"] == "/?ebay=connected"
+
+
+def test_a_connect_records_the_scopes_it_asked_for(connect):
+    """eBay's token answer names no scopes, and grants the list asked for
+    whole or not at all, so what the connect asked for is the record of what
+    the connection can do (PB-13: services/listing_shadow reads it)."""
+    saved = connect(identity_works=True)
+    assert saved["granted_scopes"] == list(main.config.EBAY_OAUTH_SCOPES)

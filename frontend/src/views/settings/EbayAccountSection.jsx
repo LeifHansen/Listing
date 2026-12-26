@@ -11,8 +11,12 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toaster";
 import { useSettings } from "./context";
 import { ForeignListingsNotice } from "./ForeignListingsNotice";
+import { ConnectUnavailable } from "./ConnectUnavailable";
 
 const SELLER_HUB = "https://www.ebay.com/sh/ovw";
+// What the server needs before anyone can connect eBay, for the admin line
+// when the server did not name what it is missing.
+const EBAY_SETTINGS = ["EBAY_CLIENT_ID", "EBAY_CLIENT_SECRET", "EBAY_RUNAME"];
 
 // eBay's payments-program status, as a pill a seller can read. OPTED_IN is
 // what a finished payout setup looks like; anything else is worth a glance.
@@ -95,31 +99,11 @@ export function EbayAccountSection() {
             </Button>
           </div>
         ) : (
-          <div className="rounded-tile bg-warning-soft border border-warning/30 p-4 flex gap-3">
-            <AlertTriangle size={18} className="text-warning shrink-0 mt-0.5" aria-hidden />
-            <div className="text-sm min-w-0">
-              <p className="font-bold text-ink">“Sign in with eBay” isn’t set up on the server</p>
-              {(ebay.oauth_missing || []).length > 0 ? (
-                <p className="text-ink-secondary mt-0.5">
-                  Missing on the server:{" "}
-                  {ebay.oauth_missing.map((name, i) => (
-                    <span key={name}>
-                      {i > 0 && ", "}
-                      <code className="text-ink font-semibold">{name}</code>
-                    </span>
-                  ))}
-                  . Publishing stays a dry run until set.
-                </p>
-              ) : (
-                <p className="text-ink-secondary mt-0.5">
-                  Set <code className="text-ink font-semibold">EBAY_CLIENT_ID</code>,{" "}
-                  <code className="text-ink font-semibold">EBAY_CLIENT_SECRET</code> and{" "}
-                  <code className="text-ink font-semibold">EBAY_RUNAME</code>{" "}
-                  on the server. Publishing stays a dry run until then.
-                </p>
-              )}
-            </div>
-          </div>
+          <ConnectUnavailable
+            label="eBay"
+            consequence="Until it is, nothing you publish goes live on eBay. Your drafts are kept."
+            missing={(ebay.oauth_missing || []).length ? ebay.oauth_missing : EBAY_SETTINGS}
+          />
         )}
       </div>
     );
@@ -135,12 +119,12 @@ export function EbayAccountSection() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="grid place-items-center size-10 rounded-[14px] bg-blue-soft text-blue shrink-0">
+        <span className="grid place-items-center size-10 rounded-[14px] bg-blue-soft text-blue-ink shrink-0">
           <BadgeCheck size={20} aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
           {ebay.username ? (
-            <p className="font-semibold text-ink truncate">
+            <p className="font-semibold text-ink break-words">
               Connected as <strong>{ebay.username}</strong>
               {ebay.env === "sandbox" && (
                 <TagPill tone="yellow" className="ml-2 align-middle">Sandbox</TagPill>
@@ -154,10 +138,10 @@ export function EbayAccountSection() {
           {/* The second line: the link out, and eBay's payout status beside
               it — on the text column rather than at the row's end, so a
               phone never truncates the account name to make room for it. */}
-          <p className="text-[13px] text-ink-secondary flex flex-wrap items-center gap-x-2 gap-y-1">
-            {ebay.email && <span className="truncate">{ebay.email}</span>}
+          <p className="text-13 text-ink-secondary flex flex-wrap items-center gap-x-2 gap-y-1">
+            {ebay.email && <span className="min-w-0 break-all">{ebay.email}</span>}
             <a href={SELLER_HUB} target="_blank" rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 font-semibold text-blue">
+              className="hit-48 inline-flex items-center gap-1 font-semibold text-blue-ink">
               Seller Hub <ExternalLink size={12} aria-hidden />
             </a>
             {payments && <TagPill tone={payments.tone}>{payments.label}</TagPill>}
@@ -186,10 +170,10 @@ export function EbayAccountSection() {
               failed, and inventing "registration incomplete" from that would
               be a claim we cannot stand behind. */}
           {privileges && (!privileges.registration_complete || privileges.selling_limit) && (
-            <div className="flex flex-col gap-1.5 rounded-tile bg-warning-soft border border-warning/30 p-3 text-[13px]">
+            <div className="flex flex-col gap-1.5 rounded-tile bg-warning-soft border border-warning/30 p-3 text-13">
               {!privileges.registration_complete && (
                 <p className="text-ink flex gap-2">
-                  <AlertTriangle size={15} className="text-warning shrink-0 mt-0.5" aria-hidden />
+                  <AlertTriangle size={15} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
                   <span>
                     Finish your seller registration in Seller Hub — publishing fails until then.
                   </span>
@@ -209,13 +193,13 @@ export function EbayAccountSection() {
             </div>
           )}
           {programsKnown && !hasPolicyProgram && (
-            <p className="text-[13px] text-ink-secondary">
+            <p className="text-13 text-ink-secondary">
               Business policies are off — turn them on under Returns &amp; payment.
             </p>
           )}
         </>
       ) : overview && !overview.connected ? (
-        <p className="text-[13px] text-ink-secondary">
+        <p className="text-13 text-ink-secondary">
           Couldn’t read the account details from eBay just now.
         </p>
       ) : null}

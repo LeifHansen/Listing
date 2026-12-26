@@ -51,7 +51,7 @@ function render(w) {
   return host;
 }
 
-const line = () => host.querySelector('button[aria-label^="Category:"], button[aria-label="Pick a category"]');
+const line = () => host.querySelector("button[data-category-line]");
 
 afterEach(() => {
   if (root) act(() => root.unmount());

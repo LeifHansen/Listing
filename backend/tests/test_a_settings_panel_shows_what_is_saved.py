@@ -55,7 +55,7 @@ def seller(dbmod):
     ratelimit.reset()
     client = TestClient(main.app)
     r = client.post("/api/auth/signup",
-                    json={"email": "prefs@example.com", "password": "password123"})
+                    json={"email": "prefs@example.com", "password": "a-long-passphrase"})
     assert r.status_code < 400, r.text
     assert client.post("/api/prefs", json=SAVED).status_code == 200
     return client
@@ -128,7 +128,7 @@ def test_a_seller_with_no_defaults_yet_still_gets_an_empty_answer(dbmod):
     client = TestClient(main.app)
     assert client.post("/api/auth/signup",
                        json={"email": "fresh@example.com",
-                             "password": "password123"}).status_code < 400
+                             "password": "a-long-passphrase"}).status_code < 400
     r = client.get("/api/prefs")
     assert r.status_code == 200
     assert r.json()["prefs"] == {}

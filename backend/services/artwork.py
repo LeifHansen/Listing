@@ -384,11 +384,15 @@ def quad(size: tuple[int, int], corners: Quad) -> Image.Image:
 #     The outline is grown out to that edge rather than cut to the mount.
 #
 # And two things are not refusals any more. A second picture beside the first
-# is kept too (_COMPANION), rather than cut away. And an outline that runs a
-# little past the edge of the photo is clipped to it: the matte only ever keeps
-# what is inside the outline, so clipping it keeps everything of the piece that
-# is in the photo. Only an outline that is the whole photo is refused, because
-# there is nothing to take away.
+# is kept too (_COMPANION), rather than cut away. It is asked the same question
+# as the first, on the rung the first came free at; when only grain and soft
+# shadow along its edge stand in the way there, it is asked again on the rungs
+# above, up to the weakest edge an outline is ever settled on (_SNAP_FLOOR),
+# and judged as the first was: part of nothing larger. And an outline that
+# runs a little past the edge of the photo is clipped to it: the matte only
+# ever keeps what is inside the outline, so clipping it keeps everything of
+# the piece that is in the photo. Only an outline that is the whole photo is
+# refused, because there is nothing to take away.
 
 # The bars tried, lowest first. An edge's strength is the local range of the
 # smoothed photo across it, 0-255, so these run from sensor noise to a black
@@ -419,8 +423,10 @@ _COMPANION = 0.25
 # How far out a frame's outer edge may sit from the mount the flood stopped at,
 # as a share of the piece's short side.
 _LAYER = 0.15
-# How far a side's fitted direction may turn from the first guess at it.
+# How far a side's fitted direction may turn from the first guess at it, and
+# how far either side of that guess, in cells, its own pixels are looked for.
 _REFIT_DEG = 4.0
+_WINDOW = 4
 # How far a side may be pulled in to the edge it was fitted outside of, in
 # working cells, and how many stretches of it are read to do that.
 _SNAP_IN = int(os.getenv("ART_SNAP_IN", "5") or 5)
@@ -658,10 +664,26 @@ def _fit_quad(matte: Image.Image) -> Optional[list[tuple[float, float]]]:
     for a, b, n in _sides(_clockwise(_four(hull))):
         length = math.hypot(b[0] - a[0], b[1] - a[1]) or 1.0
         d = ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
-        middle = [(px, py) for px, py in rim
-                  if 0.15 * length <= (px - a[0]) * d[0] + (py - a[1]) * d[1]
-                  <= 0.85 * length
-                  and abs((px - a[0]) * n[0] + (py - a[1]) * n[1]) <= 4]
+        along = [(px, py, (px - a[0]) * d[0] + (py - a[1]) * d[1],
+                  (px - a[0]) * n[0] + (py - a[1]) * n[1]) for px, py in rim]
+        along = [p for p in along if 0.15 * length <= p[2] <= 0.85 * length]
+        # The side's own pixels are the ones within a few cells of the first
+        # guess at it, which also keeps out lumps of wall stuck to the region
+        # further out — unless the region's edge runs further out than that
+        # along nearly the whole side (three quarters of it). Corners picked
+        # off a rounded or shadowed corner can put the guess that far inside
+        # the region; the window then held none of the side's pixels, the
+        # side stayed on the guess, inside the frame, and settling only ever
+        # pulls a side in. Then the window is moved out onto that edge. Only
+        # ever out: a side is never pulled in here.
+        outermost: dict[int, float] = {}
+        for _, _, t, u in along:
+            outermost[int(t)] = max(u, outermost.get(int(t), u))
+        outer = sorted(outermost.values()) or [0.0]
+        centre = outer[len(outer) // 2] if outer[len(outer) // 4] > _WINDOW \
+            else 0.0
+        middle = [(px, py) for px, py, _, u in along
+                  if abs(u - centre) <= _WINDOW]
         if len(middle) >= 5:
             # Total least squares: the direction the points spread along most.
             mx = sum(p[0] for p in middle) / len(middle)
@@ -926,6 +948,97 @@ def _dissolved(history: list[Image.Image], region: _Region,
     return 0.0
 
 
+def _rungs(reach: Image.Image, size: tuple[int, int]):
+    """The bars of _LADDER worth trying, lowest first: each one that stands
+    fewer cells than the last, until too few stand to hold a picture."""
+    counts = reach.histogram()
+    last = None
+    for bar in _LADDER:
+        standing = sum(counts[bar:])
+        if standing == last:
+            continue
+        last = standing
+        if standing < _MIN_AREA * size[0] * size[1]:
+            return
+        yield bar
+
+
+def _free(reach: Image.Image, bar: int, size: tuple[int, int]) -> list[_Region]:
+    """The shapes standing at `bar` that are free of the photo's edge,
+    largest first, once opened."""
+    shape = reach.point(lambda v, bar=bar: 255 if v >= bar else 0) \
+                 .filter(ImageFilter.MinFilter(_OPEN)) \
+                 .filter(ImageFilter.MaxFilter(_OPEN))
+    return [r for r in _regions(shape) if not r.rim]
+
+
+def _held(free: list[_Region], size: tuple[int, int]) -> Image.Image:
+    """A mask of `free`, for _dissolved."""
+    held = Image.new("L", size, 0)
+    draw = ImageDraw.Draw(held)
+    for region in free:
+        for y, x0, x1 in region.runs:
+            draw.line([(x0, y), (x1 - 1, y)], fill=255)
+    return held
+
+
+def _climbed(rungs, reach: Image.Image, history: list[Image.Image],
+             ragged: list, floor: float, size: tuple[int, int]
+             ) -> Optional[list[list[tuple[float, float]]]]:
+    """The four corners of each second picture that was not a clean
+    four-cornered shape on the rung the first came free at — or None, and the
+    photo kept as shot, when any one of them never is.
+
+    The first picture is looked for on rung after rung until it comes free
+    clean; a second one beside it was asked only on the rung the first
+    happened to come free at. That rung is the lowest the wall floods at, so
+    it is where sensor grain and a frame's soft shadow still stand: a pocket
+    of wall closed off against the frame by edges no stronger than the grain,
+    a fringe of shadow along one side. A second picture of the same kind as
+    the first came out ragged there or clean, photo by photo, on the grain
+    alone. So each is followed up the rungs above — the largest piece of it
+    still free at each — and asked again.
+
+    Only as far as _SNAP_FLOOR, the weakest edge an outline is ever settled
+    on. What gives way below that is not the edge of anything, so shedding it
+    cannot turn a part of something into a whole; above it, a real edge would
+    have to give way first, and a vase's pale neck or a bust's pale face is
+    exactly what must not. And what comes free clean is judged as the first
+    is: a part of something larger (_dissolved) keeps the photo as shot."""
+    def refused(why: str) -> None:
+        log.info("art border: a picture, and beside it something that is not "
+                 "one (%s) — keeping the photo as shot", why)
+
+    found = []
+    for bar in rungs:
+        if bar > _SNAP_FLOOR:
+            break
+        free = _free(reach, bar, size)
+        history.append(_held(free, size))
+        still = []
+        for region, why in ragged:
+            mine = region.matte(size)
+            piece = max((r for r in free
+                         if ImageChops.multiply(r.matte(size), mine)
+                         .histogram()[255] * 2 >= r.cells),
+                        key=lambda r: r.cells, default=None)
+            if piece is None or piece.cells < floor:
+                return refused(f"{why}, and it came apart higher up")
+            corners, why = _picture_shaped(piece, size)
+            if corners is None:
+                still.append((piece, why))
+                continue
+            lost = _dissolved(history[:-1], piece, size)
+            if lost > _DISSOLVE:
+                return refused(f"a part of something larger, {lost:.2f} of "
+                               "it gone")
+            found.append(corners)
+        ragged = still
+        if not ragged:
+            return found
+    return refused(ragged[0][1])
+
+
 def outline(rgb: Image.Image) -> Optional[tuple[Quad, ...]]:
     """The outer outline of the picture in `rgb` as four corners — or of each
     picture, when there are two side by side — or None.
@@ -948,27 +1061,12 @@ def outline(rgb: Image.Image) -> Optional[tuple[Quad, ...]]:
         else rgb.convert("RGB")
     edges = _edges(small)
     reach = _reach(edges.filter(ImageFilter.MaxFilter(3)))
-    counts = reach.histogram()
     cells = size[0] * size[1]
     history: list[Image.Image] = []
-    last = None
-    for bar in _LADDER:
-        standing = sum(counts[bar:])
-        if standing == last:
-            continue
-        last = standing
-        if standing < _MIN_AREA * cells:
-            break
-        shape = reach.point(lambda v, bar=bar: 255 if v >= bar else 0) \
-                     .filter(ImageFilter.MinFilter(_OPEN)) \
-                     .filter(ImageFilter.MaxFilter(_OPEN))
-        free = [r for r in _regions(shape) if not r.rim]
-        held = Image.new("L", size, 0)
-        draw = ImageDraw.Draw(held)
-        for region in free:
-            for y, x0, x1 in region.runs:
-                draw.line([(x0, y), (x1 - 1, y)], fill=255)
-        history.append(held)
+    rungs = _rungs(reach, size)
+    for bar in rungs:
+        free = _free(reach, bar, size)
+        history.append(_held(free, size))
         if not free or free[0].cells < 0.8 * _MIN_AREA * cells:
             continue
         first, why = _picture_shaped(free[0], size)
@@ -982,15 +1080,21 @@ def outline(rgb: Image.Image) -> Optional[tuple[Quad, ...]]:
                      bar, lost)
             return None
         found = [first]
+        ragged = []
         for region in free[1:]:
             if region.cells < _COMPANION * free[0].cells:
                 break
             other, why = _picture_shaped(region, size)
             if other is None:
-                log.info("art border: a picture, and beside it something that "
-                         "is not one (%s) — keeping the photo as shot", why)
+                ragged.append((region, why))
+            else:
+                found.append(other)
+        if ragged:
+            more = _climbed(rungs, reach, history, ragged,
+                            _COMPANION * free[0].cells, size)
+            if more is None:
                 return None
-            found.append(other)
+            found += more
         return _settled(rgb, edges, found, size, scale, bar)
     log.info("art border: no four-cornered outline came free at any bar — "
              "keeping the photo as shot")

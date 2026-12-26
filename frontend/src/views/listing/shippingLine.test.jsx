@@ -105,9 +105,48 @@ describe("the shipping line", () => {
     await act(async () => { change().click(); });
     expect(change().getAttribute("aria-expanded")).toBe("true");
     expect(host.querySelector("select")).toBeTruthy();
-    expect(host.textContent).toContain("Edit your policies in Settings");
+    expect(host.textContent).toContain("Edit your policies in Account settings");
     await act(async () => { change().click(); });
     expect(host.querySelector("select")).toBeNull();
+  });
+
+  it("does not say returns or payment twice when the policy's own name already does", async () => {
+    const saved = ROUTES["/api/ebay/policies"];
+    ROUTES["/api/ebay/policies"] = {
+      ...saved,
+      policies: {
+        ...saved.policies,
+        return: [{ id: "rp1", name: "30 day returns" }],
+        payment: [{ id: "pp1", name: "Immediate payment" }],
+      },
+    };
+    try {
+      await mount(stub());
+      const text = line().textContent;
+      expect(text).toContain("30 day returns");
+      expect(text).toContain("Immediate payment");
+      expect(text).not.toMatch(/returns returns/i);
+      expect(text).not.toMatch(/payment payment/i);
+    } finally {
+      ROUTES["/api/ebay/policies"] = saved;
+    }
+  });
+
+  it("gives change a name that says what it changes, and a thumb-sized target", async () => {
+    await mount(stub());
+    expect(change().getAttribute("aria-label")).toBe("Change the shipping policy");
+    expect(change().className).toContain("min-h-12");
+    await act(async () => { change().click(); });
+    expect(change().getAttribute("aria-label")).toBe("Done changing the shipping policy");
+  });
+
+  it("says what the policy decides, in view, once the picker is open", async () => {
+    await mount(stub());
+    await act(async () => { change().click(); });
+    const select = host.querySelector("select");
+    const said = (select.getAttribute("aria-describedby") || "").split(/\s+/)
+      .map((id) => document.getElementById(id)?.textContent || "").join(" ");
+    expect(said).toMatch(/what the buyer pays for shipping/);
   });
 
   it("closes on Escape from inside the picker, with focus back on change", async () => {
@@ -120,5 +159,47 @@ describe("the shipping line", () => {
     expect(host.querySelector("select")).toBeNull();
     expect(change().textContent.trim()).toBe("change");
     expect(document.activeElement).toBe(change());
+  });
+});
+
+describe("the package weight", () => {
+  const weight = () => [...host.querySelectorAll("input")].filter((i) => i.type === "number");
+
+  it("is marked required, and says why it is asked", async () => {
+    await mount(stub());
+    const group = host.querySelector('[role="group"]');
+    expect(document.getElementById(group.getAttribute("aria-labelledby")).textContent)
+      .toContain("Required");
+    for (const input of weight()) {
+      expect(input.getAttribute("aria-required")).toBe("true");
+      const said = input.getAttribute("aria-describedby").split(/\s+/)
+        .map((id) => document.getElementById(id)?.textContent || "").join(" ");
+      expect(said).toMatch(/works out the shipping cost from the weight/);
+    }
+  });
+
+  it("says what to do when it is missing, in words and not only a ring", async () => {
+    const w = {
+      ...stub({ package_weight_lb: "", package_weight_oz: "" }),
+      blockers: [{ key: "weight", target: "weight", label: "Weight", why: "eBay prices shipping from the package weight." }],
+      fixLevel: (t) => (t === "weight" ? "warn" : undefined),
+    };
+    await mount(w);
+    const problem = host.querySelector("[data-field-problem]");
+    expect(problem.textContent).toContain("Enter the package weight");
+    expect(problem.getAttribute("role")).toBeNull();
+    expect(weight()[0].getAttribute("aria-describedby")).toContain(problem.id);
+  });
+
+  it("speaks up and marks the boxes invalid once the seller has been sent to it", async () => {
+    const w = {
+      ...stub({ package_weight_lb: "", package_weight_oz: "" }),
+      fixTarget: "weight",
+      blockers: [{ key: "weight", target: "weight", label: "Weight", why: "eBay prices shipping from the package weight." }],
+      fixLevel: (t) => (t === "weight" ? "true" : undefined),
+    };
+    await mount(w);
+    expect(host.querySelector("[data-field-problem]").getAttribute("role")).toBe("alert");
+    for (const input of weight()) expect(input.getAttribute("aria-invalid")).toBe("true");
   });
 });

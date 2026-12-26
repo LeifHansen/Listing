@@ -104,8 +104,27 @@ describe("where eBay asks one question", () => {
     await mount({ conditions: null, checked: false, condition: "USED_GOOD", descriptors: [],
       onChange: () => {} });
     expect(selects()[0].value).toBe("USED_GOOD");
-    // The help hides behind the ⓘ beside the label (fields.InfoTip).
-    expect(host.querySelector("[title]").getAttribute("title")).toContain("couldn’t check");
+    // A consequence -- a pick from the general list can still be refused at
+    // publish -- so it is visible text under the field, not behind the ⓘ
+    // (decision D1), and it describes the dropdown.
+    const select = selects()[0];
+    const note = document.getElementById(
+      select.getAttribute("aria-describedby").split(" ")
+        .find((id) => document.getElementById(id)?.textContent.includes("couldn’t check")));
+    expect(note.textContent).toContain("eBay may refuse");
+    expect(host.querySelector("button[aria-label^='About ']")).toBeNull();
+  });
+
+  it("marks the condition as required, and says what to do when it is missing", async () => {
+    await mount({ conditions: null, condition: "", descriptors: [], fixLevel: "warn",
+      onChange: () => {} });
+    const select = selects()[0];
+    expect(select.getAttribute("aria-required")).toBe("true");
+    expect(select.closest("label").textContent).toContain("Required");
+    const words = document.getElementById(select.getAttribute("aria-describedby").split(" ")[0]);
+    expect(words.textContent).toContain("Pick the item's condition.");
+    // Amber words for a gap our own rules see; nothing announced on open.
+    expect(words.getAttribute("role")).toBeNull();
   });
 });
 
@@ -170,6 +189,35 @@ describe("where eBay asks two", () => {
     expect(sent.find((d) => d.id === "27503")).toEqual({
       id: "27503", values: [], text: "12345678", label: "Certification Number",
       value_labels: [] });
+  });
+
+  it("lets a certification number with a space in it be typed a key at a time", async () => {
+    // The editor stores what the picker sends and hands it straight back,
+    // and what is stored is trimmed, as eBay trims it. A box that showed
+    // the stored answer ate the space the moment it was typed, so "AB 12"
+    // came out as "AB12".
+    let saved = [{ id: "27501", values: ["275010"] }, { id: "27502", values: ["275020"] }];
+    const props = () => ({ conditions: CARDS, condition: "LIKE_NEW", descriptors: saved,
+      onChange: (next) => { saved = next.condition_descriptors; } });
+    const { render } = await mount(props());
+    const cert = () => host.querySelector("input");
+    const certText = () => saved.find((d) => d.id === "27503")?.text;
+    const key = async (ch) => {
+      await act(async () => { typeInto(cert(), cert().value + ch); });
+      await render(props());
+    };
+
+    await act(async () => { cert().focus(); });
+    for (const ch of "AB ") await key(ch);
+    expect(cert().value).toBe("AB ");
+    for (const ch of "12 ") await key(ch);
+    expect(cert().value).toBe("AB 12 ");
+    expect(certText()).toBe("AB 12");
+
+    // Leaving the box shows the answer as it will be sent.
+    await act(async () => { cert().blur(); });
+    expect(cert().value).toBe("AB 12");
+    expect(certText()).toBe("AB 12");
   });
 
   it("shows the answers a saved listing already has", async () => {

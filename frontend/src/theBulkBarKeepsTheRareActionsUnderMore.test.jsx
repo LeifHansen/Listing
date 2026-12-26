@@ -29,7 +29,7 @@ describe("the Manage selection bar", () => {
       "Move to store category…", "Send offers to watchers…", "End listings"]);
     expect(m.button("Apply discount…")).toBeTruthy();
     const end = m.menuItem("End listings");
-    expect(end.className).toContain("text-error");
+    expect(end.className).toContain("text-error-ink");
   });
 
   it("opens one action's panel at a time", async () => {

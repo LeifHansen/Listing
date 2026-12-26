@@ -3,6 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <!-- The colour of the browser's own bar (Android Chrome, an installed web
+       app's status bar): the page's background. The script below switches
+       it for the dark theme before the first paint; lib/nativeShell keeps it
+       in step after that. -->
+  <meta name="theme-color" content="#f8f3e7" />
   <title>Thryft Shop — AI eBay listings</title>
   <meta name="description" content="Snap it. AI writes it. List it on eBay." />
   <!-- Sized for the slot each one fills. These used to be the 574KB master
@@ -11,11 +16,16 @@
        for as long as it took, on the cellular connection this ships to. -->
   <link rel="icon" type="image/png" sizes="48x48" href="/logo-48.png" />
   <link rel="apple-touch-icon" href="/logo-180.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <!-- Fredoka (600-700) sets headings, stats & short labels; Nunito Sans
-       (400-700) carries navigation, buttons and body copy. Their stylesheet
-       is added by the second script below, not linked here: see there. -->
+       (400-700) carries navigation, buttons and body copy. Both are served
+       from the app itself (public/fonts/v1, declared in the app stylesheet),
+       so there is no third-party request in front of the first paint and
+       the type is the same with no signal at all. These three are the faces
+       the first screen draws with; asking early is what keeps the swap from
+       fallback to brand type inside the boot splash rather than after it. -->
+  <link rel="preload" href="/fonts/v1/nunito-sans-latin-400.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/v1/nunito-sans-latin-600.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/v1/fredoka-latin-600.woff2" as="font" type="font/woff2" crossorigin />
   <script>
     // Apply the saved theme before first paint to avoid a light-mode flash.
     // This runs before the bundle exists, so it cannot call readLocal() -- it
@@ -30,29 +40,10 @@
         || localStorage.getItem("quickflip-theme");
       if (t === "dark" || (!t && matchMedia("(prefers-color-scheme: dark)").matches)) {
         document.documentElement.classList.add("dark");
+        document.querySelector('meta[name="theme-color"]').setAttribute("content", "#101a2e");
       }
     } catch (e) {}
   </script>
-  <script>
-    // The font stylesheet, added from script so it can never hold up the
-    // first paint. As a plain <link rel="stylesheet"> it was render-blocking:
-    // nothing was drawn, not even the boot splash below, until Google's
-    // server had answered -- and on a phone with a weak signal, or none,
-    // that is seconds of blank screen at every launch (4.05s measured with
-    // the host answering in 4s; 0.07s like this). A link the parser did not
-    // create does not block. The fonts were already display=swap, so text
-    // was always drawn in the fallback first when they were slow; and the
-    // splash has no text, so by the time React draws any the sheet is
-    // normally in. Must stay the SECOND script: the theme script above has
-    // to be the first (src/theme-before-paint.test.js reads it by position).
-    (function () {
-      var sheet = document.createElement("link");
-      sheet.rel = "stylesheet";
-      sheet.href = "https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Nunito+Sans:wght@400;500;600;700&display=swap";
-      document.head.appendChild(sheet);
-    })();
-  </script>
-  <noscript><link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Nunito+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
 </head>
 <body>
   <div id="root">

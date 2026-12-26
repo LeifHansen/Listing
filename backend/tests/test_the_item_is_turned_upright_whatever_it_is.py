@@ -98,7 +98,11 @@ def model(monkeypatch):
     monkeypatch.setattr(orient, "_enabled", lambda: True)
     monkeypatch.setattr(orient, "_ask", m.ask)
     monkeypatch.setattr(orient, "_WORKERS", 1)   # calls land in queue order
-    return m
+    # The pass asks the model only inside a drafting job whose seller may
+    # send their photos (services/orient.drafting; audit AI-01). These tests
+    # are about what it does there.
+    with orient.drafting(lambda: True):
+        yield m
 
 
 def _screen(*entries) -> dict:

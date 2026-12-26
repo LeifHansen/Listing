@@ -10,11 +10,13 @@ Three decisions are worth reading before changing anything:
 
 **Photo links are the point, not a bonus.** A row naming an item with no way
 to see it is a row about nothing, and the photos are the part of a listing
-this app actually made. They come out as the SAME absolute URLs eBay is
-given at publish (services/ebay._image_urls builds them the same way), so a
-link in the spreadsheet and a link on the live listing are the same link —
-the seller can check one against the other. Imported listings have no local
-files and carry eBay's own URLs instead; both kinds land in one column.
+this app actually made. A published listing's photos come out as their
+plain /media URLs, which are public for as long as the listing is, so the
+link in the spreadsheet keeps working. Every other listing's photos are the
+seller's own (services/media_access), so they come out SIGNED, the way eBay
+is handed them at publish: the file goes to whoever the seller gives it to,
+and that person has no login here. Imported listings have no local files
+and carry eBay's own URLs instead; all of these land in one column.
 
 **Nothing is summarised.** Prices stay in the currency they were recorded in
 and the currency is a column, `price` stays the ASKING price with the amount
@@ -40,7 +42,7 @@ import math
 import re
 from typing import Iterable, Iterator, Sequence
 
-from .. import config, objstore
+from . import media_access
 
 # Columns, in the order they appear. Chosen to be the record as the SELLER
 # thinks of it -- what the thing is, what it cost, what it made, where its
@@ -155,21 +157,29 @@ def _number(value) -> str:
     return str(int(num)) if abs(num) < 2 ** 53 and num == int(num) else str(num)
 
 
-def image_links(listing_id: str, listing: dict, base_url: str = "") -> list[str]:
+def image_links(listing_id: str, listing: dict, base_url: str = "",
+                *, status: str = "") -> list[str]:
     """Every photo on one listing, as an absolute URL.
 
     Two kinds of listing, one column:
 
       - imported from eBay: no local files at all, and `image_urls` already
-        holds eBay's own absolute URLs. They are used as they stand.
-      - created here: `images` holds filenames, and the public URL for one is
-        either the R2 bucket (when a public base URL is configured) or this
-        app's own /media route, which is public, stable across restarts, and
-        redirects to the bucket when R2 is in presigned mode.
+        holds eBay's own absolute URLs. They are used as they stand -- and
+        never signed: they are whatever the record holds, and signing a URL
+        the record merely names would hand out a key to whatever it names.
+      - created here: `images` holds filenames, and the URL for one is this
+        app's own /media route, which is stable across restarts and redirects
+        to the bucket once the local copy is offloaded -- never the bucket's
+        public URL, even with R2_PUBLIC_BASE_URL set (objstore.public_url).
+        For a listing in one of the public states (`status`, see
+        media_access.PUBLIC_STATUSES) that is the plain URL, which works for
+        as long as the listing is public; for any other, including a record
+        whose status is not given, a signed one, because those photos are the
+        seller's own.
 
-    That is the same rule, in the same order, that decides what URLs eBay is
-    handed at publish -- see services/ebay._image_urls. Deliberately: a link
-    in the export and a link on the live listing should be the same link.
+    The signed form is the one eBay is handed at publish
+    (services/ebay._image_urls), and links minted on the same day are the
+    same link.
 
     Unlike that function this never falls back to LISTING THE DISK when the
     record names no files. An export walks the seller's whole store, and a
@@ -183,14 +193,14 @@ def image_links(listing_id: str, listing: dict, base_url: str = "") -> list[str]
     names = [str(n).strip() for n in (listing.get("images") or []) if str(n).strip()]
     if not names:
         return []
-    if objstore.enabled() and config.r2_public_urls():
-        return [objstore.public_url(objstore.key_for(listing_id, n)) for n in names]
     # An argument rather than module state, and deliberately: this runs on a
     # worker thread inside a streaming response, so a "current base URL"
     # stashed anywhere shared would be one export's origin appearing in
     # another's file the moment two sellers download at once.
     base = (base_url or "").rstrip("/")
-    return [f"{base}/media/{listing_id}/optimized/{n}" for n in names]
+    if status in media_access.PUBLIC_STATUSES:
+        return [f"{base}/media/{listing_id}/optimized/{n}" for n in names]
+    return [media_access.signed_photo_url(base, listing_id, n) for n in names]
 
 
 def _listing_url(listing: dict) -> str:
@@ -254,7 +264,8 @@ def row_for(record: dict, base_url: str = "") -> list[str]:
     if not isinstance(listing, dict):
         listing = {}
     listing_id = _text(record.get("id"))
-    links = image_links(listing_id, listing, base_url)
+    links = image_links(listing_id, listing, base_url,
+                        status=_text(record.get("status")))
     values = {
         "id": listing_id,
         "status": _text(record.get("status")),

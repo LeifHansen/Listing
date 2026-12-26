@@ -221,6 +221,66 @@ def import_listing_images(record_id: str, urls: list[str]) -> list[str]:
     return [name for _i, name, _sha, _url in results]
 
 
+def trusted_local(record_id: str) -> list[str]:
+    """The working copies on disk that THIS import put there, in its order.
+
+    A name counts only when the import manifest lists it and the file on
+    disk is still the one the manifest recorded. Anything else in the folder
+    -- a photo planted in a predictable `ebay-<item>` folder before its
+    seller's import, or a leftover nobody can account for -- is not this
+    listing's photo, and adopting it would make it the seller's listing
+    photo, read by the AI and eventually sent to eBay. Only asked for a
+    record with no photos of its own yet: once the seller has edited one,
+    the record's `images` list is the authority and this is never reached.
+
+    All or nothing: when any file the manifest lists is missing or changed,
+    the set is no longer the import's, and the answer is [] so the photos
+    are fetched from eBay again rather than adopted a photo short.
+    """
+    recorded = _load_manifest(record_id).get("images") or {}
+    if not isinstance(recorded, dict) or not recorded:
+        return []
+    opt = storage.optimized_path(record_id)
+    out = []
+    for name, entry in recorded.items():
+        path = opt / str(name)
+        try:
+            if not (path.is_file() and isinstance(entry, dict)
+                    and file_sha(path) == entry.get("sha256")):
+                return []
+        except OSError:
+            return []
+        out.append(str(name))
+    return out
+
+
+def clear_untrusted(record_id: str, keep: list[str]) -> int:
+    """Remove every working copy and original in the folder that is not one
+    of `keep` (names trusted_local vouched for) or the original it was made
+    from. Returns how many files went. Only for a record that has no photos
+    of its own yet (see trusted_local)."""
+    keep = set(keep)
+    originals = {"src_" + n[len("img_"):] for n in keep if n.startswith("img_")}
+    removed = 0
+    base = storage.session_dir(record_id)
+    for sub, allowed in (("optimized", keep), ("original", originals)):
+        d = base / sub
+        if not d.is_dir():
+            continue
+        for path in d.iterdir():
+            if path.is_file() and path.name not in allowed:
+                try:
+                    path.unlink()
+                    removed += 1
+                except OSError as exc:
+                    log.warning("image import: couldn't remove %s/%s of %s: %s",
+                                sub, path.name, record_id, exc)
+    if removed:
+        log.warning("image import: removed %d file(s) from %s that no import "
+                    "of this listing put there", removed, record_id)
+    return removed
+
+
 def images_changed(record_id: str, names: list[str]) -> bool:
     """True when the listing's local photos differ from what eBay last got —
     an edit, a re-order (the gallery photo is the first one), an added or

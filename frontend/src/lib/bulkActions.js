@@ -4,28 +4,44 @@
  * failed, results}; every one of them toasted that report the same way, in a
  * copy of the same eleven lines. One copy now. */
 
-import { reasonLines } from "@/lib/bulkReport";
+import { reasonLines, runOutcome } from "@/lib/bulkReport";
 import { keptWhenEnded } from "@/lib/listingsView";
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /* The toast for a finished run. `did(n)` says what happened to the changed
    ones ("Relisted 3 listings with fresh copy"); `empty` is the line when
-   nothing was. Returns [message, options] for toast(). */
-export function bulkToast(res, { did, empty = "Nothing to change." }) {
+   nothing was. Returns [message, options] for toast().
+
+   It says how the run went and does not round it up: a run where some
+   failed is a warning headed "Not all of them went through", not a success
+   with "· 2 failed" at the end of it, and one where all failed is an error.
+   `retry(ids)`, when given, puts "Retry the failed" on the toast for the
+   listings that failed (not the skipped ones: runOutcome), and the toast
+   then stays until it is dismissed or used -- a button that vanishes while
+   the seller is still reading the reasons is no button. */
+export function bulkToast(res, { did, empty = "Nothing to change.", retry }) {
   const parts = [];
   if (res.changed) parts.push(did(res.changed, res));
   if (res.skipped) parts.push(`${res.skipped} skipped`);
   if (res.failed) parts.push(`${res.failed} failed`);
   const results = res.results || {};
   const lines = reasonLines([...(results.failed || []), ...(results.skipped || [])]);
-  return [
-    [parts.join(" · ") || empty, ...lines].join("\n"),
-    {
-      kind: res.changed ? "success" : res.failed ? "error" : "info",
-      ttl: lines.length ? 12000 : undefined,
-    },
-  ];
+  const outcome = runOutcome(res);
+  let kind = "info";
+  if (outcome.failed) kind = outcome.changed ? "warning" : "error";
+  else if (outcome.changed) kind = "success";
+  const options = { kind, ttl: lines.length ? 12000 : undefined };
+  if (outcome.failed && outcome.changed) options.title = "Not all of them went through";
+  if (retry && outcome.failedIds.length) {
+    const ids = outcome.failedIds;
+    options.action = {
+      label: ids.length === 1 ? "Retry the failed one" : `Retry the ${ids.length} failed`,
+      onClick: () => retry(ids),
+    };
+    options.sticky = true;
+  }
+  return [[parts.join(" · ") || empty, ...lines].join("\n"), options];
 }
 
 /* The confirm for "End listings": what will become of the cards, which is

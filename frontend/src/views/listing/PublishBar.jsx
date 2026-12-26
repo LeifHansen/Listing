@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
-  Rocket, CheckCircle2, AlertTriangle, ArrowRight, Eye, ListChecks,
+  Rocket, CheckCircle2, AlertTriangle, ArrowRight, Eye, Info, ListChecks,
   RefreshCw, ExternalLink, Ban, Sparkles, X,
 } from "lucide-react";
 import { postJson } from "@/lib/api";
@@ -9,7 +9,9 @@ import { cn } from "@/lib/utils";
 import { useApp } from "@/store";
 import { useToast } from "@/components/ui/Toaster";
 import { blockerHeadline, marketNames } from "./blockers";
-import { MarketTargetChips, outcomeUnknown, usePublishTargets } from "./publishShared";
+import {
+  MarketTargetChips, outcomeUnknown, UNCONFIRMED_PUBLISH, usePublishTargets,
+} from "./publishShared";
 import { Button } from "@/components/ui/Button";
 import { endedGraceDays, keptWhenEnded } from "@/lib/listingsView";
 
@@ -68,7 +70,7 @@ function IssueRow({ it, onFix, onAction }) {
           {more && (
             <button type="button" onClick={() => setOpen((v) => !v)}
               aria-expanded={open}
-              className="text-[12.5px] font-semibold text-blue cursor-pointer hover:underline">
+              className="text-13 font-semibold text-blue-ink cursor-pointer hover:underline">
               {open ? "Hide" : (action ? "Why?" : "How to fix")}
             </button>
           )}
@@ -112,7 +114,7 @@ function IssueList({ issues, onFix, onAction, bare = false }) {
       {blocking.length > 0 && (
         <>
           {!bare && (
-            <p className="mt-3 text-[12px] font-bold uppercase tracking-wide text-warning">
+            <p className="mt-3 text-12 font-bold uppercase tracking-wide text-warning-ink">
               {blocking.length === 1 ? "Blocking this listing" : `Blocking this listing (${blocking.length})`}
             </p>
           )}
@@ -123,7 +125,7 @@ function IssueList({ issues, onFix, onAction, bare = false }) {
       )}
       {advice.length > 0 && blocking.length === 0 && (
         <>
-          <p className="mt-3 text-[12px] font-bold uppercase tracking-wide text-ink-faint">
+          <p className="mt-3 text-12 font-bold uppercase tracking-wide text-ink-faint">
             Optional
           </p>
           <ul className="mt-2 flex flex-col gap-3">
@@ -152,8 +154,8 @@ function MultiResultPanel({ r, onFix }) {
     )}>
       <p className="font-bold text-sm text-ink flex items-center gap-2">
         {anyFail
-          ? <AlertTriangle size={17} className="text-warning" aria-hidden />
-          : <CheckCircle2 size={17} className="text-success" aria-hidden />}
+          ? <AlertTriangle size={17} className="text-warning-ink" aria-hidden />
+          : <CheckCircle2 size={17} className="text-success-ink" aria-hidden />}
         {r.message || "Done!"}
       </p>
       <ul className="mt-3 flex flex-col gap-3.5">
@@ -161,25 +163,30 @@ function MultiResultPanel({ r, onFix }) {
           <li key={key} className="text-sm">
             <p className="font-semibold text-ink flex items-center gap-1.5">
               {res.ok
-                ? <CheckCircle2 size={15} className="text-success" aria-hidden />
-                : <AlertTriangle size={15} className="text-warning" aria-hidden />}
+                ? <CheckCircle2 size={15} className="text-success-ink" aria-hidden />
+                : <AlertTriangle size={15} className="text-warning-ink" aria-hidden />}
               {labelFor(key)}
               {res.dry_run && (
                 <span className="text-xs font-medium text-ink-faint">dry run</span>
               )}
             </p>
+            {res.outcome_unknown && (
+              <p className="text-ink font-semibold mt-0.5">
+                Not confirmed — check {labelFor(key)} before trying again.
+              </p>
+            )}
             {res.message && (
               <p className="text-ink-secondary mt-0.5">{res.message}</p>
             )}
             {res.ok && res.url && (
               <a
                 href={res.url} target="_blank" rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 mt-1 text-[13px] font-semibold text-blue hover:underline"
+                className="inline-flex items-center gap-1 mt-1 text-13 font-semibold text-blue-ink hover:underline"
               >
                 View on {labelFor(key)} <ExternalLink size={12} aria-hidden />
               </a>
             )}
-            {(res.issues || []).length > 0 && (
+            {!res.outcome_unknown && (res.issues || []).length > 0 && (
               <IssueList issues={res.issues} onFix={onFix} />
             )}
           </li>
@@ -257,13 +264,24 @@ function ResultPanel({ w, onFix, onAction }) {
   }, [r, dismiss]);
   if (!r) return null;
   const multiOk = r.multi && Object.values(r.results || {}).every((res) => res.ok);
-  const publishedOk = !r.error && !r.multi
+  // A "Check again" that settled the doubt without finding the listing:
+  // eBay doesn't have it (Publish is the next step) or nothing was waiting.
+  // Information, not a warning and not a success -- nothing went live.
+  const cleared = !r.multi && r.checked && !r.error && !r.published;
+  const publishedOk = !cleared && !r.error && !r.multi
     && (r.published || r.draft || r.ebay_draft || r.dry_run || r.preflight);
-  // Neither done nor refused: above all a write whose answer never came back
-  // (outcome_unknown), where "we can't tell — check eBay first" is the whole
-  // message and the only thing standing between the seller and a duplicate.
-  const undecided = !r.multi && !r.error && !publishedOk;
-  const tone = (r.error && !multiOk) || undecided ? "warn" : "ok";
+  // A write whose answer never came back. The server sends it with
+  // `error: true` and an issue beside `outcome_unknown` (ebay_provider
+  // _refused/_not_sent), so it is asked about BEFORE `error`: read as a
+  // refusal it said "eBay didn't take this listing" and, on the bar,
+  // "publish again" -- the one answer that can make a second live listing.
+  const unknown = !r.multi && outcomeUnknown(r);
+  // Neither done nor refused: above all the unknown above, where "we can't
+  // tell — check eBay first" is the whole message and the only thing
+  // standing between the seller and a duplicate.
+  const undecided = !r.multi && !cleared && (unknown || (!r.error && !publishedOk));
+  const tone = cleared ? "info"
+    : (r.error && !multiOk) || undecided ? "warn" : "ok";
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -274,7 +292,8 @@ function ResultPanel({ w, onFix, onAction }) {
       className={cn(
         "relative rounded-card border-2 backdrop-blur shadow-float p-4 pr-11 bg-card/95",
         "max-h-[45dvh] overflow-y-auto",
-        tone === "warn" ? "border-warning/50" : "border-success/45",
+        tone === "warn" ? "border-warning/50"
+          : tone === "info" ? "border-line-strong" : "border-success/45",
       )}
     >
       {/* A real button, not a faint glyph: it was a 16px grey X in the
@@ -285,7 +304,7 @@ function ResultPanel({ w, onFix, onAction }) {
         onClick={dismiss}
         aria-label="Close the publish result"
         title="Close (Esc)"
-        className="absolute top-2.5 right-2.5 grid place-items-center size-9 rounded-full cursor-pointer border border-line bg-card text-ink-secondary shadow-card hover:text-ink hover:border-line-strong"
+        className="hit-48 absolute top-2.5 right-2.5 grid place-items-center size-9 rounded-full cursor-pointer border border-line bg-card text-ink-secondary shadow-card hover:text-ink hover:border-line-strong"
       >
         <X size={18} aria-hidden />
       </button>
@@ -294,7 +313,7 @@ function ResultPanel({ w, onFix, onAction }) {
 
       {publishedOk && (
         <div className="flex gap-3">
-          <CheckCircle2 size={20} className="text-success shrink-0 mt-0.5" aria-hidden />
+          <CheckCircle2 size={20} className="text-success-ink shrink-0 mt-0.5" aria-hidden />
           <div className="text-sm text-ink min-w-0">
             {/* Live publishes swap to the PublishedScreen; this covers draft
                 saves, dry runs, and preflight results. */}
@@ -316,16 +335,35 @@ function ResultPanel({ w, onFix, onAction }) {
         </div>
       )}
 
-      {undecided && (
-        <p className="font-bold text-sm text-ink flex items-start gap-2">
-          <AlertTriangle size={17} className="text-warning shrink-0 mt-0.5" aria-hidden />
-          {r.message || (outcomeUnknown(r)
-            ? "We couldn't tell whether this went through — check eBay before trying again."
-            : "This didn't go live.")}
+      {/* role=status around both lines: a Check again replaces them in
+          place, and the new answer is read out rather than left silent. */}
+      {(undecided || unknown) && (
+        <div role="status">
+          {undecided && (
+            <p className="font-bold text-sm text-ink flex items-start gap-2">
+              <AlertTriangle size={17} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
+              {/* After a Check again eBay did answer -- "not yet", or "can't
+                  say" -- so "didn't answer in time" would no longer be true. */}
+              {unknown ? (r.checked ? "Still not confirmed" : UNCONFIRMED_PUBLISH)
+                : (r.message || "This didn't go live.")}
+            </p>
+          )}
+          {unknown && r.message && r.message !== UNCONFIRMED_PUBLISH && (
+            <p className="mt-1.5 text-sm text-ink-secondary">{r.message}</p>
+          )}
+        </div>
+      )}
+      {/* What a "Check again" (the bar's primary button while eBay is in
+          doubt) found when it was not the listing: role=status, so the answer
+          is read out when it replaces the warning. */}
+      {cleared && (
+        <p role="status" className="text-sm text-ink flex items-start gap-2">
+          <Info size={17} className="text-blue-ink shrink-0 mt-0.5" aria-hidden />
+          <span className="min-w-0">{r.message || "Nothing is waiting on eBay."}</span>
         </p>
       )}
 
-      {r.error && !r.multi && (() => {
+      {r.error && !r.multi && !unknown && (() => {
         // With issues to list, the headline is just the outcome. eBay's own
         // sentence for a refusal is its error 240 boilerplate — "the title
         // and/or description may contain improper words, or the listing or
@@ -348,7 +386,7 @@ function ResultPanel({ w, onFix, onAction }) {
         return (
           <div>
             <p className="font-bold text-sm text-ink flex items-center gap-2">
-              <AlertTriangle size={17} className="text-warning shrink-0" aria-hidden />
+              <AlertTriangle size={17} className="text-warning-ink shrink-0" aria-hidden />
               {headline}
             </p>
             {r.issues?.length > 0 && (
@@ -409,7 +447,7 @@ function AskAI({ w, open, onClose }) {
   };
   return (
     <div className={cn("flex items-center gap-2.5", !open && "hidden")} data-ask-ai>
-      <Sparkles size={17} className="text-blue shrink-0" aria-hidden />
+      <Sparkles size={17} className="text-blue-ink shrink-0" aria-hidden />
       <input
         value={prompt}
         onChange={(e) => setPrompt(e.target.value)}
@@ -419,7 +457,7 @@ function AskAI({ w, open, onClose }) {
         }}
         placeholder='Ask AI to change anything — "make the title punchier, price at $45"'
         aria-label="Refine listing with AI"
-        className="flex-1 min-w-0 h-10 bg-bg-sunken rounded-input border border-line px-3 text-[14px] placeholder:text-ink-faint focus:border-blue focus:outline-none focus:ring-2 focus:ring-blue/25"
+        className="flex-1 min-w-0 h-10 bg-bg-sunken rounded-input border border-line px-3 text-14 placeholder:text-ink-faint focus:border-blue focus:outline-none focus:ring-2 focus:ring-blue/25"
       />
       <Button variant="primary" size="sm" onClick={apply} disabled={!prompt.trim()}>
         Apply
@@ -474,8 +512,23 @@ export function PublishBar({ w }) {
   // The last press came back refused. "Ready to publish" under a panel
   // saying eBay refused it was the bar and the panel contradicting each
   // other on one screen — the bar checks the fields, eBay checked the rest.
-  const lastRefused = !!(w.publishResult?.error && !w.publishResult?.preflight
+  // Not after an unconfirmed publish, though: that is no refusal, and "fix
+  // what's above, then publish again" is the wrong thing to say about it.
+  const lastUnknown = !!w.publishResult && outcomeUnknown(w.publishResult);
+  // The record says an eBay create of this listing is in doubt, though no
+  // result in memory says so: the editor was opened after a reload, on
+  // another device, or after the panel was closed. Unless a check in this
+  // visit has just settled it.
+  const settledHere = !!w.publishResult?.checked && !lastUnknown;
+  const recordDoubt = !settledHere && !w.publishResult?.published && !!w.publishDoubt;
+  // While eBay is in doubt the next step is to ask, not to publish: the
+  // server would send nothing anyway, and a Publish button beside "check
+  // first" says the opposite of the sentence next to it.
+  const ebayTargeted = !w.chipTargets || w.chipTargets.includes("ebay");
+  const askFirst = (lastUnknown || recordDoubt) && ebayTargeted && !!w.checkAgain;
+  const lastRefused = !lastUnknown && !!(w.publishResult?.error && !w.publishResult?.preflight
     && !w.publishResult?.multi && (w.publishResult?.issues || []).length);
+  const doubt = lastRefused || lastUnknown || recordDoubt;
 
   // A draft is saved on the way out, not discarded: autosave has been
   // sending edits all along (useListingForm) and this sends the rest, so
@@ -544,13 +597,26 @@ export function PublishBar({ w }) {
         // Only drawn when ready; a blocked bar shows the blocker chips.
         sub: "Edits update the live listing.",
       }
+    : askFirst
+      // Ahead of the blockers: a listing that may already be live is not
+      // "kept off eBay" by a field, and the next step is the same either way.
+      ? {
+          head: "Not confirmed yet",
+          sub: (lastUnknown ? w.publishResult?.state : w.publishDoubt) === "pending"
+            ? "This is still being sent to eBay. Check again in a minute."
+            : recordDoubt
+              ? "Its last publish was never confirmed. Check again to ask eBay before publishing."
+              : `Check your ${names} listings, or check again here, before publishing again.`,
+        }
     : {
-        head: ready ? (lastRefused ? `Not on ${names} yet` : "Ready to publish")
+        head: ready ? (lastUnknown || recordDoubt ? "Not confirmed yet"
+          : lastRefused ? `Not on ${names} yet` : "Ready to publish")
           : `${many} ${n === 1 ? "is" : "are"} keeping this off ${names}`,
         // Nothing to add to "Ready to publish" when the button beside it
         // does what it says; a dry run is the one case where it doesn't, and
         // a refusal above is the other.
-        sub: ready && lastRefused ? "Fix what's above, then publish again."
+        sub: ready && lastUnknown ? `Check your ${names} listings before publishing again.`
+          : ready && lastRefused ? "Fix what's above, then publish again."
           : canPublishLive ? "" : "Dry run — connect eBay to publish for real.",
       };
 
@@ -560,29 +626,28 @@ export function PublishBar({ w }) {
     : canPublishLive ? "Publish Live" : "Publish";
 
   return (
-    // bottom-20 was measured against a bottom nav that has no home-indicator
-    // inset. On every current iPhone that nav is 28px taller, and its raised
-    // centre button reaches 20px higher still — right across the bottom of
-    // "Publish Live", where a tap starts a NEW listing instead of publishing
-    // this one. The bar has to rise by exactly what the nav grew by, so the
-    // clearance holds on a phone with an inset and on one without.
+    // Pinned to `--bottom-chrome`, the one number for "where the bottom of
+    // the screen is" (styles/tokens.css, lib/viewport.js): the home
+    // indicator, plus the tab bar on the screens that show it. This used to
+    // be `6rem + the safe area`, a figure measured by hand against the tab
+    // bar and re-measured each time the bar changed (bottom-20, then 5rem,
+    // then 6rem -- each one found by a tap on "Publish Live" starting a NEW
+    // listing instead). The bar reports its own height now. `npm run reach`
+    // is still the check.
     //
-    // 6rem, not 5rem, since the thumb bar went to five slots: that put the
-    // raised button dead centre, and every control in this bar is full width
-    // on a phone, so its midpoint — where a thumb lands, and where `reach`
-    // probes — is now exactly the FAB's column. 5rem left the button's bottom
-    // edge 7px inside it. It cleared before only because the FAB sat off to
-    // one side; that was luck, not clearance, and any nav reshuffle would
-    // have spent it. Measured, not guessed: `npm run reach` is the check.
+    // `keyboard:static`: while the seller is typing, the bar goes back to
+    // its place at the end of the form instead of floating over the field
+    // being typed in -- on a phone it and the keyboard together left a
+    // third of the screen for the form.
     <div
       data-publish-bar
-      className="sticky bottom-[calc(6rem_+_env(safe-area-inset-bottom))] md:bottom-4 z-30 pt-1 flex flex-col gap-2"
+      className="sticky bottom-[calc(var(--bottom-chrome)+0.75rem)] keyboard:static z-30 pt-1 flex flex-col gap-2"
     >
       <ResultPanel w={w} onFix={onFix} onAction={onAction} />
       <div className={cn(
         "rounded-card border-2 backdrop-blur shadow-float p-3.5 sm:p-4 bg-card/95",
         "flex flex-col gap-3",
-        ready && !lastRefused ? "border-success/45" : "border-warning/50",
+        ready && !doubt ? "border-success/45" : "border-warning/50",
       )}>
         <MarketplaceChips w={w} />
         <AskAI w={w} open={askOpen} onClose={() => setAskOpen(false)} />
@@ -590,19 +655,19 @@ export function PublishBar({ w }) {
         <span className="flex items-center gap-3 min-w-0 flex-1">
           <span className={cn(
             "grid place-items-center size-10 rounded-full shrink-0",
-            ready && !lastRefused ? "bg-success-soft text-success" : "bg-warning-soft text-warning",
+            ready && !doubt ? "bg-success-soft text-success-ink" : "bg-warning-soft text-warning-ink",
           )}>
-            {ready && !lastRefused
+            {ready && !doubt
               ? <CheckCircle2 size={20} aria-hidden />
               : <AlertTriangle size={20} aria-hidden />}
           </span>
           <span className="min-w-0">
-            <span className="block text-[15px] sm:text-base font-bold text-ink leading-tight truncate">
+            <span className="block text-15 sm:text-base font-bold text-ink leading-tight truncate">
               {status.head}
             </span>
-            {ready ? (
+            {ready || askFirst ? (
               status.sub && (
-                <span className="block text-[13px] text-ink-secondary leading-snug mt-0.5">
+                <span className="block text-13 text-ink-secondary leading-snug mt-0.5">
                   {status.sub}
                 </span>
               )
@@ -614,7 +679,7 @@ export function PublishBar({ w }) {
                     type="button"
                     onClick={() => jumpTo(b.target)}
                     title={b.why}
-                    className="inline-flex items-center gap-1 rounded-full bg-warning-soft border border-warning/40 px-2.5 py-0.5 text-[12px] font-bold text-warning cursor-pointer hover:border-warning transition-colors"
+                    className="inline-flex items-center gap-1 rounded-full bg-warning-soft border border-warning/40 px-2.5 py-0.5 text-12 font-bold text-warning-ink cursor-pointer hover:border-warning transition-colors"
                   >
                     {b.label} <ArrowRight size={11} aria-hidden />
                   </button>
@@ -633,7 +698,7 @@ export function PublishBar({ w }) {
         <span className="flex flex-wrap items-center justify-end gap-2.5 w-full sm:w-auto sm:shrink-0">
           <Button variant="ghost" size="md" onClick={() => setAskOpen((o) => !o)}
             aria-expanded={askOpen} aria-label="Ask AI to change the listing">
-            <Sparkles aria-hidden className="text-blue" /> <span className="hidden sm:inline">Ask AI</span>
+            <Sparkles aria-hidden className="text-blue-ink" /> <span className="hidden sm:inline">Ask AI</span>
           </Button>
           {w.isLive ? (
             <>
@@ -655,9 +720,16 @@ export function PublishBar({ w }) {
               <Button variant="secondary" size="lg" onClick={askCancel} aria-label="Done editing">
                 Done
               </Button>
-              <Button variant="primary" size="lg" className="flex-1 sm:flex-none" onClick={() => w.publish("live")}>
-                <Rocket aria-hidden /> {liveLabel}
-              </Button>
+              {askFirst ? (
+                <Button variant="primary" size="lg" className="flex-1 sm:flex-none"
+                  onClick={w.checkAgain} loading={w.checking} disabled={w.checking}>
+                  <RefreshCw aria-hidden /> Check again
+                </Button>
+              ) : (
+                <Button variant="primary" size="lg" className="flex-1 sm:flex-none" onClick={() => w.publish("live")}>
+                  <Rocket aria-hidden /> {liveLabel}
+                </Button>
+              )}
             </>
           )}
         </span>

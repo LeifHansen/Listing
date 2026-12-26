@@ -377,9 +377,18 @@ export function composeMask({ sessionId, name, blob, mask, background = "",
 /** Take the background off one stored photo and SAVE it -- the device queue's
     operation. On the device first; Photoroom once, if `allowCloud`, when the
     device could not (unsupported, timed out, failed, or found nothing).
-    Resolves {provider, version, updated_at}; throws the last reason. */
+    Resolves {provider, version, updated_at}; throws the last reason.
+
+    `signal` cancels it (the queue's Stop): the read and the matte stop where
+    they are, and once it has fired nothing new is SENT -- no save, no cloud
+    cut. A request that writes and has already gone out is not aborted,
+    though: the server may already have done it, and an abort would only
+    stop this side hearing that it did. */
 export async function cutPhoto({ sessionId, name, origin = "queue", allowCloud = false,
                                  signal } = {}) {
+  const stopped = () => {
+    if (signal?.aborted) throw new LocalCutoutError("cancelled");
+  };
   let lastSha = "";
   let localError = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -389,9 +398,9 @@ export async function cutPhoto({ sessionId, name, origin = "queue", allowCloud =
     lastSha = source.sha;
     try {
       const m = await makeMask(source.blob, { sourceSha: source.sha, signal });
+      stopped();
       const saved = await applyMask({ sessionId, name, mask: m.mask, sourceSha: source.sha,
-                                      provider: m.provider, platform: m.platform,
-                                      origin, signal });
+                                      provider: m.provider, platform: m.platform, origin });
       return { ...saved, provider: m.provider };
     } catch (e) {
       // The photo changed between the read and the save: read it once more.
@@ -406,10 +415,12 @@ export async function cutPhoto({ sessionId, name, origin = "queue", allowCloud =
       throw e;
     }
   }
-  if (allowCloud && localError?.code !== "cancelled") {
+  if (allowCloud && localError?.code !== "cancelled" && !signal?.aborted) {
     try {
+      // Cut AND saved on the server in this one request (intent "save"), so
+      // it is not aborted once sent: see above.
       const r = await PhotoroomProvider.removeBackground(null, {
-        sessionId, name, sourceSha: lastSha, origin, intent: "save", signal });
+        sessionId, name, sourceSha: lastSha, origin, intent: "save" });
       return { ...r, provider: PhotoroomProvider.id };
     } catch (e) {
       // The cloud's reason is the last one, but what the DEVICE said goes

@@ -2,11 +2,15 @@
  *
  * eBay's form draws every aspect of a category as a box -- forty for a pair
  * of jeans, most answered by the AI before the seller arrives. Chips read in
- * one glance: required first (empty ones amber and named as required), the
- * filled recommended ones with their trust mark, the next few empty ones as
- * ghosts, and "Show N more". Tapping a chip swaps the aspect's control in
- * under the chips; Enter commits and moves to the next empty required chip;
- * Escape closes (LISTING_REDESIGN.md, "Details").
+ * one glance, in the order the seller has to deal with them: what needs them
+ * (required and empty, amber, named as required and marked with an icon),
+ * then the values the AI filled in with their trust mark, then the seller's
+ * own, then the next few empty ones as ghosts, and "Show N more". Tapping a
+ * chip swaps the aspect's control in under the chips, with what is missing
+ * and where the value came from said in words; Enter commits and moves to the
+ * next empty required chip; Escape closes (LISTING_REDESIGN.md, "Details";
+ * the order and the words are the listing-editor audit's ED-07, ED-14 and
+ * NL-21).
  */
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -82,12 +86,16 @@ const FILLED = [
 ];
 
 describe("the chips", () => {
-  it("come in reading order: required, filled, then a few ghosts", async () => {
+  it("come in the order the seller deals with them: missing, the AI's, their own, then a few ghosts", async () => {
     await mount(stub({ item_specifics: FILLED }));
     expect(chips().map((c) => [c.getAttribute("data-chip"), c.getAttribute("data-chip-state")]))
       .toEqual([
-        ["Brand", "filled"], ["Size", "missing"],
-        ["Colour", "filled"], ["Fit", "filled"],
+        // The empty required one first: the publish is waiting on it, and
+        // a confident Brand used to stand in front of it.
+        ["Size", "missing"],
+        // Then what the AI filled in (marked), then the seller's own.
+        ["Brand", "filled"], ["Colour", "filled"],
+        ["Fit", "filled"],
         // The first six empty recommended, as ghosts; Theme and Closure wait
         // behind "Show 2 more".
         ["Style", "ghost"], ["Material", "ghost"], ["Pattern", "ghost"],
@@ -117,6 +125,47 @@ describe("the chips", () => {
       .find((b) => b.textContent.includes("Show 2 more"));
     await act(async () => { more.click(); });
     expect(chip("Closure")).toBeTruthy();
+  });
+
+  it("say where a value came from in their names, with no focus stop inside the button", async () => {
+    await mount(stub({ item_specifics: FILLED }));
+    expect(chip("Colour").getAttribute("aria-label"))
+      .toBe("Colour: Blue, inferred by the AI, worth a glance");
+    expect(chip("Brand").getAttribute("aria-label"))
+      .toBe("Brand: Levi's, read from your photos by the AI");
+    expect(chip("Fit").getAttribute("aria-label")).toBe("Fit: Straight");
+    for (const c of chips()) expect(c.querySelector("[tabindex]")).toBeNull();
+  });
+
+  it("mark an empty required chip with an icon as well as its words and colour", async () => {
+    await mount(stub({ item_specifics: FILLED }));
+    expect(chip("Size").querySelector("svg")).toBeTruthy();
+    expect(chip("Size").textContent).toBe("Size — required");
+  });
+
+  it("are a thumb's height on a phone, Show N more included", async () => {
+    await mount(stub({ item_specifics: [] }));
+    for (const c of chips()) expect(c.className).toContain("touch:h-12");
+    const more = [...host.querySelectorAll("button")].find((b) => b.textContent.includes("more"));
+    expect(more.className).toContain("touch:h-12");
+  });
+
+  it("hold nothing but list items, so the list can be counted", async () => {
+    await mount(stub({ item_specifics: [] }));
+    const list = host.querySelector('[role="list"]');
+    expect([...list.children].every((el) => el.getAttribute("role") === "listitem")).toBe(true);
+  });
+
+  it("put the caret on the first chip that needs the seller when a blocker sends them here", async () => {
+    Element.prototype.scrollIntoView = () => {};
+    try {
+      const w = stub({ item_specifics: FILLED });
+      await mount(w);
+      await act(async () => { root.render(<DetailsCard w={{ ...w, fixTarget: "specifics" }} />); });
+      expect(document.activeElement).toBe(chip("Size"));
+    } finally {
+      delete Element.prototype.scrollIntoView;
+    }
   });
 
   it("show the brand off the listing when there is no Brand row", async () => {
@@ -177,6 +226,30 @@ describe("the chip editor", () => {
     expect(editor()).toBeNull();
   });
 
+  it("says under the box what is missing, tied to it, without putting 'Required' in its name", async () => {
+    await mount(stub({ item_specifics: FILLED }));
+    await act(async () => { chip("Size").click(); });
+    const input = editor().querySelector("input");
+    expect(input.getAttribute("aria-required")).toBe("true");
+    const problem = editor().querySelector("[data-field-problem]");
+    expect(problem.textContent).toContain("Enter the Size: eBay requires it in this category.");
+    expect(input.getAttribute("aria-describedby")).toContain(problem.id);
+    const name = document.getElementById(input.getAttribute("aria-labelledby"));
+    const spoken = [...name.childNodes]
+      .filter((n) => !(n.nodeType === 1 && n.querySelector?.('[aria-hidden="true"]')))
+      .map((n) => n.textContent).join("").trim();
+    expect(spoken).toBe("Size");
+  });
+
+  it("says in words where the open value came from", async () => {
+    await mount(stub({ item_specifics: FILLED }));
+    await act(async () => { chip("Colour").click(); });
+    const input = editor().querySelector("input");
+    const said = input.getAttribute("aria-describedby").split(/\s+/)
+      .map((id) => document.getElementById(id)?.textContent || "").join(" ");
+    expect(said).toContain("The AI inferred this from the photos.");
+  });
+
   it("mirrors a Brand edit onto the listing's own brand", async () => {
     const w = stub({ item_specifics: [], brand: "Acme" });
     await mount(w);
@@ -189,5 +262,25 @@ describe("the chip editor", () => {
     });
     expect(w.set).toHaveBeenCalledWith("brand", "Levi's");
     expect(w.upsertSpecific).toHaveBeenCalledWith("Brand", "Levi's");
+  });
+});
+
+describe("the seller's own specifics", () => {
+  it("name every box by its row, so they can be told apart by ear", async () => {
+    await mount(stub({
+      item_specifics: [
+        // Not aspects of this category, so they are the seller's own rows.
+        { name: "Rise", value: "Mid", confidence: "" },
+        { name: "", value: "", confidence: "" },
+      ],
+    }));
+    const names = [...host.querySelectorAll("input")].map((i) => i.getAttribute("aria-label"));
+    expect(names).toEqual([
+      "Name of specific 1", "Value of Rise",
+      "Name of specific 2", "Value of specific 2",
+    ]);
+    const remove = [...host.querySelectorAll("button")]
+      .map((b) => b.getAttribute("aria-label")).filter((l) => l?.startsWith("Remove"));
+    expect(remove).toEqual(["Remove Rise", "Remove specific 2"]);
   });
 });
