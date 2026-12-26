@@ -46,7 +46,8 @@ URLS = ["https://i.ebayimg.com/images/g/a/s-l1600.jpg"]
 TITLE = "Grandma's Royal Stafford teacup"
 DESCRIPTION = "Hand painted, a hairline on the rim."
 # What the app asks for once EBAY_LISTING_API_SCOPES is on.
-NEW_SCOPES = [api.LISTING_SCOPE, "https://api.ebay.com/oauth/api_scope"]
+NEW_SCOPES = [api.LISTING_SCOPE, api.LISTING_READ_SCOPE,
+              "https://api.ebay.com/oauth/api_scope"]
 
 
 @pytest.fixture(autouse=True)
@@ -126,9 +127,11 @@ def test_the_switch_names_writes_and_has_no_all(caplog):
     caplog.set_level(logging.WARNING)
     assert config._listing_api_writes("") == frozenset()
     assert config._listing_api_writes(" End , edit ") == {"end", "edit"}
+    assert config._listing_api_writes("end,edit,publish") == {
+        "end", "edit", "publish"}
     assert config._listing_api_writes("all") == frozenset()
-    assert config._listing_api_writes("end,publish") == {"end"}
-    assert "publish" in caplog.text and "all" in caplog.text
+    assert config._listing_api_writes("end,relist") == {"end"}
+    assert "relist" in caplog.text and "all" in caplog.text
 
 
 def test_with_the_switch_off_every_write_is_trading_and_nothing_is_counted(monkeypatch):
@@ -156,6 +159,21 @@ def test_a_seller_who_hasnt_reconnected_stays_on_trading(monkeypatch):
     assert listing_sync.push_edit(OLD_TOKEN, _listing().mark_dirty("price"))["by"] == "trading"
     assert new.calls == []
     assert _counts("end")["trading"] == 1 and _counts("edit")["trading"] == 1
+
+
+def test_a_connection_that_can_publish_can_look_up_what_it_published(monkeypatch):
+    # A create whose answer is lost is looked for on the Listing API, so a
+    # publish moves only for a connection that can make that lookup too.
+    # eBay's schema takes sell.listing for both today (tested against it in
+    # test_listing_api_client_schema); the router checks both anyway.
+    for scope in api.WRITE_SCOPES:
+        shadow.note_token("t-" + scope, [scope])
+        assert shadow.granted("t-" + scope, api.READ_SCOPES["find"])
+    _on(monkeypatch, "publish")
+    assert route._moves("publish", TOKEN)
+    reader = "v^1.1#i^1#a-connection-that-can-only-read"
+    shadow.note_token(reader, [api.LISTING_READ_SCOPE])
+    assert not route._moves("publish", reader)
 
 
 def test_a_token_this_process_was_never_told_about_stays_on_trading(monkeypatch):

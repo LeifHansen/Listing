@@ -953,13 +953,14 @@ EBAY_LISTING_API_SHADOW_PER_MINUTE = max(0, _env_int("EBAY_LISTING_API_SHADOW_PE
 # Which listing writes the Listing API MAKES, in place of Trading
 # (services/listing_api_route, PB-13 step 5). Unlike the shadow above, the
 # answer is the one the app uses: a listing can't be ended twice to compare.
-# A comma list of "end" and "edit", turned on in that order; there is no
-# "all". Empty (the default) leaves every write on Trading. Only a seller
-# whose connection asked for sell.listing is moved; everyone else, and any
-# call the Listing API refuses or can't be asked, goes to Trading as before.
-# Turn one on only after the "listing" shadow read agrees, which shows the
-# Listing API knows the listings by the item ids the app stores.
-EBAY_LISTING_API_WRITE_NAMES = ("end", "edit")
+# A comma list of "end", "edit" and "publish", turned on in that order;
+# there is no "all". Empty (the default) leaves every write on Trading. Only
+# a seller whose connection asked for sell.listing is moved; everyone else,
+# and any call the Listing API refuses or can't be asked, goes to Trading as
+# before. Turn one on only after the "listing" shadow read agrees, which
+# shows the Listing API knows the listings by the item ids the app stores;
+# "publish" also only after the "find" shadow read agrees.
+EBAY_LISTING_API_WRITE_NAMES = ("end", "edit", "publish")
 
 
 def _listing_api_writes(raw: str) -> frozenset:

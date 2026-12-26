@@ -23,8 +23,8 @@ from .. import config, db, ebay_auth, storage
 from ..config import log
 from ..models import Listing, MarketplaceState
 from ..services import (ebay, ebay_account, ebay_messages, ebay_trading,
-                        image_import, listing_shadow, listing_sync,
-                        listing_writes, preflight,
+                        image_import, listing_api_route, listing_shadow,
+                        listing_sync, listing_writes, preflight,
                         promotions, publish_attempts, publish_guard,
                         sync_merge, taxonomy)
 from ..services.background import run_in_background
@@ -897,10 +897,14 @@ def _ebay_lookup(token: str, listing: Listing, key: str):
     def _lookup(attempt: dict) -> tuple:
         sku = attempt.get("remote_key") or key
         since = publish_attempts.started_at(attempt)
-        answer = ebay_trading.find_created(token, listing, sku, since=since)
-        # Trading's answer decides; the Listing API's is only compared.
-        listing_shadow.found(token, listing, sku, since, answer)
-        return answer
+        # Trading's lookup, and the Listing API's beside it whenever the
+        # seller's connection can ask it: a create the Listing API made may
+        # not be visible to Trading, so "absent" needs both
+        # (services/listing_api_route.find_created).
+        return listing_api_route.find_created(
+            token, listing, sku, since,
+            on_trading=lambda: ebay_trading.find_created(
+                token, listing, sku, since=since))
     return _lookup
 
 

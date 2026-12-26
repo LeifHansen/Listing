@@ -1902,7 +1902,8 @@ def refresh_video_status(token: str, listing: Listing) -> bool:
 def create_on_ebay(token: str, listing: Listing, image_urls: list[str],
                    creds: Optional[dict] = None,
                    idempotency_key: str = "") -> dict:
-    """Publish a NEW listing through the Trading API and mark it as one.
+    """Publish a NEW listing through the Trading API, or the Listing API when
+    its switch is on (services/listing_api_route), and mark it as one.
 
     Listings published via the Sell Inventory API are "inventory-based": eBay
     locks them out of Seller Hub's own editors ("Inventory-based listing
@@ -1943,14 +1944,21 @@ def create_on_ebay(token: str, listing: Listing, image_urls: list[str],
     # Best Offer from one answer and the limits from another.
     best_offer_terms = publish_best_offer_terms(c)
     policies = publish_policies(listing, c)
+    asked = dict(policies=policies, postal_code=postal,
+                 best_offer=best_offer_terms["enabled"],
+                 best_offer_terms=best_offer_terms,
+                 international_shipping=publish_international_shipping(c))
     try:
-        res = ebay_trading.create_listing(
-            token, listing, image_urls,
-            policies=policies,
-            postal_code=postal, idempotency_key=idempotency_key,
-            best_offer=best_offer_terms["enabled"],
-            best_offer_terms=best_offer_terms,
-            international_shipping=publish_international_shipping(c))
+        # Trading's create, or the Listing API's when its switch is on and
+        # the seller's connection can make it (services/listing_api_route).
+        # Either way under this key, and either way the two answers below
+        # mean what they always meant.
+        res = listing_api_route.create_listing(
+            token, listing, image_urls, idempotency_key=idempotency_key,
+            on_trading=lambda: ebay_trading.create_listing(
+                token, listing, image_urls, idempotency_key=idempotency_key,
+                **asked),
+            **asked)
     except AlreadyListedError as exc:
         # This publish already produced a listing — a retry, or a second
         # request that raced this one. Adopt what's there instead of creating a
@@ -1961,10 +1969,12 @@ def create_on_ebay(token: str, listing: Listing, image_urls: list[str],
         # is looked for among the seller's newest active listings instead.
         item_id = exc.item_id
         if not item_id:
-            item_id = ebay_trading.item_id_for_created(
-                token, listing, idempotency_key)
-            listing_shadow.found_item(token, listing, idempotency_key, None,
-                                      item_id)
+            # Looked for on both APIs when the seller's connection can ask
+            # the Listing API: either may have made it.
+            item_id = listing_api_route.item_id_for_created(
+                token, listing, idempotency_key, None,
+                on_trading=lambda: ebay_trading.item_id_for_created(
+                    token, listing, idempotency_key))
         if not item_id:
             # Nothing to adopt and nothing created. Re-raising as an ordinary
             # failure is the honest outcome — but never retry the create here,
@@ -1994,10 +2004,10 @@ def create_on_ebay(token: str, listing: Listing, image_urls: list[str],
         # (An auction can't be found by GetItem; item_id_for_created looks
         # for it among the newest active listings, back to just now.)
         since = datetime.now(timezone.utc)
-        item_id = ebay_trading.item_id_for_created(
-            token, listing, idempotency_key, since=since)
-        listing_shadow.found_item(token, listing, idempotency_key, since,
-                                  item_id)
+        item_id = listing_api_route.item_id_for_created(
+            token, listing, idempotency_key, since,
+            on_trading=lambda: ebay_trading.item_id_for_created(
+                token, listing, idempotency_key, since=since))
         if not item_id:
             # Still unknown, and deliberately not downgraded to a failure:
             # item_id_for_sku answers "" both when eBay has no such listing and

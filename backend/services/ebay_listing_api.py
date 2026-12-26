@@ -15,16 +15,16 @@ the replacement for the Trading calls the app makes:
   GetBestOffers                    -> sellerNegotiationHistory
   GetStore                         -> the Stores API, getStoreCategories (REST)
 
-**Reads and the pre-publish check in shadow; end and edit behind a switch;
-create not wired in.** The reads and verify_listing run beside their
-Trading namesakes through services/listing_shadow, when
-config.EBAY_LISTING_API_SHADOW names them: Trading's answer is used and
-this module's is only compared with it. end_listing and revise_listing are
-called through services/listing_api_route when config.EBAY_LISTING_API_WRITES
-names them, and their answer is the one used. Nothing calls create_listing
-yet. Every GraphQL document here is checked against eBay's published schema
-in the tests (tests/data/ebay_listing_api.graphqls); none has been sent to
-eBay.
+**Reads and the pre-publish check in shadow; the writes behind a switch.**
+The reads and verify_listing run beside their Trading namesakes through
+services/listing_shadow, when config.EBAY_LISTING_API_SHADOW names them:
+Trading's answer is used and this module's is only compared with it.
+end_listing, revise_listing and create_listing are called through
+services/listing_api_route when config.EBAY_LISTING_API_WRITES names them,
+and their answer is the one used; find_created also answers the publish
+recovery's lookups there, beside Trading's. Every GraphQL document here is
+checked against eBay's published schema in the tests
+(tests/data/ebay_listing_api.graphqls); none has been sent to eBay.
 
 **The same contract as ebay_trading.** Same function names and arguments,
 the same return dicts, and the same errors (TradingError, UnknownOutcome,
@@ -741,16 +741,26 @@ def create_listing(token: str, listing: Listing, image_urls: list[str],
                 code="LSTNG_SKU_IN_USE", item_id=_named_listing(result),
                 detail=str(result.get("errorMessage") or ""))
         raise _validation_error(result, "createListing")
-    if kind != "CreateListingSuccess":
+    if kind == "CreateListingValidationSuccess":
         # VALIDATE was not asked for, so a validation-only answer means
         # nothing was created. eBay answered; that is definite.
         raise TradingError("eBay checked the listing but didn't create it.",
                            code=kind)
+    if kind != "CreateListingSuccess":
+        # Not one of the three answers eBay's schema has: whether a listing
+        # was made is unknown, so the ledger looks for it before anything is
+        # sent again.
+        raise UnknownOutcome(trading._UNKNOWN_MESSAGE, call="createListing",
+                             code=str(kind),
+                             detail=f"createListing answered {kind}.")
     _warnings(result, "createListing")
     listing_out = result.get("listing") or {}
     item_id = str(listing_out.get("listingId") or "")
     if not item_id:
-        raise TradingError("eBay accepted the listing but returned no item id.")
+        # eBay made a listing and didn't say which. Unknown, not refused: a
+        # refusal would let the seller publish it a second time.
+        raise UnknownOutcome(trading._UNKNOWN_MESSAGE, call="createListing",
+                             detail="createListing succeeded with no listing id.")
     log.info("listing api: createListing ok item=%s", item_id)
     out = {"published": True, "listing_id": item_id,
            "view_url": f"https://www.ebay.com/itm/{item_id}"}

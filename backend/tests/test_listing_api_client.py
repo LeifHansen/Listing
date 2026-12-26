@@ -358,6 +358,24 @@ def test_a_validation_only_answer_to_a_real_create_is_not_a_listing(monkeypatch)
     assert not err.value.outcome_unknown
 
 
+def test_a_create_answered_outside_ebays_schema_is_unknown_not_refused(monkeypatch):
+    # Refused would let the seller publish it again; whether a listing was
+    # made is what nobody can say, so the ledger looks for it first.
+    _fake(monkeypatch, {"data": {"createListing": {"__typename": "CreateListingQueued"}}})
+    with pytest.raises(UnknownOutcome) as err:
+        api.create_listing("t", _fixed(), URLS, postal_code="97201",
+                           idempotency_key=KEY)
+    assert err.value.code == "CreateListingQueued"
+
+
+def test_a_create_that_succeeded_without_naming_the_listing_is_unknown(monkeypatch):
+    _fake(monkeypatch, {"data": {"createListing": {
+        "__typename": "CreateListingSuccess", "listing": {}, "warnings": []}}})
+    with pytest.raises(UnknownOutcome):
+        api.create_listing("t", _fixed(), URLS, postal_code="97201",
+                           idempotency_key=KEY)
+
+
 def test_the_dry_run_validates_under_a_key_of_its_own(monkeypatch):
     fake = _fake(monkeypatch, {"data": {"createListing": {
         "__typename": "CreateListingValidationSuccess", "warnings": []}}})
