@@ -38,8 +38,8 @@ marked open, even where the code side is done.
    turned up one new finding: eBay is retiring the Trading API the app
    publishes and edits with (PB-13). A plan for the move followed, then the
    replacement client, then its reads and the pre-publish check running in
-   shadow beside Trading's, then ending and editing on the new API, all
-   behind switches that are off. The counts, rows and evidence below
+   shadow beside Trading's, then ending, editing and publishing on the new
+   API, all behind switches that are off. The counts, rows and evidence below
    include all of it, so they total 256.
 
 Severity:
@@ -172,8 +172,8 @@ needs a real phone.
 | ESLint (`npm run lint`) | clean |
 | Production build (`npm run build`) | built |
 | Script tests (`node --test scripts/*.test.mjs`) | 44 passed, 0 failed |
-| Backend tests, full dependencies (`pytest backend/tests`) | 6,713 passed, 0 skipped, in 4 workers, with end and edit on the new client behind their switch, and `main` merged in at `75abe35` (the last one-process run, before the shadow reads, was 6,493 of 6,493) |
-| Backend tests, CI lint-job dependencies | 3,581 passed, 355 skipped (those suites run in the smoke job, which fails on any skip) |
+| Backend tests, full dependencies (`pytest backend/tests`) | 6,739 passed, 0 skipped, in 4 workers, with end, edit and publish on the new client behind their switch, and `main` merged in at `75abe35` (the last one-process run, before the shadow reads, was 6,493 of 6,493) |
+| Backend tests, CI lint-job dependencies | 3,584 passed, 356 skipped (those suites run in the smoke job, which fails on any skip) |
 | Publish bar reach (`npm run reach`, the built app) | all checks clean, phone and desktop |
 | Picture cutouts under sensor grain (`test_a_painting_is_never_cut_into.py`, each room scene once per draw of grain) | Before the fixes: the two-pictures scene failed on 34 of 50 draws and the lamp-lit wall cut 1–3% off the frame in 15 of 450 runs; on 50 further draws, not looked at while fixing, 29 of 50 and 19 of 450. After: no failures in 9,700 runs (97 tests, both sets of 50 draws). The refusals, three of them new, never failed before or after. Test outcomes, not benchmarks. |
 | `ruff check backend` | clean |
@@ -370,13 +370,14 @@ a decision. **None of them is marked done.**
     set `EBAY_LISTING_API_SHADOW=all` for the reads, or a list of them,
     and add `check` (`all,check`) for the pre-publish check. The check is
     a `createListing` that asks eBay to create nothing, so it is turned on
-    by name, not by `all`. Ending and editing can then move to the new API,
-    one at a time: `EBAY_LISTING_API_WRITES=end`, then `end,edit`, once
-    the `listing` read in shadow agrees (that shows the new API knows each
-    listing by the item id the app stores). Anything the new API refuses
-    or can't be asked goes to Trading as before. Each is an environment
-    change and goes back the same way. Publish is not wired in. The rest
-    of the move waits on the owner's part.
+    by name, not by `all`. Ending, editing and publishing can then move to
+    the new API, one at a time: `EBAY_LISTING_API_WRITES=end`, then
+    `end,edit`, once the `listing` read in shadow agrees (that shows the
+    new API knows each listing by the item id the app stores), then
+    `end,edit,publish` once the `find` read agrees too. Anything the new
+    API refuses or can't be asked goes to Trading as before. Each is an
+    environment change and goes back the same way. The rest of the move
+    waits on the owner's part.
 
 ## Plan: moving off eBay's Trading API (PB-13)
 
@@ -548,7 +549,7 @@ settles it.
   connected with, so it knows who can use the new calls and who to ask.
   Built for the reads (step 3) and the check (step 4):
   `EBAY_LISTING_API_SHADOW`, by name, and `ebay_accounts.granted_scopes`.
-  For end and edit (step 5): `EBAY_LISTING_API_WRITES`.
+  For end, edit and publish (steps 5 and 6): `EBAY_LISTING_API_WRITES`.
 - **Order of work:**
   1. Spike, against the sandbox or an owner-authorized test account:
      unknowns 1 to 8 above. Unknown 9 comes from the check's shadow.
@@ -562,21 +563,25 @@ settles it.
      shelves and offers. Built, and off (below).
   4. The pre-publish check. VALIDATE creates nothing, so it is the first
      write. Built in shadow, and off (below). Moving it waits on unknown
-     9, and it moves with publish (step 6): it explains publish's
-     refusals, so it should be asked of the API publish is using.
+     9. Publish on the new API falls back to Trading when refused (step
+     6), so a refusal the seller sees still comes from Trading, and the
+     240 diagnosis still reads Trading's check. The check moves when
+     publish stops falling back.
   5. End, then edit. Built, and off (below). Turn on `end` first, then
      `edit`, each once the `listing` read in shadow agrees (unknown 2).
   6. Publish, last. The publish-ledger contract tests run against both
      clients first, so the switch can't pass by losing a check: no blind
      republish, Check again, adopting a duplicate, an edit under a new key.
+     Built, and off (below). Turn on `publish` last, once the `find` read
+     in shadow agrees.
   7. Messages, once eBay approves `commerce.message`.
   8. Remove the Trading client once every switch has run on the new API
      for two weeks without a fallback.
 - **Size.** `ebay_trading.py` is 2,494 lines, and 212 backend test files
   reference it or its XML.
 - **Built so far: the client (step 2), its reads in shadow (step 3), the
-  pre-publish check in shadow (step 4), and end and edit behind a switch
-  (step 5).**
+  pre-publish check in shadow (step 4), end and edit behind a switch
+  (step 5), and publish behind the same switch (step 6).**
   - `services/ebay_listing_api.py` has `create_listing`,
     `verify_listing`, `revise_listing`, `end_listing`, `find_by_sku`,
     `find_created`, `item_id_for_sku` and `item_id_for_created`. Each
@@ -593,12 +598,12 @@ settles it.
   - Auctions carry the SKU too, so one lookup (`sellerListingSearch` by
     SKU, across active, scheduled and ended listings) finds either format.
     PB-03's newest-first walk isn't needed on the new API.
-  - Nothing calls `create_listing` yet; end and edit are step 5. The
+  - The writes are called through the switch of steps 5 and 6. The
     endpoint is
     `EBAY_GRAPHQL_URL`: eBay's production address by default, and unset in
     the sandbox until eBay's sandbox address is known (unknown 1). Unset,
     the client sends nothing and says so.
-  - Tests: `test_listing_api_client.py` (81) runs the client against
+  - Tests: `test_listing_api_client.py` (87) runs the client against
     fakes. `test_listing_api_client_schema.py` (77) checks every request
     it can build against eBay's published schema, cut down in
     `tests/data/ebay_listing_api.graphqls`, using graphql-core (a test-only
@@ -734,16 +739,56 @@ settles it.
       need that API, which eBay is keeping, not the Listing API.
     - Logged: item ids, which API, error classes and codes. Never the
       listing's content or the token.
-    - Tests: `test_listing_api_writes.py` (32) covers the switch, the
+    - Tests: `test_listing_api_writes.py` (33) covers the switch, the
       scope, the Listing API's answer used alone, each kind of "nothing
       happened" going to Trading, a write both refuse, a refused token,
       lost answers never sent again (and a lost end still checked), an
       edit the update can't carry, the tally and its bound, and logs
       without content. Removing any one of those rules fails a test.
-  - Not built: moving any read or the check over, publish, the reconnect
-    prompt, and moving mixed photo sets to one host. The find-by-SKU answer
-    decides whether a publish is sent again, so it moves with publish
-    (step 6). So does the check, once unknown 9 is settled.
+  - Step 6, publish, is built behind the same switch:
+    - `listing_sync.create_on_ebay` publishes through
+      `services/listing_api_route.py` when `EBAY_LISTING_API_WRITES` names
+      `publish`, for a connection that asked for `sell.listing` (which
+      eBay also takes for the lookup below). The create goes out under the
+      same idempotency key and SKU on either API, so the ledger, the
+      duplicate check and Check again work the same.
+    - A create the new API refused, never sent, or couldn't reach eBay
+      with goes to Trading under the same key, as for end and edit.
+      "Already listed" (`LSTNG_SKU_IN_USE`) is never sent to Trading: it
+      is adopted, because on Trading an auction's SKU isn't checked for
+      duplicates. A lost answer is never sent again on either API. The
+      client now also reads a success with no listing id, or an answer
+      type outside eBay's schema, as a lost answer, not a refusal: a
+      refusal would let the seller publish again.
+    - Finding a lost publish: the ledger's lookup and the two lookups
+      inside `create_on_ebay` (after "already listed" with no item named,
+      and after a lost answer) now ask the new API as well as Trading,
+      whenever the seller's connection can and its endpoint is set. That
+      holds whether or not the switch is on, so turning `publish` back
+      off can't strand a create made while it was on. Found by either is
+      found. Absent only when both say so; if the new API can't answer,
+      the publish stays unsent and the seller is told to check again.
+      Nothing yet shows Trading's lookups can find a listing the new API
+      made, and the contract tests assume they can't.
+    - The contract tests, `test_the_publish_contract_holds_on_both_apis.py`
+      (23), run the ledger's cases through the real publish and Check again
+      routes, once on Trading and once on the new API faked at its GraphQL
+      transport with Trading's lookups blind: a lost create isn't sent
+      again while eBay can't say; one eBay made is found at once or by
+      Check again; an absence counts only past the settle window; "already
+      listed" adopts the named or found listing, or refuses without
+      resending; an edit after the create landed goes out as an edit. On
+      the new API alone: a refused create goes to Trading under the same
+      SKU, a lost one never does, an absence the new API can't confirm
+      keeps the publish unsent, a create lost with the switch on is still
+      found after it is turned off, and a seller who hasn't reconnected
+      publishes on Trading. Removing any one of those rules fails a test.
+    - The admin diagnostics count publishes like end and edit, and add
+      `lookups`: how many asked the new API, found a listing only there,
+      or held a publish back because it couldn't confirm an absence.
+  - Not built: moving any read or the check over, the reconnect prompt,
+    and moving mixed photo sets to one host. The check moves once unknown
+    9 is settled and publish stops falling back to Trading.
 - **Suggested dates.**
   - Spike and owner actions by January 31, 2027.
   - Reads switched by the end of March.
@@ -797,6 +842,7 @@ settles it.
 - [x] The new client's reads, in shadow behind switches that are off (PB-13)
 - [x] The pre-publish check on the new client, in shadow behind a switch that is off (PB-13)
 - [x] Ending and editing on the new client, behind a switch that is off (PB-13)
+- [x] Publishing on the new client behind the same switch, with the publish-ledger contract tests run against both clients (PB-13)
 - [ ] The move itself, and the owner's part of it, item 26 above
 - [x] Publish reconcile route and Check again (PB-02, PB-12)
 - [x] A lost auction is found without sending anything (PB-03; sandbox
@@ -937,7 +983,7 @@ modified" names the main files; the commits have the full list.
 | PB-07 | P1 | A deploy kills in-flight publishes; the lock and job reservations die with the process | Fixed | [infra] The stop now reaches the server because of the exec. The shutdown waits, within SHUTDOWN_GRACE_S, for an eBay publish under way. It sees the publish through the per-listing publish_guard lock, which EbayProvider.publish holds from reading the record to writing the outcome. A publish it gives up on is named in the log as… | lifecycle.py (watch, ebay_publishes_under_way), main.py (_lifespan), Dockerfile, fly.toml (comment only) |
 | PB-09 | P1 | End-and-relist cut short can leave a publishable clone of a listing that is still live | Not fixed | Remaining: Stamp relist_of on clones, mirror step/clone id on the job, boot-time cleanup, regression test. | — |
 | PB-12 | P1 | Unknown is a toast, not a state: nothing on the card or after a reload says check first | Fixed | The drafts card and the editor's bar read the record's attempt_state (publishShared.attemptInDoubt), so a reload, another device or a reinstalled app still says the last publish was never confirmed. Check again (checkPublish) takes Publish's place while eBay is in doubt, ahead of any missing-field blockers, and the answer is shown in words (role=status). A live publish goes out under one key per listing (publishKeyFor), kept under the seller's account while the outcome is in doubt and dropped once an answer settles it. The key is reused only for the same request: the server replays a known key before anything else, so an edit made after a create that landed offline goes out under a new key and is sent as a revise, not answered from the create. Tests: checkAgainAsksEbayAndSendsNothing.test.jsx; phone legs drafts and editor-cards "never confirmed" (320px to Max, light and dark). | publishShared.jsx, PublishBar.jsx, useListingForm.js, DraftsStrip.jsx, checkAgainAsksEbayAndSendsNothing.test.jsx, scripts/phone/drafts.mjs, scripts/phone/editor-cards.mjs |
-| PB-13 | P1 | eBay is retiring the Trading API the app publishes, edits, syncs and reads offers with: every Trading call is to be decommissioned by June 30, 2027 | Needs owner | Found while building PB-03. Each Trading reference page for AddItem, AddFixedPriceItem, the two Revise calls, the two VerifyAdd calls and EndItem says "This call has been deprecated and will be decommissioned on June 30, 2027", naming the Listing API (createListing, updateListing, endListing) as the replacement. eBay's Q4 2026 developer newsletter extends that to all Trading calls, which covers the app's GetItem, GetMyeBaySelling, GetBestOffers, GetStore, GetMyMessages and ReviseMyMessages too. The Listing API's schema requires new OAuth scopes (`sell.listing`, `sell.listing.read`), so every connected seller must reconnect once, and the keyset must carry the scopes first. Its required idempotencyKey (32 hex characters, unique per seller) is the UUID the app already derives per listing, and its SKU-unique rule and search by SKU keep the publish recovery (PB-02, PB-03, PB-12). Until then everything works as it does. The plan, nine open questions, and the owner's part are in "Plan: moving off eBay's Trading API" (owner item 26). The replacement client is built and tested: services/ebay_listing_api.py creates, checks, edits, ends and finds a listing by SKU with ebay_trading's arguments, answers and errors, against fakes and eBay's published schema (test_listing_api_client.py, 85; test_listing_api_client_schema.py, 77). Its reads (one listing, the store sync's lists, sales, offers, shelves) run in shadow beside the Trading reads through services/listing_shadow.py: Trading's answer is used, differences are logged by listing id and field name, and the counts are in the admin diagnostics (test_listing_api_reads_in_shadow.py, 37). The pre-publish check runs the same way: after each Trading Verify call (a refused publish's 240 diagnosis, and "Ask eBay why"), the Listing API is put the same question as a createListing with operationMode VALIDATE, the verdicts are compared, and the code pairs are tallied; if eBay ever creates a listing for a check, the check stops and the listing id is logged (test_listing_api_check_in_shadow.py, 34). Ending and editing can move to the new API: through services/listing_api_route.py, EBAY_LISTING_API_WRITES ("end", then "end,edit") sends them to the Listing API, whose answer is then the one used; anything it refused or couldn't be asked goes to Trading as before, an answer lost after sending is never sent again, and the admin diagnostics count each write made on either API and every fallback with the code that caused it (test_listing_api_writes.py, 32). That is all off until the owner sets EBAY_LISTING_API_SCOPES, then EBAY_LISTING_API_SHADOW (the check by name: "all,check") and EBAY_LISTING_API_WRITES, and runs only for sellers whose connection asked for the scopes (ebay_accounts.granted_scopes). Publish has no caller on the new API; switching it waits on the owner's part. | services/ebay_listing_api.py, services/listing_api_route.py, services/listing_shadow.py, services/ebay_trading.py, services/listing_sync.py, services/metrics.py, marketplaces/ebay_provider.py, routers/admin.py, db.py, main.py, config.py, tests |
+| PB-13 | P1 | eBay is retiring the Trading API the app publishes, edits, syncs and reads offers with: every Trading call is to be decommissioned by June 30, 2027 | Needs owner | Found while building PB-03. Each Trading reference page for AddItem, AddFixedPriceItem, the two Revise calls, the two VerifyAdd calls and EndItem says "This call has been deprecated and will be decommissioned on June 30, 2027", naming the Listing API (createListing, updateListing, endListing) as the replacement. eBay's Q4 2026 developer newsletter extends that to all Trading calls, which covers the app's GetItem, GetMyeBaySelling, GetBestOffers, GetStore, GetMyMessages and ReviseMyMessages too. The Listing API's schema requires new OAuth scopes (`sell.listing`, `sell.listing.read`), so every connected seller must reconnect once, and the keyset must carry the scopes first. Its required idempotencyKey (32 hex characters, unique per seller) is the UUID the app already derives per listing, and its SKU-unique rule and search by SKU keep the publish recovery (PB-02, PB-03, PB-12). Until then everything works as it does. The plan, nine open questions, and the owner's part are in "Plan: moving off eBay's Trading API" (owner item 26). The replacement client is built and tested: services/ebay_listing_api.py creates, checks, edits, ends and finds a listing by SKU with ebay_trading's arguments, answers and errors, against fakes and eBay's published schema (test_listing_api_client.py, 87; test_listing_api_client_schema.py, 77). Its reads (one listing, the store sync's lists, sales, offers, shelves) run in shadow beside the Trading reads through services/listing_shadow.py: Trading's answer is used, differences are logged by listing id and field name, and the counts are in the admin diagnostics (test_listing_api_reads_in_shadow.py, 37). The pre-publish check runs the same way: after each Trading Verify call (a refused publish's 240 diagnosis, and "Ask eBay why"), the Listing API is put the same question as a createListing with operationMode VALIDATE, the verdicts are compared, and the code pairs are tallied; if eBay ever creates a listing for a check, the check stops and the listing id is logged (test_listing_api_check_in_shadow.py, 34). Ending, editing and publishing can move to the new API: through services/listing_api_route.py, EBAY_LISTING_API_WRITES ("end", then "end,edit", then "end,edit,publish") sends them to the Listing API, whose answer is then the one used; anything it refused or couldn't be asked goes to Trading as before, an answer lost after sending is never sent again, "already listed" is adopted and never sent to Trading, and the admin diagnostics count each write made on either API and every fallback with the code that caused it (test_listing_api_writes.py, 33). A publish whose answer was lost is looked for on both APIs whenever the seller's connection can ask the new one, and believed absent only when both say so; the publish ledger's contract tests run through the real routes on both clients (test_the_publish_contract_holds_on_both_apis.py, 23). That is all off until the owner sets EBAY_LISTING_API_SCOPES, then EBAY_LISTING_API_SHADOW (the check by name: "all,check") and EBAY_LISTING_API_WRITES, and runs only for sellers whose connection asked for the scopes (ebay_accounts.granted_scopes). Switching any of it on waits on the owner's part. | services/ebay_listing_api.py, services/listing_api_route.py, services/listing_shadow.py, services/ebay_trading.py, services/listing_sync.py, services/metrics.py, marketplaces/ebay_provider.py, routers/admin.py, db.py, main.py, config.py, tests |
 | PS-02 | P1 | No full-screen touch editor: no pinch-zoom or pan, small preview, 36 px tools | Fixed | [studio] A full-screen touch editor: the photo fills the screen, pinch zooms and two fingers pan (1x to 8x), Zoom in / Zoom out / Fit buttons and arrow, +, - and 0 keys do the same, and the tools sit in a labelled rail (Cut out, Brush, Crop, Adjust, More) of 48 px tabs that open trays; down the side on a phone on its side. | ImageEditor.jsx, useStudioViewport.js, viewMath.js, useStudioPointer.js |
 | PS-03 | P1 | Touches paint by accident; a cancelled touch leaves a stroke that Save writes and Undo cannot remove | Fixed | [studio] A photo opens under Move and nothing paints until Brush is chosen; a second finger turns a stroke into a pinch and takes the stroke back, and a touch the system cancels leaves nothing behind for Save to write. | ImageEditor.jsx, useStudioPointer.js |
 | PS-04 | P1 | Crop has no handles, no adjustment and no Apply: any drag over about 8 CSS px commits, with no 500 px guard | Fixed | [studio] Crop is a box with eight handles (48 px to a finger at any zoom), moved by finger, mouse or arrow keys, with Free / Square / 4:5 / Original shapes, applied only by Apply crop and undone in one step. A box under eBay's 500 px is refused with the reason; Undo and Redo wait while a box is set up; Save applies a box that i… | ImageEditor.jsx, CropOverlay.jsx, cropMath.js |

@@ -354,8 +354,8 @@ counts per read and for the pre-publish check, the latest difference,
 `check_stopped`, which should always be empty.
 
 `listing_api_writes` shows the writes moved to the Listing API, off unless
-`EBAY_LISTING_API_WRITES` names them (`end`, then `end,edit`). Per write
-since the last restart:
+`EBAY_LISTING_API_WRITES` names them (`end`, then `end,edit`, then
+`end,edit,publish`). Per write since the last restart:
 
 - `listing_api`: made by the Listing API.
 - `fallback`: the Listing API didn't make it (refused, never sent, eBay
@@ -364,19 +364,31 @@ since the last restart:
 - `both_failed`: neither made it. Usually a seller's mistake eBay refuses
   either way.
 - `unknown`: sent to the Listing API and the answer was lost. Not sent
-  again; a lost end is checked against eBay's status, as with Trading.
+  again; a lost end is checked against eBay's status, and a lost publish
+  is looked for before anything is sent, as with Trading.
 - `trading`: kept on Trading, because the seller hasn't reconnected or the
   edit changes a field the Listing API doesn't send.
 
 `fallback_codes` says what the Listing API answered each time Trading was
-asked instead, and `last_fallback` names the latest item id.
+asked instead, and `last_fallback` names the latest item id (for a
+publish, the SKU it went out under).
+
+`lookups` is about publishes whose answer was lost. Once a seller has
+reconnected, their lost publish is looked for on both APIs, whether or not
+`publish` is switched on: `asked` counts those lookups, `found_only_there`
+the listings only the Listing API found, and `held` the times Trading said
+"not there" and the Listing API couldn't confirm it, so the seller was
+told to check again instead of publishing a second time. A rising `held`
+means the Listing API's search is failing; nothing is sent twice because
+of it.
 
 To turn a write on: the `listing` read must already be in shadow, with
 `same` rising and `different` and `failed` near zero. It asks the Listing
 API for each listing by the item id the app stores, so agreement shows the
 two APIs number listings the same way. Add `end` and restart;
 watch `listing_api` rise and `fallback` stay near zero for a few days;
-then add `edit`. To turn one back, take it out and restart. Nothing is
+then add `edit`. Add `publish` last, once the `find` read in shadow agrees
+as well. To turn one back, take it out and restart. Nothing is
 lost either way.
 
 ### When the alarm fires
@@ -607,7 +619,7 @@ All of them are optional. Left unset, the defaults below apply.
 | `EBAY_LISTING_API_SCOPES` | off | the connect flow asking eBay for the Listing API's scopes; on only once the keysets carry them |
 | `EBAY_LISTING_API_SHADOW` | none | which reads ask the Listing API too, in shadow: `all`, or names; add `check` for the pre-publish check |
 | `EBAY_LISTING_API_SHADOW_PER_MINUTE` | 30 | shadow calls a minute, reads and check together |
-| `EBAY_LISTING_API_WRITES` | none | which writes the Listing API makes instead of Trading: `end`, `edit` (no `all`); for reconnected sellers only, falling back to Trading |
+| `EBAY_LISTING_API_WRITES` | none | which writes the Listing API makes instead of Trading: `end`, `edit`, `publish` (no `all`); for reconnected sellers only, falling back to Trading |
 
 ## 13. Owner checklist
 
