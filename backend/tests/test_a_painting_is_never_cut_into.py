@@ -44,6 +44,8 @@ from __future__ import annotations
 import io
 import math
 import random
+import statistics
+import zlib
 
 import pytest
 
@@ -713,10 +715,33 @@ def _lamp(size, at=(0.15, 0.1), fall=0.35, vignette=0.25):
     return light.resize(size, Image.BICUBIC)
 
 
+# Sensor grain: Gaussian around 128 with a spread of 4 levels, as a 256-entry
+# table that turns a uniform random byte into a normal one.
+_GRAIN = [max(0, min(255, round(statistics.NormalDist(128, 4)
+                                .inv_cdf((v + 0.5) / 256))))
+          for v in range(256)]
+
+
+def _grain(size, seed):
+    """Sensor grain drawn from `seed`, the same grain every time for it.
+
+    Not Image.effect_noise: that draws from the C library's rand(), which
+    Python cannot seed and which every earlier photo in the process has
+    advanced. A scene's grain then depended on how many photos earlier tests
+    had made, so a test could pass alone and fail in the suite -- or pass or
+    fail depending on which xdist worker it landed on."""
+    noise = Image.frombytes("L", size,
+                            random.Random(seed).randbytes(size[0] * size[1]))
+    return noise.point(_GRAIN)
+
+
 def _in_a_room(im, **lamp):
-    """`im` lit by _lamp, with sensor grain, through a phone's JPEG."""
+    """`im` lit by _lamp, with sensor grain, through a phone's JPEG.
+
+    The grain is seeded from the lit scene itself, so a scene gets the same
+    grain whatever ran before it."""
     im = ImageChops.multiply(im, Image.merge("RGB", [_lamp(im.size, **lamp)] * 3))
-    grain = Image.effect_noise(im.size, 4)
+    grain = _grain(im.size, zlib.crc32(im.tobytes()))
     im = ImageChops.add(im, Image.merge("RGB", [grain] * 3), 1.0, -128)
     buf = io.BytesIO()
     im.save(buf, "JPEG", quality=85)
@@ -867,6 +892,55 @@ def test_two_pictures_side_by_side_are_both_kept():
 
     assert len(artwork.outline(im)) == 2
     assert kept >= 0.99
+
+
+def _frame_and_shadow(deg, off, blur, level, size=(240, 180),
+                      box=(60, 40, 160, 130)):
+    """A region the way the flood finds a frame on a lamp-lit wall at its
+    lowest bar, on the working grid: the frame, turned a little, and its
+    shadow, offset and blurred, read as far out as it can be told from the
+    wall. A rectangle to look at, with two corners rounded by the blur and a
+    step at the other two."""
+    def drawn(dx, dy):
+        out = Image.new("L", size, 0)
+        ImageDraw.Draw(out).polygon(
+            [(x + dx, y + dy) for x, y in _outer(box, deg)], fill=255)
+        return out
+
+    shadow = drawn(*off).filter(ImageFilter.GaussianBlur(blur)) \
+                        .point(lambda v: 255 if v >= level else 0)
+    return ImageChops.lighter(drawn(0, 0), shadow)
+
+
+def test_a_rounded_corner_never_puts_a_side_through_the_region():
+    """Why the pair above was refused, and the worse thing the same mistake
+    did to single pictures. A side is first guessed from the four corners of
+    the region's hull that matter most, and a rounded corner can leave two of
+    them on its curve: the side between them is then a chord, several cells
+    inside the region all along its middle. The outline was fitted to the
+    four cells either side of that chord, found none of the region's real
+    edge there, and ran straight through it — and through the frame, because
+    nothing after that ever moves a side outward again. Of a gilt frame on a
+    lamp-lit wall it kept 0.97.
+
+    Across the turns a hand gives a frame, the shadows a lamp throws and the
+    levels the flood reads them at, the outline it would cut to keeps all of
+    the region it was fitted to. (The old fit left part of it outside in 72
+    of these 108.)"""
+    for deg in (-3, -2, 2, 3):
+        for off in ((3, 4), (4, 3), (5, 6)):
+            for blur in (2, 3, 4):
+                for level in (10, 25, 50):
+                    region = _frame_and_shadow(deg, off, blur, level)
+                    cut, _ = artwork._fit_quad(region)
+                    kept = Image.new("L", region.size, 0)
+                    ImageDraw.Draw(kept).polygon([tuple(p) for p in cut],
+                                                 fill=255)
+                    lost = ImageChops.subtract(region, kept).histogram()[255]
+                    assert lost == 0, (
+                        f"{lost} cells of the region outside the cut "
+                        f"(turned {deg}°, shadow {off} blurred {blur}, "
+                        f"read at {level})")
 
 
 def test_a_frame_that_melts_into_the_wall_keeps_its_frame():
