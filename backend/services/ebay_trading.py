@@ -2063,6 +2063,25 @@ def specifics_locked(exc: Exception) -> bool:
         "best offer" in hay or "item specific" in hay)
 
 
+def video_refused(exc: Exception) -> bool:
+    """Could this refusal be about the listing's video?
+
+    True when eBay names the video, or says the listing is frozen because of
+    an offer or a bid. eBay does not document whether that freeze covers the
+    video, or how it words it if so, so this reads broadly on purpose. A wrong "yes" costs one more request, which eBay
+    refuses the same way; a wrong "no" keeps the seller's price edit off eBay
+    until the video is taken off.
+    """
+    if getattr(exc, "outcome_unknown", False):
+        return False                # eBay may have taken it: never send twice
+    hay = f"{exc} {getattr(exc, 'detail', '') or ''} " \
+          f"{getattr(exc, 'said', '') or ''}".lower()
+    if "video" in hay:
+        return True
+    return bool(re.search(r"\boffers?\b|\bbids?\b|12 hours", hay)
+                and re.search(r"can ?not|can.t|not allowed|restricted|locked", hay))
+
+
 def revise_listing(token: str, item_id: str, listing: Listing,
                    image_urls: Optional[list[str]] = None) -> dict:
     """Push an edit back to a listing this app didn't create.
@@ -2074,9 +2093,33 @@ def revise_listing(token: str, item_id: str, listing: Listing,
     `deferred` in the result names fields eBay would not take THIS TIME and
     that were dropped so the rest of the edit could land. Unlike `unsent`
     those are not permanently unsendable — they go again on the next revise,
-    which is why the caller keeps them marked dirty.
+    which is why the caller keeps them marked dirty. `video_held` is the same
+    thing for the video, and holds eBay's reason in eBay's words.
     """
-    call, body = build_revise_item(listing, item_id, image_urls)
+    if listing.is_dirty("videos") and video_ids(listing) and (
+            set(listing.dirty_fields) & REVISABLE_FIELDS) != {"videos"}:
+        # A video eBay will not take now must not hold up the rest of the
+        # edit: refused with it, the edit goes once more without it.
+        try:
+            return _revise(token, item_id, listing, image_urls)
+        except TradingError as exc:
+            if not video_refused(exc):
+                raise
+            log.info("trading: eBay won't take the video on %s yet (%s) — "
+                     "sending the rest of the edit without it", item_id, exc)
+            out = _revise(token, item_id, listing, image_urls,
+                          without=frozenset({"videos"}))
+            out["video_held"] = str(exc)
+            return out
+    return _revise(token, item_id, listing, image_urls)
+
+
+def _revise(token: str, item_id: str, listing: Listing,
+            image_urls: Optional[list[str]] = None,
+            without: frozenset = frozenset()) -> dict:
+    """revise_listing's request, with the item specifics set aside when they
+    are what eBay refuses. `without` names fields to leave out from the start."""
+    call, body = build_revise_item(listing, item_id, image_urls, without=without)
     deferred: list[str] = []
     deferred_why, deferred_aspect = "", ""
     try:
@@ -2097,7 +2140,7 @@ def revise_listing(token: str, item_id: str, listing: Listing,
         if not why or not held:
             raise
         remaining = (set(listing.dirty_fields) - SPECIFICS_LOCKED_FIELDS
-                     ) & REVISABLE_FIELDS
+                     - without) & REVISABLE_FIELDS
         if not remaining:
             # Specifics were the whole edit, so there is nothing left to send.
             # An <Item> carrying only its own id is not a smaller revise, it
@@ -2106,7 +2149,7 @@ def revise_listing(token: str, item_id: str, listing: Listing,
                      "will not take them yet", item_id)
             raise
         call, body = build_revise_item(listing, item_id, image_urls,
-                                       without=SPECIFICS_LOCKED_FIELDS)
+                                       without=SPECIFICS_LOCKED_FIELDS | without)
         log.info("trading: eBay won't take item specifics on %s (%s: %s) — "
                  "sending the rest of the edit without them", item_id, why, exc)
         root = _call(call, token, body)

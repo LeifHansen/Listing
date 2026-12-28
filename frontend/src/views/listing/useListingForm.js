@@ -827,7 +827,9 @@ export function useListingForm() {
       const res = await api(`/api/listings/${sessionId}/video`,
         { method: "POST", body: fd, timeoutMs: UPLOAD_TIMEOUT_MS });
       rememberVideos(res.videos || []);
-      toast("Video added. It goes to eBay for review when you publish.",
+      toast(isLive
+        ? "Video added. Press Update Live Listing to put it on eBay."
+        : "Video added. It goes to eBay for review when you publish.",
         { kind: "success" });
       invalidateListings();
     } catch (e) {
@@ -835,7 +837,7 @@ export function useListingForm() {
     } finally {
       setAddingVideo(false);
     }
-  }, [sessionId, rememberVideos, invalidateListings, toast]);
+  }, [sessionId, rememberVideos, invalidateListings, toast, isLive]);
 
   // `confirmFn` is the editor's own dialog, handed down exactly as it is for
   // deleteImage above — and for a stronger reason: the video is gone from the
@@ -859,6 +861,30 @@ export function useListingForm() {
     }
   }, [sessionId, rememberVideos, invalidateListings, toast]);
 
+  // Ask the server where the video stands, in its words. A failure changes
+  // nothing on screen and is not worth a toast: the video is saved either way.
+  const refreshVideos = useCallback(async (stillWanted = () => true) => {
+    try {
+      const res = await api(`/api/listings/${sessionId}/video`);
+      // rememberVideos, not setVideos: the session's copy is what the next
+      // full save spreads, so a status learned here has to land there too --
+      // one way in, for every write of this list.
+      if (stillWanted() && res.videos) rememberVideos(res.videos);
+    } catch { /* the next poll, or the next open, asks again */ }
+  }, [sessionId, rememberVideos]);
+
+  // A listing opens with the stored record's video, which has no `note` or
+  // player URL -- those are the video route's to say. Without this read, a
+  // reopened listing whose video eBay had already approved said nothing about
+  // it at all, including that it still needs an Update to reach the listing.
+  const videoUnread = videos.some((v) => v.note === undefined);
+  useEffect(() => {
+    if (!sessionId || !videoUnread) return undefined;
+    let alive = true;
+    const id = setTimeout(() => refreshVideos(() => alive), 0);
+    return () => { alive = false; clearTimeout(id); };
+  }, [sessionId, videoUnread, refreshVideos]);
+
   // eBay moderates a video for hours and up to 48 of them, so there is
   // nothing to wait on and no job to poll — the status is asked for while a
   // video is still in flight and then left alone. The server only calls eBay
@@ -870,20 +896,9 @@ export function useListingForm() {
   useEffect(() => {
     if (!sessionId || !videos.length || !videoPending || addingVideo) return undefined;
     let alive = true;
-    const id = setInterval(async () => {
-      try {
-        const res = await api(`/api/listings/${sessionId}/video`);
-        // rememberVideos, not setVideos: the session's copy is what the next
-        // full save spreads, so a status the poll learned has to land there
-        // too — one way in, for every write of this list.
-        if (alive && res.videos) rememberVideos(res.videos);
-      } catch {
-        // A poll that fails changes nothing on screen and is not worth a
-        // toast: the video is saved either way, and the next tick asks again.
-      }
-    }, 20000);
+    const id = setInterval(() => refreshVideos(() => alive), 20000);
     return () => { alive = false; clearInterval(id); };
-  }, [sessionId, videos.length, videoPending, addingVideo, rememberVideos]);
+  }, [sessionId, videos.length, videoPending, addingVideo, refreshVideos]);
 
   // ---------- pre-publish checklist ----------
   const runPreflight = useCallback(async () => {
@@ -1022,6 +1037,9 @@ export function useListingForm() {
         patchListing(sessionId, { status: "published" });
         setSession((s) => (s && s.sessionId === sessionId
           ? { ...s, status: "published" } : s));
+        // What the card says about the video changes with an update: it was
+        // waiting to go, and now it is on the listing (or still is not).
+        if (videos.length) refreshVideos();
       }
       // The listing went live but our own record of it didn't move. Say it
       // plainly — the danger here is the seller publishing a second time.
@@ -1050,7 +1068,7 @@ export function useListingForm() {
     }
   })(), [collect, sessionId, setSession, loadListings, openListings, patchListing,
       toast, chipTargets, activeBulk, rememberSaved, beginPublishing,
-      endPublishing, set]);
+      endPublishing, set, videos.length, refreshVideos]);
 
   // End (withdraw) the live listing everywhere it's live. Once it is live
   // nowhere the listing has ended, and the server settles the record: the

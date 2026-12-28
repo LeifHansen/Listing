@@ -8662,9 +8662,17 @@ def _save_listing_videos(session_id: str, rec: Optional[dict],
     stamps eBay's video id onto this listing runs alongside whatever the
     seller is doing in the editor, and a plain get/edit/upsert would have
     whichever landed second erase the other.
+
+    Marks `videos` as edited in the same write. This edit never passes through
+    a save, so by the time the seller presses Update the stored copy and the
+    editor's already agree, dirty_fields finds nothing changed, and a revise
+    carries only what is marked: eBay took the update, never heard about the
+    video, and the file sat approved and attached to nothing.
     """
     def _set_videos(data: dict) -> dict:
         data["videos"] = list(videos)
+        data["dirty_fields"] = sorted(
+            set(data.get("dirty_fields") or ()) | {"videos"})
         return data
 
     if rec:
@@ -8769,24 +8777,42 @@ _VIDEO_STATUS_NOTES = {
     ebay_video.STATUS_FAILED: (
         "eBay couldn't process this video. Remove it and add a different one."),
 }
+# What replaces the sentence above while the listing is live and has not been
+# told about the video. eBay's status is about the FILE -- LIVE means eBay
+# approved it -- so "On eBay." was shown for a video no buyer could see.
+_VIDEO_NEEDS_UPDATE = (
+    "Not on your eBay listing yet. Press Update Live Listing to add it.")
 
 
-def _video_payload(session_id: str, videos: list[dict]) -> list[dict]:
+def _video_waiting(rec: Optional[dict], dirty: list[str]) -> bool:
+    """Is this listing live on eBay without the video it holds here?"""
+    return (rec or {}).get("status") in ("published", "live") and "videos" in dirty
+
+
+def _video_payload(session_id: str, videos: list[dict],
+                   waiting: bool = False) -> list[dict]:
     """What the client is told about each video. eBay's status word is passed
     through as eBay's, with a sentence beside it — the editor shows the
-    sentence and nothing has to keep a second copy of the vocabulary."""
+    sentence and nothing has to keep a second copy of the vocabulary.
+
+    `waiting` is _video_waiting's answer. A video eBay refused keeps its own
+    sentence either way: pressing Update would not put that one up."""
     out = []
     for v in videos:
         status = str(v.get("status") or "").strip().upper()
         name = v.get("file") or ""
+        note = _VIDEO_STATUS_NOTES.get(
+            status, _VIDEO_STATUS_NOTES[ebay_video.STATUS_PROCESSING])
+        if waiting and status not in (ebay_video.STATUS_BLOCKED,
+                                      ebay_video.STATUS_FAILED):
+            note = _VIDEO_NEEDS_UPDATE
         out.append({
             "file": name,
             "size": int(v.get("size") or 0),
             "on_ebay": bool(v.get("ebay_video_id")),
             "status": status,
             "message": v.get("message") or "",
-            "note": _VIDEO_STATUS_NOTES.get(
-                status, _VIDEO_STATUS_NOTES[ebay_video.STATUS_PROCESSING]),
+            "note": note,
             # Where the editor plays it from. Empty for a video imported from
             # eBay, whose bytes this app never held.
             "url": (f"/media/{quote(session_id)}/video/{quote(name)}"
@@ -8918,7 +8944,9 @@ async def add_listing_video(session_id: str, request: Request,
     deps.in_background(_run_video_upload, session_id, name, uid,
                        what="video upload (R2 + eBay)")
     log.info("video: session=%s added %s (%.1f MB)", session_id, name, written / 1e6)
-    return {"ok": True, "videos": _video_payload(session_id, videos)}
+    # The save above marked `videos`, so on a live listing it is waiting.
+    return {"ok": True, "videos": _video_payload(
+        session_id, videos, _video_waiting(rec, ["videos"]))}
 
 
 @app.get("/api/listings/{session_id}/video")
@@ -8944,7 +8972,8 @@ def listing_video_status(session_id: str, request: Request) -> dict:
         except Exception as exc:  # noqa: BLE001 - a poll must not fail on a write
             log.info("video: status not persisted for %s: %s", session_id, exc)
     return {"videos": _video_payload(
-                session_id, [v.model_dump() for v in listing.videos]),
+                session_id, [v.model_dump() for v in listing.videos],
+                _video_waiting(rec, listing.dirty_fields)),
             "max_videos": MAX_VIDEOS}
 
 
