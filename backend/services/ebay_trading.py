@@ -2068,9 +2068,10 @@ def video_refused(exc: Exception) -> bool:
 
     True when eBay names the video, or says the listing is frozen because of
     an offer or a bid. eBay does not document whether that freeze covers the
-    video, or how it words it if so, so this reads broadly on purpose. A wrong "yes" costs one more request, which eBay
-    refuses the same way; a wrong "no" keeps the seller's price edit off eBay
-    until the video is taken off.
+    video, or how it words it if so, so this reads broadly on purpose. A
+    wrong "yes" costs one more request, which eBay refuses the same way; a
+    wrong "no" keeps the seller's price edit off eBay until the video is
+    taken off.
     """
     if getattr(exc, "outcome_unknown", False):
         return False                # eBay may have taken it: never send twice
