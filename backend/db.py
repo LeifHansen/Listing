@@ -2905,6 +2905,29 @@ def count_foreign_listings(user_id: str, account: str,
         return 0
 
 
+def ebay_scope_tally(scopes) -> Optional[dict]:
+    """How many connected eBay accounts there are, and how many of them were
+    connected asking for every one of `scopes`: the sellers who have
+    reconnected for the newer APIs (PB-13), for the admin diagnostics.
+    Counts only. None when it can't be read."""
+    wanted = frozenset(scopes or ())
+    try:
+        eng = _get_engine()
+        if eng is None:
+            return None
+        with Session(eng) as s:
+            rows = s.execute(
+                select(EbayAccount.granted_scopes)
+                .where(EbayAccount.refresh_token != "")
+            ).scalars().all()
+        have_all = sum(1 for granted in rows
+                       if wanted <= frozenset(str(x) for x in granted or () if x))
+        return {"connected": len(rows), "with_scopes": have_all}
+    except Exception as exc:  # noqa: BLE001
+        log.warning(f"db: ebay_scope_tally failed: {exc}")
+        return None
+
+
 def count_unowned_ebay_listings(user_id: str) -> int:
     """eBay-linked records with NO owner recorded at all.
 

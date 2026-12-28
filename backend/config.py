@@ -915,6 +915,13 @@ EBAY_LISTING_API_SCOPES = (os.getenv("EBAY_LISTING_API_SCOPES", "").strip().lowe
 if EBAY_LISTING_API_SCOPES:
     EBAY_OAUTH_SCOPES.extend(EBAY_LISTING_API_SCOPE_LIST)
 
+# The day eBay switches the Trading API off: each Trading call's reference
+# page says it "will be decommissioned on June 30, 2027". Once the flag above
+# is on, a seller whose connection was made without those scopes is asked to
+# reconnect by then (/api/ebay/status `reconnect_needed`, the banner and
+# Settings). eBay's date, not a setting.
+EBAY_TRADING_ENDS = "2027-06-30"
+
 # Which reads also ask the newer APIs, in shadow (services/listing_shadow):
 # Trading's answer is still the one the app uses, and the second answer is
 # only compared with it, in the background, with the differences logged as

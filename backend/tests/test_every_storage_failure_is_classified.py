@@ -228,6 +228,11 @@ WHY_A_BLANK_IS_SAFE = {
     "cutout_usage":
         "answers None (not []) on a read failure; the admin card shows "
         "'unavailable' rather than a month of nothing",
+    "ebay_scope_tally":
+        "answers None (not zeros) on a read failure; only the admin "
+        "diagnostics read it, and show null rather than 'nobody reconnected'. "
+        "No seller is asked or excused by it (that is /api/ebay/status, "
+        "from the seller's own account row)",
 
     # --- sentinels that already distinguish 'could not ask' ---------------
     "find_users_by_ebay_user_id":

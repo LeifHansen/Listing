@@ -3432,7 +3432,19 @@ def ebay_status(request: Request) -> dict:
         # can say whose they are (see release_foreign_listings).
         "unowned_listings": (db.count_unowned_ebay_listings(uid)
                              if connected and uid else 0),
+        # eBay is retiring the Trading API (PB-13). Once the connect flow
+        # asks for the newer APIs' scopes (EBAY_LISTING_API_SCOPES), a seller
+        # connected without them is asked to reconnect once, by the date
+        # eBay switches Trading off. Only when a connect can be started.
+        **_ebay_reconnect(acct if connected else None),
     }
+
+
+def _ebay_reconnect(acct: Optional[dict]) -> dict:
+    needed = bool(acct and config.ebay_oauth_ready()
+                  and listing_shadow.needs_reconnect(acct.get("granted_scopes")))
+    return {"reconnect_needed": needed,
+            "reconnect_by": config.EBAY_TRADING_ENDS if needed else ""}
 
 
 @app.post("/api/ebay/release-foreign-listings")

@@ -30,6 +30,7 @@ const SIGNED_IN = {
   "/api/ebay/status": {
     connected: true, env: "production", username: "mr._lahey",
     oauth_ready: true, foreign_listings: 3, messaging_enabled: true,
+    reconnect_needed: true, reconnect_by: "2027-06-30",
   },
   "/api/listings": {
     authed: true,
@@ -107,6 +108,8 @@ describe("logout", () => {
     expect(get().user.email).toBe("lahey@example.com");
     expect(get().listingsState.items).toHaveLength(1);
     expect(get().ebay.username).toBe("mr._lahey");
+    expect(get().ebay.reconnect_needed).toBe(true);
+    expect(get().ebay.reconnect_by).toBe("2027-06-30");
     expect(get().notifications.unread).toBe(1);
     expect(get().messages.unread).toBe(2);
     expect(get().tokens.total).toBe(250);
@@ -161,6 +164,8 @@ describe("logout", () => {
     expect(app.ebay.connected).toBe(false);
     expect(app.ebay.username).toBe("");
     expect(app.ebay.foreign_listings).toBe(0);
+    expect(app.ebay.reconnect_needed).toBe(false);
+    expect(app.ebay.reconnect_by).toBe("");
     expect(app.marketplaces).toEqual([]);
     expect(app.connectedMarketplaces).toEqual([]);
     expect(app.tokens.total).toBe(0);

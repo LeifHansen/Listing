@@ -15,6 +15,7 @@ import { PasswordResetDialog } from "@/components/PasswordResetDialog";
 import { BulkBanner } from "@/components/BulkBanner";
 import { CutoutQueueBanner } from "@/components/CutoutQueueBanner";
 import { OfflineBanner } from "@/components/OfflineBanner";
+import { EbayReconnectBanner } from "@/components/EbayReconnect";
 import { TokensDialog } from "@/components/TokensDialog";
 import { AiConsentDialog } from "@/components/AiConsentDialog";
 import { Dashboard } from "@/views/Dashboard";
@@ -162,6 +163,10 @@ function Main() {
             first under the app bar and in the page's flow, so it covers
             nothing (see the component for what it may and may not say). */}
         <OfflineBanner />
+        {/* eBay is retiring the connection the app lists through: a seller
+            connected before its replacement's permissions were asked for
+            reconnects once. Not over an open listing. */}
+        {!editing && <EbayReconnectBanner />}
         <CutoutQueueBanner />
         {activeBulk && view !== "new" && (
           <BulkBanner

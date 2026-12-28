@@ -74,6 +74,10 @@ const NO_EBAY = {
   oauth_missing: [], messaging_enabled: false,
   foreign_listings: 0,
   unowned_listings: 0,
+  // Connected before the newer eBay APIs' permissions were asked for, and
+  // asked to reconnect once, by eBay's date (components/EbayReconnect).
+  reconnect_needed: false,
+  reconnect_by: "",
 };
 // Background removal in the CLOUD (Photoroom, on the app's account):
 // `available` is the server having a key at all, `active` is this seller
@@ -866,6 +870,8 @@ export function AppProvider({ children }) {
         // one — see the banner in Settings.
         foreign_listings: s.foreign_listings || 0,
         unowned_listings: s.unowned_listings || 0,
+        reconnect_needed: !!s.reconnect_needed,
+        reconnect_by: s.reconnect_by || "",
       };
       setEbay(next);
       return next;

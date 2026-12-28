@@ -30,6 +30,16 @@ from . import deps
 router = APIRouter()
 
 
+def _reconnect_tally() -> Optional[dict]:
+    """Connected sellers and how many have the newer APIs' scopes (PB-13),
+    or None when it can't be read."""
+    tally = db.ebay_scope_tally(config.EBAY_LISTING_API_SCOPE_LIST)
+    if tally is None:
+        return None
+    return {**tally, "asking": config.EBAY_LISTING_API_SCOPES,
+            "by": config.EBAY_TRADING_ENDS}
+
+
 def _cutout_usage() -> Optional[dict]:
     """This month's cutouts per engine and the Photoroom spend, or None."""
     try:
@@ -135,6 +145,10 @@ def _diagnostics() -> dict:
         # are switched on, how many each API made, and what the Listing API
         # said each time Trading was asked instead. Item ids and codes only.
         "listing_api_writes": listing_api_route.health(),
+        # And who can use them: connected sellers, and how many of them
+        # connected asking for the newer APIs' scopes. The rest are asked to
+        # reconnect once the scopes are switched on. Counts only.
+        "ebay_reconnect": _reconnect_tally(),
         "tokens_enabled": config.tokens_enabled(),
         "tokens_missing": config.tokens_missing(),
         "stripe_live_mode": config.stripe_live_mode(),

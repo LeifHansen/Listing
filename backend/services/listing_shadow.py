@@ -117,6 +117,18 @@ def note_token(token: str, granted_scopes: Any) -> None:
             _SCOPES_BY_TOKEN.popitem(last=False)
 
 
+def needs_reconnect(granted_scopes: Any) -> bool:
+    """Whether a connection should be asked to reconnect eBay: the connect
+    flow now asks for the newer APIs' scopes (EBAY_LISTING_API_SCOPES) and
+    this connection was made without one of them. `granted_scopes` is
+    ebay_accounts.granted_scopes. False while the flag is off, when a
+    reconnect would ask eBay for nothing new."""
+    if not config.EBAY_LISTING_API_SCOPES:
+        return False
+    have = frozenset(str(s) for s in granted_scopes or () if s)
+    return not frozenset(config.EBAY_LISTING_API_SCOPE_LIST) <= have
+
+
 def _can(read: str, token: str) -> bool:
     return granted(token, _SCOPES[read])
 

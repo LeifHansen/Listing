@@ -1,5 +1,6 @@
 import { AlertTriangle, CheckCircle2, ChevronRight, Circle, Coins, Link2 } from "lucide-react";
 import { startConnect } from "@/lib/api";
+import { reconnectDate, reconnectNeeded } from "@/lib/ebayReconnect";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/store";
 import { Button } from "@/components/ui/Button";
@@ -11,6 +12,11 @@ import { useToast } from "@/components/ui/Toaster";
  *  called "not connected" on the strength of the empty state the app starts
  *  with. */
 export function ebayStatus(ebay, check = "ok") {
+  if (reconnectNeeded(ebay)) {
+    const by = reconnectDate(ebay.reconnect_by);
+    return { tone: "warn", words: `${ebay.username ? `Connected as ${ebay.username}. ` : ""}`
+      + `Reconnect${by ? ` before ${by}` : ""} to keep listing.` };
+  }
   if (ebay?.connected) {
     return ebay.username
       ? { tone: "ok", words: `Connected as ${ebay.username}` }

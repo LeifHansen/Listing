@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toaster";
 import { useSettings } from "./context";
 import { ForeignListingsNotice } from "./ForeignListingsNotice";
+import { EbayReconnectNotice } from "@/components/EbayReconnect";
 import { ConnectUnavailable } from "./ConnectUnavailable";
 
 const SELLER_HUB = "https://www.ebay.com/sh/ovw";
@@ -157,6 +158,7 @@ export function EbayAccountSection() {
         ]} />
       </div>
 
+      <EbayReconnectNotice />
       <ForeignListingsNotice />
 
       {overviewLoading && !o ? (
