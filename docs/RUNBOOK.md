@@ -382,6 +382,16 @@ told to check again instead of publishing a second time. A rising `held`
 means the Listing API's search is failing; nothing is sent twice because
 of it.
 
+`ebay_reconnect` counts connected sellers (`connected`) and how many of
+them connected asking for every one of the newer APIs' scopes
+(`with_scopes`), with `asking` (whether the connect flow asks for them now,
+`EBAY_LISTING_API_SCOPES`) and `by`, the day eBay switches Trading off. It
+is null when the database can't be read. Once `asking` is true, every
+connected seller without the scopes sees a banner asking them to reconnect
+once ("Not now" puts it off for a week on that device), and Settings asks
+too. `with_scopes` rises as they do. The newer APIs are only used for those
+sellers; the rest stay on Trading until June 30, 2027.
+
 To turn a write on: the `listing` read must already be in shadow, with
 `same` rising and `different` and `failed` near zero. It asks the Listing
 API for each listing by the item id the app stores, so agreement shows the
@@ -616,7 +626,7 @@ All of them are optional. Left unset, the defaults below apply.
 | `DB_POOLED` | from the host name | set 1 for a pooler whose host name lacks `-pooler` |
 | `SHUTDOWN_GRACE_S` | 10 | waiting for drafting items at a stop |
 | `UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN` | 3 (whole seconds) | open requests at a stop |
-| `EBAY_LISTING_API_SCOPES` | off | the connect flow asking eBay for the Listing API's scopes; on only once the keysets carry them |
+| `EBAY_LISTING_API_SCOPES` | off | the connect flow asking eBay for the Listing API's scopes; on only once the keysets carry them. Turning it on also asks every connected seller to reconnect once (a banner and Settings) |
 | `EBAY_LISTING_API_SHADOW` | none | which reads ask the Listing API too, in shadow: `all`, or names; add `check` for the pre-publish check |
 | `EBAY_LISTING_API_SHADOW_PER_MINUTE` | 30 | shadow calls a minute, reads and check together |
 | `EBAY_LISTING_API_WRITES` | none | which writes the Listing API makes instead of Trading: `end`, `edit`, `publish` (no `all`); for reconnected sellers only, falling back to Trading |
