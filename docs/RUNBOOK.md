@@ -360,7 +360,11 @@ counts per read and for the pre-publish check, the latest difference,
 - `listing_api`: made by the Listing API.
 - `fallback`: the Listing API didn't make it (refused, never sent, eBay
   unreachable, asked to wait, token refused) and Trading did. The goal is
-  none for two weeks; then the Trading code can go.
+  none for two weeks; then the Trading code can go. An imported listing
+  whose photos are on two hosts normally has them sent from the app
+  instead; when one of them can't be found on the disk, in R2 or on eBay,
+  the log says "couldn't all be gathered here" and the write is a
+  fallback.
 - `both_failed`: neither made it. Usually a seller's mistake eBay refuses
   either way.
 - `unknown`: sent to the Listing API and the answer was lost. Not sent
