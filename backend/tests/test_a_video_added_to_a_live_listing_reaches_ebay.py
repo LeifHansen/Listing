@@ -73,6 +73,12 @@ def shop(monkeypatch, tmp_path):
     monkeypatch.setattr(db, "get_listing", get_listing)
     monkeypatch.setattr(db, "upsert_listing", upsert)
     monkeypatch.setattr(db, "mutate_listing_data", mutate)
+    # The publish-attempt ledger (services/publish_attempts) has no table in
+    # this fake: no attempt is open and none is written, as with no database.
+    # The ledger has tests of its own.
+    monkeypatch.setattr(db, "open_publish_attempt", lambda *a, **k: None)
+    monkeypatch.setattr(db, "begin_publish_attempt", lambda *a, **k: None)
+    monkeypatch.setattr(db, "get_publish_attempt", lambda *a, **k: None)
     monkeypatch.setattr(main.deps, "assert_session_owner", lambda *a, **k: None)
     monkeypatch.setattr(main.deps, "uid", lambda *a, **k: "u1")
     # The upload's follow-up runs at once, so a test reads its result.
