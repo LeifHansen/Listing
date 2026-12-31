@@ -67,7 +67,7 @@ from .services import (barcodes, beanie, bg_removal, bulk_actions, claude_ai,
                        owed_refunds, preflight, pricing,
                        recommender, sale_events, store_category, sync_guard,
                        sync_merge,
-                       taxonomy, tokens)
+                       taxonomy, tokens, video_convert)
 from .services.experts.art import presentation as art_presentation
 from .services import reference_fetch
 from .services.experts import registry as experts
@@ -104,6 +104,8 @@ async def _lifespan(_app: FastAPI):
     """
     _warm_models()
     _adopt_job_mirrors()
+    # A .mov an earlier process was still converting when it stopped.
+    deps.in_background(_resume_video_conversions, what="video conversions")
     # Erasures an earlier process promised and did not finish. Started here
     # rather than run inline: a backlog is a pass over object storage, and it
     # must not hold up serving. It is a thread rather than a durable worker
@@ -8596,10 +8598,11 @@ def delete_image(payload: dict, request: Request) -> dict:
 # eBay allows ONE video per listing (models.MAX_VIDEOS), 150MB, MP4. The whole
 # feature is: put the file somewhere durable, hand it to eBay's Media API, and
 # say what eBay made of it. There is no editing — no trimming, no thumbnail
-# picking, no re-encode — and that is deliberate rather than unfinished: eBay
-# re-encodes what it is given into its own renditions, so a pass here would
-# cost the seller quality and the server minutes to produce something eBay
-# throws away.
+# picking, no re-encode of an MP4 — and that is deliberate rather than
+# unfinished: eBay re-encodes what it is given into its own renditions, so a
+# pass here would cost the seller quality and the server minutes to produce
+# something eBay throws away. A .mov is the one exception, because the Media API
+# is documented for MP4 alone: it becomes one first (_convert_video).
 #
 # The upload does NOT wait for eBay. The bytes land on disk, the listing gains
 # the video, and the request returns; the push to eBay's Media API and the R2
@@ -8619,6 +8622,11 @@ _VIDEO_CHUNK = 1024 * 1024
 # photo pipeline down with it. Checked before a byte is written, and again by
 # the write itself (ENOSPC is still handled below — a check is not a lock).
 _VIDEO_DISK_HEADROOM = 200 * 1024 * 1024
+# How many times one .mov is attempted. An attempt only repeats when the
+# process stopped in the middle: twice is a couple of deploys, a third is more
+# likely the conversion being what stops it.
+_VIDEO_CONVERT_TRIES = 3
+_PROCESS_STARTED = time.time()
 
 
 def _ebay_creds(uid: Optional[str]) -> Optional[dict]:
@@ -8720,7 +8728,8 @@ def _video_key(v: dict) -> str:
 
 
 def _stamp_video_state(session_id: str, rec: Optional[dict],
-                       videos: list[dict], user_id: Optional[str]) -> None:
+                       videos: list[dict], user_id: Optional[str],
+                       keys: tuple[str, ...] = _VIDEO_EBAY_KEYS) -> None:
     """Record what eBay said about the videos onto the list as it is NOW.
 
     For the background writers -- the upload worker and the status poll --
@@ -8739,7 +8748,7 @@ def _stamp_video_state(session_id: str, rec: Optional[dict],
             v = dict(v)
             src = by_key.get(_video_key(v))
             if src is not None:
-                v.update({k: src[k] for k in _VIDEO_EBAY_KEYS if k in src})
+                v.update({k: src[k] for k in keys if k in src})
             out.append(v)
         data["videos"] = out
         return data
@@ -8776,7 +8785,17 @@ _VIDEO_STATUS_NOTES = {
         "eBay wouldn't accept this video. Remove it and add a different one."),
     ebay_video.STATUS_FAILED: (
         "eBay couldn't process this video. Remove it and add a different one."),
+    ebay_video.STATUS_CONVERTING: (
+        "Converting this .mov for eBay. It can take a few minutes, and you can "
+        "keep working."),
+    ebay_video.STATUS_UNCONVERTED: (
+        "This .mov couldn't be converted for eBay. Remove it and add it again, "
+        "or export it as .mp4 (H.264)."),
 }
+# Those of them that hold whether or not the listing needs an update: there is
+# nothing in one of these states for an update to send.
+_VIDEO_NOT_SENDABLE = ebay_video.NO_MP4_STATUSES | {
+    ebay_video.STATUS_BLOCKED, ebay_video.STATUS_FAILED}
 # What replaces the sentence above while the listing is live and has not been
 # told about the video. eBay's status is about the FILE -- LIVE means eBay
 # approved it -- so "On eBay." was shown for a video no buyer could see.
@@ -8795,16 +8814,16 @@ def _video_payload(session_id: str, videos: list[dict],
     through as eBay's, with a sentence beside it — the editor shows the
     sentence and nothing has to keep a second copy of the vocabulary.
 
-    `waiting` is _video_waiting's answer. A video eBay refused keeps its own
-    sentence either way: pressing Update would not put that one up."""
+    `waiting` is _video_waiting's answer. A video eBay refused, or one still
+    being converted, keeps its own sentence either way: pressing Update would
+    not put that one up."""
     out = []
     for v in videos:
         status = str(v.get("status") or "").strip().upper()
         name = v.get("file") or ""
         note = _VIDEO_STATUS_NOTES.get(
             status, _VIDEO_STATUS_NOTES[ebay_video.STATUS_PROCESSING])
-        if waiting and status not in (ebay_video.STATUS_BLOCKED,
-                                      ebay_video.STATUS_FAILED):
+        if waiting and status not in _VIDEO_NOT_SENDABLE:
             note = _VIDEO_NEEDS_UPDATE
         out.append({
             "file": name,
@@ -8814,9 +8833,11 @@ def _video_payload(session_id: str, videos: list[dict],
             "message": v.get("message") or "",
             "note": note,
             # Where the editor plays it from. Empty for a video imported from
-            # eBay, whose bytes this app never held.
+            # eBay, whose bytes this app never held, and for a .mov with no
+            # MP4 yet.
             "url": (f"/media/{quote(session_id)}/video/{quote(name)}"
-                    if name else ""),
+                    if name and status not in ebay_video.NO_MP4_STATUSES
+                    else ""),
         })
     return out
 
@@ -8853,6 +8874,94 @@ def _run_video_upload(session_id: str, name: str, uid: Optional[str]) -> None:
         log.warning("video: couldn't record eBay's id for %s: %s", session_id, exc)
 
 
+def _video_entry(data: Optional[dict], name: str) -> dict:
+    """The entry for one video file on a listing, or {} when it isn't there."""
+    return next((v for v in (data or {}).get("videos") or []
+                 if (v.get("file") or "") == name), {})
+
+
+_converting: set[tuple[str, str]] = set()
+_converting_lock = threading.Lock()
+
+
+def _convert_video(session_id: str, name: str, uid: Optional[str]) -> None:
+    """Turn the .mov behind a video entry into its MP4, then send it on its way
+    as an MP4 upload is. Runs off the request, and always ends with the entry
+    saying what happened.
+
+    Safe to call again for one already under way or already done, which is what
+    lets the status poll and the next boot both pick up a conversion that lost
+    its process.
+    """
+    key = (session_id, name)
+    with _converting_lock:
+        if key in _converting:
+            return
+        _converting.add(key)
+    try:
+        source = storage.video_source_path(session_id, name)
+        # Read inside the claim above, so whoever held it before has finished
+        # writing: an entry that is past CONVERTING may have eBay's id by now,
+        # and starting over would wipe it and send the video twice.
+        rec, data = _listing_record_for(session_id)
+        if _video_entry(data, name).get("status") != ebay_video.STATUS_CONVERTING:
+            storage.drop_video_source(source)
+            return
+        uid = uid or (rec or {}).get("user_id")
+        dest = storage.video_path(session_id) / name
+        state = {"file": name, "ebay_video_id": "", "status": "", "message": ""}
+        try:
+            # dest exists only when complete, so finding it means an earlier
+            # run got that far and only its bookkeeping is missing.
+            if not dest.is_file():
+                if source.is_file():
+                    if storage.count_video_try(source) > _VIDEO_CONVERT_TRIES:
+                        raise ebay_video.VideoError(
+                            "The conversion was interrupted too many times.")
+                    video_convert.convert(source, dest)
+                elif not listing_sync.video_file_for(session_id, name):
+                    raise ebay_video.VideoError(
+                        "That video file is no longer on the server.")
+            state["size"] = dest.stat().st_size
+        except (ebay_video.VideoError, OSError) as exc:
+            log.warning("video: session=%s %s not converted: %s",
+                        session_id, name, exc)
+            state["status"] = ebay_video.STATUS_UNCONVERTED
+            state["message"] = (str(exc) if isinstance(exc, ebay_video.VideoError)
+                                else "The server had a problem saving it.")
+        rec, data = _listing_record_for(session_id)
+        if data is not None:
+            # Its size too: it weighs something else as an MP4.
+            _stamp_video_state(session_id, rec, [state], uid,
+                               keys=(*_VIDEO_EBAY_KEYS, "size"))
+            _, data = _listing_record_for(session_id)
+        # Only now: until the entry says so, the .mov is what a retry needs.
+        storage.drop_video_source(source)
+        if not _video_entry(data, name):
+            dest.unlink(missing_ok=True)        # removed while it converted
+            return
+        if not state["status"]:
+            log.info("video: session=%s converted %s (%.1f MB)",
+                     session_id, name, state["size"] / 1e6)
+            _run_video_upload(session_id, name, uid)
+    finally:
+        with _converting_lock:
+            _converting.discard(key)
+
+
+def _resume_video_conversions() -> None:
+    """At boot: finish what a deploy or a restart interrupted. A .mov no listing
+    is waiting for (an upload that never completed) is dropped on the way."""
+    pattern = f"*/{storage.VIDEO_SOURCE_SUBDIR}/*.mov"
+    for source in sorted(config.SESSIONS_DIR.glob(pattern)):
+        try:
+            if source.stat().st_mtime >= _PROCESS_STARTED:
+                continue                # arriving right now, on this process
+            _convert_video(source.parent.parent.name, f"{source.stem}.mp4", None)
+        except Exception as exc:  # noqa: BLE001 - one must not cost the others
+            log.warning("video: couldn't resume %s: %s", source.name, exc)
+
+
 @app.post("/api/listings/{session_id}/video")
 async def add_listing_video(session_id: str, request: Request,
                             file: UploadFile = File(...)) -> dict:
@@ -8862,6 +8971,9 @@ async def add_listing_video(session_id: str, request: Request,
     150MB awaited into a bytes object, on a small box that is also running
     three bulk workers, is an OOM waiting for the day two sellers upload at
     once.
+
+    A .mov is taken too, and converted after this returns: until then its
+    entry says CONVERTING, under the name the MP4 will have.
     """
     await run_in_threadpool(deps.assert_session_owner, session_id, request)
     rec, data = await run_in_threadpool(_listing_record_for, session_id)
@@ -8872,28 +8984,39 @@ async def add_listing_video(session_id: str, request: Request,
         raise HTTPException(
             400, f"eBay allows {MAX_VIDEOS} video per listing. Remove the one "
                  "that's there to add a different one.")
+    suffix = Path(file.filename or "video.mp4").suffix.lower()
+    if suffix not in ebay_video.ACCEPTED_EXTENSIONS:
+        raise HTTPException(
+            400, "Only .mp4 and .mov video can be added. Export it as .mp4 "
+                 "(H.264) and try again.")
+    needed = _VIDEO_DISK_HEADROOM
+    if suffix == ".mov":
+        # Its MP4 is written while it is still there, and can weigh as much.
+        size = file.size or ebay_video.MAX_VIDEO_BYTES
+        needed = max(needed, needed - ebay_video.MAX_VIDEO_BYTES + 2 * size)
     # 0 from disk_free_bytes means "could not tell", not "nothing left" (see
     # storage.disk_free_bytes), so it is never read as a refusal.
     free = await run_in_threadpool(storage.disk_free_bytes)
-    if free and free < _VIDEO_DISK_HEADROOM:
+    if free and free < needed:
         # Try to make the room before refusing — the reclaim pass frees media
         # the bucket already holds, which is usually plenty.
         await run_in_threadpool(reclaim_space, True)
         free = await run_in_threadpool(storage.disk_free_bytes)
-        if free and free < _VIDEO_DISK_HEADROOM:
+        if free and free < needed:
             raise HTTPException(
                 507, "The server is low on storage — try adding the video "
                      "again shortly.")
 
-    suffix = Path(file.filename or "video.mp4").suffix.lower()
-    if suffix not in ebay_video.ACCEPTED_EXTENSIONS:
-        raise HTTPException(
-            400, "eBay only takes MP4 video. Export it as .mp4 (H.264) and "
-                 "try again.")
     # Minted here, never taken from the client: the name ends up in a public
     # /media URL and comes back as a path segment.
     name = f"video_{int(time.time())}.mp4"
-    dest = (await run_in_threadpool(storage.video_dir, session_id)) / name
+    # Where a .mov waits. Everything lands here first: what the file IS is only
+    # known from its bytes, and a .mov renamed to .mp4 is a .mov.
+    source = storage.video_source_path(session_id, name)
+    dest = source
+    await run_in_threadpool(storage.ensure_session, session_id)
+    await run_in_threadpool(
+        functools.partial(source.parent.mkdir, parents=True, exist_ok=True))
     written = 0
     try:
         with dest.open("wb") as out:
@@ -8924,13 +9047,23 @@ async def add_listing_video(session_id: str, request: Request,
     # now. eBay's own refusal for the same file arrives up to 48 hours later
     # with the seller long gone, which is the whole reason this is worth the
     # millisecond it costs.
-    refusal = await run_in_threadpool(ebay_video.check, dest)
+    convert = suffix == ".mov" or await run_in_threadpool(
+        ebay_video.is_quicktime, source)
+    if convert and not await run_in_threadpool(video_convert.ffmpeg):
+        refusal = ("This server can't convert .mov video. Export it as .mp4 "
+                   "(H.264) and try again.")
+    else:
+        refusal = await run_in_threadpool(
+            ebay_video.check_source if convert else ebay_video.check, source)
     if refusal:
-        await run_in_threadpool(dest.unlink, True)
+        await run_in_threadpool(source.unlink, True)
         raise HTTPException(400, refusal)
+    if not convert:
+        dest = (await run_in_threadpool(storage.video_dir, session_id)) / name
+        await run_in_threadpool(source.replace, dest)
 
-    entry = {"file": name, "size": written, "status": "", "message": "",
-             "ebay_video_id": ""}
+    entry = {"file": name, "size": written, "message": "", "ebay_video_id": "",
+             "status": ebay_video.STATUS_CONVERTING if convert else ""}
     uid = await run_in_threadpool(deps.uid, request)
     try:
         videos = await run_in_threadpool(
@@ -8941,8 +9074,12 @@ async def add_listing_video(session_id: str, request: Request,
         # listing first, then off the disk").
         await run_in_threadpool(dest.unlink, True)
         raise
-    deps.in_background(_run_video_upload, session_id, name, uid,
-                       what="video upload (R2 + eBay)")
+    if convert:
+        deps.in_background(_convert_video, session_id, name, uid,
+                           what="video conversion")
+    else:
+        deps.in_background(_run_video_upload, session_id, name, uid,
+                           what="video upload (R2 + eBay)")
     log.info("video: session=%s added %s (%.1f MB)", session_id, name, written / 1e6)
     # The save above marked `videos`, so on a live listing it is waiting.
     return {"ok": True, "videos": _video_payload(
@@ -8971,6 +9108,14 @@ def listing_video_status(session_id: str, request: Request) -> dict:
                                [v.model_dump() for v in listing.videos], uid)
         except Exception as exc:  # noqa: BLE001 - a poll must not fail on a write
             log.info("video: status not persisted for %s: %s", session_id, exc)
+    for v in listing.videos:
+        # Under way on this process, or left behind by one that stopped (or
+        # put back by a save that was slower than the conversion). Asking for
+        # it again starts the second and is nothing to the first.
+        if (v.status == ebay_video.STATUS_CONVERTING
+                and (session_id, v.file) not in _converting):
+            deps.in_background(_convert_video, session_id, v.file, uid,
+                               what="video conversion")
     return {"videos": _video_payload(
                 session_id, [v.model_dump() for v in listing.videos],
                 _video_waiting(rec, listing.dirty_fields)),
@@ -9002,6 +9147,7 @@ def delete_listing_video(session_id: str, name: str, request: Request) -> dict:
     remaining = [v for v in existing if (v.get("file") or "") != safe]
     if len(remaining) != len(existing):
         remaining = _save_listing_videos(session_id, rec, remaining, deps.uid(request))
+    storage.drop_video_source(storage.video_source_path(session_id, safe))
     path = storage.video_path(session_id) / safe
     if path.is_file():
         try:

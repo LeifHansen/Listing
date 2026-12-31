@@ -3,6 +3,11 @@ uvicorn[standard]==0.54.0
 python-multipart==0.0.33
 Pillow==13.0.0
 pillow-heif==1.8.1
+# ffmpeg, as a wheel: turns a seller's .mov into the MP4 eBay takes (see
+# backend/services/video_convert.py). The wheel rather than apt's package so the
+# tests run the same build production does. Untrusted video goes through it, so
+# keep it current.
+imageio-ffmpeg==0.8.2
 anthropic==2.6.0
 pydantic==2.14.3
 python-dotenv==1.2.4

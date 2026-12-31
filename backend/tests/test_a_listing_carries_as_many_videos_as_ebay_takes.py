@@ -498,11 +498,11 @@ def test_a_second_video_is_refused_rather_than_silently_dropped(api):
     assert str(MAX_VIDEOS) in res.text and "ebay allows" in res.text.lower()
 
 
-def test_a_file_that_is_not_mp4_never_reaches_the_disk(api, tmp_path):
+def test_a_file_that_is_not_a_video_we_take_never_reaches_the_disk(api):
     main, client, fake = api
     res = client.post("/api/listings/s1/video",
-                      files={"file": ("clip.mov", io.BytesIO(mp4_bytes()),
-                                      "video/quicktime")})
+                      files={"file": ("clip.webm", io.BytesIO(mp4_bytes()),
+                                      "video/webm")})
     assert res.status_code == 400
     assert "mp4" in res.text.lower()
     assert not fake.rows["s1"]["listing"].get("videos")
@@ -515,14 +515,17 @@ def _videos_on_disk(main, session_id: str) -> list[str]:
     return sorted(p.name for p in d.glob("*") if p.is_file()) if d.is_dir() else []
 
 
-def test_a_video_that_only_ebay_would_refuse_is_refused_here_and_removed(api):
-    """Named .mp4, actually QuickTime. Nothing is left behind on the volume:
-    a rejected upload that kept its 150MB would be worse than the upload."""
+def test_a_video_that_only_ebay_would_refuse_is_refused_here_and_removed(
+        api, tmp_path):
+    """Named .mp4, actually something else. Nothing is left behind on the
+    volume: a rejected upload that kept its 150MB would be worse than the
+    upload. (One that is really a .mov is converted instead; see
+    test_a_mov_becomes_an_mp4_ebay_takes.)"""
     main, client, fake = api
-    res = _upload(client, data=mp4_bytes(brand=b"qt  "))
+    res = _upload(client, data=mp4_bytes(brand=b"3gp4"))
     assert res.status_code == 400 and "mp4" in res.text.lower()
     assert not fake.rows["s1"]["listing"].get("videos")
-    assert _videos_on_disk(main, "s1") == []
+    assert not [p for p in (tmp_path / "sessions").rglob("*") if p.is_file()]
 
 
 def test_removing_a_video_takes_it_off_the_listing_and_the_disk(api):

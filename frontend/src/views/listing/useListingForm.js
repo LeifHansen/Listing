@@ -794,10 +794,10 @@ export function useListingForm() {
 
   // ---------- the listing's video ----------
   // eBay takes ONE video per listing, MP4, and this is the whole of the
-  // feature: pick the file, it goes up, eBay moderates it. No trimming, no
-  // thumbnail picking, no re-encode — eBay produces its own renditions from
-  // whatever it is given, so an editing pass here would cost the seller
-  // quality and the server minutes to make something eBay throws away.
+  // feature: pick the file, it goes up (a .mov is made an MP4 on the server
+  // first), eBay moderates it. No trimming, no thumbnail picking — eBay
+  // produces its own renditions from whatever it is given, so an editing pass
+  // here would cost the seller quality to make something eBay throws away.
   //
   // The video list is SERVER-OWNED in a way the photo list is not. Each entry
   // carries the id eBay minted and where eBay's moderation got to, and both
@@ -826,10 +826,16 @@ export function useListingForm() {
       // real video.
       const res = await api(`/api/listings/${sessionId}/video`,
         { method: "POST", body: fd, timeoutMs: UPLOAD_TIMEOUT_MS });
-      rememberVideos(res.videos || []);
+      const added = res.videos || [];
+      rememberVideos(added);
+      const converting = added.some((v) => v.status === "CONVERTING");
       toast(isLive
-        ? "Video added. Press Update Live Listing to put it on eBay."
-        : "Video added. It goes to eBay for review when you publish.",
+        ? (converting
+          ? "Video added. Once it's converted, press Update Live Listing to put it on eBay."
+          : "Video added. Press Update Live Listing to put it on eBay.")
+        : (converting
+          ? "Video added and converting. It goes to eBay for review when you publish."
+          : "Video added. It goes to eBay for review when you publish."),
         { kind: "success" });
       invalidateListings();
     } catch (e) {
@@ -891,14 +897,18 @@ export function useListingForm() {
   // for videos eBay has not finished with (listing_sync.refresh_video_status),
   // so a LIVE or BLOCKED video costs nothing but the one request that finds
   // out, and a tab left open on a settled listing stops asking entirely.
-  const videoPending = videos.some(
+  // A conversion is the exception: that one is ours, takes a minute or so, and
+  // the seller is waiting to see it, so it is asked about more often.
+  const videoConverting = videos.some((v) => v.status === "CONVERTING");
+  const videoPending = videoConverting || videos.some(
     (v) => !v.status || v.status === "PENDING_UPLOAD" || v.status === "PROCESSING");
   useEffect(() => {
     if (!sessionId || !videos.length || !videoPending || addingVideo) return undefined;
     let alive = true;
-    const id = setInterval(() => refreshVideos(() => alive), 20000);
+    const id = setInterval(() => refreshVideos(() => alive),
+      videoConverting ? 5000 : 20000);
     return () => { alive = false; clearInterval(id); };
-  }, [sessionId, videos.length, videoPending, addingVideo, refreshVideos]);
+  }, [sessionId, videos.length, videoPending, videoConverting, addingVideo, refreshVideos]);
 
   // ---------- pre-publish checklist ----------
   const runPreflight = useCallback(async () => {

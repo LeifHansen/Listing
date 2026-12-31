@@ -319,6 +319,9 @@ WHY_A_BLANK_IS_SAFE = {
         "0 means unknown, and the low-space guard is written to require knowing",
     "writable":
         "False refuses the write, which is the safe direction on a full volume",
+    "drop_video_source":
+        "promises nothing, and tells the caller nothing; a .mov left behind is "
+        "found and dropped by the next boot (main._resume_video_conversions)",
     "prune_originals":
         "reclaims space; the files it leaves are found by the next pass",
     "prune_history":

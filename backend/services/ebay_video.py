@@ -67,10 +67,11 @@ MAX_VIDEO_BYTES = 150 * 1024 * 1024
 # routinely 60.04 -- refusing those locally would be this app inventing a
 # limit eBay does not enforce.
 MAX_VIDEO_SECONDS = 62.0
-# The only container eBay takes: MP4 (MPEG-4 Part 10 / AVC). A .mov renamed
-# to .mp4 is the common way to fail this, which is why `probe` reads the
-# file's own brand rather than its extension.
-ACCEPTED_EXTENSIONS = (".mp4",)
+# What the Media API is documented to take: MP4 (MPEG-4 Part 10 / AVC). A
+# .mov is accepted here and converted first (services/video_convert). One
+# renamed to .mp4 is common, which is why `probe` reads the file's own brand
+# rather than its extension.
+ACCEPTED_EXTENSIONS = (".mp4", ".mov")
 
 
 class VideoError(ValueError):
@@ -169,13 +170,15 @@ def _mvhd_duration(fh, end: int) -> Optional[float]:
 def probe(path: Path) -> dict:
     """What can be learned about a video file without asking eBay.
 
-    {"size": bytes, "mp4": bool, "brand": str, "seconds": float|None}. Nothing
+    {"size": bytes, "mp4": bool, "brand": str, "seconds": float|None,
+    "movie": bool (it has the index a player needs)}. Nothing
     here raises: a file this cannot parse is reported as unparsed and left to
     eBay, because a local reader refusing a video eBay would have accepted is
     the worse error of the two. `check` below is what turns this into a
     refusal, and only over what it positively knows.
     """
-    out = {"size": 0, "mp4": False, "brand": "", "seconds": None}
+    out = {"size": 0, "mp4": False, "brand": "", "seconds": None,
+           "movie": False}
     try:
         out["size"] = path.stat().st_size
         with path.open("rb") as fh:
@@ -193,10 +196,37 @@ def probe(path: Path) -> dict:
                 compatible |= {extra[i:i + 4] for i in range(4, len(extra), 4)}
                 out["mp4"] = bool(compatible & _MP4_BRANDS)
                 break
+            out["movie"] = any(kind == b"moov" for kind, _, _ in _boxes(fh, end))
             out["seconds"] = _mvhd_duration(fh, end)
     except Exception as exc:  # noqa: BLE001 - a probe must never fail a request
         log.info("video: couldn't read %s (%s)", path.name, exc)
     return out
+
+
+def _too_long(seconds: Optional[float]) -> Optional[str]:
+    if seconds is None or seconds <= MAX_VIDEO_SECONDS:
+        return None
+    return (f"That video is {seconds:.0f} seconds long — eBay's limit is "
+            "one minute. Trim it and try again.")
+
+
+def is_quicktime(path: Path) -> bool:
+    """A .mov by its own account, whatever it has been renamed to."""
+    facts = probe(path)
+    return facts["brand"] == "qt" and not facts["mp4"]
+
+
+def check_source(path: Path) -> Optional[str]:
+    """`check`, for a .mov about to be converted: what is worth refusing while
+    the seller is still there. The rest is asked of the MP4 it becomes."""
+    facts = probe(path)
+    if not facts["size"]:
+        return "That video file is empty."
+    # QuickTime writes this last, so a file cut short in copying has none.
+    if not facts["movie"]:
+        return ("That .mov couldn't be read — it may be incomplete. Copy it "
+                "off your phone or computer again and try once more.")
+    return _too_long(facts["seconds"])
 
 
 def check(path: Path) -> Optional[str]:
@@ -219,11 +249,7 @@ def check(path: Path) -> Optional[str]:
         named = f" (this one is “{facts['brand']}”)" if facts["brand"] else ""
         return ("eBay only takes MP4 video" + named + ". Export it as .mp4 "
                 "(H.264) and try again.")
-    seconds = facts["seconds"]
-    if seconds is not None and seconds > MAX_VIDEO_SECONDS:
-        return (f"That video is {seconds:.0f} seconds long — eBay's limit is "
-                "one minute. Trim it and try again.")
-    return None
+    return _too_long(facts["seconds"])
 
 
 # --- talking to eBay ---------------------------------------------------------
@@ -380,6 +406,11 @@ STATUS_LIVE = "LIVE"
 STATUS_BLOCKED = "BLOCKED"
 STATUS_FAILED = "PROCESSING_FAILED"
 TERMINAL_STATUSES = frozenset({STATUS_LIVE, STATUS_BLOCKED, STATUS_FAILED})
+# Two of OURS, for a .mov on its way to being an MP4. eBay never sends these
+# and is never sent a video in either: there is no MP4 yet to send.
+STATUS_CONVERTING = "CONVERTING"
+STATUS_UNCONVERTED = "CONVERT_FAILED"
+NO_MP4_STATUSES = frozenset({STATUS_CONVERTING, STATUS_UNCONVERTED})
 # The statuses a listing may carry the video's id under. eBay attaches a
 # video that is still PROCESSING and shows it once moderation clears — which
 # is the documented behaviour and the reason a publish never waits. Only the
