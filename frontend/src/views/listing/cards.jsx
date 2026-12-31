@@ -286,6 +286,10 @@ function videoSize(bytes) {
     : `${Math.max(1, Math.round(bytes / 1e3))} KB`;
 }
 
+// What the tile says for a .mov the server has no MP4 of. The two statuses are
+// ours, not eBay's (backend/services/ebay_video.py).
+const NO_MP4 = { CONVERTING: "Converting…", CONVERT_FAILED: "Couldn’t convert" };
+
 // The tile: a dashed "Add video" at the end of the photo grid until there
 // is one, then the video itself in the same square. eBay allows one video
 // (MAX_VIDEOS), so with a video there the tile offers no picker at all --
@@ -303,8 +307,7 @@ function VideoTile({ w }) {
     const usable = files.filter(isVideoFile);
     if (!usable.length) {
       if (files.length) {
-        toast("eBay only takes MP4 video. Export it as .mp4 (H.264) and try "
-          + "again.", { kind: "warning" });
+        toast("Only .mp4 and .mov video can be added.", { kind: "warning" });
       }
       return;
     }
@@ -350,7 +353,17 @@ function VideoTile({ w }) {
         data-video-tile
         className="relative rounded-tile overflow-hidden bg-bg-sunken aspect-square grid place-items-center"
       >
-        {v.url ? (
+        {NO_MP4[v.status] ? (
+          // A .mov with no MP4 yet, or one that couldn't be made: nothing to
+          // play, and the caption below says which and what to do.
+          // Clear of the "Video" badge, and narrow: the tile can be 74px wide.
+          <span className="px-1 pt-5 text-center text-[11px] text-ink-secondary" role="status">
+            {v.status === "CONVERTING"
+              ? <Loader2 size={20} className="mx-auto mb-1 animate-spin" aria-hidden />
+              : <VideoIcon size={20} className="mx-auto mb-1" aria-hidden />}
+            {NO_MP4[v.status]}
+          </span>
+        ) : v.url ? (
           // Plain <video controls>: the browser's own player, the seller's
           // own file. Nothing here uploads on play, and nothing re-encodes.
           <video
@@ -380,7 +393,7 @@ function VideoTile({ w }) {
       onDragOver={(e) => { if (hasFiles(e)) { e.preventDefault(); e.stopPropagation(); } }}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
-      title={`Optional. eBay allows ${MAX_VIDEOS} video per listing — MP4, up to a minute, 150MB. eBay reviews it, so it appears on the listing within 48 hours rather than straight away.`}
+      title={`Optional. eBay allows ${MAX_VIDEOS} video per listing — MP4 or MOV, up to a minute, 150MB. eBay reviews it, so it appears on the listing within 48 hours rather than straight away.`}
       className={cn(
         "relative rounded-tile border-2 border-dashed border-line bg-bg-sunken/40 aspect-square",
         "grid place-items-center cursor-pointer text-ink-secondary transition-colors duration-150",

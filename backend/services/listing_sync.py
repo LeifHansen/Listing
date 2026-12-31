@@ -1645,6 +1645,8 @@ def push_videos(token: str, session_id: str, listing: Listing) -> bool:
     for video in (listing.videos or []):
         if video.ebay_video_id or not video.file:
             continue
+        if video.status in ebay_video.NO_MP4_STATUSES:
+            continue        # still a .mov; the conversion sends it when done
         path = video_file_for(session_id, video.file)
         if not path:
             log.warning("video: %s is on neither disk nor R2 (session=%s)",
