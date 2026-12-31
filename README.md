@@ -2012,6 +2012,12 @@ OAuth token — no extra credentials:
   rest of the update goes without them, the seller is told eBay's reason, and
   the photos stay queued
   (`test_a_photo_changed_on_a_live_listing_reaches_ebay.py`).
+- **When an edit is settled.** `dirty_fields` lists what eBay has not been told
+  yet. A publish or relist sends the whole listing, so it clears the list;
+  otherwise the first price change would send the draft's title again, over one
+  since fixed in Seller Hub. When eBay answers that the item is already listed,
+  the app adopts that listing: nothing was sent, so the edits stay queued and
+  the seller is told (`test_publishing_a_draft_settles_its_edits.py`).
 
 Publishing goes through the Trading API for a reason: a listing created with
 the Sell **Inventory** API becomes "inventory-based", and eBay then refuses to

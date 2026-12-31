@@ -708,6 +708,16 @@ VIDEO_CONVERTING = (" The video is still being converted for eBay, so it "
                     "it's ready.")
 
 
+def _adopted_message(listing: Listing) -> str:
+    """eBay had already made this listing, so this publish sent nothing. What
+    the earlier one carried is not known here, so the edits stay marked, and
+    the seller is told rather than left to think they went."""
+    return ("This listing was already live on eBay — reusing it instead of "
+            "posting a duplicate."
+            + (" Your latest changes may not be on it yet. Press Update Live "
+               "Listing to send them." if listing.dirty_fields else ""))
+
+
 def _held_sentence(said: str, photos: bool = False) -> str:
     """The same, when eBay did answer: it refused the video (or the photos)
     alone, and why."""
@@ -1200,10 +1210,15 @@ class EbayProvider:
             # pending work, so they stay marked and go again on the next
             # revise, once eBay will have them.
             deferred = list(res.get("deferred") or ())
-            listing.clear_dirty()
+            # A relist that found the item already relisted sent nothing.
+            adopted = bool(res.get("already_listed"))
+            if adopted:
+                video, pushed_local = "", False
+            else:
+                listing.clear_dirty()
+                video = settle_video(listing)
             if unsent or deferred:
                 listing.mark_dirty(*unsent, *deferred)
-            video = settle_video(listing)
             if res.get("video_held"):
                 listing.mark_dirty("videos")
                 video = _held_sentence(str(res["video_held"]))
@@ -1241,7 +1256,7 @@ class EbayProvider:
                      session_id, res.get("listing_id"),
                      "local-updated" if pushed_local else "unchanged")
             listing_id = str(res.get("listing_id") or "")
-            message = revise_message(
+            message = _adopted_message(listing) if adopted else revise_message(
                 listing.conflicts, relist, remapped, unsent=unsent,
                 deferred=deferred,
                 deferred_why=str(res.get("deferred_why") or ""),
@@ -1373,13 +1388,15 @@ class EbayProvider:
             # one write that stops the next publish creating a second listing:
             # an id that never lands is indistinguishable from "never listed".
             _stamp_owner(listing, creds)
-            # A create carries the whole listing, video and photos included.
-            # One that adopted a listing already there sent nothing, so its
-            # video and photo edits are still waiting on a revise.
+            # A create carries the whole listing, so every edit the draft
+            # collected is on eBay now. Left marked, they rode along on the
+            # first price change, and put the draft's title back over one the
+            # seller had since fixed in Seller Hub. A create that adopted a
+            # listing already there sent nothing, so its edits still wait.
             video = ""
             if not res.get("already_listed"):
+                listing.clear_dirty()
                 video = settle_video(listing)
-                listing.clear_dirty(*ebay_trading.PHOTO_FIELDS)
             recorded = _record_published(session_id, listing.model_dump(),
                                          "published", ctx.uid)
             storage.save_listing(session_id, listing)
@@ -1388,8 +1405,7 @@ class EbayProvider:
                       **({} if recorded else {"record_warning": RECORD_WARNING}),
                       "message": ("Your listing is live on eBay." + video
                                   if not res.get("already_listed") else
-                                  "This listing was already live on eBay — "
-                                  "reusing it instead of posting a duplicate.")}
+                                  _adopted_message(listing))}
             auto_on, account_rate = auto_promote_settings(ctx.uid)
             if listing.promote or auto_on:
                 result["promote_status"] = promote(
