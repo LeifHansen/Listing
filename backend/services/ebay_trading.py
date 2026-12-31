@@ -216,6 +216,14 @@ _UNKNOWN_MESSAGE = (
     "We lost contact with eBay while sending this, so we can't tell whether "
     "it went through. Check your eBay listings before trying again.")
 
+# eBay answered a create with success and didn't say which listing it made.
+# An unknown outcome too, in its own words: nothing was lost on the way, but
+# what is live can't be told from the answer. Both clients say it.
+_UNNAMED_MESSAGE = (
+    "eBay took this listing but didn't say which listing it made, so we "
+    "can't tell yet what's live. Check your eBay listings before trying "
+    "again.")
+
 # What the seller is told when eBay refuses on a call limit, whichever layer
 # said so (an HTTP 429, or a call-limit error inside eBay's XML).
 _RATE_LIMITED_MESSAGE = (
@@ -1796,7 +1804,15 @@ def create_listing(token: str, listing: Listing, image_urls: list[str],
         raise
     item_id = _text(root, "ItemID")
     if not item_id:
-        raise TradingError("eBay accepted the listing but returned no item id.")
+        # eBay made a listing and didn't say which. Unknown, not refused: a
+        # refusal settles the publish attempt as failed and lets the seller
+        # publish a second listing; unknown has the ledger look for this one
+        # by its SKU before anything is sent again (services/publish_attempts),
+        # as the Listing API's create already did.
+        log.warning("trading: %s succeeded with no item id (key=%s)",
+                    call, idempotency_key or "(none)")
+        raise UnknownOutcome(_UNNAMED_MESSAGE, call=call,
+                             detail=f"{call} succeeded with no item id.")
     log.info("trading: %s ok item=%s", call, item_id)
     out = {"published": True, "listing_id": item_id,
            "view_url": f"https://www.ebay.com/itm/{item_id}"}

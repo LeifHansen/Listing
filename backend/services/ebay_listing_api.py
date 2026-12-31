@@ -775,7 +775,7 @@ def create_listing(token: str, listing: Listing, image_urls: list[str],
     if not item_id:
         # eBay made a listing and didn't say which. Unknown, not refused: a
         # refusal would let the seller publish it a second time.
-        raise UnknownOutcome(trading._UNKNOWN_MESSAGE, call="createListing",
+        raise UnknownOutcome(trading._UNNAMED_MESSAGE, call="createListing",
                              detail="createListing succeeded with no listing id.")
     log.info("listing api: createListing ok item=%s", item_id)
     out = {"published": True, "listing_id": item_id,

@@ -66,7 +66,7 @@ class _Ebay:
 
     def __init__(self):
         self.calls: list[tuple[str, str]] = []
-        self.add = "lost"          # "lost" | "ok" | "refused"
+        self.add = "lost"          # "lost" | "ok" | "refused" | "unnamed"
         self.lookup = "error"      # "error" | "absent" | "found"
         # The seller's active list, newest first, for an auction lookup:
         # (item_id, sku, started) rows; None and eBay can't be reached.
@@ -81,6 +81,11 @@ class _Ebay:
             if self.add == "refused":
                 raise ebay_trading.TradingError("Add a package weight.",
                                                 code="21916564")
+            if self.add == "unnamed":
+                # Success, and no word of which item it made.
+                return ET.fromstring(
+                    f"<{call}Response {_NS}><Ack>Success</Ack>"
+                    f"</{call}Response>")
             return ET.fromstring(
                 f"<{call}Response {_NS}><Ack>Success</Ack>"
                 f"<ItemID>{ITEM}</ItemID></{call}Response>")

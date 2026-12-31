@@ -64,7 +64,8 @@ GQL_WRITES = ("createListing", "updateListing", "endListing")
 
 class Market:
     """eBay through whichever API this run uses. `add` is what a create
-    gets ("ok", "lost", "refused", "duplicate", "duplicate-unnamed");
+    gets ("ok", "lost", "refused", "duplicate", "duplicate-unnamed", and
+    "unnamed": made, without saying which listing);
     `lookup` is what looking a create up by its SKU finds ("found",
     "absent", "error")."""
 
@@ -150,9 +151,11 @@ class Market:
                                 [_violation("LSTNG_SKU_IN_USE",
                                             "This SKU is already in use.",
                                             info=info)]))
+        listing = {"listingId": ITEM, "sku": given.get("sku")}
+        if self._add == "unnamed":
+            del listing["listingId"]
         return _ok({"createListing": {
-            "__typename": "CreateListingSuccess",
-            "listing": {"listingId": ITEM, "sku": given.get("sku")},
+            "__typename": "CreateListingSuccess", "listing": listing,
             "warnings": []}})
 
     def _search(self, variables: dict):
@@ -296,6 +299,45 @@ def test_a_lost_publish_eBay_made_is_found_at_once(market):
     assert body.get("published") is True
     assert _record(market)["listing"]["ebay_listing_id"] == ITEM
     assert market.creates() == 1
+
+
+# --- made, without eBay saying which listing --------------------------------------------
+#
+# eBay answered the create with success and no item id. That used to be a
+# refusal on Trading: the attempt was settled failed and the next publish
+# sent a second create. It is an unknown outcome on both APIs now.
+
+def test_a_publish_eBay_made_without_naming_it_is_not_sent_again(market):
+    market.add, market.lookup = "unnamed", "error"
+    body = _publish(market.trading).json()
+    assert body["outcome_unknown"] is True and body["state"] == "unknown"
+    assert body["message"] == ebay_trading._UNNAMED_MESSAGE
+    assert _ebay_state(market.trading)["attempt_state"] == "unknown"
+
+    again = _publish(market.trading).json()
+
+    assert again["outcome_unknown"] is True
+    assert market.creates() == 1, "a listing eBay made was sent a second time"
+
+
+def test_a_publish_eBay_made_without_naming_it_is_found_at_once(market):
+    market.add, market.lookup = "unnamed", "found"
+    body = _publish(market.trading).json()
+    assert body.get("published") is True
+    assert _record(market)["listing"]["ebay_listing_id"] == ITEM
+    assert market.creates() == 1
+
+
+def test_check_again_adopts_a_publish_eBay_made_without_naming_it(market):
+    market.add, market.lookup = "unnamed", "error"
+    _publish(market.trading)
+    market.lookup = "found"
+    writes = market.writes()
+
+    body = _check(market).json()
+
+    assert body["state"] == "confirmed" and body["listing_id"] == ITEM
+    assert market.writes() == writes, "a check sent something to eBay"
 
 
 # --- Check again -----------------------------------------------------------------------
