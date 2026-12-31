@@ -22,7 +22,7 @@ from .. import config, db, ebay_auth, storage
 from ..config import log
 from ..models import Listing
 from ..services import (ebay, ebay_account, ebay_messages, ebay_trading,
-                        image_import, listing_sync, preflight, promotions,
+                        ebay_video, image_import, listing_sync, preflight, promotions,
                         publish_guard, sync_merge, taxonomy)
 from ..services.background import run_in_background
 from ..services.cards import service as card_service
@@ -703,6 +703,9 @@ def refusal_key(issues: Optional[list]) -> str:
 # finds out from their own listing page.
 VIDEO_WAITING = (" The video didn't go over this time. It's saved here and "
                  "goes with your next update.")
+VIDEO_CONVERTING = (" The video is still being converted for eBay, so it "
+                    "isn't on the listing yet. Press Update Live Listing once "
+                    "it's ready.")
 
 
 def _held_sentence(said: str, photos: bool = False) -> str:
@@ -716,20 +719,23 @@ def _held_sentence(said: str, photos: bool = False) -> str:
             f"{kept} with your next update.")
 
 
-def settle_video(listing: Listing) -> bool:
-    """After eBay has taken this listing: is its video still to go?
+def settle_video(listing: Listing) -> str:
+    """After eBay has taken this listing: what to say about a video that is
+    still to go, or "" when there is none.
 
     A video with a file here and no eBay id was not in the request, because
     the upload to eBay failed or has not been possible. Its mark stays (or is
     put back), so the next revise carries it once push_videos lands it.
     Anything else is on the listing now, and the mark comes off.
     """
-    waiting = any(v.file and not v.ebay_video_id for v in listing.videos or [])
-    if waiting:
-        listing.mark_dirty("videos")
-    else:
+    waiting = [v for v in listing.videos or [] if v.file and not v.ebay_video_id]
+    if not waiting:
         listing.clear_dirty("videos")
-    return waiting
+        return ""
+    listing.mark_dirty("videos")
+    if any(v.status == ebay_video.STATUS_CONVERTING for v in waiting):
+        return VIDEO_CONVERTING
+    return VIDEO_WAITING
 
 
 def revise_message(conflicts: Optional[dict], relist: bool,
@@ -756,8 +762,8 @@ def revise_message(conflicts: Optional[dict], relist: bool,
     just fixed.
 
     `video` and `photos` are the sentences about a video or photos that did
-    not go over, if they didn't (VIDEO_WAITING, or _held_sentence with eBay's
-    reason).
+    not go over, if they didn't (from settle_video, or _held_sentence with
+    eBay's reason).
     """
     if relist:
         return ("Relisted! It's live on eBay as a fresh listing with a new "
@@ -1197,7 +1203,7 @@ class EbayProvider:
             listing.clear_dirty()
             if unsent or deferred:
                 listing.mark_dirty(*unsent, *deferred)
-            video = VIDEO_WAITING if settle_video(listing) else ""
+            video = settle_video(listing)
             if res.get("video_held"):
                 listing.mark_dirty("videos")
                 video = _held_sentence(str(res["video_held"]))
@@ -1370,9 +1376,9 @@ class EbayProvider:
             # A create carries the whole listing, video and photos included.
             # One that adopted a listing already there sent nothing, so its
             # video and photo edits are still waiting on a revise.
-            video_waiting = False
+            video = ""
             if not res.get("already_listed"):
-                video_waiting = settle_video(listing)
+                video = settle_video(listing)
                 listing.clear_dirty(*ebay_trading.PHOTO_FIELDS)
             recorded = _record_published(session_id, listing.model_dump(),
                                          "published", ctx.uid)
@@ -1380,8 +1386,7 @@ class EbayProvider:
             result = {"published": True, "mode": "live",
                       "listing_id": res["listing_id"],
                       **({} if recorded else {"record_warning": RECORD_WARNING}),
-                      "message": ("Your listing is live on eBay."
-                                  + (VIDEO_WAITING if video_waiting else "")
+                      "message": ("Your listing is live on eBay." + video
                                   if not res.get("already_listed") else
                                   "This listing was already live on eBay — "
                                   "reusing it instead of posting a duplicate.")}

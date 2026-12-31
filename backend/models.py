@@ -144,7 +144,8 @@ class ListingVideo(BaseModel):
     # connected eBay, or an upload that failed and will be retried).
     ebay_video_id: str = ""
     # eBay's own status word: PENDING_UPLOAD | PROCESSING | LIVE | BLOCKED |
-    # PROCESSING_FAILED, or "" before eBay has seen it.
+    # PROCESSING_FAILED, or "" before eBay has seen it. Before that, a .mov is
+    # CONVERTING or CONVERT_FAILED, which are this app's (services/ebay_video).
     status: str = ""
     # Why eBay blocked or failed it, in eBay's words. The seller has no other
     # way to learn this -- the refusal arrives days after they stopped looking.

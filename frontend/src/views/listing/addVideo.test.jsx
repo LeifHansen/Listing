@@ -273,23 +273,84 @@ describe("eBay's one-video limit", () => {
     expect(calls.some((c) => c.method === "POST")).toBe(false);
   });
 
-  it("only offers a picker that asks for MP4", async () => {
+  it("only offers a picker that asks for MP4 and MOV", async () => {
     vi.stubGlobal("fetch", vi.fn(() => ok({ videos: [] })));
     await mountEditor();
     const input = videoPicker();
     expect(input.getAttribute("accept")).toContain("video/mp4");
+    // What an iPhone and a Mac both make. Without it the picker greys out
+    // every video the seller has.
+    expect(input.getAttribute("accept")).toContain("video/quicktime");
+    expect(input.getAttribute("accept")).toContain(".mov");
     // Never `multiple`: eBay takes one, and a picker that let a seller select
     // four would be a promise the listing cannot keep.
     expect(input.hasAttribute("multiple")).toBe(false);
   });
 
-  it("knows an mp4 from everything else a picker can return", () => {
+  it("knows a video it can take from everything else a picker returns", () => {
     expect(isVideoFile(new File([""], "a.mp4", { type: "video/mp4" }))).toBe(true);
     // Phones and some desktops hand over an empty MIME type; the name is the
     // only thing left to go on.
     expect(isVideoFile(new File([""], "a.mp4", { type: "" }))).toBe(true);
-    expect(isVideoFile(new File([""], "a.mov", { type: "video/quicktime" }))).toBe(false);
+    expect(isVideoFile(new File([""], "a.mov", { type: "video/quicktime" }))).toBe(true);
+    expect(isVideoFile(new File([""], "IMG_0042.MOV", { type: "" }))).toBe(true);
+    expect(isVideoFile(new File([""], "a.webm", { type: "video/webm" }))).toBe(false);
     expect(isVideoFile(new File([""], "a.jpg", { type: "image/jpeg" }))).toBe(false);
+  });
+});
+
+
+describe("a .mov, which the server converts first", () => {
+  const CONVERTING = {
+    file: "video_1.mp4", status: "CONVERTING", url: "", on_ebay: false,
+    note: "Converting this .mov for eBay. It can take a few minutes, and you can keep working.",
+  };
+  const DONE = {
+    file: "video_1.mp4", status: "", on_ebay: false,
+    url: "/media/s1/video/video_1.mp4", note: "Saved. It goes to eBay when you publish.",
+  };
+
+  it("says it is converting, then shows the video, without a reload", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      let now = CONVERTING;
+      vi.stubGlobal("fetch", vi.fn(() => ok({ ok: true, videos: [now] })));
+      const get = await mountEditor();
+
+      await act(async () => {
+        await get().form.addVideo(new File(["x"], "a.mov", { type: "video/quicktime" }));
+      });
+
+      const tile = () => host.querySelector("[data-video-tile]");
+      expect(tile().textContent).toContain("Converting…");
+      expect(tile().textContent).not.toContain("hosted by eBay");
+      expect(tile().querySelector("video")).toBeNull();
+      expect(host.textContent).toContain("you can keep working");
+
+      now = DONE;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(tile().querySelector("video").getAttribute("src"))
+        .toBe("/media/s1/video/video_1.mp4");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says why when it couldn't be converted, and offers to remove it", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => ok({ videos: [] })));
+    await mountEditor({
+      videos: [{
+        file: "video_1.mp4", status: "CONVERT_FAILED", url: "",
+        message: "We couldn't convert that .mov.",
+        note: "This .mov couldn't be converted for eBay. Remove it and add it again.",
+      }],
+    });
+
+    expect(host.querySelector("[data-video-tile]").textContent).toContain("Couldn’t convert");
+    expect(host.textContent).toContain("Remove it and add it again");
+    const remove = [...host.querySelectorAll("button")]
+      .find((b) => b.textContent.includes("Remove video"));
+    expect(remove.disabled).toBe(false);
   });
 });
 

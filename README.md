@@ -1267,7 +1267,7 @@ the value or leave it. Typing over a value clears the mark on its own.
 | `POST` | `/api/cards/review` · `/confirm` · `/combine` | A batch's cards and what each still needs; confirm several at once; raw copies of one printing → one draft with a quantity (never slabs or serial-numbered cards) |
 | `POST` | `/api/refine` | Refine the draft from a prompt |
 | `POST` | `/api/save/{session_id}` | Persist manual edits |
-| `POST` | `/api/listings/{id}/video` | Attach the listing's video (multipart, one `.mp4`). Streamed to disk, checked against eBay's size/duration/container rules, then pushed to eBay's Media API behind the request. Refuses a second video — eBay allows one |
+| `POST` | `/api/listings/{id}/video` | Attach the listing's video (multipart, one `.mp4` or `.mov`). Streamed to disk, checked against eBay's size/duration/container rules, then pushed to eBay's Media API behind the request. Refuses a second video — eBay allows one |
 | `GET`  | `/api/listings/{id}/video` | The listing's video and where eBay's moderation got to, with a sentence for the seller. Asks eBay only about videos eBay has not finished with |
 | `DELETE` | `/api/listings/{id}/video/{name}` | Take the video off the listing, the volume and the bucket |
 | `POST` | `/api/category-suggestions` | Ranked eBay category IDs for a query (Taxonomy API) |
@@ -1836,10 +1836,11 @@ save closes the editor back onto the screen it was opened from; and
 ## Listing video
 
 A listing can carry a **video** — one of them, because that is what eBay
-allows. Upload only: pick an `.mp4`, it goes up, eBay reviews it. There is no
-trimming, no thumbnail picking and no re-encode, deliberately — eBay builds
-its own renditions (240p/360p/480p/720p) from whatever it is handed, so a pass
-here would cost the seller quality and produce something eBay throws away.
+allows. Upload only: pick an `.mp4` or a `.mov`, it goes up, eBay reviews it.
+There is no trimming, no thumbnail picking and no re-encode of an MP4,
+deliberately — eBay builds its own renditions (240p/360p/480p/720p) from
+whatever it is handed, so a pass here would cost the seller quality and produce
+something eBay throws away. A `.mov` is the exception, below.
 
 **A video is not a photo, and almost nothing about the photo pipeline
 applies.** Photos are *pulled*: the publish hands eBay a `<PictureURL>` and
@@ -1875,8 +1876,8 @@ Three consequences, and they are what the code is shaped around:
 - **A rejection lands days after the seller stopped looking.** So the three
   things a local read can be *sure* of are checked before the file is
   accepted: the size, the duration, and the container — read from the file's
-  own `ftyp` brand rather than its extension, because a `.mov` renamed to
-  `.mp4` is the usual way to fail eBay's format rule. Anything the reader
+  own `ftyp` brand rather than its extension, because a `.mov` is often just
+  renamed to `.mp4` (it is converted like any other). Anything the reader
   cannot parse is left to eBay: refusing a video eBay would have taken is the
   worse of the two errors.
 
@@ -1899,6 +1900,27 @@ eBay was connected, or an upload that failed — and **never fails the publish
 over it**: a listing with no video sells, a listing that will not publish is
 the seller's afternoon. The update says when the video did not go over, and
 the next one carries it.
+
+**A `.mov` is converted first** (`services/video_convert`), because the Media
+API is documented for MP4 holding H.264 and an iPhone records HEVC, usually in
+HDR. The upload returns at once with the video marked `CONVERTING` — our
+status, not eBay's — and a background job runs ffmpeg, which comes with the
+`imageio-ffmpeg` wheel:
+
+- One that already holds H.264 is copied across with its picture untouched, in
+  under a second. Anything else is re-encoded at up to 720p and 30fps, with HDR
+  mapped down to ordinary colour.
+- One at a time, at the lowest CPU priority, and first to be killed if memory
+  runs out. On our hardware budget that is what matters: a minute of 1080p HDR
+  is about 80 seconds of CPU and a minute of 4K about 150 (measured on a
+  development machine), out of a shared machine's burst allowance.
+- Nothing from the phone's metadata is kept. It includes where the video was
+  shot, and the MP4 is public. The `.mov` waits in `video_source/`, which is
+  never served or offloaded, and is deleted once the MP4 exists.
+- A deploy in the middle is picked up at the next boot, or when the listing is
+  opened, up to three times; after that the video says it couldn't be
+  converted. A listing published meanwhile goes up without the video, says so,
+  and needs an Update once it is ready.
 
 **On a listing that is already live, the video needs an Update.** Adding one
 uploads it to eBay, and eBay approves it there, attached to nothing: only a

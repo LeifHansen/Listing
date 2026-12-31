@@ -8,6 +8,7 @@ Each session gets a directory under data/sessions/<id>/ containing:
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import stat
@@ -164,6 +165,41 @@ def video_path(session_id: str) -> Path:
     as optimized_path is to optimized_dir: a GET must never be a disk write,
     and re-creating empty dirs for purged sessions undoes the orphan sweep."""
     return session_dir(session_id) / VIDEO_SUBDIR
+
+
+# A .mov the seller added, until the MP4 made from it exists. Beside video/ and
+# not in it, because everything in there is offloaded to the public bucket as
+# the listing's MP4 -- and a phone's .mov says where it was shot.
+VIDEO_SOURCE_SUBDIR = "video_source"
+
+
+def video_source_path(session_id: str, name: str) -> Path:
+    """Where the .mov behind the video called `name` waits. Creates nothing."""
+    return (session_dir(session_id) / VIDEO_SOURCE_SUBDIR
+            / f"{Path(safe_video_name(name)).stem}.mov")
+
+
+def count_video_try(source: Path) -> int:
+    """Count one more attempt at converting `source`, and say how many that
+    makes. Kept on disk, a byte an attempt and synced before going on, because
+    the attempts worth counting are the ones that took the machine down."""
+    with source.with_suffix(".tries").open("ab") as tally:
+        tally.write(b".")
+        tally.flush()
+        os.fsync(tally.fileno())
+        return tally.tell()
+
+
+def drop_video_source(source: Path) -> None:
+    """Remove a .mov and everything kept beside it. Never raises.
+
+    The .mov last: it is what the next boot looks for, so whatever could not be
+    removed this time is found again."""
+    for p in (source.with_suffix(".tries"), source.with_suffix(".part"), source):
+        try:
+            p.unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning(f"storage: couldn't remove {p.name}: {exc}")
 
 
 def history_dir(session_id: str) -> Path:
