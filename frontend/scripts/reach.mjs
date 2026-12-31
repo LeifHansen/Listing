@@ -187,7 +187,7 @@ try {
   await page.getByRole("button", { name: /^List/ })
     .filter({ visible: true }).first().click();
   await page.waitForTimeout(600);
-  await page.getByRole("button", { name: /Review & List/i }).first().click();
+  await page.getByRole("button", { name: /^Edit$/ }).first().click();
   await page.waitForTimeout(1200);
 
   await applyHomeIndicatorInset(inset);

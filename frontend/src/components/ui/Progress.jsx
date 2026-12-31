@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 // (bulk batches). The fill flows through the logo palette — coral → gold →
 // teal → cornflower — with a shine on its leading edge, and the percentage
 // rides the bar itself. Animation lives in tokens.css (.brand-progress-fill).
-export function BrandProgress({ value, caption, className }) {
+export function BrandProgress({ value, className }) {
   const pct = Math.max(0, Math.min(100, Math.round(value ?? 0)));
   // The fill IS the number, drawn: at 0 the track is empty. It used to floor
   // itself at 6% so the bar would "read alive" from the first paint, and the
@@ -43,11 +43,6 @@ export function BrandProgress({ value, caption, className }) {
           )}
         </div>
       </div>
-      {caption && (
-        <p className={cn("mt-2 text-[13px] text-ink-secondary tabular-nums text-center")}>
-          {caption}
-        </p>
-      )}
     </div>
   );
 }

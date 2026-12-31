@@ -271,6 +271,19 @@ export function AppProvider({ children }) {
     setLayout(mode);
     writeLocal("listings-layout", mode);
   }, []);
+  // The batch screen's own layout. Separate from the one above because it
+  // starts somewhere else: a batch is reviewed as lines, and each line turns
+  // into its draft where it stands (see BulkMode), so rows are the default
+  // there. A seller who prefers tiles picks them once, like anywhere else.
+  const [batchLayout, setBatch] = useState(() => {
+    try { return readLocal("batch-layout") === "grid" ? "grid" : "list"; }
+    catch (e) { return "list"; }
+  });
+  const setBatchLayout = useCallback((next) => {
+    const mode = next === "grid" ? "grid" : "list";
+    setBatch(mode);
+    writeLocal("batch-layout", mode);
+  }, []);
   // Where a listing lives — the second cut of the listings pipeline, beside
   // the lifecycle tab. Remembered like the tab is, per device.
   const [listingsMarket, setMarket] = useState(() => {
@@ -2158,7 +2171,7 @@ export function AppProvider({ children }) {
     dark, toggleDark,
     view, setView, listingsTab, setListingsTab, openListings, listingsJumpRef,
     settingsSection, openSettings, clearSettingsSection,
-    listingsLayout, setListingsLayout,
+    listingsLayout, setListingsLayout, batchLayout, setBatchLayout,
     listingsMarket, setListingsMarket, liveSelection, setLiveSelection,
     listingsSort, setListingsSort, manageSection, setManageSection,
     saleEvents, loadSaleEvents, adoptSaleEvents, saleByListing,
@@ -2195,7 +2208,7 @@ export function AppProvider({ children }) {
     dark, toggleDark, view, listingsTab, openListings, health, user, authOpen, authMode, openAuth,
     settingsSection, openSettings, clearSettingsSection,
     isSuperadmin,
-    listingsLayout, setListingsLayout,
+    listingsLayout, setListingsLayout, batchLayout, setBatchLayout,
     listingsMarket, setListingsMarket, liveSelection,
     listingsSort, setListingsSort, manageSection, setManageSection,
     saleEvents, loadSaleEvents, adoptSaleEvents, saleByListing,

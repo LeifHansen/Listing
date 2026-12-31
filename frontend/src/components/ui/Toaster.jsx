@@ -64,9 +64,11 @@ export function ToastProvider({ children }) {
           fixed nav lives there, and so does the editor's publish bar. A toast
           anchored there lands on top of both — so on small screens it comes
           down from the top instead, and only takes the bottom-right corner
-          from `sm` up, where there is room for it. */}
+          from `sm` up, where there is room for it. A screen that keeps its
+          main button in that corner (`data-action-bar`: the batch's Approve
+          and Publish all) has its toasts stack above the bar instead. */}
       {createPortal(
-        <div className="fixed z-[60] top-[max(1rem,env(safe-area-inset-top))] right-4 left-4 sm:top-auto sm:bottom-4 sm:left-auto sm:w-96 sm:pb-[env(safe-area-inset-bottom)] flex flex-col gap-2 pointer-events-none">
+        <div className="fixed z-[60] top-[max(1rem,env(safe-area-inset-top))] right-4 left-4 sm:top-auto sm:bottom-4 sm:in-[body:has([data-action-bar])]:bottom-44 md:in-[body:has([data-action-bar])]:bottom-28 sm:left-auto sm:w-96 sm:pb-[env(safe-area-inset-bottom)] flex flex-col gap-2 pointer-events-none">
           <AnimatePresence>
             {toasts.map((t) => {
               const [Icon, color] = ICONS[t.kind] || ICONS.info;

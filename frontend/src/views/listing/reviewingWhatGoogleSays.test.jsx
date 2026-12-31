@@ -41,6 +41,11 @@ let root;
 let host;
 
 /** The step as its callers use it: notes and prices held outside it. */
+/** What Approve and Continue sent: the notes and the prices, by slot. (The
+ *  lines go with them, for the screen to keep showing; that is not the
+ *  request.) */
+const answer = (onSubmit) => onSubmit.mock.calls.at(-1).slice(0, 2);
+
 function Harness({ items, google, googleEnabled = true, onSubmit, onAskGoogle,
                    onSplit }) {
   const [notes, setNotes] = useState({});
@@ -131,7 +136,7 @@ describe("one item", () => {
     expect(exactly("Retry")).toHaveLength(1);
 
     await click(buttons("Approve and Continue")[0]);
-    expect(onSubmit).toHaveBeenCalledWith({}, {});
+    expect(answer(onSubmit)).toEqual([{}, {}]);
   });
 
   it("waits for Google before it will continue", async () => {
@@ -155,7 +160,7 @@ describe("one item", () => {
 
     expect(host.textContent).toContain("Couldn't reach image search");
     await click(buttons("Approve and Continue")[0]);
-    expect(onSubmit).toHaveBeenCalledWith({}, {});
+    expect(answer(onSubmit)).toEqual([{}, {}]);
   });
 });
 
@@ -190,7 +195,7 @@ describe("Retry", () => {
     expect(host.textContent).toContain("Pyrex 403 (2.5 qt)");
     expect(host.textContent).toContain("You told the AI: it's the 403");
     await click(buttons("Approve and Continue")[0]);
-    expect(onSubmit).toHaveBeenCalledWith({ 0: "it's the 403" }, {});
+    expect(answer(onSubmit)).toEqual([{ 0: "it's the 403" }, {}]);
   });
 
   it("opens with what the seller said last time", async () => {
@@ -214,7 +219,7 @@ describe("Retry", () => {
     await tellTheAi(0, "men's L");
     await click(buttons("Approve and Continue")[0]);
 
-    expect(onSubmit).toHaveBeenCalledWith({ 0: "men's L" }, {});
+    expect(answer(onSubmit)).toEqual([{ 0: "men's L" }, {}]);
   });
 });
 
@@ -229,7 +234,7 @@ describe("the price on a line", () => {
     expect(host.textContent).toContain("Your price");
     await click(buttons("Approve and Continue")[0]);
 
-    expect(onSubmit).toHaveBeenCalledWith({}, { 1: 42.5 });
+    expect(answer(onSubmit)).toEqual([{}, { 1: 42.5 }]);
   });
 
   it("sends nothing for a price left as Google's, or typed back to it", async () => {
@@ -239,7 +244,7 @@ describe("the price on a line", () => {
     await typePrice(0, "54.99");
     await click(buttons("Approve and Continue")[0]);
 
-    expect(onSubmit).toHaveBeenCalledWith({}, {});
+    expect(answer(onSubmit)).toEqual([{}, {}]);
   });
 
   it("goes back to Google's price on Reset, or when emptied", async () => {
@@ -252,7 +257,7 @@ describe("the price on a line", () => {
 
     await typePrice(0, "");
     await click(buttons("Approve and Continue")[0]);
-    expect(onSubmit).toHaveBeenCalledWith({}, {});
+    expect(answer(onSubmit)).toEqual([{}, {}]);
   });
 
   it("holds Approve and Continue up while a price is not a number", async () => {
@@ -273,7 +278,7 @@ describe("the price on a line", () => {
     await typePrice(0, "$1,250");
     await click(buttons("Approve and Continue")[0]);
 
-    expect(onSubmit).toHaveBeenCalledWith({}, { 0: 1250 });
+    expect(answer(onSubmit)).toEqual([{}, { 0: 1250 }]);
   });
 });
 
@@ -315,7 +320,7 @@ describe("a batch", () => {
 
     await click(buttons("Approve and Continue")[0]);
 
-    expect(onSubmit).toHaveBeenCalledWith({}, {});
+    expect(answer(onSubmit)).toEqual([{}, {}]);
   });
 
   it("waits until Google has answered for every line", async () => {

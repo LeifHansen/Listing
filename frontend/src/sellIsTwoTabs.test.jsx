@@ -265,7 +265,7 @@ describe("a Drafts jump is a one-shot signal", () => {
     await act(async () => { store.startBulk("job-1"); });
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
-    expect(host.textContent).toContain("Bulk listing");
+    expect(host.textContent).toContain("Review & list");
     expect(host.textContent).not.toContain("List an item");
   });
 });
