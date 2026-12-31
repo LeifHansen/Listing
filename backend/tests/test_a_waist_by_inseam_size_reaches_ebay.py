@@ -241,3 +241,46 @@ def test_a_category_with_no_size_aspect_is_untouched():
     listing = _listing("W33 L34")
     assert taxonomy.fix_size_specifics(listing, [_aspect("Brand")]) == []
     assert _specifics(listing) == {"Size": "W33 L34"}
+
+
+# --- a tag with its length unread --------------------------------------------
+# "W32/L" is not a valid value for Size. Select a value from the available
+# options.
+
+@pytest.mark.parametrize("printed", [
+    "W32/L", "W32 L", "W32L", "w32/l", "W32", "W32/", "W32 L?", "W32/L--",
+    "32W/L", "32W L", "Waist 32", "Waist 32 Inseam",
+])
+@pytest.mark.parametrize("mode", ["SELECTION_ONLY", "FREE_TEXT"])
+def test_a_pair_missing_its_inseam_is_still_the_waist(monkeypatch, printed, mode):
+    aspects = [_aspect("Size", values=["L", "XL", "31", "32", "33"], mode=mode),
+               _aspect("Inseam", values=["30", "32"])]
+    monkeypatch.setattr(taxonomy, "item_aspects",
+                        lambda cid, marketplace_id=None: {"aspects": aspects})
+    listing = _listing(printed)
+    taxonomy.sanitize_specifics(listing)
+    assert _specifics(listing) == {"Size": "32"}
+
+
+def test_the_waist_goes_out_even_when_ebays_list_cannot_be_read():
+    listing = _listing("W32/L")
+    taxonomy.fix_size_without_ebays_list(listing)
+    assert _specifics(listing) == {"Size": "32"}
+
+
+@pytest.mark.parametrize("printed", ["W", "W/L", "W L"])
+def test_labels_with_no_numbers_are_not_a_size(jeans, printed):
+    listing = _listing(printed)
+    taxonomy.sanitize_specifics(listing)
+    assert _specifics(listing) == {}
+
+
+@pytest.mark.parametrize("value", ["L", "XL", "W8", "24W", "M6/W8", "10.5"])
+def test_other_sizes_are_not_read_as_a_waist(value):
+    free = _aspect("Size", values=["32"], mode="FREE_TEXT")
+    assert taxonomy.size_for_aspect(value, free) == (value, "")
+
+
+def test_a_category_that_lists_it_as_written_keeps_it():
+    size = _aspect("Size", values=["W31", "W32"])
+    assert taxonomy.size_for_aspect("W32", size) == ("W32", "")
