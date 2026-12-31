@@ -105,6 +105,9 @@ What changed, in short:
     second publish. Anything else, such as an edit made since, gets a new key.
   - An auction is found the same way, by a SKU it now carries, among the
     seller's newest active listings (PB-03).
+  - A create eBay answers with success but no item id is an unknown
+    outcome too, on both eBay clients: the listing is looked for before
+    anything is sent again (PB-14).
   - Not done: Etsy/Depop attempt ledgers and a server-side bulk publish
     (PB-04/06).
 - **AI consent.**
@@ -168,12 +171,12 @@ needs a real phone.
 
 | Gate | Result |
 |---|---|
-| Frontend unit and component tests (`npx vitest run`) | 344 files, 2,893 tests, all passed, with the reconnect prompt and `main` merged at `75abe35` |
+| Frontend unit and component tests (`npx vitest run`) | 344 files, 2,896 tests, all passed, with the reconnect prompt and `main` merged at `3b79960` |
 | ESLint (`npm run lint`) | clean |
 | Production build (`npm run build`) | built |
 | Script tests (`node --test scripts/*.test.mjs`) | 44 passed, 0 failed |
-| Backend tests, full dependencies (`pytest backend/tests`) | 6,777 passed, 0 skipped, in 4 workers, with end, edit and publish on the new client behind their switch, the reconnect prompt, photos sent from one host, and `main` merged in at `75abe35` (the last one-process run, before the shadow reads, was 6,493 of 6,493) |
-| Backend tests, CI lint-job dependencies | 3,584 passed, 358 skipped (those suites run in the smoke job, which fails on any skip) |
+| Backend tests, full dependencies (`pytest backend/tests`) | 6,796 passed, 0 skipped, in 4 workers, with end, edit and publish on the new client behind their switch, the reconnect prompt, photos sent from one host, a create answered without an item id treated as unknown (PB-14), and `main` merged in at `3b79960` (a video added to a live listing reaches eBay; its test's fake database now gives the publish-attempt ledger its no-database path) (the last one-process run, before the shadow reads, was 6,493 of 6,493) |
+| Backend tests, CI lint-job dependencies | 3,584 passed, 359 skipped (those suites run in the smoke job, which fails on any skip) |
 | Publish bar reach (`npm run reach`, the built app) | all checks clean, phone and desktop |
 | Picture cutouts under sensor grain (`test_a_painting_is_never_cut_into.py`, each room scene once per draw of grain) | Before the fixes: the two-pictures scene failed on 34 of 50 draws and the lamp-lit wall cut 1–3% off the frame in 15 of 450 runs; on 50 further draws, not looked at while fixing, 29 of 50 and 19 of 450. After: no failures in 9,700 runs (97 tests, both sets of 50 draws). The refusals, three of them new, never failed before or after. Test outcomes, not benchmarks. |
 | `ruff check backend` | clean |
@@ -843,6 +846,11 @@ settles it.
       switch on.
   - Not built: moving any read or the check over. The check moves once
     unknown 9 is settled and publish stops falling back to Trading.
+  - Not built: setting a video eBay refuses aside on an edit. Trading's
+    revise does that since `main`'s 3b79960 (the rest of the edit goes
+    without the video, which stays queued); the Listing API's update
+    doesn't yet, so such an edit falls back to Trading, which does. Needed
+    before the Trading code goes (step 8).
 - **Suggested dates.**
   - Spike and owner actions by January 31, 2027.
   - Reads switched by the end of March.
@@ -1129,6 +1137,7 @@ modified" names the main files; the commits have the full list.
 | OA-08 | P2 | Legal pages opened from the app link into the full web app (and its checkout) inside the in-app browser | Not fixed | Remaining: Add the native marker and hide onward links on the legal pages when it is present. | — |
 | PB-08 | P2 | Recovery lookup has two states and an adopted item is taken on trust | Partly fixed | Remaining: Check an adoptee's status (ended -> settle; active with dirty fields -> push_edit); three-state lookup in create_on_ebay; confirm the not-found code in the sandbox; tests. | ebay_trading.py, listing_sync.py, ebay_provider.py |
 | PB-10 | P2 | Relist has no server-side double-submit guard | Not fixed | Remaining: Return the existing unpublished clone of the source; test_a_second_relist_returns_the_same_draft. | — |
+| PB-14 | P2 | A Trading create eBay answered with success but no item id was filed as a refusal: the attempt was settled failed, so a later publish under a new key (after an edit) could put up a second listing | Fixed | It is an unknown outcome now, as the Listing API's create already treated the same answer: the ledger looks the listing up by its SKU before anything is sent again, adopts it when found, and Check again settles it. The seller is told eBay took the listing without saying which one it made. Contract tests on both clients (test_the_publish_contract_holds_on_both_apis.py: not sent again, found at once, adopted by Check again); on the old Trading code all three Trading runs fail. | backend/services/ebay_trading.py, backend/services/ebay_listing_api.py, backend/tests/test_the_publish_contract_holds_on_both_apis.py, backend/tests/test_a_publish_that_may_have_landed_is_checked_before_it_is_sent_again.py |
 | PS-12 | P2 | Desktop toolbar hides Redo and Compare behind an unmarked horizontal scroll | Fixed | [studio] No tool hides behind an unmarked horizontal scroll: the desktop toolbar wraps, and phones use the labelled rail. | ImageEditor.jsx |
 | PS-13 | P2 | Nothing prompts the seller to check an automatic cutout: no mark on cut photos, no end-of-run summary, failures never shown | Fixed | [photos] Client parts. A photo the device queue cut in this app session gets a scissors mark and 'background removed' in the photo button's name. The line under the grid explains the mark. The options sheet offers 'Use the photo as shot', which calls restore-original; the server also retires the cutout, and the mark goes. When… | queue.js, CutoutQueueBanner.jsx, PhotosCard.jsx, PhotoTile.jsx |
 | PS-14 | P2 | After Stop, the photo in hand is still cut and saved, and the screen is never told | Fixed | [photos] Stop stops. Each run has an AbortController, and Stop or sign-out aborts it. The read and the matte stop, and once the signal fires nothing new is sent (no save, no cloud fallback). A save that has already gone out is not aborted: the server may already have done it. When it lands, the screen is told (onPhotoDone, then… | queue.js, service.js |
