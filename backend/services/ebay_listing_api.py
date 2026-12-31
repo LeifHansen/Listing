@@ -469,6 +469,21 @@ def _is_eps(url: str) -> bool:
     return host == "ebayimg.com" or host.endswith(".ebayimg.com")
 
 
+def _photo_links(image_urls: Optional[list[str]]) -> list[str]:
+    return [str(u).strip() for u in (image_urls or [])
+            if str(u or "").strip()][:24]
+
+
+def mixed_hosts(image_urls: Optional[list[str]]) -> bool:
+    """True when the photos sent would be partly on eBay's servers and partly
+    elsewhere: the set check_photos refuses whole. The imported-listing
+    publish asks this first and sends the seller's working copies instead
+    (marketplaces/ebay_provider, image_import.working_copies)."""
+    urls = _photo_links(image_urls)
+    eps = sum(1 for u in urls if _is_eps(u))
+    return 0 < eps < len(urls)
+
+
 def check_photos(image_urls: Optional[list[str]]) -> list[str]:
     """The photo links as eBay will take them, or a TradingError before
     anything is sent.
@@ -476,16 +491,17 @@ def check_photos(image_urls: Optional[list[str]]) -> list[str]:
     Two rules from eBay's schema that the Trading API did not have:
     `imageUrls` is `[HttpsUrl!]`, and "Either all eBay Picture Services (EPS)
     or all self-hosted picture URLs may be used in this array, but not a
-    combination of both". A listing whose unedited photos are still on eBay
-    and whose edited ones are on this app's /media (services/image_import)
-    is such a mix, and has to be sent all self-hosted.
+    combination of both". An imported listing's stored links can be such a
+    mix: eBay doesn't always copy a picture onto its servers, and the store
+    sync reads back whatever it holds. The publish sends that listing's
+    working copies instead, all from this app (mixed_hosts); this refusal is
+    for when it can't.
     """
-    urls = [str(u).strip() for u in (image_urls or []) if str(u or "").strip()][:24]
+    urls = _photo_links(image_urls)
     if any(urlparse(u).scheme != "https" for u in urls):
         raise NotSent("eBay only takes photos from secure (https) links. "
                       "Nothing was sent.")
-    eps = sum(1 for u in urls if _is_eps(u))
-    if 0 < eps < len(urls):
+    if mixed_hosts(urls):
         raise NotSent("eBay won't take a mix of its own photos and "
                       "uploaded ones on one listing. Nothing was sent.")
     return urls

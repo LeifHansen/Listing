@@ -19,14 +19,14 @@ from typing import Optional
 
 from fastapi import HTTPException
 
-from .. import config, db, ebay_auth, storage
+from .. import config, db, ebay_auth, objstore, storage
 from ..config import log
 from ..models import Listing, MarketplaceState
-from ..services import (ebay, ebay_account, ebay_messages, ebay_trading,
-                        image_import, listing_api_route, listing_shadow,
-                        listing_sync, listing_writes, preflight,
-                        promotions, publish_attempts, publish_guard,
-                        sync_merge, taxonomy)
+from ..services import (ebay, ebay_account, ebay_listing_api, ebay_messages,
+                        ebay_trading, image_import, listing_api_route,
+                        listing_shadow, listing_sync, listing_writes,
+                        preflight, promotions, publish_attempts,
+                        publish_guard, sync_merge, taxonomy)
 from ..services.background import run_in_background
 from ..services.cards import service as card_service
 from . import register
@@ -383,6 +383,13 @@ def _record_published(session_id: str, dump: dict, status: str,
               "listing is live on eBay but our record still says otherwise",
               status, session_id)
     return False
+
+
+def _sends_photos(listing: Listing) -> bool:
+    """Whether a revise of `listing` sends its photos: only when the seller
+    changed them (ebay_trading.build_revise_item, and the Listing API's
+    update alike)."""
+    return bool({"images", "image_urls"} & set(listing.dirty_fields or ()))
 
 
 def refresh_eps_urls(listing_id: str, token: str, item_id: str,
@@ -1400,6 +1407,36 @@ class EbayProvider:
                                 or image_import.images_changed(session_id, local_names)):
                 urls = ebay.image_urls_for(session_id, listing, ctx.base_url)
                 pushed_local = True
+            elif (urls and ebay_listing_api.mixed_hosts(urls)
+                  and (relist or _sends_photos(listing))):
+                # The stored links are partly eBay's and partly this app's.
+                # Trading takes that; eBay's newer API refuses it whole, and
+                # Trading is switched off on June 30, 2027 (PB-13). So the
+                # seller's working copies go instead, all from here: the same
+                # photos, in the listing's order. When any one can't be had,
+                # the links stay as they were, and a write on the newer API
+                # is refused before anything is sent and stays on Trading.
+                names = image_import.working_copies(
+                    session_id, list(listing.images or ()), list(urls))
+                if names:
+                    if not listing.images:
+                        # Copied in just now: onto the listing, so the
+                        # record written below keeps them, and to R2 like
+                        # an adoption.
+                        listing.images = names
+                        run_in_background(objstore.upload_optimized, session_id,
+                                          storage.optimized_dir(session_id),
+                                          names, what="one-host photo R2 push")
+                    urls = ebay.image_urls_for(session_id, listing, ctx.base_url)
+                    local_names, pushed_local = names, True
+                    log.info("%s: %s's photos sent from one host (%d)",
+                             "relist" if relist else "revise", session_id,
+                             len(names))
+                else:
+                    log.warning("%s: %s's photos are on two hosts and "
+                                "couldn't all be gathered here; sent as "
+                                "they are", "relist" if relist else "revise",
+                                session_id)
             attempt = None
             try:
                 if relist:

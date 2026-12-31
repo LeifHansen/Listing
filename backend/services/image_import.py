@@ -281,6 +281,46 @@ def clear_untrusted(record_id: str, keep: list[str]) -> int:
     return removed
 
 
+def working_copies(record_id: str, names: list[str],
+                   stored_urls: list[str]) -> list[str]:
+    """Every photo of a listing as a working copy on this volume, in the
+    listing's order: the names to send from this app. [] when any one can't
+    be had, so a publish never goes out a photo short.
+
+    For an imported listing whose stored links mix eBay's servers and this
+    app's, which eBay's newer API refuses whole (ebay_listing_api.mixed_hosts).
+    `names` are the listing's own photos when it has them: a copy the reclaim
+    pass moved to R2 is pulled back. A listing never opened in the editor has
+    none, and its `stored_urls` are copied in, as adopting it would (the
+    caller puts the names on the listing). Nothing is fetched for a listing
+    whose copies are all here.
+    """
+    if names:
+        opt = storage.optimized_dir(record_id)
+        out = []
+        for name in names:
+            name = str(name or "")
+            # Plain file names only: these go into a path, and from there to
+            # eBay. Listing's validator already keeps them so.
+            if not name or Path(name).name != name or name.startswith("."):
+                return []
+            path = opt / name
+            if not path.is_file() and not (
+                    objstore.enabled()
+                    and objstore.restore(objstore.key_for(record_id, name), path)):
+                log.warning("image import: %s/%s is on neither the volume nor "
+                            "R2; its photos stay as they are", record_id, name)
+                return []
+            out.append(name)
+        return out
+    urls = [str(u) for u in (stored_urls or []) if u][:24]
+    got = import_listing_images(record_id, urls) if urls else []
+    if len(got) != len(urls):
+        # Some photo would be missing from the listing eBay gets.
+        return []
+    return got
+
+
 def images_changed(record_id: str, names: list[str]) -> bool:
     """True when the listing's local photos differ from what eBay last got —
     an edit, a re-order (the gallery photo is the first one), an added or
