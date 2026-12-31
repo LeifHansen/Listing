@@ -359,9 +359,10 @@ a decision. **None of them is marked done.**
     working then unless the app has moved. The plan is written: "Plan:
     moving off eBay's Trading API" below. The owner's part comes first:
     add the new scopes (`sell.listing` and others) to the keysets, apply
-    for `commerce.message`, approve how sellers are asked to reconnect
-    (built as recommended, below), and authorize production test listings
-    if the sandbox doesn't serve the Listing API.
+    for `commerce.message`, and authorize production test listings if the
+    sandbox doesn't serve the Listing API. How sellers are asked to
+    reconnect is decided: the owner approved the prompt as built (below)
+    on 2026-12-31.
     The new client is built and tested against eBay's published schema.
     Its reads and the pre-publish check can run in shadow beside
     Trading's, comparing the answers without using them, but that takes
@@ -533,8 +534,8 @@ settles it.
 3. Decide how sellers are asked to reconnect. Recommended: a banner from
    the first release that has the new client, with the old path working
    until the cutover. Built that way (the reconnect prompt, below), and it
-   shows nothing until `EBAY_LISTING_API_SCOPES` is on. Approve or change
-   its words and the week "Not now" waits.
+   shows nothing until `EBAY_LISTING_API_SCOPES` is on. Decided: the owner
+   approved its words and the week "Not now" waits on 2026-12-31.
 4. If the sandbox doesn't serve the Listing API: authorize a test account
    and disposable listings on production, or accept less write testing.
 5. Decide when. Recommended: after the mobile launch, as a server-only
@@ -793,7 +794,8 @@ settles it.
     - The admin diagnostics count publishes like end and edit, and add
       `lookups`: how many asked the new API, found a listing only there,
       or held a publish back because it couldn't confirm an absence.
-  - The reconnect prompt (owner decision 3, built as recommended):
+  - The reconnect prompt (owner decision 3, built as recommended; its
+    words and its 7-day "Not now" approved by the owner on 2026-12-31):
     - Once `EBAY_LISTING_API_SCOPES` is on, `/api/ebay/status` marks each
       connected seller whose connection was made without every one of the
       new scopes (`reconnect_needed`), with eBay's date (`reconnect_by`,
@@ -820,7 +822,7 @@ settles it.
       test checking the two fields are cleared. Checked in Chromium at
       390px and 1280px, and at the 200% text size: nothing scrolls
       sideways, and the phone's buttons are 44px tall with a 48px tap area.
-    - Not yet: a real phone, and the words approved (owner decision 3).
+    - Not yet: a real phone.
   - Not built: moving any read or the check over, and moving mixed photo
     sets to one host. The check moves once unknown 9 is settled and
     publish stops falling back to Trading.
@@ -879,7 +881,7 @@ settles it.
 - [x] Ending and editing on the new client, behind a switch that is off (PB-13)
 - [x] Publishing on the new client behind the same switch, with the publish-ledger contract tests run against both clients (PB-13)
 - [x] Asking each connected seller to reconnect eBay once, shown only once the new scopes are asked for (PB-13)
-- [ ] The reconnect prompt's words and its 7-day "Not now" approved by the owner (PB-13, owner decision 3)
+- [x] The reconnect prompt's words and its 7-day "Not now" approved by the owner (PB-13, owner decision 3; 2026-12-31)
 - [ ] The move itself, and the owner's part of it, item 26 above
 - [x] Publish reconcile route and Check again (PB-02, PB-12)
 - [x] A lost auction is found without sending anything (PB-03; sandbox
