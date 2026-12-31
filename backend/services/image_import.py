@@ -8,10 +8,10 @@ allowlisted host — re-encoded (which strips EXIF), stored in the listing's
 session directory like any uploaded photo, and edited as local copies from
 then on. The live EPS URLs stay on the listing as sync references only.
 
-A manifest (ebay_images.json in the session dir) records each imported file's
-checksum, so publishing can tell "unchanged since import" (reuse the existing
-EPS URL — no re-upload churn) from "edited locally" (send our /media URL so
-eBay ingests the new version).
+A manifest (ebay_images.json in the session dir) records the checksum of each
+file as eBay last took it. A revise sends photos only when the listing marks
+them as edited (services/dirty_fields), and then sends our /media URLs so eBay
+ingests the new versions.
 
 This is deliberately NOT a general image proxy: HTTPS only, eBay's image CDN
 only, bounded size, bounded redirects, image-decode validation.
@@ -224,9 +224,10 @@ def import_listing_images(record_id: str, urls: list[str]) -> list[str]:
 def images_changed(record_id: str, names: list[str]) -> bool:
     """True when the listing's local photos differ from what eBay last got —
     an edit, a re-order (the gallery photo is the first one), an added or
-    removed photo, or no baseline at all. Drives publish sync:
-    changed → send our /media URLs so eBay ingests fresh copies; unchanged →
-    reuse the existing EPS URLs and skip the churn."""
+    removed photo, or no baseline at all.
+
+    Not what decides whether a revise carries photos: that is the listing's
+    own marks (see dirty_fields), because "no baseline" is not an edit."""
     recorded = (_load_manifest(record_id).get("images") or {})
     if not recorded:
         return True
@@ -243,9 +244,23 @@ def images_changed(record_id: str, names: list[str]) -> bool:
     return False
 
 
+def any_held(record_id: str, names: list[str]) -> bool:
+    """Do any of these photos still exist where this app keeps them: on the
+    volume, or in the bucket the reclaim pass moves them to?
+
+    A listing whose first photo is on disk has not been offloaded, so the
+    common path costs a single stat and no HEAD."""
+    opt = storage.optimized_path(record_id)
+    if any((opt / n).is_file() for n in names):
+        return True
+    return objstore.enabled() and any(
+        objstore.exists(objstore.key_for(record_id, n)) for n in names)
+
+
 def mark_synced(record_id: str, names: list[str]) -> None:
     """Re-baseline the manifest to the current files after eBay successfully
-    ingested them, so the next unedited publish reuses EPS URLs again."""
+    ingested them. Only then: a revise that carried no photos says nothing
+    about which ones eBay has."""
     manifest = _load_manifest(record_id)
     old = manifest.get("images") or {}
     opt = storage.optimized_dir(record_id)

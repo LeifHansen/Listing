@@ -15,10 +15,13 @@ and Depop ones beside them).
 """
 from __future__ import annotations
 
+import time
+
 import httpx
 
 from .. import config, objstore, storage
 from ..models import Listing
+from . import image_import
 
 # Transport failures that prove the request never reached the other side: no
 # connection was ever established, so no bytes were delivered and nothing there
@@ -97,3 +100,30 @@ def image_urls_for(session_id: str, listing: Listing, base_url: str) -> list[str
     """Public URLs for a listing's photos — the Trading publish path needs the
     same URLs the Inventory path sends."""
     return _image_urls(session_id, listing.images, base_url)
+
+
+def _photo_version(session_id: str, name: str) -> str:
+    """A token that changes when this photo's bytes do."""
+    path = storage.optimized_path(session_id) / name
+    if path.is_file():
+        return image_import.file_sha(path)[:12]
+    # Offloaded: when the bucket's copy was written, which any edit moves on.
+    # Unreadable just now: a version nobody has used, so eBay fetches it.
+    held = objstore.head(objstore.key_for(session_id, name)) or {}
+    return str(int(held.get("modified") or time.time()))
+
+
+def versioned_image_urls(session_id: str, listing: Listing,
+                         base_url: str) -> list[str]:
+    """image_urls_for, for a listing eBay may already hold photos of.
+
+    eBay remembers the URL each picture came from and does not fetch it again
+    while a revise names the same one (its knowledge base, article 2207). A
+    photo rotated or cropped in place keeps its file name, so without this
+    eBay takes the update and goes on showing the photo from before the edit.
+    `v` is what /media already takes from the app's own pages, and it stays
+    the same for a photo nobody touched.
+    """
+    names = listing.images or storage.list_optimized(session_id)
+    return [f"{url}?v={_photo_version(session_id, name)}" for name, url in
+            zip(names, _image_urls(session_id, names, base_url))]

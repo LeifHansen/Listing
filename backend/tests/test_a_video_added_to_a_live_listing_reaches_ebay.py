@@ -331,8 +331,20 @@ def test_frozen_specifics_and_a_frozen_video_still_let_the_price_through(shop):
         state["row"]["listing"]["dirty_fields"])
 
 
-def test_an_unanswered_update_is_never_sent_again_without_the_video(shop):
+def test_an_unanswered_update_is_never_sent_again_without_the_video(
+        shop, monkeypatch):
     """eBay may have taken the first one."""
-    from backend.services.ebay_trading import UnknownOutcome, video_refused
+    from backend.services import ebay_trading
 
-    assert video_refused(UnknownOutcome("No answer about the video.")) is False
+    client, state = shop
+    _add_video(client)
+    calls = []
+
+    def _call(name, token, body, *a, **k):
+        calls.append(body)
+        raise ebay_trading.UnknownOutcome("No answer about the video.")
+
+    monkeypatch.setattr(ebay_trading, "_call", _call)
+
+    assert _update(client, state, price=15.0).get("published") is not True
+    assert len(calls) == 1

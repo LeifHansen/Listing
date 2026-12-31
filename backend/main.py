@@ -6330,6 +6330,7 @@ async def edit_image(
                     session_id, name, reference, exc)
         raise HTTPException(
             400, _try_again("save that edited photo", reference)) from exc
+    await run_in_threadpool(_mark_photo_edited, session_id)
     # When R2 is the source eBay fetches from, a failed re-push means the live
     # listing would keep the OLD photo — surface it instead of reporting success.
     if objstore.enabled():
@@ -6433,6 +6434,7 @@ async def image_restore_original(
                     session_id, name, reference, exc)
         raise HTTPException(
             400, _try_again("restore that photo", reference)) from exc
+    await run_in_threadpool(_mark_photo_edited, session_id)
 
     if objstore.enabled():
         url = await run_in_threadpool(
@@ -6587,6 +6589,13 @@ async def rotate_image(payload: dict, request: Request) -> dict:
                     session_id, name, reference, exc)
         raise HTTPException(
             400, _try_again("rotate that photo", reference)) from exc
+    try:
+        await run_in_threadpool(_mark_photo_edited, session_id)
+    except errors.StorageUnavailable:
+        # Undone for the reason given below: a turn is relative, so trying
+        # again has to start from the photo as it was.
+        await run_in_threadpool(_put_back_bytes, originals)
+        raise
     # The R2 push is AWAITED, unlike the bookkeeping below it. This used to be
     # fire-and-forget on a daemon thread with failures only logged, and that is
     # what made manual rotation look unreliable: the local file was rotated and
@@ -6818,8 +6827,10 @@ def _apply_cut(session_id: str, name: str, path: Path, source_sha: str,
 
 
 async def _publish_cut(session_id: str, name: str, path: Path) -> Optional[str]:
-    """The R2 re-push and the thumbnail version bump every saved cut needs.
-    A failed push is a 502, as for any edit: eBay is handed the R2 copy."""
+    """The edit mark, the R2 re-push and the thumbnail version bump every
+    saved cut needs. A failed push is a 502, as for any edit: eBay is handed
+    the R2 copy."""
+    await run_in_threadpool(_mark_photo_edited, session_id)
     if objstore.enabled():
         url = await run_in_threadpool(
             objstore.upload, path, objstore.key_for(session_id, name))
@@ -8379,9 +8390,43 @@ def _listing_image_order(session_id: str,
     return [str(n) for n in (disk.get("images") or [])]
 
 
+def _mark_edited(data: dict, field: str) -> dict:
+    """Mark `field` as the seller's edit on a stored record, in the write that
+    makes it.
+
+    For the routes that change a listing without a save. A save works out what
+    was edited by comparing what the editor sent with what is stored
+    (services/dirty_fields); these write the stored copy themselves, so by the
+    time the seller presses Update the two already agree, nothing looks
+    edited, and a revise carries only what is marked: eBay takes the update
+    and is never told.
+    """
+    data["dirty_fields"] = sorted(set(data.get("dirty_fields") or ()) | {field})
+    return data
+
+
+def _mark_photo_edited(session_id: str) -> None:
+    """The bytes of one of this listing's photos were changed in place.
+
+    Its name did not change, so nothing on the record did, and no comparison
+    could ever see it. RAISES when the listing is there and cannot be marked:
+    the seller would be shown the new photo and eBay would keep the old one.
+    A session not saved as a listing yet has nothing to mark, and loses
+    nothing: a create sends every photo as it is.
+    """
+    if db.mutate_listing_data(
+            session_id, lambda data: _mark_edited(data, "images")) is not None:
+        return
+    if db.enabled() and db.get_listing(session_id):
+        raise errors.StorageUnavailable(
+            "Couldn't update this listing's photos just now. Try that again "
+            "in a moment.")
+
+
 def _save_image_order(session_id: str, rec: Optional[dict],
                       images: list[str], user_id: Optional[str]) -> list[str]:
-    """Persist `images` as the listing's photo order, and nothing else.
+    """Persist `images` as the listing's photo order (marked as the seller's
+    edit, see _mark_edited), and nothing else.
 
     RAISES rather than reporting a save that recorded nothing: the caller's
     client has already moved (or removed) the photo on screen, so a write
@@ -8390,7 +8435,7 @@ def _save_image_order(session_id: str, rec: Optional[dict],
     """
     def _set_order(data: dict) -> dict:
         data["images"] = list(images)
-        return data
+        return _mark_edited(data, "images")
 
     if rec:
         # A row exists, so it is the truth. Written under the row lock, like
@@ -8663,17 +8708,13 @@ def _save_listing_videos(session_id: str, rec: Optional[dict],
     seller is doing in the editor, and a plain get/edit/upsert would have
     whichever landed second erase the other.
 
-    Marks `videos` as edited in the same write. This edit never passes through
-    a save, so by the time the seller presses Update the stored copy and the
-    editor's already agree, dirty_fields finds nothing changed, and a revise
-    carries only what is marked: eBay took the update, never heard about the
-    video, and the file sat approved and attached to nothing.
+    Marks `videos` as edited in the same write (see _mark_edited). Without it
+    eBay took the update, never heard about the video, and the file sat
+    approved and attached to nothing.
     """
     def _set_videos(data: dict) -> dict:
         data["videos"] = list(videos)
-        data["dirty_fields"] = sorted(
-            set(data.get("dirty_fields") or ()) | {"videos"})
-        return data
+        return _mark_edited(data, "videos")
 
     if rec:
         # status=None for the reason _save_image_order gives: the upload
@@ -13690,16 +13731,8 @@ def _reachable(listing_id: str, names: list[str]) -> bool:
     files are not, and "ready" is a claim about a listing with no photos on it.
 
     One HEAD against the bucket answers it without pulling anything back; the
-    caller re-downloads from eBay when this says no. Cheap enough to ask on
-    every adoption, and a listing whose first photo is present has not been
-    offloaded, so the common path costs a single stat."""
-    opt_dir = storage.optimized_dir(listing_id)
-    for n in names:
-        if (opt_dir / n).is_file():
-            return True
-    if not objstore.enabled():
-        return False
-    return any(objstore.exists(objstore.key_for(listing_id, n)) for n in names)
+    caller re-downloads from eBay when this says no."""
+    return image_import.any_held(listing_id, names)
 
 
 def _adopt_imported_images(listing_id: str, rec: dict) -> list[str]:

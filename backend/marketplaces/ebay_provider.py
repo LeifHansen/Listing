@@ -705,12 +705,15 @@ VIDEO_WAITING = (" The video didn't go over this time. It's saved here and "
                  "goes with your next update.")
 
 
-def _video_held(said: str) -> str:
-    """The same, when eBay did answer: it refused the video alone, and why."""
+def _held_sentence(said: str, photos: bool = False) -> str:
+    """The same, when eBay did answer: it refused the video (or the photos)
+    alone, and why."""
     said = said.strip()
     said = said if len(said) <= 200 else said[:199] + "…"
-    return (f" The video couldn't go over yet. eBay's reason: “{said}” It's "
-            "saved here and goes with your next update.")
+    what, kept = (("photos", "They're saved here and go") if photos
+                  else ("video", "It's saved here and goes"))
+    return (f" The {what} couldn't go over yet. eBay's reason: “{said}” "
+            f"{kept} with your next update.")
 
 
 def settle_video(listing: Listing) -> bool:
@@ -733,7 +736,7 @@ def revise_message(conflicts: Optional[dict], relist: bool,
                    remapped: str = "", unsent: Optional[list] = None,
                    deferred: Optional[list] = None,
                    deferred_why: str = "", deferred_aspect: str = "",
-                   video: str = "") -> str:
+                   video: str = "", photos: str = "") -> str:
     """What to tell the seller after eBay accepted the change.
 
     A revise deliberately omits every field the seller and eBay have BOTH
@@ -752,8 +755,9 @@ def revise_message(conflicts: Optional[dict], relist: bool,
     a claim about the listing that was not true of the part the seller had
     just fixed.
 
-    `video` is the sentence about a video that did not go over, if one didn't
-    (VIDEO_WAITING, or _video_held with eBay's reason).
+    `video` and `photos` are the sentences about a video or photos that did
+    not go over, if they didn't (VIDEO_WAITING, or _held_sentence with eBay's
+    reason).
     """
     if relist:
         return ("Relisted! It's live on eBay as a fresh listing with a new "
@@ -791,12 +795,13 @@ def revise_message(conflicts: Optional[dict], relist: bool,
                    "goes automatically with your next save once that clears.")
     held = [d["label"] for d in sync_merge.describe_conflicts(conflicts)]
     if not held:
-        return "Your eBay listing has been updated." + moved + stayed + video
+        return ("Your eBay listing has been updated." + moved + stayed
+                + photos + video)
     # Deduped: the label map folds several fields onto one word.
     listed = _sentence(held)
     return (f"Your eBay listing has been updated — except the {listed}, which "
             f"you and eBay both changed. Choose which version to keep."
-            + moved + stayed + video)
+            + moved + stayed + photos + video)
 
 
 def _not_ready(problems: list, mode: str) -> PublishOutcome:
@@ -1077,18 +1082,36 @@ class EbayProvider:
             # item id, and the OLD one is what makes this relist's idempotency
             # key distinct from the publish that first listed the item.
             ended_item_id = listing.ebay_listing_id or ""
-            # Photo sync: local working copies are the truth. Edited since the
-            # last sync (or photos added/removed) → send OUR /media URLs so
-            # eBay ingests fresh copies; untouched → reuse the live EPS URLs
-            # and skip the re-upload churn entirely. A relist always needs
-            # URLs.
-            urls, pushed_local = listing.image_urls or None, False
-            local_names = [n for n in (listing.images or [])
-                           if (storage.optimized_dir(session_id) / n).is_file()]
-            if local_names and (not urls or relist
-                                or image_import.images_changed(session_id, local_names)):
-                urls = ebay.image_urls_for(session_id, listing, ctx.base_url)
-                pushed_local = True
+            # Photo sync: the app's own copies are the truth. Photos the
+            # seller changed go as OUR URLs, so eBay ingests fresh copies.
+            #
+            # Whether they changed is the listing's own marks to say, exactly
+            # as for every other field: they decide what the request carries
+            # (ebay_trading._item_fields), so nothing here may conclude eBay
+            # took photos the request left out. It used to be asked of the
+            # files on the volume instead, which got it wrong both ways -- a
+            # price change recorded edited photos as delivered, and a listing
+            # whose copies had been offloaded sent eBay its own photos back in
+            # the old order.
+            photo_marks = sorted(ebay_trading.PHOTO_FIELDS
+                                 & set(listing.dirty_fields))
+            if relist:
+                pushed_local = image_import.any_held(session_id, listing.images)
+            else:
+                pushed_local = bool(listing.images) and (
+                    "images" in photo_marks
+                    or bool(photo_marks) and image_import.images_changed(
+                        session_id, listing.images))
+            if pushed_local:
+                urls = ebay.versioned_image_urls(session_id, listing, ctx.base_url)
+            else:
+                urls = listing.image_urls or None
+                if not urls and not relist and image_import.any_held(
+                        session_id, listing.images):
+                    # Not carried by this revise, which has no photo edit. The
+                    # diagnosis of a refusal below re-puts the whole listing,
+                    # and one without photos is refused for that alone.
+                    urls = ebay.image_urls_for(session_id, listing, ctx.base_url)
             try:
                 if relist:
                     # "Open one to relist it fresh" — the Inactive tab's
@@ -1177,7 +1200,12 @@ class EbayProvider:
             video = VIDEO_WAITING if settle_video(listing) else ""
             if res.get("video_held"):
                 listing.mark_dirty("videos")
-                video = _video_held(str(res["video_held"]))
+                video = _held_sentence(str(res["video_held"]))
+            photos = ""
+            if res.get("photos_held"):
+                listing.mark_dirty(*photo_marks)
+                pushed_local = False
+                photos = _held_sentence(str(res["photos_held"]), photos=True)
             recorded = _record_published(session_id, listing.model_dump(),
                                          "published", uid)
             # And the on-disk copy, which the create/relist path a few hundred
@@ -1198,7 +1226,7 @@ class EbayProvider:
                 # the background (after the upsert above, so it can't be
                 # overwritten), pull the new EPS URLs eBay minted so the sync
                 # references stay current.
-                image_import.mark_synced(session_id, local_names)
+                image_import.mark_synced(session_id, listing.images)
                 run_in_background(refresh_eps_urls, session_id,
                                   creds["access_token"], listing.ebay_listing_id,
                                   uid, what="EPS URL refresh")
@@ -1212,7 +1240,7 @@ class EbayProvider:
                 deferred=deferred,
                 deferred_why=str(res.get("deferred_why") or ""),
                 deferred_aspect=str(res.get("deferred_aspect") or ""),
-                video=video)
+                video=video, photos=photos)
             return PublishOutcome(
                 ok=True, listing_id=listing_id, status="published",
                 url=_view_url(listing, listing_id),
@@ -1339,11 +1367,13 @@ class EbayProvider:
             # one write that stops the next publish creating a second listing:
             # an id that never lands is indistinguishable from "never listed".
             _stamp_owner(listing, creds)
-            # A create carries the whole listing, video included. One that
-            # adopted a listing already there sent nothing, so its video is
-            # still waiting on a revise.
-            video_waiting = (settle_video(listing)
-                             if not res.get("already_listed") else False)
+            # A create carries the whole listing, video and photos included.
+            # One that adopted a listing already there sent nothing, so its
+            # video and photo edits are still waiting on a revise.
+            video_waiting = False
+            if not res.get("already_listed"):
+                video_waiting = settle_video(listing)
+                listing.clear_dirty(*ebay_trading.PHOTO_FIELDS)
             recorded = _record_published(session_id, listing.model_dump(),
                                          "published", ctx.uid)
             storage.save_listing(session_id, listing)
