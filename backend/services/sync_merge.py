@@ -266,6 +266,7 @@ FIELD_LABELS = {
     "item_specifics": "item specifics",
     "images": "photos",
     "image_urls": "photos",
+    "videos": "video",
 }
 
 # Long enough to recognise a value, short enough for a banner. A description

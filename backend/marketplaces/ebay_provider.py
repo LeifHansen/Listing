@@ -747,10 +747,42 @@ def refusal_key(issues: Optional[list]) -> str:
     return target + (f"[{','.join(fields)}]" if fields else "")
 
 
+# Said when eBay took the listing but not its video. push_videos never fails a
+# publish, which is right, but "updated" with no more said is how a seller
+# finds out from their own listing page.
+VIDEO_WAITING = (" The video didn't go over this time. It's saved here and "
+                 "goes with your next update.")
+
+
+def _video_held(said: str) -> str:
+    """The same, when eBay did answer: it refused the video alone, and why."""
+    said = said.strip()
+    said = said if len(said) <= 200 else said[:199] + "…"
+    return (f" The video couldn't go over yet. eBay's reason: “{said}” It's "
+            "saved here and goes with your next update.")
+
+
+def settle_video(listing: Listing) -> bool:
+    """After eBay has taken this listing: is its video still to go?
+
+    A video with a file here and no eBay id was not in the request, because
+    the upload to eBay failed or has not been possible. Its mark stays (or is
+    put back), so the next revise carries it once push_videos lands it.
+    Anything else is on the listing now, and the mark comes off.
+    """
+    waiting = any(v.file and not v.ebay_video_id for v in listing.videos or [])
+    if waiting:
+        listing.mark_dirty("videos")
+    else:
+        listing.clear_dirty("videos")
+    return waiting
+
+
 def revise_message(conflicts: Optional[dict], relist: bool,
                    remapped: str = "", unsent: Optional[list] = None,
                    deferred: Optional[list] = None,
-                   deferred_why: str = "", deferred_aspect: str = "") -> str:
+                   deferred_why: str = "", deferred_aspect: str = "",
+                   video: str = "") -> str:
     """What to tell the seller after eBay accepted the change.
 
     A revise deliberately omits every field the seller and eBay have BOTH
@@ -768,10 +800,13 @@ def revise_message(conflicts: Optional[dict], relist: bool,
     eBay's calculated postage is charged off it — so "updated" on its own was
     a claim about the listing that was not true of the part the seller had
     just fixed.
+
+    `video` is the sentence about a video that did not go over, if one didn't
+    (VIDEO_WAITING, or _video_held with eBay's reason).
     """
     if relist:
         return ("Relisted! It's live on eBay as a fresh listing with a new "
-                "item number.")
+                "item number." + video)
     # eBay retires categories and moves the listing itself. Saying so matters
     # because the seller's next surprise is otherwise a set of required item
     # specifics they have never seen, for a category they did not choose.
@@ -805,12 +840,12 @@ def revise_message(conflicts: Optional[dict], relist: bool,
                    "goes automatically with your next save once that clears.")
     held = [d["label"] for d in sync_merge.describe_conflicts(conflicts)]
     if not held:
-        return "Your eBay listing has been updated." + moved + stayed
+        return "Your eBay listing has been updated." + moved + stayed + video
     # Deduped: the label map folds several fields onto one word.
     listed = _sentence(held)
     return (f"Your eBay listing has been updated — except the {listed}, which "
             f"you and eBay both changed. Choose which version to keep."
-            + moved + stayed)
+            + moved + stayed + video)
 
 
 def _not_ready(problems: list, mode: str) -> PublishOutcome:
@@ -1534,6 +1569,10 @@ class EbayProvider:
             listing.clear_dirty()
             if unsent or deferred:
                 listing.mark_dirty(*unsent, *deferred)
+            video = VIDEO_WAITING if settle_video(listing) else ""
+            if res.get("video_held"):
+                listing.mark_dirty("videos")
+                video = _video_held(str(res["video_held"]))
             recorded = _record_published(session_id, listing.model_dump(),
                                          "published", uid, base=prev_rec)
             publish_attempts.mark_listing(session_id, "ebay", attempt, uid)
@@ -1568,7 +1607,8 @@ class EbayProvider:
                 listing.conflicts, relist, remapped, unsent=unsent,
                 deferred=deferred,
                 deferred_why=str(res.get("deferred_why") or ""),
-                deferred_aspect=str(res.get("deferred_aspect") or ""))
+                deferred_aspect=str(res.get("deferred_aspect") or ""),
+                video=video)
             return _attempt_marks(PublishOutcome(
                 ok=True, listing_id=listing_id, status="published",
                 url=_view_url(listing, listing_id),
@@ -1703,6 +1743,11 @@ class EbayProvider:
             # one write that stops the next publish creating a second listing:
             # an id that never lands is indistinguishable from "never listed".
             _stamp_owner(listing, creds)
+            # A create carries the whole listing, video included. One that
+            # adopted a listing already there sent nothing, so its video is
+            # still waiting on a revise.
+            video_waiting = (settle_video(listing)
+                             if not res.get("already_listed") else False)
             recorded = _record_published(session_id, listing.model_dump(),
                                          "published", ctx.uid, base=prev_rec)
             publish_attempts.mark_listing(session_id, "ebay", attempt, ctx.uid)
@@ -1711,6 +1756,7 @@ class EbayProvider:
                       "listing_id": res["listing_id"],
                       **({} if recorded else {"record_warning": RECORD_WARNING}),
                       "message": ("Your listing is live on eBay."
+                                  + (VIDEO_WAITING if video_waiting else "")
                                   if not res.get("already_listed") else
                                   "This listing was already live on eBay — "
                                   "reusing it instead of posting a duplicate.")}

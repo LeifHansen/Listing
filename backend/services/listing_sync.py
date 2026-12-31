@@ -1856,8 +1856,9 @@ def push_videos(token: str, session_id: str, listing: Listing) -> bool:
             # The app's keyset, not the seller's file. Deliberately leaves the
             # status alone so nothing tells the seller their video was
             # rejected, and leaves the file in place so it goes up whenever
-            # eBay does enable it.
-            log.info("video: eBay's Media API is not open to this app (%s)", exc)
+            # eBay does enable it. A warning, so it reaches the error feed:
+            # it stops every seller's video and only the operator can fix it.
+            log.warning("video: eBay's Media API is not open to this app (%s)", exc)
             return changed
         except ebay_video.VideoError as exc:
             log.warning("video: upload failed for session=%s: %s", session_id, exc)
