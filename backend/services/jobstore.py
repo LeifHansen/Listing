@@ -445,7 +445,8 @@ def brief_json(job_id: str, uid: Optional[str] = None) -> Optional[str]:
         hit = _BRIEFS.get(job_id)
         if hit is None or hit[0] != rev:
             public = {k: v for k, v in job.items()
-                      if not k.startswith("_") and k != "items"}
+                      if not k.startswith("_")
+                      and k not in ("items", "drafting_items")}
             public["total_items"] = job.get("total_items") or len(job.get("items") or [])
             hit = (rev, json.dumps(public))
             _BRIEFS[job_id] = hit

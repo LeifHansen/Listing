@@ -184,6 +184,24 @@ def test_a_deploy_mid_drafting_keeps_what_the_seller_typed(workers):
         "carried forward on the job too, so a SECOND deploy keeps it")
 
 
+def test_a_deploy_mid_drafting_keeps_the_lines_on_screen(monkeypatch):
+    """The screen shows a line per approved item until its draft lands. A
+    batch picked back up after a deploy still has some to write, so its lines
+    come back with it -- rebuilt from the plan, like the question is, with the
+    prices the seller typed."""
+    monkeypatch.setattr(main, "_run_bulk_job", lambda *a, **k: None)
+    staging = _pile(storage.new_session_id())
+    record = _mirror(staging, phase="identifying", _item_prices={"1": 18.0})
+
+    assert main._resume_interrupted_batches([record]) == {"job-1"}
+
+    lines = jobstore.snapshot("job-1", "owner")["drafting_items"]
+    assert [(it["gi"], it["name"], it.get("price")) for it in lines] == [
+        (0, "a blue polo", None), (1, "a lacoste polo", 18.0)]
+    assert all(it["photo"].startswith(f"/media/{staging}/optimized/")
+               for it in lines)
+
+
 def test_an_answer_from_before_the_step_existed_is_simply_absent(workers):
     """A mirror written by the previous deploy has no `_item_notes` at all.
     That is every box left blank, which is the prompt this app sent before the

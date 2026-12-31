@@ -335,6 +335,35 @@ def test_the_question_is_asked_once_per_batch(split_in_two, monkeypatch):
     assert len(drafted) == 2 and drafted == ["", ""], (
         "every box left blank is the same prompt a run without the step "
         "would have sent")
+    # Each draft says which line it was written from: they land in whatever
+    # order they finish, and the screen swaps line for draft in place.
+    assert [it["gi"] for it in snap["items"]] == [0, 1]
+
+
+def test_the_approved_lines_stay_on_the_job_while_they_are_drafted(
+        split_in_two, refuses_to_draft, monkeypatch):
+    """The review and the drafts are one screen: each approved line stays up
+    until the draft written from it takes its place. The question itself is
+    gone from the job the moment it is answered, so the lines have to be said
+    some other way -- to a tab that reloads mid-batch as much as to the one
+    that pressed the button."""
+    monkeypatch.setattr(main.deps, "uid", lambda request: "owner")
+    staging, job = _paused_batch()
+    monkeypatch.setattr(main, "_run_bulk_job", lambda *a, **k: None)
+
+    resp = _client().post(f"/api/bulk/notes/{job}",
+                          json={"notes": {}, "prices": {"1": 18}})
+
+    assert resp.status_code == 200, resp.text
+    snap = jobstore.snapshot(job, "owner")
+    assert not snap["pending_items"], "the question is still up"
+    assert [(it["gi"], it["name"]) for it in snap["drafting_items"]] == [
+        (0, "a blue polo"), (1, "a lacoste polo")]
+    for item in snap["drafting_items"]:
+        assert item["photo"].startswith(f"/media/{staging}/optimized/")
+    # The seller's own price, on the line it was typed on and no other.
+    assert "price" not in snap["drafting_items"][0]
+    assert snap["drafting_items"][1]["price"] == 18
 
 
 def test_answering_twice_drafts_once(split_in_two, refuses_to_draft, monkeypatch):

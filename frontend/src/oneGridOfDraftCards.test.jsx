@@ -9,7 +9,7 @@
  * cards — its own tile with the title and the price as text boxes, its own
  * columns, its own Publish / Delete / Merge buttons, its own selection —
  * while the Sell screen drew the drafts grid: a photo tile with the AI's
- * confidence, the review count, the price badge, and Publish / Review & List
+ * confidence, the review count, the price badge, and Publish / Edit
  * under it. Two screens, two grids, the same five listings. And a clean draft
  * save from a batch item called openListings("drafts"), which does not go
  * back to the batch at all: it leaves for the Sell overview, upload box and
@@ -130,24 +130,22 @@ const text = () => host.textContent || "";
  * nowhere that a seller can see.
  */
 function gridMarkup() {
-  const wrapper = [...host.querySelectorAll("div")].find(
-    (d) => typeof d.className === "string"
-      && /(^|\s)grid(\s|$)/.test(d.className)
-      && [...d.querySelectorAll("button")].some(
-        (b) => typeof b.className === "string"
-          && b.className.includes("rounded-card")));
+  const card = [...host.querySelectorAll("button")].find(
+    (b) => typeof b.className === "string"
+      && b.className.includes("rounded-card"));
+  // The card's button, its ListingCard, the strip's cell, then the grid.
+  const wrapper = card?.parentElement.parentElement.parentElement;
   if (!wrapper) return null;
   const clone = wrapper.cloneNode(true);
   clone.querySelectorAll("*").forEach((el) => el.removeAttribute("style"));
   return `${wrapper.className}\n${clone.innerHTML}`;
 }
 
-/** Every card's action row, by label — Duplicate, Publish, Review & List,
- *  Delete. */
+/** Every card's action row, by label — Duplicate, Publish, Edit, Delete. */
 function cardActions() {
   return [...host.querySelectorAll("button")]
     .map((b) => (b.textContent || b.getAttribute("aria-label") || "").trim())
-    .filter((label) => ["Duplicate this listing", "Publish", "Review & List",
+    .filter((label) => ["Duplicate this listing", "Publish", "Edit",
                         "Delete this draft"]
       .includes(label));
 }
@@ -161,7 +159,11 @@ describe("one grid of draft cards", () => {
     document.body.innerHTML = "";
   });
 
-  it("draws the batch review with the Sell screen's own grid", async () => {
+  // In rows, which is how a batch starts, and in tiles: whichever the two
+  // screens are both set to, they are the same cards.
+  it.each(["list", "grid"])("draws the batch review with the Sell screen's own cards (%s)", async (layout) => {
+    localStorage.setItem("thryft-listings-layout", layout);
+    if (layout !== "list") localStorage.setItem("thryft-batch-layout", layout);
     // The Sell screen's drafts grid, over these two drafts.
     stub();
     await render(<DraftsStrip />);
@@ -171,9 +173,10 @@ describe("one grid of draft cards", () => {
     expect(text()).toContain("Drafts (2)");
     // Every card carries the pair the report's screenshot shows under each
     // tile, so "the same grid" is being compared against something real.
-    expect(sellActions).toEqual([
-      "Duplicate this listing", "Publish", "Review & List", "Delete this draft",
-      "Duplicate this listing", "Publish", "Review & List", "Delete this draft",
+    expect([...sellActions].sort()).toEqual([
+      "Delete this draft", "Delete this draft",
+      "Duplicate this listing", "Duplicate this listing",
+      "Edit", "Edit", "Publish", "Publish",
     ]);
 
     await act(async () => { root.unmount(); });
@@ -184,8 +187,8 @@ describe("one grid of draft cards", () => {
     await render(<NewListing />);
     await act(async () => { app.startBulk("job1"); });
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-    expect(text()).toContain("Bulk listing");          // really the batch screen
-    expect(text()).toContain("2 items queued as drafts");
+    expect(text()).toContain("Review & list");         // really the batch screen
+    expect(text()).toContain("2 listings written and saved in Drafts");
     // …and the cards in it are the Sell screen's, to the markup.
     expect(gridMarkup()).toBe(sellScreen);
     expect(cardActions()).toEqual(sellActions);
@@ -202,9 +205,9 @@ describe("one grid of draft cards", () => {
     await render(<NewListing />);
     await act(async () => { app.startBulk("job1"); });
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-    expect(text()).toContain("Bulk listing");
+    expect(text()).toContain("Review & list");
 
-    // Open one item, the way its card's "Review & List" does.
+    // Open one item, the way its card's Edit does.
     await act(async () => { await app.openListing("s1"); });
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     expect(text()).toContain("Back to batch");         // the editor is up
@@ -219,7 +222,7 @@ describe("one grid of draft cards", () => {
 
     // Back on the batch screen — not the Sell overview, which announces
     // itself with the upload box and the finished-batch banner.
-    expect(text()).toContain("2 items queued as drafts");
+    expect(text()).toContain("2 listings written and saved in Drafts");
     expect(text()).toContain("Publish all (2)");
     expect(text()).not.toContain("Drag photos here");
     expect(text()).not.toContain("tap to review the results");

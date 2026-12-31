@@ -31,7 +31,7 @@ Getting ready to ship? Start with [`LAUNCH_CHECKLIST.md`](LAUNCH_CHECKLIST.md).
 | Identify | Photos sent to a vision model — the frame as shot, not the cutout, so a background removal can never cost the pass the tag it has to read; returns structured listing draft (keyword-ordered title, and a long SEO description in labelled sections — overview, key details, condition, measurements, why you'll love it) + an overall confidence (low / medium / high) that is stamped onto the draft and shown on its card + "missing info" to verify | Google Gemini API (`GOOGLE_API_KEY`) or Anthropic API |
 | Price | The draft's price is the one thing the photos cannot answer, so a second pass looks it up. On the Google backend it runs with **Google Search grounding**: the model searches for what comparable items actually sold for and answers with the pages it read, and those URLs — the ones the API vouches for, not the ones the model typed — are what the finding is cited with. Never lowers a price and never demotes an item; it may raise a price to the bottom of the researched range, name a hedged item, and flag the more valuable variant the photos cannot rule out | Google Search grounding, or Claude's web search |
 | Hints | Optional "Notes for the AI" on the uploader — the seller's own comma-separated list (`one vintage ralph lauren polo, two lacoste polos different size color`). Read as a strong prior by the draft, and as the expected inventory by bulk grouping; the photos still decide the facts. Saved with the session, so "Start over" re-drafts with them | Anthropic API |
-| Ask | The pipeline **stops before it drafts** and asks, once per item, with that item's optimized photos on screen and the grouping's own guess beside them (`awaiting_notes` on the job status; `POST /api/bulk/notes/{job_id}` answers it). With `SERPAPI_KEY` set it is a **review**: each card shows what Google image search (AI Mode) says the item is and sells for (the job's `google` field, filled as each lookup lands), with **Approve** — or **Submit Changes**, which asks Google again with what the seller typed (`POST /api/bulk/notes/{job_id}/google`). A batch is written once every card is approved; see "The primary identifier" below. Every box is optional — all blank is byte-identical to a run without the step. What is typed outranks the pile-wide hints for that item, since it was written looking at these photos. Nothing is drafted or charged while it waits, the worker returns instead of holding a thread, and the pause survives a restart, so a seller can answer after lunch. Saved per item, so "Start over" keeps it. The photos are on screen, so they can be pruned there too: every thumbnail carries a delete (`POST /api/bulk/notes/{job_id}/delete-photo`), and the blurred shot or the one of the floor leaves the item before anything is drafted from it — the last photo of an item stays, since an item with none cannot be drafted at all. In a batch, the grouping's usual mistake — one thing shot from enough angles to come back as two or three items — is fixed there as well: tick **Same item** on each card and merge them (`POST /api/bulk/notes/{job_id}/merge-items`), and they become one item with all their photos in pile order, the earliest slot, the name without its "#1", and whatever was typed under each card. The opposite mistake — the bulk toggle left off, so two items' photos reach the question as ONE item — has its way back here too: **It's more than one item** (`POST /api/bulk/notes/{job_id}/split`) sorts the pile the way a batch would have, with what was typed under the card as the inventory it reads first, and the job becomes a paused batch with the merge and remove tools above; a sort that still sees one item, or fails, puts the single-item question back as it was and says why. The up-front draft charge goes back, since a batch charges per item | Anthropic API |
+| Ask | The pipeline **stops before it drafts** and asks, once per item, with that item's optimized photos on screen and the grouping's own guess beside them (`awaiting_notes` on the job status; `POST /api/bulk/notes/{job_id}` answers it). With `SERPAPI_KEY` set it is a **review**: each card shows what Google image search (AI Mode) says the item is and sells for (the job's `google` field, filled as each lookup lands), with **Approve** — or **Submit Changes**, which asks Google again with what the seller typed (`POST /api/bulk/notes/{job_id}/google`). A batch is written once every card is approved; see "The primary identifier" below. Every box is optional — all blank is byte-identical to a run without the step. What is typed outranks the pile-wide hints for that item, since it was written looking at these photos. Nothing is drafted or charged while it waits, the worker returns instead of holding a thread, and the pause survives a restart, so a seller can answer after lunch. Saved per item, so "Start over" keeps it. The photos are on screen, so they can be pruned there too: every thumbnail carries a delete (`POST /api/bulk/notes/{job_id}/delete-photo`), and the blurred shot or the one of the floor leaves the item before anything is drafted from it — the last photo of an item stays, since an item with none cannot be drafted at all. In a batch, the grouping's usual mistake — one thing shot from enough angles to come back as two or three items — is fixed there as well: tick the lines that are the same thing and press **Merge**, which lights up once two are ticked (`POST /api/bulk/notes/{job_id}/merge-items`), and they become one item with all their photos in pile order, the earliest slot, the name without its "#1", and whatever was typed under each card. The opposite mistake — the bulk toggle left off, so two items' photos reach the question as ONE item — has its way back here too: **It's more than one item** (`POST /api/bulk/notes/{job_id}/split`) sorts the pile the way a batch would have, with what was typed under the card as the inventory it reads first, and the job becomes a paused batch with the merge and remove tools above; a sort that still sees one item, or fails, puts the single-item question back as it was and says why. The up-front draft charge goes back, since a batch charges per item | Anthropic API |
 | Preview | Edit every field; add/remove item specifics; refine with a natural-language prompt. A draft the AI wrote for two items (the bulk toggle left off, noticed too late) can be **split in two** from the editor's menu or its card in Drafts (`POST /api/listings/{listing_id}/split`): tick the other item's photos and they move to a new draft the AI writes, and by default the AI rewrites this one from the photos it keeps — the inverse of the merge, drafts only | Web UI |
 | Category | Resolves a numeric eBay leaf categoryId from the item via the Taxonomy API (auto during identify + a "Suggest categories" picker in the preview) | eBay Taxonomy API |
 | Publish | Fans out to every selected marketplace — eBay (Trading API), Etsy (draft → activate), Depop — each succeeding or failing independently; dry-run payloads when not connected | eBay / Etsy / Depop APIs |
@@ -71,14 +71,17 @@ drafting, every item is looked up and shown as one line: a thumb, the name
 Google gave it, a two-line description, and ONE price in a box the seller can
 type over — the top of Google's *used* range, on a .99 (when Google only gave
 a new price, that number, marked "if new"). Tapping a line opens it to the
-photos (each deletable), Google's full answer and sources, and Same item /
-Remove item. There is no text box and no per-item approval:
+photos (each deletable), Google's full answer and sources, and Remove item.
+There is no text box and no per-item approval:
 
 - **Retry** (on every line) opens a dialog for the seller to say what the
   item is. Their words go back to Google *with the photo*
   (`POST /api/bulk/notes/{job_id}/google`), the line shows the new answer,
   and the same words go to the AI that writes the listing. Without Google the
   button reads **Add notes** and just keeps the note for the AI.
+- **Merge** (always at the bottom) folds lines that are the same thing into
+  one item. Each line has a tick on it, reachable without opening the line;
+  the button is greyed out until two or more are ticked.
 - **Approve and Continue** (one, at the bottom) writes every listing once
   Google has answered for all of them. Typed prices go with it
   (`POST /api/bulk/notes/{job_id}` takes `prices` beside `notes`, keyed the
@@ -1816,6 +1819,18 @@ mirror written before that is still read the old way, by position, which is
 what makes it safe for a deploy to land mid-batch. `BULK_MAX_RESUMES` (default 2) stops a batch
 that keeps dying from taking the machine with it.
 
+**After the upload, a batch is one screen.** The seller checks a line per item
+and approves them once; from there each line turns into its draft where it
+stands, ready to edit and publish. There is no second screen of drafts to be
+handed over to. Two things on the job's status make that possible:
+`drafting_items`, the approved lines (one photo, the name, the typed price)
+for as long as the batch is being written, and `gi` on each drafted item, the
+line it was written from -- the drafts land in whatever order they finish, and
+the screen keeps the order the pile was shot in. `gi` rather than position is
+also what puts an item the AI could not do in its own place, saying why. The
+bar at the foot of the screen stays where it was: Merge on the left, and on
+the right Approve and Continue, then Publish all.
+
 **A batch is reviewed in the drafts grid, not in a grid of its own.** The
 batch screen used to draw its own cards -- the title and the price as text
 boxes, its own columns, its own Publish / Delete / Merge buttons, its own
@@ -1827,11 +1842,14 @@ handed back the *other* grid. So `BulkQueue` renders `DraftsStrip` scoped to
 the batch's own session ids, and what stays on the batch screen is what
 belongs to the run rather than to a draft -- the progress bar and stop
 switch, the duplicate and blocked-count notes, the receipt of what went live,
-and the items the AI could not identify at all (those have no draft for the
-grid to show). The cards read the SAVED drafts rather than the job's own copy
+the lines still being written, and the items the AI could not identify at all
+(those have no draft for the grid to show). A batch starts as rows, being a
+list of lines that fill in, and remembers the seller's own choice of rows or
+tiles apart from the List tab's. The cards read the SAVED drafts rather than the job's own copy
 of them, so an edit made anywhere shows up on the batch card; a clean draft
-save closes the editor back onto the screen it was opened from; and
-`Publish all` is the one thing the grid grew for this screen.
+save closes the editor back onto the screen it was opened from; and the bar
+that is always up, with `Publish all`, is the one thing the grid grew for this
+screen.
 
 ## Listing video
 

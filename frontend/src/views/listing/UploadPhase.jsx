@@ -20,6 +20,7 @@ import { PhotoUploadIllustration } from "@/components/ui/illustrations";
 import { useToast } from "@/components/ui/Toaster";
 import { MAX_PHOTOS } from "./blockers";
 import { AiNotesStep } from "./AiNotesStep";
+import { WritingLine } from "./WritingLine";
 import { CardScanner } from "./CardScanner";
 import { scanUpload } from "@/lib/cards";
 import { useLocalCutout } from "@/lib/bgRemoval/useLocalCutout";
@@ -189,6 +190,8 @@ export function UploadPhase({ defaultOpen = false }) {
   // reason. Scoped to the job it was typed on: a price belongs to one
   // question, and must never show up on the next upload's line.
   const [itemPrices, setItemPrices] = useState({ jobId: null, map: {} });
+  // The line as it was approved, kept on screen while its listing is written.
+  const [approved, setApproved] = useState(null);
   // Answering it. Separate from `busy` because the two render differently:
   // `busy` is the wait before the question, this is the wait after it.
   const [notesBusy, setNotesBusy] = useState(false);
@@ -432,9 +435,10 @@ export function UploadPhase({ defaultOpen = false }) {
   // produced). `pending` is deliberately NOT cleared until the draft lands:
   // a failed submit has to come back to the question, not to a dead screen —
   // the photos are still on the server and the job is still paused.
-  const submitNotes = async (notes, prices) => {
+  const submitNotes = async (notes, prices, rows) => {
     if (!pending || notesBusy) return;
     setNotesBusy(true);
+    setApproved(rows?.[0] || null);
     setStage({ phase: "identifying" });
     try {
       await postJson(`/api/bulk/notes/${pending.jobId}`,
@@ -465,6 +469,7 @@ export function UploadPhase({ defaultOpen = false }) {
       }
     } finally {
       setNotesBusy(false);
+      setApproved(null);
       setStage(null);
     }
   };
@@ -681,9 +686,15 @@ export function UploadPhase({ defaultOpen = false }) {
                   : "Finishing up…";
     // The pulsing mark and the stage in words, and nothing else: the grey
     // skeleton bars that used to sit under a small status card read as a
-    // page that had failed to load, not one that was working.
+    // page that had failed to load, not one that was working. An approved
+    // line stays above it: the same one the seller has just checked, until
+    // the editor opens on the listing it became.
     return (
       <div className="flex flex-col gap-5">
+        {approved && (
+          <WritingLine row={approved} writing={false}
+            entry={(pending?.google || {})[String(approved.key ?? approved.gi)]} />
+        )}
         <BrandPulse
           message={stageLine}
           detail="This can take a minute or two."

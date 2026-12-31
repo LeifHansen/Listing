@@ -1,8 +1,8 @@
 import { useId, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
-  AlertTriangle, Check, ChevronDown, Combine, Loader2, MessageSquareText,
-  RotateCcw, Search, Split, Trash2,
+  AlertTriangle, Check, ChevronDown, Loader2, MessageSquareText, RotateCcw,
+  Search, Split, Trash2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/platform";
@@ -11,6 +11,7 @@ import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Field, Textarea } from "@/components/ui/fields";
+import { BAR_BUTTON, MergeButton } from "./MergeButton";
 
 /* The guidance step: the last moment before the AI starts guessing.
  *
@@ -68,7 +69,11 @@ import { Field, Textarea } from "@/components/ui/fields";
  * which opens a dialog for the seller to say what it is; their words go back
  * to Google with the photo, the line shows the new answer, and the same words
  * go to the AI that writes the listing. When every line looks right, one
- * button at the bottom — APPROVE AND CONTINUE — writes them all.
+ * button at the bottom — APPROVE AND CONTINUE — writes them all, and each line
+ * turns into its draft where it stands (see WritingLine and BulkMode).
+ *
+ * Every line carries a tick, reachable without opening it. Two or more ticked
+ * light the MERGE button that is always beside the approval.
  *
  * The draft is written about the item Google named, and priced at no less
  * than the price on its line — or at exactly the price the seller typed there
@@ -154,7 +159,7 @@ function PhotoRow({ item, onDelete, deleted }) {
 }
 
 // A price the way a seller says it: "$54.99", "$1,200", "" for none.
-function dollars(value) {
+export function dollars(value) {
   const n = Number(value);
   if (!Number.isFinite(n) || n <= 0) return "";
   return Number.isInteger(n)
@@ -381,16 +386,55 @@ function PriceBox({ index, typed, auto, locked, onChange }) {
   );
 }
 
-// One item, as one line: a thumb, what it is, a line about it, its price and
-// Retry. A pile is read down this column; the price is changed and Retry is
-// pressed right on the line. Everything else about the item — every photo,
-// Google's whole answer and its sources, merging it into another, leaving it
-// out — is under the line, one tap on it away (`collapsible`; a single item
-// shows it all the time). Google's full answer is one more tap, under
-// "What Google says".
+// The face of a line: the thumb, what the item is, and a line about it. One
+// piece, because a line keeps its face from the review to the draft that
+// replaces it (see WritingLine).
+export function LineFace({ index, thumb, title, line }) {
+  return (
+    <>
+      {thumb ? (
+        <img
+          src={apiUrl(`${thumb}?v=1`)}
+          alt=""
+          loading="lazy"
+          className="size-12 shrink-0 rounded-[10px] object-cover border border-line"
+          onError={(e) => { e.currentTarget.style.visibility = "hidden"; }}
+        />
+      ) : (
+        <span className="size-12 shrink-0 rounded-[10px] border border-line bg-bg-sunken" />
+      )}
+      <span className="min-w-0 flex-1">
+        <span className="sr-only">{`Item ${index + 1}: `}</span>
+        {/* Two lines each, not one: on a phone "Pyrex Butterprint 403…" is
+            not enough to check an identification by. (line-clamp is its own
+            display; a `block` here would switch the clamp off.) */}
+        <span className="text-sm font-bold text-ink leading-snug line-clamp-2">
+          {title}
+        </span>
+        {line && (
+          <span className="mt-0.5 text-[12.5px] text-ink-secondary leading-snug
+            line-clamp-2">
+            {line}
+          </span>
+        )}
+      </span>
+    </>
+  );
+}
+
+// One item, as one line: a tick, a thumb, what it is, a line about it, its
+// price and Retry. A pile is read down this column; the price is changed,
+// Retry is pressed and the lines to merge are ticked right on the line.
+// Everything else about the item — every photo, Google's whole answer and its
+// sources, leaving it out — is under the line, one tap on it away
+// (`collapsible`; a single item shows it all the time). Google's full answer
+// is one more tap, under "What Google says".
+//
+// `onPick` is there only where the line can be merged into another. Its tick
+// sits outside the button that opens the line, so ticking never unfolds it.
 function ItemRow({ item, index, thumb, entry, googleOn, note, open, collapsible,
                    onToggle, bodyId, typedPrice, onPrice, onRetry, retrying,
-                   locked }) {
+                   locked, picked, onPick, pickLocked }) {
   const status = entry?.status || "pending";
   const done = googleOn && status === "done";
   const waiting = googleOn && status === "pending";
@@ -429,32 +473,7 @@ function ItemRow({ item, index, thumb, entry, googleOn, note, open, collapsible,
 
   const text = (
     <>
-      {thumb ? (
-        <img
-          src={apiUrl(`${thumb}?v=1`)}
-          alt=""
-          loading="lazy"
-          className="size-12 shrink-0 rounded-[10px] object-cover border border-line"
-          onError={(e) => { e.currentTarget.style.visibility = "hidden"; }}
-        />
-      ) : (
-        <span className="size-12 shrink-0 rounded-[10px] border border-line bg-bg-sunken" />
-      )}
-      <span className="min-w-0 flex-1">
-        <span className="sr-only">{`Item ${index + 1}: `}</span>
-        {/* Two lines each, not one: on a phone "Pyrex Butterprint 403…" is
-            not enough to check an identification by. (line-clamp is its own
-            display; a `block` here would switch the clamp off.) */}
-        <span className="text-sm font-bold text-ink leading-snug line-clamp-2">
-          {title}
-        </span>
-        {line && (
-          <span className="mt-0.5 text-[12.5px] text-ink-secondary leading-snug
-            line-clamp-2">
-            {line}
-          </span>
-        )}
-      </span>
+      <LineFace index={index} thumb={thumb} title={title} line={line} />
       {collapsible && (
         <ChevronDown
           size={18}
@@ -470,6 +489,21 @@ function ItemRow({ item, index, thumb, entry, googleOn, note, open, collapsible,
     // Wraps rather than squeezes: on a phone the price and Retry drop under
     // the name, which is how the seller tells two look-alike lines apart.
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+      {onPick && (
+        // The label is the target, not the box: a fingertip's worth of it.
+        <label title="Tick the lines that are the same item, then press Merge"
+          className={cn("-m-2.5 grid size-10 shrink-0 place-items-center",
+            pickLocked ? "cursor-default opacity-60" : "cursor-pointer")}>
+          <input
+            type="checkbox"
+            checked={picked}
+            disabled={pickLocked}
+            onChange={onPick}
+            aria-label={`Select item ${index + 1} to merge`}
+            className="size-[18px] cursor-[inherit] accent-(--brand-blue)"
+          />
+        </label>
+      )}
       {collapsible ? (
         <button
           type="button"
@@ -843,7 +877,14 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
         outPrices[it.gi] = typed;
       }
     });
-    onSubmit(out, outPrices);
+    // The rows go with the answer, for the lines to stay on screen as while
+    // their listings are written: the server's own list of them is a poll
+    // away, and the status in hand predates every merge and removal here.
+    onSubmit(out, outPrices, now().map((it) => ({
+      gi: it.gi, key: it.key, name: it.name,
+      photo: (it.photos || []).find((p) => !deleted.has(p)) || "",
+      ...(outPrices[it.gi] !== undefined ? { price: outPrices[it.gi] } : {}),
+    })));
   };
 
   // What holds Approve and Continue up: a line Google is still answering, a
@@ -892,8 +933,9 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
         const locked = merging && isPicked;
         const isOpen = single || opened.has(key);
         const bodyId = `${baseId}-item-${key}`;
-        // What acts on the whole item: merging it into another, leaving it
-        // out. Both need a second item, so they only ever show in a batch.
+        // What acts on the whole item: merging it into another (the tick on
+        // its line), leaving it out (under it). Both need a second item, so
+        // they only ever show in a batch.
         const canPick = canMerge && item.photos?.length > 0;
         const canDrop = !!onDeleteItem && rows.length > 1 && item.photos?.length > 0;
         return (
@@ -920,57 +962,32 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
               onRetry={() => openRetry(item)}
               retrying={!!asking[key]}
               locked={locked}
+              picked={isPicked}
+              onPick={canPick ? () => togglePick(key) : undefined}
+              pickLocked={merging}
             />
             {isOpen && (
               <div id={bodyId}
                 className="flex flex-col gap-3.5 border-t border-line px-4 pb-4 pt-3.5">
-                {(canPick || canDrop) && (
-                  <div className="flex flex-wrap items-center justify-end gap-1.5">
-                    {/* A tick rather than a button: the usual split is one
-                        thing in three, and three ticks and one merge is one
-                        step, where pairwise is two. */}
-                    {canPick && (
-                      <label
-                        title="Tick every line that's the same thing, then merge them into one listing"
-                        className={cn(
-                          "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1",
-                          "text-xs font-semibold border transition-colors duration-150",
-                          merging ? "cursor-default opacity-60" : "cursor-pointer",
-                          isPicked
-                            ? "text-blue border-blue/50 bg-blue-soft"
-                            : "text-ink-faint border-line hover:text-ink hover:border-line-strong",
-                        )}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={isPicked}
-                          disabled={merging}
-                          onChange={() => togglePick(key)}
-                          aria-label={`Item ${i + 1} is the same item as another — merge it`}
-                          className="size-3.5 accent-blue"
-                        />
-                        Same item
-                      </label>
-                    )}
+                {canDrop && (
+                  <div className="flex justify-end">
                     {/* Not on the last one: an empty batch is a stopped
                         batch, and the screen already has a button for that. */}
-                    {canDrop && (
-                      <button
-                        type="button"
-                        onClick={() => dropItem(key)}
-                        disabled={locked}
-                        aria-label={`Remove item ${i + 1}`}
-                        title="Leave this one out — nothing is drafted or charged for it"
-                        className="shrink-0 inline-flex items-center gap-1
-                          rounded-full px-2.5 py-1 text-xs font-semibold text-ink-faint
-                          border border-line cursor-pointer transition-colors duration-150
-                          hover:text-error hover:border-error/40
-                          disabled:opacity-35 disabled:pointer-events-none"
-                      >
-                        <Trash2 size={12} aria-hidden />
-                        Remove item
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => dropItem(key)}
+                      disabled={locked}
+                      aria-label={`Remove item ${i + 1}`}
+                      title="Leave this one out — nothing is drafted or charged for it"
+                      className="shrink-0 inline-flex items-center gap-1
+                        rounded-full px-2.5 py-1 text-xs font-semibold text-ink-faint
+                        border border-line cursor-pointer transition-colors duration-150
+                        hover:text-error hover:border-error/40
+                        disabled:opacity-35 disabled:pointer-events-none"
+                    >
+                      <Trash2 size={12} aria-hidden />
+                      Remove item
+                    </button>
                   </div>
                 )}
                 <PhotoRow
@@ -1005,41 +1022,22 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
         onSend={sendRetry}
       />
 
-      {/* The page's own controls: the merge while lines are ticked, and the
-          one button that writes every listing. */}
-      <div className={cn("flex flex-col gap-3",
-        (rows.length > 2 || pickedRows.length > 0)
-          && "sticky bottom-0 -mx-1 px-1 py-3 bg-bg/95 backdrop-blur")}>
-        {/* The merge, while anything is ticked. In the sticky footer so it
-            is in reach from wherever the second tick was made, which on a
-            long pile is a long way from the first. */}
-        {canMerge && pickedRows.length > 0 && (
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 rounded-button
-            border border-blue/30 bg-blue-soft px-3 py-2.5">
-            {pickedRows.length > 1 ? (
-              <Button variant="secondary" size="sm" onClick={mergePicked}
-                loading={merging}
-                title="Fold the ticked lines into one item: one listing, with all their photos and anything you told the AI about them">
-                <Combine aria-hidden />
-                Merge {pickedRows.length} items into one
-              </Button>
-            ) : null}
-            {/* Its own line above the buttons on a phone, where beside them
-                it was squeezed to a word per line. */}
-            {pickedRows.length === 1 && (
-              <p className="text-[13px] text-ink-secondary min-w-0 basis-full order-first
-                sm:basis-0 sm:flex-1 sm:order-none">
-                Now tick the other line that&apos;s the same thing.
-              </p>
-            )}
-            <Button variant="ghost" size="sm" disabled={merging}
-              onClick={() => setPicked(new Set())}>
-              Cancel
-            </Button>
-          </div>
-        )}
-        <div className="flex flex-wrap items-center gap-3">
+      {/* The page's own controls: the merge on the left, and the one button
+          that writes every listing on the right. Always on screen, so a tick
+          made anywhere in a long pile lights a button that is already in
+          reach. The offset is the publish bar's: what it takes to clear a
+          phone's bottom nav (see PublishBar). */}
+      <div data-action-bar={rows.length > 1 || undefined} className={cn(rows.length > 1 && [
+        "sticky z-20 bottom-[calc(6rem_+_env(safe-area-inset-bottom))] md:bottom-4",
+        "rounded-card border border-line bg-card/95 backdrop-blur shadow-card p-3",
+      ])}>
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          {canMerge && (
+            <MergeButton count={pickedRows.length} onClick={mergePicked}
+              loading={merging} />
+          )}
           <Button variant="primary" size="lg" onClick={submit}
+            className={cn(BAR_BUTTON, !single && "order-last ml-auto")}
             disabled={!canContinue}
             title={canContinue ? undefined
               : waitingCount > 0 ? "Still looking — this is ready in a moment"
@@ -1060,7 +1058,7 @@ export function AiNotesStep({ items, values, onChange, onSubmit,
             </Button>
           )}
           {(waitingCount > 0 || badPrices > 0) && (
-            <p className="text-[13px] text-ink-secondary min-w-0">
+            <p className="text-[13px] text-ink-secondary min-w-0 max-sm:order-first max-sm:basis-full">
               {waitingCount > 0
                 && `Still looking up ${waitingCount} ${waitingCount === 1 ? "item" : "items"}…`}
               {waitingCount > 0 && badPrices > 0 && " · "}

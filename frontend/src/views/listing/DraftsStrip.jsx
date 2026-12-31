@@ -16,6 +16,7 @@ import { ViewToggle } from "@/components/ui/ViewToggle";
 import { DraftCategoryEdit } from "./CategoryQuickPick";
 import { DraftFormatEdit } from "./FormatQuickPick";
 import { DraftPriceEdit } from "./PriceQuickEdit";
+import { BAR_BUTTON, MergeButton } from "./MergeButton";
 import { ShippingPolicySelect } from "./ShippingPolicySelect";
 import {
   MarketTargetChips, publishListing, usePublishTargets, publishTally,
@@ -29,7 +30,7 @@ import {
 import { isDraft, lastRefusal } from "@/lib/listingsView";
 
 /* The drafts experience on the List tab: every draft one click from Publish
-   or Review & List, plus a tick box on every card for bulk publish / merge /
+   or Edit, plus a tick box on every card for bulk publish / merge /
    delete.
    Renders nothing when there are no (matching) drafts — the upload box
    directly above is the empty-state CTA.
@@ -99,27 +100,33 @@ function resultSummary(res) {
  *                  drafted, so the seller reviews a batch through the same
  *                  cards, in the same columns, with the same buttons as the
  *                  drafts they already know.
- * @param publishAll adds "Publish all" beside the layout toggle — the batch
- *                  screen's one-tap ending, which ticking nothing should not
- *                  stand in the way of. It runs the same publish as
- *                  "Publish selected" (one confirm, a counted progress, the
- *                  send-off on every card that goes live).
+ * @param lines     the batch screen's lines, top to bottom, or null on the
+ *                  List tab. Each is a draft ({ id }) or something standing in
+ *                  its place ({ key, node }: a line still being written, an
+ *                  item the AI couldn't do). A line turns into its draft where
+ *                  it stands, so the order here is the pile's, not "last
+ *                  edited first" -- and the action bar is always up, at the
+ *                  foot of the screen where the approval was: "Publish all"
+ *                  until something is ticked, and Merge beside it.
  */
-export function DraftsStrip({ search = "", only = null, publishAll = false }) {
+export function DraftsStrip({ search = "", only = null, lines = null }) {
   const {
     listingsState, openListing, loadListings, patchListing, deleteListing,
     bulkDeleteListings, rotateListingPhoto, duplicateListing, splitListing,
     metricsById, skippedDraftIds, toggleSkipDraft,
-    listingsLayout, setListingsLayout,
+    listingsLayout, setListingsLayout, batchLayout, setBatchLayout,
     draftSelection, setDraftSelection,
     etsyOptions,
   } = useApp();
   const { confirm, toast } = useToast();
   const { selected, toggle, otherConnected, effectiveTargets } = usePublishTargets();
+  const batch = lines !== null;
   // Drafts follow the same grid/list preference as the listings manager on
   // Manage. Two tabs, one layout: grid-vs-list is a per-device viewing
-  // habit, and a seller who likes rows wants rows in both places.
-  const list = listingsLayout === "list";
+  // habit, and a seller who likes rows wants rows in both places. A batch has
+  // its own, which starts as rows: it is a column of lines being filled in.
+  const layout = batch ? batchLayout : listingsLayout;
+  const list = layout === "list";
 
   // The ticks live in the app store (see store.jsx): opening a draft to edit
   // it unmounts this component, and they have to still be there when the
@@ -195,7 +202,17 @@ export function DraftsStrip({ search = "", only = null, publishAll = false }) {
   // strip is kept mounted on `cards` rather than on `drafts`.
   const cards = withCelebrating(drafts, celebrating);
 
-  if (!cards.length) return null;
+  // What goes on screen, in order: { item } for a draft's card, { key, node }
+  // for a batch's line that has no draft. A draft the seller has since
+  // published or deleted leaves its line empty, and the rest close up.
+  const cardOf = new Map(cards.map((c) => [String(c.id), c]));
+  const slots = batch
+    ? lines.map((line) => (line.node ? line : { item: cardOf.get(String(line.id)) }))
+      .filter((slot) => slot.node || slot.item)
+    : cards.map((item) => ({ item }));
+  const writing = slots.filter((slot) => slot.writing).length;
+
+  if (!slots.length) return null;
 
   // Both bulk actions work on the drafts you can actually see: narrowing the
   // search after selecting must not publish or delete something off-screen.
@@ -432,6 +449,9 @@ export function DraftsStrip({ search = "", only = null, publishAll = false }) {
   // draft that is off screen.
   const publishEvery = () => publishRun(drafts, { all: true });
 
+  const publishingLabel = bulkProgress
+    && `Publishing ${Math.min(bulkProgress.done + 1, bulkProgress.total)} of ${bulkProgress.total}…`;
+
   const deleteSelected = async () => {
     if (!selectedDrafts.length) return;
     if (!(await confirm({
@@ -538,90 +558,100 @@ export function DraftsStrip({ search = "", only = null, publishAll = false }) {
     }
   };
 
+  const selectAll = (
+    <label className="flex items-center gap-2 text-[13px] font-semibold text-ink cursor-pointer select-none mr-1">
+      <input
+        type="checkbox"
+        checked={allSelected}
+        ref={(el) => { if (el) el.indeterminate = selectedDrafts.length > 0 && !allSelected; }}
+        onChange={toggleAll}
+        disabled={!drafts.length}
+        className="size-4 accent-(--brand-blue) cursor-pointer"
+      />
+      Select all
+      {selectedDrafts.length > 0 && (
+        <span className={cn("text-ink-secondary font-medium tabular-nums",
+          batch && "max-sm:hidden")}>
+          ({selectedDrafts.length} of {drafts.length})
+        </span>
+      )}
+    </label>
+  );
+  const publishTicked = (
+    <Button variant="primary" size={batch ? "lg" : "sm"}
+      className={cn(batch && BAR_BUTTON)} onClick={publishSelected}
+      disabled={!!bulkProgress}
+      loading={!!bulkProgress}
+      title={!readyToPublish.length
+        ? "Every selected draft is blocked by a field eBay requires — open them to finish"
+        : undefined}>
+      <Rocket aria-hidden />
+      {publishingLabel || `Publish selected (${selectedDrafts.length})`}
+    </Button>
+  );
+  const deleteTicked = (
+    <Button variant="danger" size="sm" onClick={deleteSelected}
+      disabled={!!bulkProgress}>
+      <Trash2 aria-hidden />
+      <span>Delete <span className={cn(batch && "max-sm:hidden")}>selected </span>({selectedDrafts.length})</span>
+    </Button>
+  );
+  /* Not "Cancel": there is nothing to come out of. It unticks what is
+     ticked, which on the List tab is also what takes the bar away. */
+  const clearTicked = (
+    <Button variant="ghost" size="sm" onClick={clearSelection} disabled={!!bulkProgress}>
+      <X aria-hidden /> Clear
+    </Button>
+  );
+
   return (
     <div className="flex flex-col gap-3">
-      <SectionHeader
-        icon={FilePen}
-        // Counts what the grid is SHOWING: a card mid-send-off is still on
-        // screen, and a count that dropped a second before the card did read
-        // as a miscount rather than as the animation it is.
-        title={`Drafts (${cards.length})`}
-        action={
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <MarketTargetChips selected={selected} toggle={toggle}
-              otherConnected={otherConnected} />
-            <ViewToggle value={listingsLayout} onChange={setListingsLayout} />
-            {/* The batch screen's ending: everything it drafted, live, on one
-                tap. Off on the Sell screen, where "every draft you have" is
-                not a set anybody means to publish in one go — and off once
-                anything is ticked, where "Publish selected" is the button
-                that means what the seller just said. */}
-            {publishAll && !selectedDrafts.length && (
-              <Button variant="primary" size="sm" onClick={publishEvery}
-                disabled={!!bulkProgress} loading={!!bulkProgress}
-                title="Publish every draft shown here — no ticking required.">
-                <Rocket aria-hidden />
-                {bulkProgress
-                  ? `Publishing ${Math.min(bulkProgress.done + 1, bulkProgress.total)} of ${bulkProgress.total}…`
-                  : `Publish all (${drafts.length})`}
-              </Button>
-            )}
-          </div>
-        }
-      />
+      {/* A batch whose items all failed has no drafts to head. */}
+      {(cards.length > 0 || writing > 0) && (
+        <SectionHeader
+          icon={FilePen}
+          // Counts what the grid is SHOWING: a card mid-send-off is still on
+          // screen, and a count that dropped a second before the card did read
+          // as a miscount rather than as the animation it is. While a batch is
+          // still being written, out of how many there will be.
+          title={writing > 0
+            ? `Drafts (${cards.length} of ${cards.length + writing})`
+            : `Drafts (${cards.length})`}
+          action={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <MarketTargetChips selected={selected} toggle={toggle}
+                otherConnected={otherConnected} />
+              <ViewToggle value={layout}
+                onChange={batch ? setBatchLayout : setListingsLayout} />
+            </div>
+          }
+        />
+      )}
 
       {/* The bulk actions get their own bar rather than a row of buttons
           wedged into the header: on a phone they used to wrap behind the
           title, which made "publish everything I just drafted" look
-          impossible. It arrives with the first tick and leaves with the last
-          — there is no mode to be in, so an empty bar would be a row of
-          disabled buttons over every seller's drafts forever. */}
-      {selectedDrafts.length > 0 && (
+          impossible. On the List tab it arrives with the first tick and
+          leaves with the last — there is no mode to be in, so an empty bar
+          would be a row of disabled buttons over every seller's drafts
+          forever. (A batch's bar is always up: see the foot of the grid.) */}
+      {!batch && selectedDrafts.length > 0 && (
         <div className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-card
           border border-blue/35 bg-blue-soft/90 backdrop-blur px-3 py-2.5 shadow-card">
-          <label className="flex items-center gap-2 text-[13px] font-semibold text-ink cursor-pointer select-none mr-1">
-            <input
-              type="checkbox"
-              checked={allSelected}
-              ref={(el) => { if (el) el.indeterminate = selectedDrafts.length > 0 && !allSelected; }}
-              onChange={toggleAll}
-              className="size-4 accent-(--brand-blue) cursor-pointer"
-            />
-            Select all
-            <span className="text-ink-secondary font-medium tabular-nums">
-              ({selectedDrafts.length} of {drafts.length})
-            </span>
-          </label>
+          {selectAll}
           <div className="flex flex-wrap items-center gap-2 ml-auto">
-            <Button variant="primary" size="sm" onClick={publishSelected}
-              disabled={!!bulkProgress}
-              loading={!!bulkProgress}
-              title={!readyToPublish.length
-                ? "Every selected draft is blocked by a field eBay requires — open them to finish"
-                : undefined}>
-              <Rocket aria-hidden />
-              {bulkProgress
-                ? `Publishing ${Math.min(bulkProgress.done + 1, bulkProgress.total)} of ${bulkProgress.total}…`
-                : `Publish selected (${selectedDrafts.length})`}
-            </Button>
+            {publishTicked}
             {/* Same item, drafted twice? Between publish and delete because it
                 is the third thing a seller does with a tick: keep it, fold it
-                into another, or bin it. Armed by ONE tick, like the queue's —
-                the dialog asks what it merges with. */}
+                into another, or bin it. Armed by ONE tick — the dialog asks
+                what it merges with. */}
             <Button variant="secondary" size="sm" onClick={mergeSelected}
               disabled={!!bulkProgress}
               title="Same item split into duplicates? Pick what it merges with, which draft is the master, and whose entries win.">
               <Combine aria-hidden /> Merge into one
             </Button>
-            <Button variant="danger" size="sm" onClick={deleteSelected}
-              disabled={!!bulkProgress}>
-              <Trash2 aria-hidden /> Delete selected ({selectedDrafts.length})
-            </Button>
-            {/* Not "Cancel": there is nothing to come out of. It unticks
-                what is ticked, which is also what takes this bar away. */}
-            <Button variant="ghost" size="sm" onClick={clearSelection} disabled={!!bulkProgress}>
-              <X aria-hidden /> Clear
-            </Button>
+            {deleteTicked}
+            {clearTicked}
           </div>
         </div>
       )}
@@ -649,7 +679,10 @@ export function DraftsStrip({ search = "", only = null, publishAll = false }) {
       <div className={cn(list
         ? "flex flex-col gap-3"
         : "grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4")}>
-        {cards.map((item, i) => {
+        {slots.map(({ item, key, node }, i) => {
+          if (node) {
+            return <motion.div key={key} layout="position">{node}</motion.div>;
+          }
           const blockers = blockersOf(item);
           // Two ways a draft ends up needing the seller, and the card looks
           // the same for both: fields a browser can already see eBay will
@@ -692,7 +725,13 @@ export function DraftsStrip({ search = "", only = null, publishAll = false }) {
               )}
               {/* Delete lives in the labeled row below, not as another tiny
                   icon in the card's corner cluster. */}
-              <ListingCard item={item} layout={listingsLayout} onOpen={openListing}
+              <ListingCard item={item} layout={layout}
+                /* On a phone the row's round buttons drop under it: beside
+                   it they left the title three words wide. */
+                className={cn(list && ["max-sm:flex-wrap",
+                  "max-sm:[&>button]:w-auto max-sm:[&>button]:flex-1",
+                  "max-sm:[&>button]:min-w-[80%] max-sm:[&>div]:ml-auto"])}
+                onOpen={openListing}
                 onStartOver={startOver}
                 startingOver={startingOver === item.id}
                 /* A sideways photo is the one thing on a draft card the
@@ -718,13 +757,13 @@ export function DraftsStrip({ search = "", only = null, publishAll = false }) {
                       loading={!!publishing[item.id]}
                       disabled={blockers.length > 0}
                       title={blockers.length
-                        ? `${marketNames(effectiveTargets)} won't take this yet — ${blockerLabels(blockers)}. Open Review & List to finish.`
+                        ? `${marketNames(effectiveTargets)} won't take this yet — ${blockerLabels(blockers)}. Press Edit to finish.`
                         : undefined}>
                       <Rocket aria-hidden /> Publish
                     </Button>
                     <Button variant="ghost" size="sm" className={cn(!list && "flex-1")}
                       onClick={() => openListing(item.id)}>
-                      <PenLine aria-hidden /> Review &amp; List
+                      <PenLine aria-hidden /> Edit
                     </Button>
                     <Button variant="ghost" size="sm" onClick={() => askDelete(item)}
                       aria-label="Delete this draft" title="Delete this draft"
@@ -791,6 +830,40 @@ export function DraftsStrip({ search = "", only = null, publishAll = false }) {
           );
         })}
       </div>
+
+      {/* A batch's controls, where the approval that started it was: Merge on
+          the left, greyed out until two are ticked, and the button that
+          finishes the job on the right. Publish all is this screen's alone —
+          on the List tab "every draft you have" is not a set anybody means to
+          publish in one go — and gives way to Publish selected on the first
+          tick, which is the button that means what the seller just said. */}
+      {batch && (drafts.length > 0 || writing > 0) && (
+        <div data-action-bar className="sticky bottom-[calc(6rem_+_env(safe-area-inset-bottom))] md:bottom-4 z-20
+          flex flex-wrap items-center gap-2 sm:gap-2.5 rounded-card border border-line
+          bg-card/95 backdrop-blur p-3 shadow-card">
+          <MergeButton count={selectedDrafts.length} onClick={mergeSelected}
+            disabled={!!bulkProgress} />
+          {/* Beside Merge where there is room, a line of its own above the
+              two big buttons on a phone. */}
+          <div className="flex items-center gap-2 max-sm:order-first max-sm:basis-full
+            max-sm:px-1">
+            {selectAll}
+            {selectedDrafts.length > 0 && <>{deleteTicked}{clearTicked}</>}
+          </div>
+          <div className="ml-auto">
+            {selectedDrafts.length > 0 ? publishTicked : (
+              <Button variant="primary" size="lg" className={BAR_BUTTON}
+                onClick={publishEvery}
+                disabled={!drafts.length || !!bulkProgress} loading={!!bulkProgress}
+                title="Publish every draft shown here — no ticking required.">
+                <Rocket aria-hidden />
+                {publishingLabel
+                  || `Publish all${drafts.length ? ` (${drafts.length})` : ""}`}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

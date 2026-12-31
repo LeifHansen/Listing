@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle, ArrowRight, CheckCircle2, CircleStop, Combine, PenLine,
-  Trash2,
+  AlertTriangle, CheckCircle2, CircleStop, Combine, PenLine, Trash2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { api, postJson } from "@/lib/api";
@@ -18,12 +17,19 @@ import { blockersFor, marketNames } from "./blockers";
 import { duplicateSuspects } from "./duplicateSuspects";
 import { DraftsStrip } from "./DraftsStrip";
 import { AiNotesStep } from "./AiNotesStep";
+import { WritingLine } from "./WritingLine";
 import { CardBatchReview } from "./CardBatchReview";
 
 /* Bulk mode: one photo dump spanning many items. The server groups the photos,
    identifies each item, and saves each one as a draft as it finishes; this
-   component polls the job, reports what the batch is doing, and hands the
-   review over to the drafts grid.
+   component polls the job and is the whole of what comes after the upload.
+
+   ONE screen, from the sorted pile to the published listings. The seller
+   checks a line per item, approves them once, and each line turns into its
+   draft where it stands, ready to edit and publish: a line being written is a
+   WritingLine, and the moment its draft is saved the drafts grid's own card
+   takes its place (see `lines` below). It used to be two — the review, then a
+   separate screen of drafts, each with its own list of the same items.
 
    It used to draw its own grid of item cards: its own tile with the title and
    price as text boxes, its own columns, its own Publish/Delete/Merge
@@ -74,8 +80,8 @@ function phaseMessages(phase, removeBg, cutout) {
  *
  * There is no listing behind it: nothing to publish, nothing to open, and no
  * row in the store for the drafts grid to show — so it needs a card of its
- * own. Same columns as that grid, so a batch still reads as one screen: what
- * the AI drafted, and what it could not.
+ * own. It stands where the item's line stood, among the drafts, so a batch
+ * still reads as one list: what the AI wrote, and what it could not.
  */
 function LostItemCard({ item, onDismiss, dismissing }) {
   const thumb = item.thumb ? apiUrl(`${item.thumb}?v=1`) : null;
@@ -162,6 +168,10 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
   // reason. Scoped to the job they were typed on: a price belongs to one
   // question, and must never show up on the next upload's line.
   const [itemPrices, setItemPrices] = useState({ jobId: null, map: {} });
+  // The lines as they were approved, until the job's own list of them
+  // (`drafting_items`) arrives with the next poll — so they stay put on the
+  // tap instead of blinking out for a second.
+  const [approved, setApproved] = useState({ jobId: null, rows: [] });
   const stopped = useRef(false);
   const fails = useRef(0);
   // When the polls started failing. A deploy restarts the only server and
@@ -171,7 +181,7 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
   const failingSince = useRef(0);
   const notFound = useRef(0);
   // How many items the batch had drafted the last time the store was
-  // refreshed. The grid below renders the SAVED drafts, so a newly drafted
+  // refreshed. The cards below render the SAVED drafts, so a newly drafted
   // item only appears once the listings are re-read — and re-reading them on
   // every poll would be a request every 1.5 seconds for a batch that is
   // still working on the same photo.
@@ -209,27 +219,30 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
         fails.current = 0;
         failingSince.current = 0;
         notFound.current = 0;
-        setJob(j);
-        // The batch's own list of what it drafted: the ids the grid below is
-        // scoped to, how many items the run produced, and the ones it could
-        // not identify. The listing BODIES are no longer read from here —
-        // the cards read the saved drafts, so an edit made in the editor (or
-        // a category picked on another screen) is on the card rather than
-        // behind the copy this job happened to hand back.
-        if (j.items?.length) setItems(j.items);
-        // A newly drafted item is a new saved draft, so the store has to be
-        // re-read for its card to appear. Only when the count has actually
-        // moved — and not on a batch that is already finished, which the
-        // branch below refreshes once for the whole run.
-        if (!j.done && (j.items || []).length > refreshedAt.current) {
+        // A finished batch is shown finished with its last drafts on screen,
+        // not a moment before them.
+        if (!j.done) setJob(j);
+        // A newly drafted item is a new saved draft, and the cards below read
+        // the SAVED drafts — so the store is re-read first and the line is
+        // handed over second, or it would leave a hole for as long as that
+        // takes. Only when the count has actually moved, and once at the end.
+        const landed = (j.items || []).length > refreshedAt.current;
+        if (j.done || landed) {
           refreshedAt.current = (j.items || []).length;
-          loadListings({ quiet: true });
+          await loadListings({ quiet: true });
+          if (stopped.current) return;
         }
+        // The batch's own list of what it drafted: which sessions, which line
+        // each one was, and the ones it could not identify. The listing
+        // BODIES are not read from here — the cards read the saved drafts, so
+        // an edit made in the editor (or a category picked on another screen)
+        // is on the card rather than behind the copy this job handed back.
+        if (j.items?.length) setItems(j.items);
         if (!j.done) {
           timer = setTimeout(poll, 1500);
         } else {
           stopped.current = true;  // nothing left to watch — don't re-poll on focus
-          loadListings({ quiet: true });
+          setJob(j);
           // Stop persisting (a reload shouldn't restore a done batch), and say
           // which sessions it drafted so the shell's banner can retire itself
           // once they are all listed.
@@ -338,8 +351,9 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
   // to validate here. A failure leaves the question up: the batch is still
   // paused server-side and its photos are still on the volume, so pressing
   // again is the whole recovery.
-  const submitNotes = useCallback(async (notes, prices) => {
+  const submitNotes = useCallback(async (notes, prices, rows) => {
     setNotesBusy(true);
+    setApproved({ jobId, rows: rows || [] });
     try {
       await postJson(`/api/bulk/notes/${jobId}`, { notes, prices: prices || {} });
     } catch (e) {
@@ -442,7 +456,7 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
   const busy = !unwatched && (!job || !job.done) && !awaiting;
   const phase = job?.phase || "uploading";
   // Phase-weighted % for the progress bar shown while the job runs; the
-  // cards stream in below it as each item is drafted.
+  // lines below it turn into drafts one by one.
   const pct = Math.round((() => {
     const frac = (cur, tot) => (tot ? Math.min(1, (cur || 0) / tot) : 0);
     // Nothing has happened before the server has the pile. A bar that opens
@@ -482,10 +496,44 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
   // after a reload — and so it counts the ones published from the grid below,
   // one card at a time, which is where publishing now happens.
   const published = batchRows.filter(isLive);
-  // Items the AI could not identify. These have no saved draft, so the grid
-  // cannot show them and they get their own cards (see LostItemCard).
-  const lost = items.filter(
-    (it) => it.status === "error" && !dismissed[it.session_id]);
+  // What the run actually wrote, for its verdict: an item the AI could not
+  // identify is on screen saying so, and is not a listing.
+  const written = items.filter((it) => it.status !== "error").length;
+
+  // The batch, line by line, in the order the seller shot it: each approved
+  // line until its draft lands, then that draft — found by the group it was
+  // written from (`gi`), since the items land in whatever order they finish.
+  // (An item from before the server sent one was in its place in the list.)
+  // An item the AI could not do has no draft for the grid to show and gets a
+  // card of its own; one that ran out of tokens has both.
+  const landed = items.map((it, i) => ({ gi: it.gi ?? i, it }));
+  const drafted = new Set(landed.map((l) => l.gi));
+  const drafting = !busy ? []
+    : job?.drafting_items?.length ? job.drafting_items
+      : approved.jobId === jobId ? approved.rows : [];
+  const lines = [
+    ...landed.map(({ gi, it }) => ({ gi, slots: [
+      { id: it.session_id },
+      ...(it.status === "error" && !dismissed[it.session_id] ? [{
+        key: `lost:${it.session_id}`,
+        node: (
+          <LostItemCard item={it} onDismiss={() => dismissOne(it)}
+            dismissing={!!dismissing[it.session_id]} />
+        ),
+      }] : []),
+    ] })),
+    ...drafting.filter((row) => !drafted.has(row.gi)).map((row) => ({
+      gi: row.gi,
+      slots: [{
+        key: `writing:${row.gi}`,
+        writing: true,
+        node: (
+          <WritingLine row={row}
+            entry={(job?.google || {})[String(row.key ?? row.gi)]} />
+        ),
+      }],
+    })),
+  ].sort((a, b) => a.gi - b.gi).flatMap((line) => line.slots);
   // `it.listing || {}` like every other call site: a row can be sitting on no
   // listing at all (a draft that did not survive a restart), and this one
   // runs in the SCREEN's render, not a card's — so a throw here takes the
@@ -565,13 +613,7 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
             ...(job?.resumed ? ["Picking your batch back up where it stopped…"] : []),
             ...phaseMessages(phase, job?.remove_bg, job?.cutout).map((m) => m + progressDetail),
           ]} />
-          <BrandProgress
-            className="px-1"
-            value={pct}
-            caption={items.length
-              ? `${items.length} item${items.length === 1 ? "" : "s"} drafted so far`
-              : null}
-          />
+          <BrandProgress className="px-1" value={pct} />
           {/* Only once the server has the batch: before the job id lands there
               is nothing to stop yet, and the photos are still on their way. */}
           {jobId && (
@@ -589,9 +631,9 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
       {job?.done && (
         <Card className={cn("py-4", job.error ? "border-warning/40" : "border-success/30")}>
           <div className="flex flex-wrap items-center gap-3">
-            {/* min-w rather than min-w-0: with two buttons beside it the
-                verdict was squeezed to three wrapped words on a phone. It
-                keeps a readable line and the buttons drop below it. */}
+            {/* min-w rather than min-w-0: with a button beside it the verdict
+                was squeezed to three wrapped words on a phone. It keeps a
+                readable line and the button drops below it. */}
             <p className="text-sm font-semibold text-ink flex items-center gap-2 flex-1 min-w-[13rem]">
               {job.error
                 ? <><AlertTriangle size={17} className="text-warning" aria-hidden /> {job.error}</>
@@ -604,34 +646,25 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
                         : " before drafting anything"}
                     </span>
                   </>
-                : <>
-                    <CheckCircle2 size={17} className="text-success" aria-hidden />
-                    <span title="Also saved in Drafts — review below or come back anytime.">
-                      {items.length} item{items.length === 1 ? "" : "s"} queued as drafts
+                : written > 0
+                ? <>
+                    <CheckCircle2 size={17} className="text-success shrink-0" aria-hidden />
+                    <span title="Edit and publish them here, or come back to them in Drafts anytime.">
+                      {written} listing{written === 1 ? "" : "s"} written and saved in Drafts
                     </span>
+                  </>
+                : <>
+                    <AlertTriangle size={17} className="text-warning shrink-0" aria-hidden />
+                    <span>No listings were written from this batch</span>
                   </>}
             </p>
             <div className="flex flex-wrap items-center gap-2.5 ml-auto">
-              {/* Off this screen, and on through the batch. "Start another
-                  batch" is here rather than in a toolbar of its own, so a
-                  batch that drafted nothing (a run that failed before it
+              {/* Off this screen. Here rather than in a toolbar of its own,
+                  so a batch that drafted nothing (a run that failed before it
                   identified anything) still has a way out. */}
               <Button variant="secondary" onClick={onExit}>
                 <PenLine aria-hidden /> Start another batch
               </Button>
-              {/* The guided path: step through each draft in the full editor
-                  — preview, tweak, publish — and the post-publish screen's
-                  "Next Draft" keeps the assembly line moving through the
-                  batch. Opened by id, so the editor loads the draft as
-                  SAVED: this used to hand over the batch job's own copy,
-                  which was the one copy that never saw an edit made
-                  anywhere else. */}
-              {drafts.length > 0 && (
-                <Button variant="primary" onClick={() => openListing(drafts[0].id)}
-                  title="Review each draft in the full editor and publish as you go.">
-                  Preview &amp; list <ArrowRight aria-hidden />
-                </Button>
-              )}
             </div>
           </div>
         </Card>
@@ -660,7 +693,7 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
           <Card className="py-3.5 border-warning/40 bg-warning-soft">
             <p className="text-sm text-ink flex items-start gap-2">
               <Combine size={17} className="text-warning shrink-0 mt-0.5" aria-hidden />
-              <span title="If they're the same item, tick one of them on its card and choose Merge into one — the dialog asks which draft it merges with before anything is written.">
+              <span title="If they're the same item, tick both and press Merge — nothing changes until you've picked which one to keep.">
                 <strong>Possible duplicate{dupes.length > 1 ? "s" : ""}:</strong>{" "}
                 "{(a.listing?.title || a.title || "").slice(0, 40)}…" &amp;{" "}
                 "{(b.listing?.title || b.title || "").slice(0, 40)}…"
@@ -677,7 +710,7 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
             <AlertTriangle size={17} className="text-warning shrink-0 mt-0.5" aria-hidden />
             {/* Each card names its OWN blocking fields — this banner only
                 says how many are affected, so it can't contradict them. */}
-            <span title="Each blocked card lists the fields eBay is refusing it over. Category, format and shipping are on the card itself; the rest are one tap away in Review & List.">
+            <span title="Each blocked card lists the fields eBay is refusing it over. Category, format and shipping are on the card itself; the rest are one tap away in Edit.">
               <strong>
                 {blocked.length} of {drafts.length} draft{drafts.length === 1 ? "" : "s"}{" "}
                 can&apos;t reach {marketNames(effectiveTargets)} yet
@@ -701,23 +734,6 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
         </Card>
       )}
 
-      {/* The items the AI could not make a listing out of. Above the grid
-          rather than mixed into it: they are the batch's own failures, not
-          drafts, and nothing in the grid's vocabulary (Publish, Review &
-          List, a price) applies to them. */}
-      {lost.length > 0 && (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {lost.map((it) => (
-            <LostItemCard
-              key={it.session_id}
-              item={it}
-              onDismiss={() => dismissOne(it)}
-              dismissing={!!dismissing[it.session_id]}
-            />
-          ))}
-        </div>
-      )}
-
       {/* The batch's trading cards, when it has any: confirm the ones that
           are right in one go, list true copies as one listing with a
           quantity, and catch the slab that was scanned twice. Nothing at all
@@ -727,14 +743,13 @@ export function BulkQueue({ jobId, onExit, onSettled }) {
           onChanged={() => loadListings({ quiet: true })} />
       )}
 
-      {/* The review itself: the drafts grid, scoped to this batch.
-          The same component the Sell screen renders — the same cards, the
-          same columns, the same grid/list toggle, the same Publish / Review &
-          List / Delete, the same select-mode publish, merge and delete — so
-          the seller works through a batch in the screen they already know,
-          and coming back from the editor lands on the one they left.
-          `publishAll` adds this screen's one-tap ending to its header. */}
-      <DraftsStrip only={batchIds} publishAll />
+      {/* The batch's lines, turning into drafts. The same component the Sell
+          screen's Drafts renders — the same cards, with the same Publish /
+          Edit / Delete and the same select, merge and delete — scoped to
+          this batch and in its own order, so there is one kind of draft card
+          in the app, and coming back from the editor lands on the screen the
+          seller left. */}
+      <DraftsStrip only={batchIds} lines={lines} />
     </div>
   );
 }

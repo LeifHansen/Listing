@@ -6,7 +6,7 @@
  * Selecting used to be a mode: press Select, every card turns into a tick
  * box, press Cancel to get out. Which meant the way to merge two duplicates
  * was a button that said nothing about merging, and while the mode was on,
- * the cards stopped being cards — no Publish, no Review & List, and a click
+ * the cards stopped being cards — no Publish, no Edit, and a click
  * on one ticked it instead of opening it.
  *
  * So: no Select button, a checkbox standing on every draft card from the
@@ -172,10 +172,10 @@ describe("ticking drafts for a bulk action", () => {
       // The old select mode took these off the cards, which is what made
       // "fix this one, publish that one" impossible without leaving it.
       const perCard = buttons().map(label).filter((l) =>
-        ["Publish", "Review & List", "Delete this draft"].includes(l));
+        ["Publish", "Edit", "Delete this draft"].includes(l));
       expect(perCard).toEqual([
-        "Publish", "Review & List", "Delete this draft",
-        "Publish", "Review & List", "Delete this draft",
+        "Publish", "Edit", "Delete this draft",
+        "Publish", "Edit", "Delete this draft",
       ]);
     });
 });

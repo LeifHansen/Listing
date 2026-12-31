@@ -609,7 +609,7 @@ export function NewListing({ search = "" }) {
     return (
       <div className="flex flex-col gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-ink">Bulk listing</h1>
+          <h1 className="text-xl sm:text-2xl font-bold text-ink">Review &amp; list</h1>
         </div>
         <BulkQueue
           jobId={activeBulk.jobId}

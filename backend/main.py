@@ -9109,6 +9109,23 @@ def _pending_items(session_id: str, names: list[str],
     return rows
 
 
+def _drafting_items(rows: list[dict], prices: dict) -> list[dict]:
+    """The approved lines, as the review screen keeps showing them while their
+    drafts are written: one row per item, from `_pending_items`' rows.
+
+    The seller approves a line and it turns into its draft where it stands,
+    so the client needs the ones still to come -- after a reload too. Compact
+    on purpose: one photo and what is on the line, because this rides on a
+    status that is polled every 1.5s beside the drafts themselves. `gi` is
+    what pairs a line with the drafted row that replaces it, and `price` is
+    there only when the seller typed one (the rest show Google's).
+    """
+    return [{"gi": row["gi"], "key": row["key"], "name": row["name"],
+             "photo": (row.get("photos") or [""])[0],
+             **({"price": prices[row["gi"]]} if row["gi"] in prices else {})}
+            for row in rows]
+
+
 def _compact_item(item: dict, gi: int) -> dict:
     """The part of a drafted item worth mirroring: enough to rebuild the
     queue's row from disk after a restart, and nothing that is already in
@@ -9119,8 +9136,8 @@ def _compact_item(item: dict, gi: int) -> dict:
     in flight at once. Before that, position in the list WAS the index —
     finished items were a contiguous prefix, so the n-th entry could only be
     group n. Items finishing out of order break that, so each one now says
-    which group it is. It rides in the mirror only, never on the queue row
-    the client polls.
+    which group it is. The queue row the client polls carries it too, so a
+    finished draft takes the place of the line it was approved on.
     """
     return {"gi": gi,
             "session_id": item.get("session_id"), "name": item.get("name"),
@@ -9163,6 +9180,7 @@ def _bulk_items_from_disk(done: list[dict]) -> list[dict]:
         if lost:
             log.warning("bulk resume: no listing survived for item %s", sid)
         items.append({
+            "gi": rec.get("gi"),
             "session_id": sid, "name": rec.get("name") or "",
             "status": "error" if lost else (rec.get("status") or "draft"),
             "error": rec.get("error") or (
@@ -9435,6 +9453,9 @@ def _resume_interrupted_batches(records: list[dict]) -> set[str]:
                 # ...and the Google answers they approved, for the same
                 # reason: the items still to draft are drafted from them.
                 "google": record.get("google") or {},
+                "drafting_items": _drafting_items(
+                    _pending_items(staging, plan["names"], plan["groups"]),
+                    _mirrored_item_prices(record)),
             }, uid=uid)
             threading.Thread(
                 target=_run_bulk_job, args=(job_id, staging, strip_bg, uid),
@@ -9749,8 +9770,8 @@ def _draft_one_bulk_item(job_id: str, gi: int, ctx: _BulkContext,
     if jobstore.cancel_requested(job_id):
         return None
     sid, item_names, charged = _bulk_item_session(gi, ctx)
-    item = {"session_id": sid, "name": group["name"], "status": "draft",
-            "error": None, "listing_id": None,
+    item = {"gi": gi, "session_id": sid, "name": group["name"],
+            "status": "draft", "error": None, "listing_id": None,
             "thumb": f"/media/{sid}/optimized/{item_names[0]}"}
     # Named BEFORE the charge, once its photos are in place: a restart between
     # here and the draft landing finishes this item in this session, once.
@@ -10781,6 +10802,11 @@ def bulk_notes(job_id: str, req: ItemNotesRequest, request: Request) -> dict:
             "This batch's photos are no longer on the server — they were "
             "cleared while it waited for your notes. Please run the batch "
             "again.")
+    # The lines the seller just approved stay on their screen, each until its
+    # own draft lands. Off the job as it was CLAIMED: a merge or a removal can
+    # have landed after `seen` was read.
+    _bulk_set(job_id, drafting_items=_drafting_items(
+        job.get("pending_items") or [], prices))
     threading.Thread(
         target=_run_bulk_job,
         args=(job_id, staging_id, bool(job.get("_strip_bg")), uid),
@@ -11209,8 +11235,8 @@ def split_pending_upload(job_id: str, req: PendingSplitRequest,
                  "Reload to see where it got to.")
     if seen.get("kind") != "pipeline":
         raise HTTPException(
-            400, "These photos are already sorted into items — tick Same item "
-                 "to merge two, or remove one.")
+            400, "These photos are already sorted into items — tick two "
+                 "and press Merge, or remove one.")
     session_id = str(seen.get("_session_id") or "")
     names = storage.list_optimized(session_id) if session_id else []
     if not names:

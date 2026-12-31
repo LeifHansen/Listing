@@ -3,8 +3,9 @@
  *
  * The grouping's usual mistake is one thing shot from enough angles to look
  * like two or three. The seller sees that on the sorted pile, before anything
- * is drafted, so they tick the cards that are the same thing and merge them
- * into one. What makes that safe: the merge waits for the server's answer
+ * is drafted, so they tick the lines that are the same thing and merge them
+ * into one. The tick is on the line itself, and Merge is always on screen:
+ * greyed out until two are ticked, lit from then on. What makes that safe: the merge waits for the server's answer
  * (only it can say what the merged item is), what was typed under each card
  * goes with it into the one they became, and a merge queued behind a removal
  * names the items' new slots, not the ones they were ticked in.
@@ -37,7 +38,7 @@ let host;
 
 /** The step, in a parent that holds the notes the way BulkMode does, over a
  *  fake server that merges and renumbers exactly as the real one does. */
-async function mount({ refuse = false, hold, withMerge = true } = {}) {
+async function mount({ refuse = false, hold, withMerge = true, open = true } = {}) {
   let server = START.map((it) => ({ ...it }));
   const sent = [];
   const submitted = [];
@@ -82,8 +83,9 @@ async function mount({ refuse = false, hold, withMerge = true } = {}) {
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => { root.render(<Parent />); });
-  // Every row starts folded; the tick and the box are inside them.
-  await openRows(host);
+  // Every row starts folded, with its tick on it; what is inside them (the
+  // photos, Remove item, what the AI was told) needs them open.
+  if (open) await openRows(host);
   return { sent, submitted, onMergeItems };
 }
 
@@ -109,26 +111,44 @@ afterEach(() => {
 });
 
 describe("merging items at the guidance step", () => {
-  it("offers a tick on every card, and the merge once two are ticked",
-    async () => {
-      await mount();
-      expect(ticks()).toHaveLength(3);
-      expect(button("Merge")).toBeUndefined();
+  it("lights a greyed-out Merge once two lines are ticked", async () => {
+    await mount({ open: false });
+    // There from the start, with nothing opened and nothing ticked.
+    expect(ticks()).toHaveLength(3);
+    expect(button("Merge").disabled).toBe(true);
 
-      await click(ticks()[0]);
-      expect(host.textContent).toContain("Now tick the other line");
-      expect(button("Merge")).toBeUndefined();
+    await click(ticks()[0]);
+    expect(button("Merge").disabled).toBe(true);
 
-      await click(ticks()[1]);
-      expect(button("Merge 2 items into one")).toBeTruthy();
-    });
+    await click(ticks()[1]);
+    expect(button("Merge (2)").disabled).toBe(false);
+    await click(ticks()[2]);
+    expect(button("Merge (3)").disabled).toBe(false);
+
+    // And out again, back below two.
+    await click(ticks()[1]);
+    await click(ticks()[2]);
+    expect(button("Merge").disabled).toBe(true);
+  });
+
+  it("ticks a line without opening it", async () => {
+    await mount({ open: false });
+    await click(ticks()[0]);
+
+    expect(ticks()[0].checked).toBe(true);
+    expect(host.querySelectorAll('button[aria-expanded="true"]')).toHaveLength(0);
+    // One way to say it: the tick on the line, and no second one inside.
+    await openRows(host);
+    expect(ticks()).toHaveLength(3);
+    expect(host.textContent).not.toContain("Same item");
+  });
 
   it("folds the ticked cards into one when the server says so", async () => {
     const { sent } = await mount();
     await click(ticks()[0]);
     await click(ticks()[1]);
 
-    await click(button("Merge 2 items into one"));
+    await click(button("Merge (2)"));
 
     // Each item sent with one of its own photos, so the server can tell the
     // slots still hold the items that were ticked.
@@ -151,7 +171,7 @@ describe("merging items at the guidance step", () => {
       await click(ticks()[0]);
       await click(ticks()[1]);
 
-      await click(button("Merge 2 items into one"));
+      await click(button("Merge (2)"));
 
       expect(names()).toHaveLength(3);
       const write = button("Approve and Continue");
@@ -173,7 +193,7 @@ describe("merging items at the guidance step", () => {
       await click(ticks()[0]);
       await click(ticks()[1]);
 
-      await click(button("Merge 2 items into one"));
+      await click(button("Merge (2)"));
 
       const told = [...host.querySelectorAll("p")].map((p) => p.textContent)
         .filter((t) => t.startsWith("You told the AI: "));
@@ -196,11 +216,11 @@ describe("merging items at the guidance step", () => {
       await click(ticks()[0]);
       await click(ticks()[2]);
 
-      await click(button("Merge 2 items into one"));
+      await click(button("Merge (2)"));
 
       expect(names()).toHaveLength(3);
       expect(ticks().map((t) => t.checked)).toEqual([true, false, true]);
-      expect(button("Merge 2 items into one").disabled).toBe(false);
+      expect(button("Merge (2)").disabled).toBe(false);
     });
 
   it("aims a merge queued behind a removal at the items' new slots",
@@ -214,7 +234,7 @@ describe("merging items at the guidance step", () => {
         (b.getAttribute("aria-label") || "") === "Remove item 1");
       await act(async () => { remove.click(); });
 
-      await click(button("Merge 2 items into one"));
+      await click(button("Merge (2)"));
 
       expect(sent).toEqual([
         { remove: 0, photo: P(0) },
@@ -228,14 +248,16 @@ describe("merging items at the guidance step", () => {
       await mount();
       ticks().forEach((t) => { act(() => { t.click(); }); });
       await settle();
-      await click(button("Merge 3 items into one"));
+      await click(button("Merge (3)"));
       expect(names()).toEqual(["cloisonne bell"]);
       expect(ticks()).toHaveLength(0);
+      expect(button("Merge")).toBeUndefined();
 
       act(() => root.unmount());
       host.remove();
       await mount({ withMerge: false });
       expect(ticks()).toHaveLength(0);
+      expect(button("Merge")).toBeUndefined();
     });
 });
 

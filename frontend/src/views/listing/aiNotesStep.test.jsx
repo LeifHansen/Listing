@@ -194,6 +194,29 @@ describe("the guidance step", () => {
     expect(host.textContent).not.toContain(QUESTION);
   });
 
+  it("keeps the approved line on screen while its listing is written", async () => {
+    await reachTheQuestion();
+    // The server takes the answer and is still writing when it is polled.
+    let release;
+    const writing = new Promise((r) => { release = r; });
+    const asked = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url, opts) => {
+      if (String(url).includes("/api/bulk/status/")) await writing;
+      return asked(url, opts);
+    }));
+
+    await press("Approve and Continue");
+    expect(host.textContent).toContain("a blue polo");
+    expect(host.querySelector("img").getAttribute("src"))
+      .toContain("/media/s1/optimized/img_000.jpg");
+    expect(host.textContent).toContain("Writing your listing…");
+    expect(button("Approve and Continue")).toBeUndefined();
+
+    await act(async () => { release(); await new Promise((r) => setTimeout(r, 0)); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(host.textContent).not.toContain("a blue polo");
+  });
+
   it("says what to do, and the one button that writes the listing", async () => {
     await reachTheQuestion();
 

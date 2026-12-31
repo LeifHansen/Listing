@@ -85,7 +85,7 @@ function CategoryQuickPick({ listing, onPick, saving }) {
       currentId={id}
       onChoose={choose}
       onClose={() => setOpen(false)}
-      emptyText="No matches — edit the title in Review & List and try again."
+      emptyText="No matches — press Edit, change the title and try again."
     />
   );
 }
