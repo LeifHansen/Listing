@@ -44,7 +44,8 @@ vi.mock("@/lib/api", () => ({
   },
 }));
 vi.mock("@/components/ui/Dialog", () => ({
-  Dialog: ({ open, children }) => (open ? <div data-dialog>{children}</div> : null),
+  // The real Dialog draws `footer` (the dialog's answers) after the body.
+  Dialog: ({ open, children, footer }) => (open ? <div data-dialog>{children}{footer}</div> : null),
 }));
 
 let root = null;

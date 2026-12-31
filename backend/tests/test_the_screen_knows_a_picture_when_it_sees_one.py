@@ -134,7 +134,9 @@ def test_the_screen_carries_the_pictures_out_with_the_turns(tmp_path,
     monkeypatch.setattr(orient, "_ask",
                         lambda content, max_tokens: _screen({"art": True}))
 
-    found = orient.screen([_photo(tmp_path)])
+    # Inside a drafting job whose seller may send the photo (audit AI-01).
+    with orient.drafting(lambda: True):
+        found = orient.screen([_photo(tmp_path)])
 
     assert found.art == frozenset({"a.jpg"})
 

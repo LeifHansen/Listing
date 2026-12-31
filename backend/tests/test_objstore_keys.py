@@ -36,12 +36,21 @@ def test_unusable_id_raises(fresh_config):
         objstore.key_for("../..", "img_000.jpg")
 
 
-def test_url_for_public_mode(fresh_config):
+def test_url_for_public_mode(fresh_config, monkeypatch):
+    """This used to assert the PUBLIC URL for a listing photo's key. In
+    public-URL mode that was a permanent copy of every photo, a draft's
+    included, for anyone (ME-02 in the media audit). A listing's key is
+    presigned in every mode now; only a key under objstore.PUBLIC_PREFIX is
+    given the public URL."""
     fresh_config(R2_ACCOUNT_ID="a", R2_ACCESS_KEY_ID="k",
                  R2_SECRET_ACCESS_KEY="s",
                  R2_PUBLIC_BASE_URL="https://img.example.com")
+    monkeypatch.setattr(objstore, "presigned_get",
+                        lambda key, expires=3600: f"https://signed.test/{key}")
     assert objstore.url_for("sessions/x/optimized/img_000.jpg") \
-        == "https://img.example.com/sessions/x/optimized/img_000.jpg"
+        == "https://signed.test/sessions/x/optimized/img_000.jpg"
+    assert objstore.url_for("public/models/cutout.onnx") \
+        == "https://img.example.com/public/models/cutout.onnx"
 
 
 def test_url_for_disabled_is_none(fresh_config):

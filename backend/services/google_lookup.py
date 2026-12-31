@@ -118,13 +118,22 @@ def lookup(image_url: str, hint: str = "") -> dict:
     if not image_url:
         return failed("Couldn't send this photo to image search.", hint)
     started = time.monotonic()
+    # Held to the AI guard like every provider call: refused while AI is
+    # paused or the drafting job's seller has withdrawn, under the ceiling on
+    # SerpApi calls in flight, and metered (a search, its estimated cost).
+    from . import ai_guard
     try:
-        resp = httpx.get(SERPAPI_URL, params={
-            "engine": ENGINE, "q": question(hint), "image_url": image_url,
-            "hl": "en", "gl": "us", "api_key": config.SERPAPI_KEY,
-        }, timeout=_TIMEOUT)
+        with ai_guard.call("serpapi"):
+            resp = httpx.get(SERPAPI_URL, params={
+                "engine": ENGINE, "q": question(hint), "image_url": image_url,
+                "hl": "en", "gl": "us", "api_key": config.SERPAPI_KEY,
+            }, timeout=_TIMEOUT)
         resp.raise_for_status()
+        ai_guard.record("serpapi", searches=1)
         data = resp.json()
+    except ai_guard.Refused as exc:
+        log.info("google lookup: not asked (%s)", exc.code)
+        return failed(str(exc.detail), hint)
     except Exception as exc:  # noqa: BLE001 - the draft is worth more
         # The type and status only: httpx puts the request URL in its
         # messages, and the request URL carries the key.

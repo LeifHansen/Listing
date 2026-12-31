@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from backend import main, ratelimit  # noqa: E402
 
 EMAIL = "seller@example.com"
-PASSWORD = "password123"
+PASSWORD = "a-long-passphrase"
 
 
 @pytest.fixture()

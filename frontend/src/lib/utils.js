@@ -1,6 +1,24 @@
 import { clsx } from "clsx";
-import { twMerge } from "tailwind-merge";
+import { extendTailwindMerge } from "tailwind-merge";
 import { apiUrl } from "@/lib/platform";
+
+// The type scale's own size names (styles/tokens.css: text-13, text-nav...).
+//
+// tailwind-merge resolves two classes that set the same property by keeping
+// the later one, and it decides what `text-…` sets by the name alone. It
+// knows Tailwind's sizes (text-sm, a size in square brackets) and takes every other
+// `text-…` for a COLOUR -- so, untold, it read `text-13 text-ink` as two
+// colours and deleted the size. Nothing fails when that happens: the element
+// just renders at whatever size it inherits. These are the names it has to be
+// told about, and utils.typeScale.test.js fails if the stylesheet grows one
+// that is not here.
+export const TYPE_SCALE = [
+  "11", "12", "13", "14", "15", "16", "17", "19", "22", "28", "30", "nav", "bar",
+];
+
+const twMerge = extendTailwindMerge({
+  extend: { theme: { text: TYPE_SCALE } },
+});
 
 export function cn(...inputs) {
   return twMerge(clsx(inputs));

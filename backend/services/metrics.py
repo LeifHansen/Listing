@@ -34,7 +34,7 @@ import httpx
 
 from .. import config
 from .ebay import is_scope_error
-from . import ebay_trading
+from . import ebay_trading, listing_shadow
 
 log = logging.getLogger("thryft.metrics")
 
@@ -465,6 +465,7 @@ def _offers(token: str, counts: dict[str, dict], ids: list[str],
     ost: dict = {}
     try:
         everyone = ebay_trading.all_pending_offers(token, status=ost)
+        listing_shadow.offers(token, everyone, ost)
     except Exception as exc:  # noqa: BLE001 - fall back to the shortlist
         log.info("account-wide offer lookup unavailable: %s", exc)
         ost = {}

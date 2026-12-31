@@ -61,7 +61,7 @@ export function ForeignListingsNotice() {
 
   return (
     <div className="rounded-tile bg-warning-soft border border-warning/30 p-4 flex gap-3">
-      <AlertTriangle size={18} className="text-warning shrink-0 mt-0.5" aria-hidden />
+      <AlertTriangle size={18} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
       <div className="text-sm min-w-0">
         <p className="font-bold text-ink">
           {count} listing{count === 1 ? "" : "s"} here {count === 1 ? "is" : "are"} linked

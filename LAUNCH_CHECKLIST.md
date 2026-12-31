@@ -206,12 +206,10 @@ walk):
 
 Ordered by what it costs a seller.
 
-- [ ] **The editor drops unsaved edits on every exit.** Form state lives in
-      `useListingForm` and any navigation unmounts it; there is no dirty
-      flag, no `beforeunload`, no save-and-stay ("Save Draft" closes the
-      editor). Add dirty tracking, guard the exits (sidebar, "Back to batch",
-      "Fix this" → Settings, reload), and a save that stays.
-      `frontend/src/views/listing/useListingForm.js`, `NewListing.jsx`, `PublishBar.jsx`.
+- [x] **The editor drops unsaved edits on every exit.** Done: edits are
+      autosaved field by field and journalled on the device until the server
+      has them, so an exit, a reload or a killed app keeps what was typed
+      (`autosaveJournal.test.jsx`, `leavingTheEditorKeepsWhatWasTyped.test.jsx`).
 - [ ] **Bulk queue safety.** Per-card Publish stays live during "Publish
       all", and the loop publishes the snapshot captured at click, so a card
       the seller publishes by hand mid-run goes out twice and an edit typed
@@ -219,12 +217,13 @@ Ordered by what it costs a seller.
       each item and skip non-drafts, and persist inline edits (they are
       memory-only today and vanish on "Review & List" or reload).
       `frontend/src/views/listing/BulkMode.jsx`.
-- [ ] **`addImages` writes a minutes-old snapshot back over the form and the
-      server** (a delete during a long add is reverted). Use functional
-      `setForm` and PATCH only `images`. Same shape for `loadCategoryMeta`
-      (no request sequencing, can install the wrong category's aspects) and
-      for conflict resolution (updates the session but not the form).
-      `useListingForm.js`, `NewListing.jsx`.
+- [x] **`addImages` writes a minutes-old snapshot back over the form and the
+      server.** Done: the server puts added photos on the listing under the
+      row lock and says `attached: true`; the client keeps what changed
+      meanwhile (`addingPhotosKeepsWhatWasDoneMeanwhile.test.jsx`,
+      `test_added_photos_are_attached_by_the_server.py`). `loadCategoryMeta`
+      lets only the newest lookup land (`categoryMetaFollowsTheLatestPick.test.jsx`),
+      and a conflict answer reaches the form (`conflictAnswerReachesTheForm.test.jsx`).
 - [ ] **A background sync clobbers unpushed local price/quantity edits.**
       `_merge` overwrites `_LIVE_FIELDS` from eBay before `_reconcile` builds
       the local side, so a draft-saved price edit on an imported listing is
@@ -420,7 +419,17 @@ Ordered by what it costs a seller.
   caches keyed on `token[-12:]` churn on each refresh; `RateLimited.retry_after`
   is captured and never honoured; `probe_block_scope` fires six Verify calls
   per 240.
-- Auction publishes have no SKU-based recovery for a lost response.
+- Auction publishes now carry the SKU too, and a lost one is looked for
+  among the seller's newest active listings (GetMyeBaySelling, newest
+  first; audit PB-03). Still to confirm in the eBay sandbox: AddItem takes
+  the SKU on an auction, that list returns it, and GetItem returns it to
+  the store sync.
+- eBay retires every Trading API call by June 30, 2027, including the ones
+  that publish, edit, end, sync and read offers. The replacement (the
+  Listing API) needs new OAuth scopes, so every seller reconnects once. The
+  plan and the owner's part are in the audit, "Plan: moving off eBay's
+  Trading API" (PB-13). The replacement client is built and tested but
+  not wired in; switching over waits on the owner's part.
 - `EbayAccount` vs `MarketplaceAccount` (merging them is a schema change;
   the other duplicate helpers and the dormant `IDENTIFY_CHAIN=v1` went in the
   2026-11-15 review, and `RESEARCH_PASS` turned out to be live: it defaults

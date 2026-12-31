@@ -45,9 +45,9 @@ export function CardPanel({ w }) {
 }
 
 const TONE = {
-  success: { box: "border-success/40 bg-green-soft", icon: BadgeCheck, iconClass: "text-success" },
-  warning: { box: "border-warning/40 bg-warning-soft", icon: AlertTriangle, iconClass: "text-warning" },
-  error: { box: "border-error/40 bg-red-soft", icon: ShieldAlert, iconClass: "text-error" },
+  success: { box: "border-success/40 bg-green-soft", icon: BadgeCheck, iconClass: "text-success-ink" },
+  warning: { box: "border-warning/40 bg-warning-soft", icon: AlertTriangle, iconClass: "text-warning-ink" },
+  error: { box: "border-error/40 bg-red-soft", icon: ShieldAlert, iconClass: "text-error-ink" },
   neutral: { box: "border-line bg-bg-sunken", icon: Info, iconClass: "text-ink-secondary" },
 };
 
@@ -142,17 +142,17 @@ function CardPanelBody({ w, card }) {
           role="status" aria-live="polite" data-card-status={view?.tone}>
           <ToneIcon size={22} aria-hidden className={cn("shrink-0 mt-0.5", tone.iconClass)} />
           <div className="min-w-0 flex flex-col gap-1">
-            <p className="font-bold text-[15px] text-ink">{view?.headline}</p>
+            <p className="font-bold text-15 text-ink">{view?.headline}</p>
             {identityLine(card) && (
-              <p className="text-[14px] text-ink">{identityLine(card)}</p>
+              <p className="text-14 text-ink">{identityLine(card)}</p>
             )}
             {card.cert_number && card.kind === "graded" && (
-              <p className="text-[13px] text-ink-secondary">
+              <p className="text-13 text-ink-secondary">
                 Certification number {card.cert_number}
               </p>
             )}
-            {population && <p className="text-[13px] text-ink-secondary">{population}</p>}
-            {view?.detail && <p className="text-[13px] text-ink-secondary">{view.detail}</p>}
+            {population && <p className="text-13 text-ink-secondary">{population}</p>}
+            {view?.detail && <p className="text-13 text-ink-secondary">{view.detail}</p>}
           </div>
         </div>
 
@@ -192,11 +192,11 @@ function ConflictList({ conflicts, busy, send }) {
   return (
     <div className="rounded-tile border border-warning/40 p-4 flex flex-col gap-3"
       role="group" aria-label="The PSA record and your photos disagree">
-      <p className="font-bold text-[15px] text-ink flex items-center gap-2">
-        <AlertTriangle size={18} aria-hidden className="text-warning" />
+      <p className="font-bold text-15 text-ink flex items-center gap-2">
+        <AlertTriangle size={18} aria-hidden className="text-warning-ink" />
         The PSA record and your photos disagree
       </p>
-      <p className="text-[13px] text-ink-secondary">
+      <p className="text-13 text-ink-secondary">
         Check the certification number on the label first — one misread digit
         brings up somebody else&apos;s card. If the number is right, say which is
         correct. This holds the listing until it&apos;s settled.
@@ -204,8 +204,8 @@ function ConflictList({ conflicts, busy, send }) {
       <ul className="flex flex-col gap-3">
         {conflicts.map((c) => (
           <li key={c.field} className="flex flex-col gap-2 border-t border-line pt-3 first:border-t-0 first:pt-0">
-            <p className="text-[14px] font-semibold text-ink">{fieldLabel(c.field)}</p>
-            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[14px]">
+            <p className="text-14 font-semibold text-ink">{fieldLabel(c.field)}</p>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-14">
               <dt className="text-ink-secondary">Your photos</dt>
               <dd className="text-ink">{c.photo || "Couldn't be read"}</dd>
               <dt className="text-ink-secondary">PSA record</dt>
@@ -267,7 +267,7 @@ function SlabEntry({ busy, send }) {
   if (!open) {
     return (
       <button type="button" onClick={() => setOpen(true)}
-        className="self-start text-[14px] font-semibold text-blue hover:underline cursor-pointer min-h-11">
+        className="self-start text-14 font-semibold text-blue-ink hover:underline cursor-pointer min-h-12">
         Is this card in a PSA slab? Enter its certification number
       </button>
     );
@@ -319,10 +319,10 @@ function RawCondition({ card, busy, send }) {
         </Button>
       </div>
       {card.condition_notes && (
-        <p className="text-[13px] text-ink-secondary">From the photos: {card.condition_notes}</p>
+        <p className="text-13 text-ink-secondary">From the photos: {card.condition_notes}</p>
       )}
       {!confirmed && (
-        <p className="text-[13px] text-ink-secondary">
+        <p className="text-13 text-ink-secondary">
           Look at the corners, edges, surface and centering before you confirm.
           An ungraded card is never listed with a grade.
         </p>
@@ -336,7 +336,7 @@ function RawCondition({ card, busy, send }) {
 function Candidates({ card, busy, send }) {
   return (
     <div className="flex flex-col gap-3" role="group" aria-label="Cards it could be">
-      <p className="font-semibold text-[14px] text-ink">
+      <p className="font-semibold text-14 text-ink">
         {card.confidence === "low" ? "Which of these is it?" : "Close matches"}
       </p>
       <ul className="flex flex-col gap-2">
@@ -353,13 +353,13 @@ function Candidates({ card, busy, send }) {
                   className="w-14 h-20 object-contain rounded bg-bg-sunken shrink-0" />
               ) : null}
               <div className="min-w-0 flex-1">
-                <p className="text-[14px] font-semibold text-ink">{name}</p>
-                {c.parallel && <p className="text-[13px] text-ink-secondary">{c.parallel}</p>}
+                <p className="text-14 font-semibold text-ink">{name}</p>
+                {c.parallel && <p className="text-13 text-ink-secondary">{c.parallel}</p>}
                 {c.distinguishing && (
-                  <p className="text-[13px] text-ink-secondary">{c.distinguishing}</p>
+                  <p className="text-13 text-ink-secondary">{c.distinguishing}</p>
                 )}
                 {c.source && (
-                  <p className="text-[12px] text-ink-faint">
+                  <p className="text-12 text-ink-faint">
                     From {c.source}{c.confidence ? ` · ${c.confidence} confidence` : ""}
                   </p>
                 )}
@@ -373,7 +373,7 @@ function Candidates({ card, busy, send }) {
           );
         })}
       </ul>
-      <p className="text-[12px] text-ink-faint">
+      <p className="text-12 text-ink-faint">
         Reference pictures are for comparison only — your listing shows your own photos.
       </p>
     </div>
@@ -410,8 +410,8 @@ function Corrections({ card, busy, send }) {
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         {card.confirmed ? (
-          <p className="text-[14px] text-ink flex items-center gap-1.5">
-            <Check size={16} aria-hidden className="text-success" /> You confirmed this card.
+          <p className="text-14 text-ink flex items-center gap-1.5">
+            <Check size={16} aria-hidden className="text-success-ink" /> You confirmed this card.
           </p>
         ) : (
           <Button size="lg" variant="primary" disabled={!!busy || dirty}
@@ -437,16 +437,16 @@ function Corrections({ card, busy, send }) {
             ))}
           </div>
           <fieldset className="flex flex-wrap gap-x-5 gap-y-2">
-            <legend className="text-[13px] font-semibold text-ink mb-1">What&apos;s special about it</legend>
+            <legend className="text-13 font-semibold text-ink mb-1">What&apos;s special about it</legend>
             {CARD_FLAGS.map(([k, label]) => (
-              <label key={k} className="flex items-center gap-2 text-[14px] text-ink min-h-11 cursor-pointer">
+              <label key={k} className="flex items-center gap-2 text-14 text-ink min-h-12 cursor-pointer">
                 <input type="checkbox" className="size-5 accent-blue" checked={flags[k]}
                   onChange={(e) => setFlags((f) => ({ ...f, [k]: e.target.checked }))} />
                 {label}
               </label>
             ))}
           </fieldset>
-          <p className="text-[12px] text-ink-faint">
+          <p className="text-12 text-ink-faint">
             Card numbers are kept exactly as printed — letters, leading zeros and all.
           </p>
           <Button type="submit" size="lg" variant="primary" className="self-start"
@@ -464,8 +464,8 @@ function PhotoAsks({ card }) {
   if (!asks.length) return null;
   return (
     <div className="flex flex-col gap-1.5">
-      <p className="font-semibold text-[14px] text-ink">Better photos would help</p>
-      <ul className="list-disc pl-5 text-[13px] text-ink-secondary flex flex-col gap-1">
+      <p className="font-semibold text-14 text-ink">Better photos would help</p>
+      <ul className="list-disc pl-5 text-13 text-ink-secondary flex flex-col gap-1">
         {asks.map((a) => <li key={a}>{a}</li>)}
       </ul>
     </div>
@@ -487,7 +487,7 @@ function Comps({ card, w, busy, onRecheck }) {
   return (
     <div className="flex flex-col gap-3" aria-label="Market for this card" role="group">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="font-semibold text-[14px] text-ink flex-1 min-w-[12rem]">
+        <p className="font-semibold text-14 text-ink flex-1 min-w-[12rem]">
           {v ? v.label : "Market for this card"}
         </p>
         <Button size="md" variant="ghost" disabled={!!busy} loading={busy === "comps"}
@@ -497,7 +497,7 @@ function Comps({ card, w, busy, onRecheck }) {
       </div>
       {v && v.estimate != null && (
         <div className="flex flex-wrap items-center gap-3">
-          <p className="text-[15px] text-ink">
+          <p className="text-15 text-ink">
             <strong>{money(v.estimate)}</strong>
             {v.basis === "sold" || v.basis === "active" ? " median" : ""}
             {v.low != null && v.high != null && v.low !== v.high
@@ -513,23 +513,23 @@ function Comps({ card, w, busy, onRecheck }) {
         </div>
       )}
       {v && (v.basis === "sold" || v.basis === "active") && v.catalogEstimate != null && (
-        <p className="text-[13px] text-ink-secondary">
+        <p className="text-13 text-ink-secondary">
           Catalogue estimate{v.catalogSource ? ` (${v.catalogSource})` : ""}: {money(v.catalogEstimate)}
         </p>
       )}
       {v && v.excluded > 0 && (
-        <p className="text-[13px] text-ink-secondary">
+        <p className="text-13 text-ink-secondary">
           {v.excluded} listing{v.excluded === 1 ? "" : "s"} left out as a different card,
           grade, printing or a lot.
         </p>
       )}
-      {v?.note && <p className="text-[13px] text-ink-secondary">{v.note}</p>}
+      {v?.note && <p className="text-13 text-ink-secondary">{v.note}</p>}
       {v && v.sample.length > 0 && (
         <ul className="flex flex-col divide-y divide-line border-y border-line">
           {v.sample.slice(0, 8).map((s, i) => (
-            <li key={`${s.url || s.title}-${i}`} className="py-2 flex items-center gap-3 text-[13px]">
-              <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold",
-                s.kind === "sold" ? "bg-green-soft text-green" : "bg-bg-sunken text-ink-secondary")}>
+            <li key={`${s.url || s.title}-${i}`} className="py-2 flex items-center gap-3 text-13">
+              <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-11 font-bold",
+                s.kind === "sold" ? "bg-green-soft text-success-ink" : "bg-bg-sunken text-ink-secondary")}>
                 {s.kind === "sold" ? "Sold" : "Asking"}
               </span>
               <span className="flex-1 min-w-0 truncate text-ink">
@@ -546,12 +546,12 @@ function Comps({ card, w, busy, onRecheck }) {
       )}
       {v?.searchUrl && (
         <a href={v.searchUrl} target="_blank" rel="noopener noreferrer"
-          className="self-start text-[13px] font-semibold text-blue hover:underline inline-flex items-center gap-1">
+          className="self-start min-h-12 text-13 font-semibold text-blue-ink hover:underline inline-flex items-center gap-1">
           See the search on eBay <ExternalLink size={13} aria-hidden />
         </a>
       )}
       {v?.checkedAt && (
-        <p className="text-[12px] text-ink-faint">
+        <p className="text-12 text-ink-faint">
           Checked {new Date(v.checkedAt).toLocaleDateString()}. PSA&apos;s record carries no sale prices.
         </p>
       )}
@@ -564,8 +564,8 @@ function Sources({ card }) {
   if (!sources.length) return null;
   return (
     <div className="flex flex-col gap-1">
-      <p className="text-[12px] font-semibold text-ink-secondary">Where this came from</p>
-      <ul className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-ink-secondary">
+      <p className="text-12 font-semibold text-ink-secondary">Where this came from</p>
+      <ul className="flex flex-wrap gap-x-4 gap-y-1 text-12 text-ink-secondary">
         {sources.map((s, i) => {
           const url = safeLink(s.url);
           return (

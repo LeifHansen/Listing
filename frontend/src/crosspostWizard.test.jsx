@@ -245,3 +245,52 @@ describe("the crosspost wizard", () => {
     expect(dialog().querySelector("a[href='https://etsy/a']")).toBeTruthy();
   });
 });
+
+/* The same wizard under a thumb (DA-20). What Etsy still wants from a
+ * listing, and how to give it, was a chip whose "how" lived in a tooltip --
+ * nothing a finger can open -- and the checkboxes were 16px squares beside
+ * their words. */
+describe("the crosspost wizard on a phone", () => {
+  beforeEach(() => { localStorage.clear(); });
+  afterEach(async () => {
+    await act(async () => { root.unmount(); });
+    vi.unstubAllGlobals();
+    document.body.innerHTML = "";
+  });
+
+  it("writes out what Etsy still wants and how to give it, with nothing left to a tooltip",
+    async () => {
+      await mount([live("a", { etsy: { who_made: "someone_else", when_made: "1990s" } })]);
+      expect(dialog().querySelector("[data-tally]").textContent)
+        .toContain("0 ready · 1 need something · 0 skipped");
+      expect(dialog().textContent).toContain("Etsy category");
+      expect(dialog().textContent).toContain("Pick an Etsy category on the Etsy card, or tap Suggest.");
+      expect(dialog().querySelectorAll("[title]")).toHaveLength(0);
+    });
+
+  it("makes each checkbox a row labelled by its own words", async () => {
+    await mount([live("a")]);
+    await click(button("Continue"));
+    const boxes = [...dialog().querySelectorAll("input[type=checkbox]")];
+    expect(boxes.length).toBe(2);
+    for (const box of boxes) {
+      const label = box.closest("label");
+      expect(label).toBeTruthy();
+      expect(label.textContent.trim().length).toBeGreaterThan(10);
+      expect(label.className).toMatch(/\bmin-h-12\b/);
+    }
+  });
+
+  it("says which step this is, and puts the cost of each way to publish on the choice",
+    async () => {
+      await mount([live("a")]);
+      const current = () => dialog().querySelector("[aria-current=step]").textContent;
+      expect(current()).toContain("1. Listings");
+      await click(button("Continue"));
+      expect(current()).toContain("2. Etsy's questions");
+      expect(document.activeElement.textContent).toBe("What Etsy needs to know");
+      expect(button("Etsy drafts").textContent).toContain("Nothing is charged until you publish them");
+      expect(button("Live on Etsy").textContent).toContain("listing fee for each one");
+      expect(button("Etsy drafts").getAttribute("aria-pressed")).toBe("true");
+    });
+});

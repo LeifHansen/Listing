@@ -31,6 +31,11 @@ from __future__ import annotations
 import json
 import sys
 
+# Boots in one day that followed a stop nobody asked for (a crash, or a kill
+# for memory, which runs no shutdown and so leaves no clean-stop marker). One
+# can be a host failing under the machine; three is a loop.
+MAX_UNCLEAN_RESTARTS = 3
+
 
 def load(path: str) -> dict | None:
     """The body, or None if it isn't the JSON we expect.
@@ -85,8 +90,8 @@ def problems(ready: dict, min_free_mb: int) -> list[str]:
         # alarm says where to read it.
         found.append(
             "object storage is degraded - photos are staying on the volume "
-            "and it cannot be reclaimed; objstore_error on "
-            "/api/admin/diagnostics says why")
+            "and it cannot be reclaimed; objstore_error and "
+            "runtime.object_storage on /api/admin/diagnostics say why")
     elif not store.get("configured"):
         # Only ever a real credential gap. Reporting the 600s latch as "not
         # configured" is what used to send an operator hunting for variables
@@ -95,6 +100,36 @@ def problems(ready: dict, min_free_mb: int) -> list[str]:
         found.append(
             "object storage is not configured - photos are not being "
             "offloaded to R2 at all")
+
+    # Promises already made and not kept within a day. The app decides what
+    # "a day" is and serves only the booleans, so the threshold lives in one
+    # place and the ages (which say how bad) stay behind the token. A body
+    # without these keys is a build from before them: no alarm at all, never
+    # a "missing" one -- an alarm deployed ahead of the app must not go red on
+    # every run, which is the 2026-08-31 failure above.
+    backlog = ready.get("backlog")
+    if isinstance(backlog, dict):
+        if backlog.get("erasures_overdue") is True:
+            found.append(
+                "an erasure has been owed for more than a day (a deleted "
+                "account's photos, or an eBay account-deletion notice) - "
+                "runtime.backlog on /api/admin/diagnostics says how old; "
+                "docs/RUNBOOK.md says what to check")
+        if backlog.get("refunds_overdue") is True:
+            found.append(
+                "a refund has been owed to a seller for more than a day - "
+                "runtime.backlog on /api/admin/diagnostics says how old; "
+                "docs/RUNBOOK.md says what to check")
+
+    restarts = ready.get("restarts")
+    unclean = restarts.get("unclean_24h") if isinstance(restarts, dict) else None
+    if (isinstance(unclean, int) and not isinstance(unclean, bool)
+            and unclean >= MAX_UNCLEAN_RESTARTS):
+        found.append(
+            f"the machine restarted {unclean} times in a day without being "
+            "asked to - a crash loop, or running out of memory; "
+            "runtime.memory and runtime.restarts on /api/admin/diagnostics, "
+            "and the machine's logs, say which")
 
     return found
 
@@ -109,7 +144,10 @@ def main(path: str, min_free_mb: int) -> int:
     print(f"ready={ready.get('ready')} "
           f"checks={ready.get('checks')} "
           f"disk_free_mb={ready.get('disk_free_mb')} "
-          f"object_storage={ready.get('object_storage')}")
+          f"object_storage={ready.get('object_storage')} "
+          f"backlog={ready.get('backlog')} "
+          f"uptime_s={ready.get('uptime_s')} "
+          f"restarts={ready.get('restarts')}")
     return 1 if found else 0
 
 

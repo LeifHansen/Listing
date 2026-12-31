@@ -82,9 +82,18 @@ def test_a_plaintext_row_is_still_readable():
 def test_a_token_from_another_key_reads_as_disconnected(monkeypatch):
     """Every caller reads a refresh token to decide whether the account is
     connected, so "" routes the seller to reconnect. Raising here would take
-    down whatever page asked instead."""
+    down whatever page asked instead.
+
+    The other key is another EXPLICIT key. This test used to write under the
+    derived key and then set TOKEN_ENCRYPTION_KEY -- pinning, as intended
+    behaviour, the mass disconnect AU-13 is about. Setting the key now keeps
+    the derived one as a fallback (test_splitting_the_token_key_disconnects_
+    nobody.py); a key that never wrote the value still cannot read it."""
     from cryptography.fernet import Fernet
 
+    monkeypatch.setattr(crypto.config, "TOKEN_ENCRYPTION_KEY",
+                        Fernet.generate_key().decode())
+    crypto.reset_cache()
     stored = crypto.encrypt(TOKEN)
     monkeypatch.setattr(crypto.config, "TOKEN_ENCRYPTION_KEY",
                         Fernet.generate_key().decode())

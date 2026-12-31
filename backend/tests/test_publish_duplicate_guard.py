@@ -338,6 +338,11 @@ class _RefusingTrading:
     def item_id_for_sku(self, token, key):
         return self.by_tracking
 
+    def item_id_for_created(self, token, listing, key, since=None):
+        # The real one asks GetItem by SKU for fixed price (above) and the
+        # active list for an auction; these listings are fixed price.
+        return self.item_id_for_sku(token, key)
+
 
 @pytest.fixture
 def creds():

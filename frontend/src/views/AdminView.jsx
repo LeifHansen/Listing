@@ -56,7 +56,7 @@ export function AdminView() {
             aria-selected={tabId === t.id}
             onClick={() => setTabId(t.id)}
             className={cn(
-              "shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-[13px]",
+              "shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-13",
               "font-semibold cursor-pointer transition-colors duration-150 border",
               tabId === t.id
                 ? "bg-blue text-on-accent border-blue"

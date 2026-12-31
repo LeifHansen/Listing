@@ -66,7 +66,7 @@ def seller(dbmod):
     ratelimit.reset()
     client = TestClient(main.app)
     r = client.post("/api/auth/signup",
-                    json={"email": "shadow@example.com", "password": "password123"})
+                    json={"email": "shadow@example.com", "password": "a-long-passphrase"})
     assert r.status_code < 400, r.text
     uid = db.get_user_by_email("shadow@example.com")["id"]
     db.upsert_listing("sess-1", {

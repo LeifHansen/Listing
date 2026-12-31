@@ -1,11 +1,16 @@
 /**
- * The photo grid reorders by drag, and nothing else sits on the photo.
+ * The photo grid reorders by drag, by keys, and by buttons in each photo's
+ * options -- and only two small buttons sit on the photo.
  *
  * The tile used to carry rotate, "Main", ‹ › and a hover Edit as well as the
  * bin; on a phone's three-across grid the six of them covered the picture.
- * Now the bin is the only control, a tap opens the studio, and the order is
- * changed by carrying a photo — press and hold on a phone, straight away with
- * a mouse — or with the arrow keys on a focused tile.
+ * Then the bin was the only control, and a finger that could not drag (a
+ * screen reader's, on a phone, has no drag and no arrow keys) could not
+ * reorder at all. Now the tile carries the bin and one options button; a tap
+ * opens the studio; the order is changed by carrying a photo -- press and
+ * hold on a phone, straight away with a mouse -- by the arrow keys on a
+ * focused tile, or by Make main photo / Move earlier / Move later in the
+ * options dialog. Every move is read out.
  *
  * The part that has to be exact is the touch gesture. The grid lives on a
  * page that scrolls, so a finger that moves before the hold is up is
@@ -40,13 +45,14 @@ function ok(body) {
 }
 
 let edited = [];
+let deleted = [];
 function Probe({ onValue }) {
   const app = useApp();
   const form = useListingForm();
   useEffect(() => { onValue({ app, form }); });
   return (
     <PhotosCard
-      w={form} onEdit={(name) => edited.push(name)} onDelete={() => {}}
+      w={form} onEdit={(name) => edited.push(name)} onDelete={(name) => deleted.push(name)}
       onRemoveVideo={() => {}}
     />
   );
@@ -66,6 +72,7 @@ afterAll(() => { MotionGlobalConfig.skipAnimations = motionWasSkipping; });
 beforeEach(() => {
   localStorage.clear();
   edited = [];
+  deleted = [];
   fetches = [];
   vi.stubGlobal("fetch", vi.fn((url, opts = {}) => {
     fetches.push({ url: String(url), opts });
@@ -146,12 +153,15 @@ function pointer(el, type, pointerType, pos, extra = {}) {
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
 describe("the photo tile", () => {
-  it("carries only the bin — no rotate, Main, nudge or Edit buttons", async () => {
+  it("carries the bin and one options button — no rotate, Main, nudge or Edit buttons", async () => {
     await mount();
     const tile = tiles()[1];
     const buttons = [...tile.querySelectorAll("button")];
     const labels = buttons.map((b) => b.getAttribute("aria-label"));
+    // The photo itself, the bin, and the options: nothing else.
+    expect(labels).toHaveLength(3);
     expect(labels.filter((l) => l.startsWith("Delete photo"))).toHaveLength(1);
+    expect(labels.filter((l) => l === "Options for photo 2")).toHaveLength(1);
     expect(labels.some((l) => /rotate|main image|earlier|later/i.test(l))).toBe(false);
     expect(tile.textContent).not.toContain("Edit");
     // Only the first photo wears the badge, which is a mark and not a button.
@@ -252,6 +262,19 @@ describe("dragging a photo with a finger", () => {
     expect(later.defaultPrevented).toBe(false);
   });
 
+  it("does not start a drag from the options button", async () => {
+    await mount();
+    vi.useFakeTimers();
+    const tile = tiles()[1];
+    const more = tile.querySelector('[aria-label="Options for photo 2"]');
+    pointer(more, "pointerdown", "touch", at(1));
+    act(() => { vi.advanceTimersByTime(HOLD_MS + 1); });
+    pointer(more, "pointermove", "touch", at(0));
+    expect(shown()).toEqual(IMAGES);
+    pointer(more, "pointerup", "touch", at(0));
+    expect(savedOrder()).toBeNull();
+  });
+
   it("does not start a drag from the bin", async () => {
     await mount();
     vi.useFakeTimers();
@@ -284,5 +307,112 @@ describe("moving a photo from the keyboard", () => {
     key(0, "ArrowLeft");
     await settle();
     expect(fetches.length).toBe(before);
+  });
+
+  it("reads each move out", async () => {
+    await mount();
+    act(() => {
+      tiles()[1].dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(liveRegion().textContent).toBe("Moved to position 3 of 4.");
+    tagSlots();
+    act(() => {
+      tiles()[2].dispatchEvent(new window.KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(liveRegion().textContent).toBe("Moved to position 1 of 4: it's the main photo now.");
+  });
+
+  it("leaves arrow keys on the tile's own buttons alone", async () => {
+    await mount();
+    const more = tiles()[1].querySelector('[aria-label="Options for photo 2"]');
+    act(() => {
+      more.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(savedOrder()).toBeNull();
+    expect(shown()).toEqual(IMAGES);
+  });
+});
+
+/** The grid's live region: what a screen reader hears after a move. */
+const liveRegion = () => host.querySelector('p[aria-live="polite"]');
+/** The options dialog, which is portalled onto <body>. */
+const dialog = () => document.querySelector('[role="dialog"]');
+const press = (label) => {
+  const b = [...dialog().querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+  if (!b) throw new Error(`no "${label}" in the options dialog`);
+  act(() => { b.click(); });
+  return b;
+};
+async function openOptions(slot) {
+  act(() => { tiles()[slot].querySelector(`[aria-label="Options for photo ${slot + 1}"]`).click(); });
+  await settle();
+  expect(dialog()).not.toBeNull();
+}
+
+describe("a photo's options, for a finger that cannot drag", () => {
+  it("moves the photo one place either way, saves the order, and says where it went", async () => {
+    await mount();
+    await openOptions(1);
+    expect(dialog().querySelector("h2").textContent).toBe("Photo 2 of 4");
+
+    press("Move later");
+    await settle();
+    expect(savedOrder()).toEqual(["img_000.jpg", "img_002.jpg", "img_001.jpg", "img_003.jpg"]);
+    expect(shown()).toEqual(["img_000.jpg", "img_002.jpg", "img_001.jpg", "img_003.jpg"]);
+    // Still open, following the photo, and saying so in its own line: the
+    // page behind a dialog is inert, so the grid's region cannot be heard.
+    expect(dialog().querySelector("h2").textContent).toBe("Photo 3 of 4");
+    expect(dialog().querySelector('[role="status"]').textContent).toBe("Moved to position 3 of 4.");
+
+    press("Move earlier");
+    await settle();
+    expect(savedOrder()).toEqual(IMAGES);
+    expect(dialog().querySelector('[role="status"]').textContent).toBe("Moved to position 2 of 4.");
+  });
+
+  it("makes a photo the main photo by sending it to the front", async () => {
+    await mount();
+    await openOptions(3);
+    press("Make main photo");
+    await settle();
+    expect(savedOrder()).toEqual(["img_003.jpg", "img_000.jpg", "img_001.jpg", "img_002.jpg"]);
+    expect(tiles()[0].textContent).toContain("Main");
+    expect(dialog().querySelector('[role="status"]').textContent)
+      .toBe("Moved to position 1 of 4: it's the main photo now.");
+  });
+
+  it("marks what does not apply without dropping the focus, and does nothing when pressed", async () => {
+    await mount();
+    await openOptions(1);
+    const earlier = press("Move earlier");
+    await settle();
+    // Now first: Move earlier no longer applies. It is marked, not disabled
+    // -- a disabled button would throw away the focus that is on it.
+    expect(earlier.getAttribute("aria-disabled")).toBe("true");
+    expect(earlier.disabled).toBe(false);
+    const saves = fetches.filter((f) => f.url.includes("/images/order")).length;
+    press("Move earlier");
+    press("Make main photo");
+    await settle();
+    expect(fetches.filter((f) => f.url.includes("/images/order")).length).toBe(saves);
+    expect(savedOrder()).toEqual(["img_001.jpg", "img_000.jpg", "img_002.jpg", "img_003.jpg"]);
+  });
+
+  it("hands Edit and Delete to the editor, closing first", async () => {
+    await mount();
+    await openOptions(2);
+    press("Edit photo");
+    await settle();
+    expect(edited).toEqual(["img_002.jpg"]);
+    expect(dialog()).toBeNull();
+
+    await openOptions(3);
+    press("Delete photo");
+    await settle();
+    expect(deleted).toEqual(["img_003.jpg"]);
+    expect(dialog()).toBeNull();
   });
 });

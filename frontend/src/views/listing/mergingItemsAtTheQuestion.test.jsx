@@ -7,13 +7,15 @@
  * into one. What makes that safe: the merge waits for the server's answer
  * (only it can say what the merged item is), what was typed under each card
  * goes with it into the one they became, and a merge queued behind a removal
- * names the items' new slots, not the ones they were ticked in.
+ * names the items' new slots, not the ones they were ticked in — including a
+ * removal still waiting on its Undo, which goes out ahead of the merge.
  */
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AiNotesStep, joinItemNotes } from "./AiNotesStep";
+import { ToastProvider } from "@/components/ui/Toaster";
 import { openRows, tellTheAi } from "@/test/openRows";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -81,7 +83,9 @@ async function mount({ refuse = false, hold, withMerge = true } = {}) {
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
-  await act(async () => { root.render(<Parent />); });
+  await act(async () => {
+    root.render(<ToastProvider><Parent /></ToastProvider>);
+  });
   // Every row starts folded; the tick and the box are inside them.
   await openRows(host);
   return { sent, submitted, onMergeItems };
@@ -92,8 +96,12 @@ const buttons = () => [...host.querySelectorAll("button")];
 const button = (text) => buttons().find((b) => b.textContent.includes(text));
 // Each line's name, as the seller reads it down the column (a single item
 // left is one line too, just not one that folds).
+// The mark in front of each name says where it came from (review/marks.jsx);
+// it is not part of the name.
 const names = () => [...host.querySelectorAll(".sr-only + span")]
-  .map((title) => title.textContent);
+  .map((title) => [...title.childNodes]
+    .filter((n) => n.dataset?.mark === undefined)
+    .map((n) => n.textContent).join(""));
 // The photos inside the opened rows (not the one thumb on each row itself).
 const thumbs = () => [...host.querySelectorAll('[id*="-item-"] img')].length;
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });

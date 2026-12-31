@@ -58,17 +58,29 @@ tag it deletes the garment and keeps the label — and this pass is the only
 thing that looks at the photo before the cutout does. See _details.
 
 Runs on the ORIGINALS, before the cutout, so the contact shadow falls below
-an upright item. Never on the upload request itself: every path that
-optimizes photos is a background job the client polls.
+an upright item.
+
+WHO it runs for is not this module's choice to make, and the answer is
+narrow: only inside a drafting job a seller asked for (`drafting`, entered by
+services/ai_guard.drafting_for in the jobs that identify and draft), and only
+while that seller is signed in, has a current AI agreement and AI is not
+paused. Every other photo pass -- a plain upload, adding photos to a
+listing, Restore original -- sends nothing anywhere and keeps the camera's
+own orientation (EXIF), which the photo pass applies regardless. Outside a
+drafting scope `screen` answers "as shot" without asking: an upload is
+something a seller does with their photos, not an agreement to have them
+looked at by a third party.
 """
 from __future__ import annotations
 
 import base64
+import contextvars
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, NamedTuple, Optional
+from typing import Callable, Iterator, NamedTuple, Optional
 
 from .. import config
 from ..config import log
@@ -522,6 +534,48 @@ def _confirmed(data: dict, proposals: list[tuple[Path, int]],
     return out
 
 
+# --- who the pass may run for -------------------------------------------------
+
+# The drafting job the current thread is running, as the question "may this
+# seller's photos go to the model now?". None outside one.
+_DRAFTING: contextvars.ContextVar[Optional[Callable[[], bool]]] = (
+    contextvars.ContextVar("orient_drafting", default=None))
+
+
+@contextmanager
+def drafting(may_send: Callable[[], bool]) -> Iterator[None]:
+    """Run the photo pass inside as part of a drafting job a seller asked
+    for. `may_send()` is asked once per screen, at its start, and anything
+    but True -- an exception included -- means the photos stay as shot.
+
+    Set in the thread that runs the photo pass (contextvars do not follow a
+    new thread). services/ai_guard.drafting_for(uid) enters this with the AI
+    gate's own answer; the tests of the pass enter it directly."""
+    token = _DRAFTING.set(may_send)
+    try:
+        yield
+    finally:
+        _DRAFTING.reset(token)
+
+
+def allow(may_send: Callable[[], bool]) -> None:
+    """drafting() without the block, for the rest of the current context:
+    for an async request handler, whose context ends with its request and
+    whose photo pass runs in the threadpool, which copies it."""
+    _DRAFTING.set(may_send)
+
+
+def _admitted() -> bool:
+    may_send = _DRAFTING.get()
+    if may_send is None:
+        return False
+    try:
+        return may_send() is True
+    except Exception as exc:  # noqa: BLE001 - "cannot tell" is "do not send"
+        log.info("auto-orient: not asking (%s)", type(exc).__name__)
+        return False
+
+
 # --- the pass -----------------------------------------------------------------
 
 def _budget_for(photos: int) -> float:
@@ -543,6 +597,10 @@ def screen(paths: list[Path],
     `paths` must come from one directory."""
     files = [p for p in paths if p.is_file()]
     if not files or not _enabled():
+        return _NOTHING
+    # Only for a drafting job a seller asked for and may still have (see the
+    # module notes). Checked before anything is read or sent.
+    if not _admitted():
         return _NOTHING
     deadline = time.monotonic() + _budget_for(len(files))
 

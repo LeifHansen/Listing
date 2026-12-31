@@ -102,7 +102,8 @@ describe("the dashboard's Continue button", () => {
       app().setSession({ sessionId: "s1", listing: { title: SHIRT }, status: "draft" });
     });
     expect(text()).not.toContain("Continue");
-    expect(text()).toContain("Create a listing");
+    // Home's one next action falls back to starting a new listing.
+    expect(text()).toContain("List an item");
     await act(async () => { root.unmount(); });
   });
 

@@ -171,15 +171,51 @@ describe("the result panel", () => {
     expect(calls).toEqual([["fix", null], ["fix", "specifics"]]);
   });
 
-  it("says so when eBay's answer never came back", async () => {
-    const LOST = "We lost contact with eBay while sending this, so we can't "
-      + "tell whether it went through. Check your eBay listings before trying again.";
+  // The body the server really sends when eBay's answer is lost
+  // (marketplaces/ebay_provider.py _refused, and _not_sent when an earlier
+  // create is still in doubt): error AND an issue, beside outcome_unknown.
+  // This test used to pass ok:false with no error and no issue, a shape the
+  // server never sends, so the panel calling the real one a refusal and the
+  // bar saying "publish again" went unseen.
+  const LOST = "We still can't confirm whether eBay listed this, so we haven't "
+    + "sent it again. Check for this item in your eBay listings before you try again.";
+  const UNKNOWN = {
+    dry_run: false, error: true, mode: "live", outcome_unknown: true, message: LOST,
+    issues: [{ error_id: "", ebay_message: "", target: "generic",
+               title: "We could not confirm what eBay did", fix: LOST }],
+    state: "unknown",
+  };
+
+  it("says so when eBay's answer never came back, and calls it no refusal", async () => {
+    await render(stub([], { publishResult: UNKNOWN }));
+    const panel = bar().querySelector("[data-publish-result]");
+    expect(panel.textContent).toContain("This may already be live");
+    expect(panel.textContent).toContain(LOST);
+    expect(panel.textContent).not.toContain("didn't take");
+    expect(panel.textContent).not.toContain("How to fix");
+    expect(panel.className).toContain("border-warning");
+  });
+
+  it("does not tell the seller to publish again after an unconfirmed publish", async () => {
+    await render(stub([], { publishResult: UNKNOWN }));
+    const text = bar().textContent;
+    expect(text).toContain("Not confirmed yet");
+    expect(text).toContain("Check your eBay listings before publishing again.");
+    expect(text).not.toContain("Ready to publish");
+    expect(text).not.toContain("then publish again");
+  });
+
+  it("marks an unconfirmed marketplace in a fan-out as not confirmed, with nothing to fix", async () => {
     await render(stub([], { publishResult: {
-      ok: false, published: false, outcome_unknown: true, message: LOST, issues: [],
+      multi: true, published: false, message: "Published to 1 of 2 marketplaces.",
+      results: {
+        etsy: { ok: true, url: "https://www.etsy.com/listing/1" },
+        ebay: { ok: false, outcome_unknown: true, message: LOST, issues: UNKNOWN.issues },
+      },
     } }));
     const panel = bar().querySelector("[data-publish-result]");
-    expect(panel.textContent).toContain(LOST);
-    expect(panel.className).toContain("border-warning");
+    expect(panel.textContent).toContain("Not confirmed — check ebay before trying again.");
+    expect(panel.textContent).not.toContain("How to fix");
   });
 
   it("can be closed once read", async () => {

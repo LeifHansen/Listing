@@ -46,7 +46,7 @@ export const SORTS = [
   { id: "title-desc", label: "Title: Z–A" },
   { id: "watchers-desc", label: "Most watchers" },
   { id: "views-desc", label: "Most views" },
-  { id: "ending-asc", label: "Ending soonest", hint: "Auctions" },
+  { id: "ending-asc", label: "Ending soonest", hint: "Auctions closing first" },
   { id: "updated-desc", label: "Recently changed" },
 ];
 

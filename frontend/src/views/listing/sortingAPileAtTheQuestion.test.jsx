@@ -20,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppProvider } from "@/store";
 import { ToastProvider } from "@/components/ui/Toaster";
-import { readLocal, writeLocal } from "@/lib/localPrefs";
+import { readAccountLocal, readLocal, writeLocal } from "@/lib/localPrefs";
 import { tellTheAi } from "@/test/openRows";
 import { UploadPhase } from "./UploadPhase";
 
@@ -48,17 +48,44 @@ const TWO = [
   { gi: 1, key: 1, name: "a champagne bottle", photo_count: 1, photos: PHOTOS.slice(2) },
 ];
 
+function refused(status, detail) {
+  return Promise.resolve({
+    ok: false,
+    status,
+    headers: { get: () => "application/json" },
+    json: () => Promise.resolve({ detail }),
+    text: () => Promise.resolve(JSON.stringify({ detail })),
+  });
+}
+
+// What reached the server, in order: a photo's removal or the sort.
+let asked = [];
+
 /* A server paused at the question with one item. A split request puts it
  * into "grouping" for one poll, then it answers with `after`: the sorted
- * pile, or the same one item with the server's reason beside it. */
-function serverPausedOnOneItem({ after }) {
+ * pile, or the same one item with the server's reason beside it. A photo's
+ * removal is refused once the sort has started, as the real one refuses
+ * anything aimed at a job that is no longer waiting at the question. */
+function serverPausedOnOneItem({ after, refuseRemoval = false }) {
   const splits = [];
   let sorting = false;
   let polls = 0;
   vi.stubGlobal("fetch", vi.fn((url, opts) => {
     const u = String(url);
+    // A signed-in seller: the store keeps a running batch under their account.
+    if (u.startsWith("/api/auth/me")) return ok({ user: { id: 7 } });
+    if (u.endsWith("/delete-photo")) {
+      const { photo } = JSON.parse(opts.body);
+      asked.push({ removed: photo });
+      if (sorting || refuseRemoval) {
+        return refused(409, "This job isn't waiting for notes — it has already moved on.");
+      }
+      return ok({ ok: true, pending_items: [{ ...ONE[0],
+        photos: ONE[0].photos.filter((p) => p !== photo), photo_count: 2 }] });
+    }
     if (u.endsWith("/split")) {
       splits.push(JSON.parse(opts.body));
+      asked.push("sort");
       sorting = true;
       polls = 0;
       return ok({ ok: true, job_id: "j1" });
@@ -124,6 +151,7 @@ async function until(pred, { ms = 5000 } = {}) {
 }
 
 beforeEach(() => {
+  asked = [];
   localStorage.clear();
   localStorage.setItem("thryft-ai-consent", "yes");
   URL.createObjectURL = vi.fn(() => "blob:preview");
@@ -151,13 +179,13 @@ describe("sorting a single upload into items at the question", () => {
     await settle(2);
     // Sorting, out loud, while the server works.
     expect(host.textContent).toContain("Sorting your photos into items");
-    await until(() => readLocal("bulk") !== null);
+    await until(() => readAccountLocal(7, "bulk") !== null);
 
     expect(splits).toEqual([{ notes: "a blue polo, a champagne bottle" }]);
     // The batch screen takes over: the store holds the job as a running
     // batch, and the uploader's own record of the question is gone, so a
     // reload lands on the batch rather than on the single-item question.
-    expect(JSON.parse(readLocal("bulk"))).toEqual({ jobId: "j1" });
+    expect(JSON.parse(readAccountLocal(7, "bulk"))).toEqual({ jobId: "j1" });
     expect(readLocal("ask")).toBeNull();
   });
 
@@ -178,7 +206,42 @@ describe("sorting a single upload into items at the question", () => {
     // still the uploader's own.
     expect(host.textContent).toContain("You told the AI: a polo");
     expect(readLocal("ask")).not.toBeNull();
-    expect(readLocal("bulk")).toBeNull();
+    expect(readAccountLocal(7, "bulk")).toBeNull();
     expect(button("It's more than one item")).toBeTruthy();
+  });
+
+  it("takes out a photo still waiting on its Undo before the pile is sorted", async () => {
+    // The sort reads the photos the server holds. One the seller has just
+    // removed, with its Undo still on screen, has to be gone before the sort
+    // starts: sent after it, the removal is refused (the job has moved on)
+    // and the photo is sorted into an item after all.
+    await reachTheQuestion({ after: { pending_items: TWO, split_error: null } });
+    const bin = [...host.querySelectorAll("button")]
+      .find((b) => b.getAttribute("aria-label") === "Remove photo 3");
+
+    await act(async () => { bin.click(); });
+    expect(asked).toEqual([]);   // held behind its Undo
+    await act(async () => { button("It's more than one item").click(); });
+    await until(() => readAccountLocal(7, "bulk") !== null);
+
+    expect(asked).toEqual([{ removed: PHOTOS[2] }, "sort"]);
+  });
+
+  it("holds the sort back when the server refuses a removal sent ahead of it", async () => {
+    // The photo is back on screen with the server's reason; sorting anyway
+    // would put it into an item the seller had just taken it out of.
+    await reachTheQuestion({ after: { pending_items: TWO, split_error: null },
+                             refuseRemoval: true });
+    const bin = [...host.querySelectorAll("button")]
+      .find((b) => b.getAttribute("aria-label") === "Remove photo 3");
+
+    await act(async () => { bin.click(); });
+    await act(async () => { button("It's more than one item").click(); });
+    await until(() => asked.length > 0);
+    await settle(3);
+
+    expect(asked).toEqual([{ removed: PHOTOS[2] }]);
+    expect(button("Approve and Continue")).toBeTruthy();
+    expect(host.querySelectorAll('button[aria-label^="Remove photo"]')).toHaveLength(3);
   });
 });

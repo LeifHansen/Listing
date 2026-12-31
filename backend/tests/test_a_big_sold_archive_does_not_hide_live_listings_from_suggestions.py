@@ -27,7 +27,7 @@ def test_an_old_live_listing_behind_newer_sales_still_gets_a_suggestion(
     ratelimit.reset()
     client = TestClient(main.app)
     assert client.post("/api/auth/signup", json={
-        "email": "archive@example.com", "password": "password123"}).status_code < 400
+        "email": "archive@example.com", "password": "a-long-passphrase"}).status_code < 400
     uid = dbmod.get_user_by_email("archive@example.com")["id"]
 
     # Written first, so it is the OLDEST row.

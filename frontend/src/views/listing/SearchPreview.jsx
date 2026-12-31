@@ -52,7 +52,7 @@ export function SearchPreview({ w }) {
       className="bg-card rounded-card border border-line shadow-card p-4 sm:p-5"
       data-search-preview
     >
-      <p className="flex items-center gap-1.5 text-[12.5px] font-bold text-ink-secondary uppercase tracking-wide mb-3">
+      <p className="flex items-center gap-1.5 text-13 font-bold text-ink-secondary uppercase tracking-wide mb-3">
         <Search size={13} aria-hidden /> How it looks in search
       </p>
       <div className="flex gap-3.5">
@@ -60,7 +60,7 @@ export function SearchPreview({ w }) {
           {first ? (
             <img src={first} alt="" className="size-full object-contain" />
           ) : (
-            <span className="text-[11px] text-ink-faint text-center px-2">No photo yet</span>
+            <span className="text-12 text-ink-secondary text-center px-2">No photo yet</span>
           )}
         </div>
         <div className="min-w-0 flex-1 flex flex-col gap-1">
@@ -68,31 +68,34 @@ export function SearchPreview({ w }) {
               field says how many characters are left, this says what the
               buyer sees. */}
           <p
-            className={cn("text-[15px] leading-snug text-ink line-clamp-2",
+            className={cn("text-15 leading-snug text-ink line-clamp-2",
               !title && "text-ink-faint italic")}
             data-preview-title
           >
             {title ? title.slice(0, TITLE_MAX) : "Your title appears here"}
           </p>
           {over && (
-            <p className="text-[11.5px] text-error font-semibold">
+            <p className="text-12 text-error-ink font-semibold">
               Cut at {TITLE_MAX} characters — eBay refuses a longer title.
             </p>
           )}
-          <p className="text-[12.5px] text-ink-secondary">
+          <p className="text-13 text-ink-secondary">
             {conditionLabel(f.condition) || "Condition"}
           </p>
-          <p className="font-display text-[19px] font-bold text-ink leading-tight" data-preview-price>
+          {/* An auction with no opener yet says so once: it used to read
+              "Starting bid starting bid", the placeholder and the suffix
+              both drawn. */}
+          <p className="font-display text-19 font-bold text-ink leading-tight" data-preview-price>
             {auction
-              ? (opener ? `${opener}` : "Starting bid")
+              ? (opener || "Starting bid")
               : (price || "Price")}
-            {auction && <span className="text-[12px] font-semibold text-ink-secondary"> starting bid</span>}
+            {auction && opener && <span className="text-12 font-semibold text-ink-secondary"> starting bid</span>}
             {fmt !== AUCTION && auction && price && (
-              <span className="text-[12px] font-semibold text-ink-secondary"> · Buy It Now {price}</span>
+              <span className="text-12 font-semibold text-ink-secondary"> · Buy It Now {price}</span>
             )}
           </p>
           {(shipping || offers) && (
-            <p className="text-[12px] text-ink-secondary" data-preview-extras>
+            <p className="text-12 text-ink-secondary" data-preview-extras>
               {[shipping, offers ? "or Best Offer" : ""].filter(Boolean).join(" · ")}
             </p>
           )}

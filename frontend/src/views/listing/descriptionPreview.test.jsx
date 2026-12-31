@@ -74,6 +74,35 @@ describe("the description", () => {
     expect(host.querySelector('button[aria-label="Write a description"]')).toBeTruthy();
   });
 
+  it("names the box, so a screen reader says what it is for", () => {
+    render(stub({}, { fixTarget: "description" }));
+    expect(host.querySelector("textarea").getAttribute("aria-label")).toBe("Description");
+  });
+
+  it("says the words on the button that its name says", () => {
+    render(stub({ description: "" }));
+    const button = host.querySelector('button[aria-label="Write a description"]');
+    expect(button.textContent).toContain("Write a description");
+  });
+
+  it("marks a description the AI wrote until the seller edits it", () => {
+    localStorage.clear();
+    const sets = [];
+    const w = stub({ id: 7301, ai_confidence: "high" }, { fixTarget: "description", set: (f, v) => sets.push([f, v]) });
+    render(w);
+    const mark = host.querySelector('[data-ai-suggested="description"]');
+    expect(mark.textContent).toContain("Suggested by AI");
+    const box = host.querySelector("textarea");
+    expect(box.getAttribute("aria-describedby")).toBeTruthy();
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+      setter.call(box, "Rewritten by the seller.");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(sets).toContainEqual(["description", "Rewritten by the seller."]);
+    expect(host.querySelector('[data-ai-suggested="description"]')).toBeNull();
+  });
+
   it("opens itself when the description is what eBay named", () => {
     render(stub({}, { fixTarget: "description" }));
     expect(host.querySelector("textarea")).toBeTruthy();

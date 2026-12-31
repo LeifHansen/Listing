@@ -44,7 +44,7 @@ def seller(dbmod):
     ratelimit.reset()
     client = TestClient(main.app, raise_server_exceptions=False)
     r = client.post("/api/auth/signup",
-                    json={"email": "gone@example.com", "password": "password123"})
+                    json={"email": "gone@example.com", "password": "a-long-passphrase"})
     assert r.status_code < 400, r.text
     return client
 

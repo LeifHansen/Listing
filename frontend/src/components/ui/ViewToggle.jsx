@@ -5,7 +5,11 @@ import { cn } from "@/lib/utils";
    screen. Two icon buttons in one pill: a radio group in behaviour, so the
    pressed one reads as the current layout rather than as a toggle you have
    armed. `aria-pressed` (not a checkbox) keeps it announceable without
-   inventing a label for a control that's icon-only by design. */
+   inventing a label for a control that's icon-only by design.
+
+   32px with a mouse; under `touch:` each button is 48px, the size a thumb
+   needs. The one not chosen is drawn in the secondary ink: the faint one
+   was too light to be read as a control at all. */
 
 const OPTIONS = [
   { id: "grid", icon: LayoutGrid, label: "Grid view" },
@@ -33,11 +37,14 @@ export function ViewToggle({ value = "grid", onChange, className }) {
             aria-label={label}
             title={label}
             className={cn(
-              "grid place-items-center size-8 rounded-full cursor-pointer",
+              // Drawn at 48px under `touch:`. The two sit 2px apart, too
+              // close for `hit-48` to grow each one's tap area without the
+              // second taking half of the first's.
+              "grid place-items-center size-8 touch:size-12 rounded-full cursor-pointer",
               "transition-colors duration-150",
               active
                 ? "bg-blue text-on-accent"
-                : "text-ink-faint hover:text-ink hover:bg-bg-sunken",
+                : "text-ink-secondary hover:text-ink hover:bg-bg-sunken",
             )}
           >
             <Icon size={16} aria-hidden />

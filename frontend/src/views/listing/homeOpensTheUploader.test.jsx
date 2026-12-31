@@ -1,9 +1,10 @@
-/* "Create a listing" on the dashboard lands on the open uploader.
+/* Home's way into a new listing lands on the open uploader.
  *
- * A seller who pressed "Create a listing", "Take Photos" or "Upload Images"
- * asked for the photo box by name, and giving them a one-line bar reading
- * "Add photos" to press again is a step that exists for nobody. That promise
- * is what this file has always been about, and it still holds.
+ * A seller who pressed "List your first item" (once "Create a listing",
+ * "Take Photos" or "Upload Images") asked for the photo box by name, and
+ * giving them a one-line bar reading "Add photos" to press again is a step
+ * that exists for nobody. That promise is what this file has always been
+ * about, and it still holds.
  *
  * What changed underneath it is everything else. These buttons used to be
  * the ONLY arrival that opened the box: Sell was one screen with the lists
@@ -53,9 +54,9 @@ function json(body) {
   });
 }
 
-// A store with nothing in it, so the hero offers "Create a listing" rather
-// than the Continue button a draft would put there. What the dashboard has
-// to show is not what this file is about.
+// A store with nothing in it, so Home's next action is "List your first
+// item" rather than the Continue button a draft would put there. What the
+// dashboard has to show is not what this file is about.
 function server(url) {
   const path = String(url);
   if (path.startsWith("/api/listings")) {
@@ -156,27 +157,23 @@ afterEach(async () => {
 });
 
 describe("the dashboard's way into a new listing", () => {
-  it("opens the uploader unfolded from Create a listing", async () => {
+  it("opens the uploader unfolded from List your first item", async () => {
     await mountHome();
 
-    await press(button("Create a listing"));
+    await press(button("List your first item"));
 
     expect(isOpen()).toBe(true);
   });
 
-  it("does the same from the Take Photos and Upload Images tiles", async () => {
-    // Three buttons, one promise: somewhere to put photos.
-    for (const label of ["Take Photos", "Upload Images", "Create Listing"]) {
-      // Three arrivals, not one page: the press before left the history
-      // entry on List, and a mount on that entry reopens there (lib/back).
-      window.history.replaceState(null, "", window.location.href);
-      await mountHome();
-      await press(button(label));
-      expect(isOpen(), `${label} should open the uploader`).toBe(true);
-      await act(async () => { root.unmount(); });
-      host.remove();
-      root = null;
+  it("does the same from Home's one next action, with no second set of tiles", async () => {
+    // Home used to carry three more buttons to the same place (Take Photos,
+    // Upload Images, Create Listing). It has one now, and it keeps the promise.
+    await mountHome();
+    for (const tile of ["Take Photos", "Upload Images", "Create Listing"]) {
+      expect(button(tile), `${tile} is not a second way in`).toBeFalsy();
     }
+    await press(button("List your first item"));
+    expect(isOpen()).toBe(true);
   });
 
   it("opens for the plain doors too, now that List is its own tab", async () => {
@@ -210,7 +207,7 @@ describe("the dashboard's way into a new listing", () => {
     // again rather than "shut, like last time" — the same rule the cutout
     // toggle keeps, pointing the other way.
     await mountHome();
-    await press(button("Create a listing"));
+    await press(button("List your first item"));
     expect(isOpen()).toBe(true);
 
     await press(button("Hide"));
@@ -231,13 +228,15 @@ describe("the dashboard's way into a new listing", () => {
     // its photos to.
     await mountHome();
     await act(async () => {
-      app.setSession({ sessionId: "old", listing: { title: "Left open" } });
+      app.setSession({ sessionId: "old", listing: { title: "Left open" },
+                       status: "published" });
     });
     await settle();
 
-    // The quick action, not the hero: with a session open the hero is the
-    // Continue button, which is a different promise about a different listing.
-    await press(button("Create Listing"));
+    // A listing left open that has since gone live: Home's next action is a
+    // new listing again. (While it is unfinished, the next action is its
+    // Continue button, a different promise about a different listing.)
+    await press(button("List your first item"));
 
     expect(app.session).toBe(null);
     expect(button("Take Photos")).toBeTruthy();

@@ -71,7 +71,11 @@ def api(monkeypatch, tmp_path):
     monkeypatch.setattr(db, "enabled", lambda: True)
     monkeypatch.setattr(db, "upsert_listing", upsert)
     def mutate(lid, fn, status=None, **_k):
-        if state.get("mutate_fails"):
+        # `mutate_fails` fails the locked writes after the first
+        # `mutates_that_land` of them (the save itself is one).
+        state["mutates"] = state.get("mutates", 0) + 1
+        if (state.get("mutate_fails")
+                and state["mutates"] > state.get("mutates_that_land", 0)):
             return None
         data = fn(dict(state["row"]["listing"]))
         state["row"] = {**state["row"], "listing": data,
@@ -223,6 +227,7 @@ def test_a_refusal_that_could_not_be_put_back_says_the_change_is_saved(api):
     client, state = api
     state["outcome"] = PublishOutcome(ok=False, message="No.")
     state["mutate_fails"] = True
+    state["mutates_that_land"] = 1   # the save lands; putting it back doesn't
 
     body = _edit(client, {"price": 0.5}).json()
 

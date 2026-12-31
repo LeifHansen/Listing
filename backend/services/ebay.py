@@ -17,7 +17,8 @@ from __future__ import annotations
 
 import httpx
 
-from .. import config, objstore, storage
+from .. import storage
+from . import media_access
 from ..models import Listing
 
 # Transport failures that prove the request never reached the other side: no
@@ -79,18 +80,21 @@ def sku_for(session_id: str) -> str:
 
 
 def _image_urls(session_id: str, names: list[str], base_url: str) -> list[str]:
-    """eBay requires publicly reachable image URLs.
+    """eBay requires image URLs it can fetch with no cookie and no header.
 
-    With a public R2 base URL configured, hand eBay durable bucket URLs.
-    Otherwise serve via the app's /media route — those URLs are public and
-    stable, and (with R2 in presigned mode) survive restarts by redirecting
-    to the bucket; a presigned URL itself would be a poor fit here, since it
-    expires and eBay may re-fetch.
+    The app's own /media URL, SIGNED (services/media_access): a draft's
+    photos are its owner's alone, and eBay's ingestion fetches them while the
+    listing is still a draft. The signature outlives the publish by days;
+    after that the photo is public anyway, because a published listing's
+    photos are, so a later re-fetch still works. The URLs survive restarts by
+    redirecting to the bucket once the local copy is offloaded; a presigned
+    bucket URL itself would be a poor fit here, since it expires within the
+    hour and eBay may re-fetch. Never the bucket's public URL, even with
+    R2_PUBLIC_BASE_URL set: that would be a permanent copy of a draft's photo
+    for anyone, past every check /media makes (objstore.public_url).
     """
     names = names or storage.list_optimized(session_id)
-    if objstore.enabled() and config.r2_public_urls():
-        return [objstore.public_url(objstore.key_for(session_id, n)) for n in names]
-    return [f"{base_url}/media/{session_id}/optimized/{n}" for n in names]
+    return [media_access.signed_photo_url(base_url, session_id, n) for n in names]
 
 
 def image_urls_for(session_id: str, listing: Listing, base_url: str) -> list[str]:

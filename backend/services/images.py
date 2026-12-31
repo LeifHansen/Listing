@@ -44,16 +44,28 @@ from __future__ import annotations
 import json
 import os
 import re
+import struct
 import threading
+import weakref
 from pathlib import Path
 from typing import Callable, NamedTuple, Optional
 
 from PIL import Image, ImageFile, ImageFilter, ImageOps
 
+from .. import config
 from ..config import log
 from ..ebay_errors import PHOTO_MIN_SIDE
 from ..storage import natural_key
-from . import artwork, cutout_api
+from . import artwork, cutout_api, workload
+
+# What every JPEG this file writes says about the photo's comment: nothing.
+# Pillow's JPEG writer otherwise copies the source's own -- a JPEG COM
+# segment, a PNG or GIF comment, free text an editing tool or a camera put
+# there, a name or an address as often as not -- into the copy, and from
+# there into the listing photo eBay fetches and the copies the AI and
+# Photoroom are sent. EXIF, GPS, XMP and the colour profile are already left
+# out by passing nothing for them; a comment has to be passed as empty.
+NO_COMMENT = b""
 
 
 def _save_atomic(img: Image.Image, dst: Path, **save_args) -> None:
@@ -61,10 +73,11 @@ def _save_atomic(img: Image.Image, dst: Path, **save_args) -> None:
     a resume) never sees a torn file. The temp name is unique per process
     AND thread: two requests writing the same photo's copy at once would
     otherwise interleave into one temp file and rename a corrupt result into
-    place, where a cache keeps it until the photo is next edited."""
+    place, where a cache keeps it until the photo is next edited. Never with
+    a comment (see NO_COMMENT)."""
     tmp = dst.with_name(f".{dst.name}.{os.getpid():x}.{threading.get_ident():x}.tmp")
     try:
-        img.save(tmp, "JPEG", **save_args)
+        img.save(tmp, "JPEG", **{**save_args, "comment": NO_COMMENT})
         os.replace(tmp, dst)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -85,6 +98,189 @@ try:
     register_heif_opener()
 except Exception:  # noqa: BLE001
     pass
+
+# --- what a photo may be opened as ------------------------------------------
+#
+# Pillow chooses a decoder by a file's first bytes, whatever its name says,
+# and it carries 44 of them -- Targa, PCX, SGI, Photoshop, DirectDraw and the
+# rest, each one more parser handed an anonymous upload. A phone or a camera
+# writes one of these, and nothing else is opened as a photo. JPEG covers MPO
+# (portrait and burst shots), which opens through the JPEG decoder.
+PHOTO_FORMATS = ("JPEG", "PNG", "HEIF", "WEBP", "AVIF", "GIF", "BMP", "TIFF")
+
+UNREADABLE = ("This file isn't a photo we can read. Upload it as a JPEG, "
+              "HEIC, PNG, WebP, AVIF, GIF, BMP or TIFF.")
+INCOMPLETE = ("This photo didn't arrive complete — part of the file is "
+              "missing. Upload it again from the original.")
+UNDECODABLE = ("This photo couldn't be decoded — the file may be damaged. "
+               "Save it again as a JPEG and upload that.")
+
+
+class Unreadable(ValueError):
+    """A file no photo decoder opens, or one whose pixels did not decode. A
+    ValueError carrying the seller's sentence, as TooLarge is, so a route
+    that maps those to a 422 shows it and the photo pass reports it against
+    the one photo."""
+
+
+class Incomplete(Unreadable):
+    """A photo whose decoder ran out of data with a quarter or more of the
+    frame still unwritten. See decode_whole."""
+
+
+def _photo_decoders() -> list[str]:
+    """PHOTO_FORMATS this Pillow can actually decode. Image.open treats a
+    name it has no decoder for as an error, not a miss, and HEIF and AVIF
+    support are optional builds."""
+    Image.init()  # registers every plugin, so OPEN is complete
+    return [name for name in PHOTO_FORMATS if name in Image.OPEN]
+
+
+class _Reads:
+    """Whether the decoder asked for more of the file than there was."""
+    __slots__ = ("short",)
+
+    def __init__(self) -> None:
+        self.short = False
+
+
+def _watch_reads(img: Image.Image) -> None:
+    """Have `img` note it when its decoder runs out of data.
+
+    With ImageFile.LOAD_TRUNCATED_IMAGES on (above), Pillow's decode loop
+    stops quietly at the end of a short file and keeps whatever was decoded,
+    so nothing tells the caller it happened. The loop reads through
+    `load_read` when an image has one, so wrapping it per image notices the
+    empty read (or the IndexError a short PNG chunk raises) that ends it --
+    per image, with no flag that another thread's decode could see. The
+    wrapper holds the image weakly: a cycle would keep a decoded raster alive
+    until the next garbage collection."""
+    reads = _Reads()
+    own = getattr(type(img), "load_read", None)
+    ref = weakref.ref(img)
+
+    def load_read(read_bytes: int) -> bytes:
+        this = ref()
+        try:
+            data = (own(this, read_bytes) if own is not None
+                    else this.fp.read(read_bytes))
+        except (IndexError, struct.error):
+            reads.short = True
+            raise
+        if not data:
+            reads.short = True
+        return data
+
+    img.load_read = load_read
+    img._photo_reads = reads
+
+
+def open_image(src) -> Image.Image:
+    """`src` -- a path or a binary file -- opened as a photo, by one of
+    PHOTO_FORMATS' decoders, and not yet decoded: read its size, `draft` it,
+    check_pixels it, then decode_whole it.
+
+    Raises Unreadable for a file none of those decoders will take, with a
+    sentence for the seller rather than Pillow's, which names the file's
+    path on this server. A file that is not there raises as it always did."""
+    try:
+        img = Image.open(src, formats=_photo_decoders())
+    except (FileNotFoundError, IsADirectoryError, PermissionError,
+            Image.DecompressionBombError, MemoryError):
+        raise
+    except Exception as exc:  # noqa: BLE001 - not a photo we decode
+        raise Unreadable(UNREADABLE) from exc
+    _watch_reads(img)
+    return img
+
+
+# What a raster is filled with before it is decoded, so that a region the
+# decoder never reached can be told from one it wrote. Not zero, which a
+# transparent or black region decodes to -- but within one level of it, so a
+# photo let through with a sliver missing looks exactly as it always did
+# there: black, or transparent. A palette image keeps index 0. Modes not
+# listed are decoded as before, without the check.
+_UNWRITTEN = {
+    "RGB": (1, 0, 1), "RGBA": (1, 0, 1, 0), "CMYK": (0, 1, 0, 0),
+    "LA": (1, 0), "L": 1, "P": 0, "I;16": 1, "I": 1,
+}
+# The share of the frame, at its top or bottom edge, that may be missing
+# before a photo cut short is refused. Below it, a sliver lost in transit
+# still costs nothing, which is what LOAD_TRUNCATED_IMAGES is for.
+_MISSING_REFUSED = 0.25
+
+
+def _flat(region: Image.Image, value) -> bool:
+    """Whether every pixel of `region` is one colour -- `value` when given."""
+    extrema = region.getextrema()
+    bands = extrema if isinstance(extrema[0], tuple) else (extrema,)
+    if any(low != high for low, high in bands):
+        return False
+    if value is None:
+        return True
+    wanted = value if isinstance(value, tuple) else (value,)
+    return all(low == v for (low, _high), v in zip(bands, wanted))
+
+
+def _mostly_missing(img: Image.Image, unwritten) -> bool:
+    """Whether a decode that ran out of data left a quarter of the frame or
+    more unwritten: a band at the bottom (or, for a format stored bottom up,
+    the top) still all `unwritten`. A JPEG is finished by libjpeg in flat
+    grey once its data runs out, so for one the band is any single colour,
+    and only the bottom is looked at: a JPEG is stored top down."""
+    w, h = img.size
+    band = max(1, int(h * _MISSING_REFUSED))
+    edges = [(0, h - band, w, h)]
+    if unwritten is not None:
+        edges.append((0, 0, w, band))
+    return any(_flat(img.crop(box), unwritten) for box in edges)
+
+
+def decode_whole(img: Image.Image) -> None:
+    """Decode `img` (from open_image, already drafted and check_pixels'd), and
+    refuse it if what decoded is not the photo.
+
+    Two ways it is not, both of which used to become a listing photo without
+    a word. A file cut short: Pillow keeps decoding past the end of one (see
+    LOAD_TRUNCATED_IMAGES), so a 59-byte PNG claiming 7700x7700 came out a
+    blank 59-megapixel photo; with a quarter of the frame or more never
+    written, it is refused as Incomplete, while a sliver missing still goes
+    through. And a HEIC libheif could not decode, which the HEIF plugin turns
+    into an all-black raster under the same switch: refused as Unreadable.
+    Any other decoder failure is Unreadable too."""
+    unwritten = None
+    if img.tile and img.format not in ("JPEG", "MPO"):
+        unwritten = _UNWRITTEN.get(img.mode)
+        if unwritten is not None:
+            try:
+                img.im = Image.core.fill(img.mode, img.size, unwritten)
+            except Exception:  # noqa: BLE001 - then decode as before, unchecked
+                unwritten = None
+    try:
+        img.load()
+    except (Image.DecompressionBombError, MemoryError):
+        raise
+    except Exception as exc:  # noqa: BLE001 - the decoder could not read it
+        raise Unreadable(UNDECODABLE) from exc
+    reads = getattr(img, "_photo_reads", None)
+    short = bool(reads is not None and reads.short) or bool(
+        getattr(img, "_ended", False))  # JPEG: libjpeg was handed an end marker
+    if short and (unwritten is not None or img.format in ("JPEG", "MPO")):
+        if _mostly_missing(img, unwritten):
+            raise Incomplete(INCOMPLETE)
+    if img.format == "HEIF" and img.getbbox(alpha_only=False) is None:
+        # Nothing at all was written. A HEIC really that black is not a
+        # photo anyone lists either.
+        raise Unreadable(UNDECODABLE)
+
+
+def heavy(img: Image.Image) -> bool:
+    """Whether decoding `img` (opened and drafted) needs one of the process's
+    decode slots (services/workload): anything a JPEG `draft` cannot bring
+    down, or that is still over config.IMAGE_DECODE_HEAVY_PIXELS after it."""
+    w, h = img.size
+    return (img.format not in ("JPEG", "MPO")
+            or w * h > config.IMAGE_DECODE_HEAVY_PIXELS)
 
 TARGET_SIZE = 1600  # px, longest side per eBay's zoom recommendation
 
@@ -132,7 +328,7 @@ def below_ebay_minimum(paths) -> list[Path]:
     small = []
     for path in paths:
         try:
-            with Image.open(path) as img:
+            with open_image(path) as img:
                 if max(img.size) < PHOTO_MIN_SIDE:
                     small.append(Path(path))
         except Exception:  # noqa: BLE001 - unreadable is not "small"
@@ -522,8 +718,14 @@ def _load(src: Path) -> tuple[Image.Image, tuple[int, int]]:
     larger than TARGET_SIZE on its longest side — plus the size it was shot
     at. Nothing downstream needs more pixels than the output has, so a JPEG
     is asked to decode at a reduced scale up front (`draft`): a 12MP phone
-    photo then never exists at full size in memory at all."""
-    with Image.open(src) as raw:
+    photo then never exists at full size in memory at all.
+
+    Opened only as a photo format, and refused -- Unreadable, Incomplete,
+    TooLarge, or workload.Busy when no decode slot comes free -- rather than
+    turned into a blank or black photo (see open_image, decode_whole). A
+    decode a JPEG `draft` cannot reduce holds one of the process's decode
+    slots until the photo is down to TARGET_SIZE."""
+    with open_image(src) as raw:
         shot = raw.size
         w, h = raw.size
         scale = TARGET_SIZE / max(w, h)
@@ -533,23 +735,25 @@ def _load(src: Path) -> tuple[Image.Image, tuple[int, int]]:
         # getexif() below loads the whole image when its EXIF trails the
         # pixels. See MAX_PIXELS.
         check_pixels(raw)
-        # Orientation 5-8 mean the sensor was sideways, so the photo the
-        # seller took is the stored one turned — report that size.
-        if raw.getexif().get(274, 1) in (5, 6, 7, 8):
-            shot = (shot[1], shot[0])
-        # Shrunk BEFORE it is turned: exif_transpose copies the whole image,
-        # even one already upright, and for a format draft cannot reduce that
-        # copy was a second full-size decode in memory.
-        if raw.mode in _SHRINK_EARLY and max(raw.size) > TARGET_SIZE:
-            raw.thumbnail((TARGET_SIZE, TARGET_SIZE), Image.LANCZOS)
-        img = ImageOps.exif_transpose(raw)
-        img.load()
-    # Read before _flatten, which composites a transparent photo onto a fresh
-    # canvas that carries no profile.
-    icc = img.info.get("icc_profile")
-    img = _flatten(img)
-    if max(img.size) > TARGET_SIZE:
-        img.thumbnail((TARGET_SIZE, TARGET_SIZE), Image.LANCZOS)
+        with workload.decode_slot(heavy(raw)):
+            decode_whole(raw)
+            # Orientation 5-8 mean the sensor was sideways, so the photo the
+            # seller took is the stored one turned — report that size.
+            if raw.getexif().get(274, 1) in (5, 6, 7, 8):
+                shot = (shot[1], shot[0])
+            # Shrunk BEFORE it is turned: exif_transpose copies the whole
+            # image, even one already upright, and for a format draft cannot
+            # reduce that copy was a second full-size decode in memory.
+            if raw.mode in _SHRINK_EARLY and max(raw.size) > TARGET_SIZE:
+                raw.thumbnail((TARGET_SIZE, TARGET_SIZE), Image.LANCZOS)
+            img = ImageOps.exif_transpose(raw)
+            img.load()
+            # Read before _flatten, which composites a transparent photo onto
+            # a fresh canvas that carries no profile.
+            icc = img.info.get("icc_profile")
+            img = _flatten(img)
+            if max(img.size) > TARGET_SIZE:
+                img.thumbnail((TARGET_SIZE, TARGET_SIZE), Image.LANCZOS)
     return _to_srgb(img, icc), shot
 
 
@@ -1061,6 +1265,21 @@ _EXTS = {".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".webp", ".bmp", ".gif",
          ".tif", ".tiff", ".heic", ".heif", ".hif", ".avif"}
 
 
+def upload_suffix(filename) -> str:
+    """The suffix an upload's original is stored under: its own, lower-cased,
+    when it is one of a photo's (_EXTS, the ones the photo pass picks up),
+    else ".jpg" -- the decoder goes by the file's bytes, never by its name.
+
+    The name arrives off the wire. Used as it came, a NUL in it made the
+    write a 500, and a 300-character suffix a "File name too long" that the
+    upload answered as "the server is out of storage space"."""
+    try:
+        suffix = Path(str(filename or "")).suffix.lower()
+    except Exception:  # noqa: BLE001 - whatever it was, it is not a photo's
+        return ".jpg"
+    return suffix if suffix in _EXTS else ".jpg"
+
+
 def optimize_all(src_dir: Path, dst_dir: Path, remove_bg: bool = False,
                  progress=None, should_stop=None, device: bool = False,
                  background: tuple[int, int, int] = WHITE,
@@ -1304,16 +1523,19 @@ def _draft_to(img: Image.Image, side: int) -> None:
 
 def _small_upright(path: Path, side: int) -> Image.Image:
     """`path` no larger than `side` on its longest side, upright per the
-    camera's EXIF and opaque — the copy both AI thumbnails below start from."""
-    with Image.open(path) as img:
+    camera's EXIF and opaque — the copy both AI thumbnails below start from.
+    Opened, decoded and refused exactly as _load does it."""
+    with open_image(path) as img:
         _draft_to(img, side)
         check_pixels(img)
-        # Shrunk before it is turned, as in _load: exif_transpose copies.
-        if img.mode in _SHRINK_EARLY:
+        with workload.decode_slot(heavy(img)):
+            decode_whole(img)
+            # Shrunk before it is turned, as in _load: exif_transpose copies.
+            if img.mode in _SHRINK_EARLY:
+                img.thumbnail((side, side), Image.LANCZOS)
+            img = _flatten(ImageOps.exif_transpose(img))
             img.thumbnail((side, side), Image.LANCZOS)
-        img = _flatten(ImageOps.exif_transpose(img))
-        img.thumbnail((side, side), Image.LANCZOS)
-        return img
+            return img
 
 
 def thumb_jpeg(path: Path, side: int = 512, quality: int = 72) -> bytes:
@@ -1322,7 +1544,8 @@ def thumb_jpeg(path: Path, side: int = 512, quality: int = 72) -> bytes:
     call that has to read a label off the copy."""
     from io import BytesIO
     buf = BytesIO()
-    _small_upright(path, side).save(buf, "JPEG", quality=quality)
+    _small_upright(path, side).save(buf, "JPEG", quality=quality,
+                                    comment=NO_COMMENT)
     return buf.getvalue()
 
 
@@ -1336,7 +1559,7 @@ def quarter_turns_jpeg(path: Path, side: int = 448) -> dict[int, bytes]:
     for deg in (0, 90, 180, 270):
         turned = img.transpose(CW_TRANSPOSE[deg]) if deg else img
         buf = BytesIO()
-        turned.save(buf, "JPEG", quality=80)
+        turned.save(buf, "JPEG", quality=80, comment=NO_COMMENT)
         out[deg] = buf.getvalue()
     return out
 
@@ -1374,7 +1597,7 @@ def vision_copy(path: Path, side: int = 0) -> Path:
                 path.stat().st_mtime, src.stat().st_mtime):
             return dst
         dst.parent.mkdir(parents=True, exist_ok=True)
-        with Image.open(src) as img:
+        with open_image(src) as img:
             img = _flatten(img)
             img.thumbnail((side, side), Image.LANCZOS)
             _save_atomic(img, dst, quality=85)

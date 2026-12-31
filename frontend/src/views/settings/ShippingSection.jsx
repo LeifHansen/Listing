@@ -6,7 +6,7 @@ import { useSettings } from "./context";
 import { useAutosave } from "./useAutosave";
 import { SaveStatus } from "./SaveStatus";
 import { PanelUnavailable } from "./PanelUnavailable";
-import { CardSave, PrefsGate, PrefToggle } from "./PrefControls";
+import { CardSave, PrefsGate, PrefToggle, SaveForm } from "./PrefControls";
 
 // The dispatch windows eBay offers on a US shipping policy. Mirrors
 // ebay_auth.HANDLING_DAY_CHOICES; the server refuses anything else.
@@ -113,21 +113,24 @@ function ZipField({ initial, locationSet, locationText, onSave, enabled }) {
   const [postal, setPostal] = useState(initial);
   const save = useCallback(() => onSave(postal), [onSave, postal]);
   return (
-    <Field
-      label="Ship-from ZIP code"
-      note={locationSet
-        ? (locationText ? `Ships from ${locationText}.` : undefined)
-        : "Required to publish."}
-    >
-      <div className="flex flex-wrap items-center gap-3">
-        <Input
-          inputMode="numeric" placeholder="e.g. 90210" className="max-w-44"
-          value={postal}
-          onChange={(e) => setPostal(e.target.value)}
-        />
-        <CardSave label="Save ZIP" onSave={save} disabled={!enabled} />
-      </div>
-    </Field>
+    <SaveForm label="Save ZIP" onSave={save} disabled={!enabled}>
+      <Field
+        label="Ship-from ZIP code"
+        note={locationSet
+          ? (locationText ? `Ships from ${locationText}.` : undefined)
+          : "Required to publish."}
+      >
+        <div className="flex flex-wrap items-center gap-3">
+          <Input
+            name="postal-code" autoComplete="postal-code" inputMode="numeric"
+            enterKeyHint="done" placeholder="e.g. 90210" className="max-w-44"
+            value={postal}
+            onChange={(e) => setPostal(e.target.value)}
+          />
+          <CardSave />
+        </div>
+      </Field>
+    </SaveForm>
   );
 }
 
@@ -142,23 +145,27 @@ export function PolicySelect({ field, label, options, value, unavailable, note, 
   const empty = unavailable
     ? `We couldn’t check your ${label.toLowerCase()} just now.`
     : `No ${label.toLowerCase()} on eBay yet.`;
+  // The status follows the Field rather than sitting in it: a Field is a
+  // <label>, and its Retry button must not be a second control inside one.
   return (
-    <Field label={label} note={options.length ? note : empty}>
-      <Select
-        value={value}
-        disabled={status.kind === "saving"}
-        onChange={(e) => change(e.target.value)}
-      >
-        <option value="">— none —</option>
-        {options.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}{p.summary ? ` · ${p.summary}` : ""}
-          </option>
-        ))}
-      </Select>
-      {terms && <span className="text-xs text-ink font-medium">{terms}</span>}
+    <div className="flex flex-col gap-1.5">
+      <Field label={label} note={options.length ? note : empty}>
+        <Select
+          value={value}
+          disabled={status.kind === "saving"}
+          onChange={(e) => change(e.target.value)}
+        >
+          <option value="">— none —</option>
+          {options.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}{p.summary ? ` · ${p.summary}` : ""}
+            </option>
+          ))}
+        </Select>
+        {terms && <span className="text-xs text-ink font-medium">{terms}</span>}
+      </Field>
       <SaveStatus status={status} onRetry={() => last !== null && change(last)} />
-    </Field>
+    </div>
   );
 }
 
@@ -168,22 +175,24 @@ function HandlingTime({ policy, onSave }) {
   const change = (days) => { setLast(days); run(days).catch(() => {}); };
   const known = policy.handling_days != null;
   return (
-    <Field
-      label="Handling time"
-      note="Changes every listing on this policy."
-    >
-      <Select
-        value={known ? String(policy.handling_days) : ""}
-        disabled={status.kind === "saving"}
-        onChange={(e) => change(Number(e.target.value))}
-        aria-label="Handling time"
+    <div className="flex flex-col gap-1.5">
+      <Field
+        label="Handling time"
+        note="Changes every listing on this policy."
       >
-        {!known && <option value="">Not readable from this policy</option>}
-        {HANDLING_DAYS.map((d) => (
-          <option key={d} value={String(d)}>{handlingLabel(d)}</option>
-        ))}
-      </Select>
+        <Select
+          value={known ? String(policy.handling_days) : ""}
+          disabled={status.kind === "saving"}
+          onChange={(e) => change(Number(e.target.value))}
+          aria-label="Handling time"
+        >
+          {!known && <option value="">Not readable from this policy</option>}
+          {HANDLING_DAYS.map((d) => (
+            <option key={d} value={String(d)}>{handlingLabel(d)}</option>
+          ))}
+        </Select>
+      </Field>
       <SaveStatus status={status} onRetry={() => last !== null && change(last)} />
-    </Field>
+    </div>
   );
 }

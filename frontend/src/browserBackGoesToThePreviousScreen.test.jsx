@@ -50,7 +50,11 @@ async function mount() {
   vi.resetModules();
   const { installScreenHistory } = await import("@/lib/back");
   uninstall = installScreenHistory();
-  const { default: App } = await import("@/App");
+  const { default: App, ROUTES } = await import("@/App");
+  // The screens are files of their own, fetched once the app is idle
+  // (lib/lazyRoute); here they are fetched first, so what is pinned is
+  // where Back goes and not how long a busy machine takes to import a file.
+  await Promise.all(Object.values(ROUTES).map((r) => r.preload()));
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -92,8 +96,8 @@ describe("the browser's Back button", () => {
 
     await tap(navButton(host, "Manage"));
     expect(onScreen(host, "Active")).toBe(true);
-    await tap(navButton(host, "Settings"));
-    expect(onScreen(host, "Settings")).toBe(true);
+    await tap(navButton(host, "Account"));
+    expect(onScreen(host, "Account & settings")).toBe(true);
     expect(history.state).toEqual({ screen: { view: "settings", depth: 2 } });
 
     history.back();
@@ -113,14 +117,14 @@ describe("the browser's Back button", () => {
     // What the browser hands a reloaded page: the entry's state, intact.
     history.replaceState({ screen: { view: "settings", depth: 1 } }, "", "/");
     ({ root, host } = await mount());
-    expect(onScreen(host, "Settings")).toBe(true);
-    expect(navButton(host, "Settings").getAttribute("aria-current")).toBeTruthy();
+    expect(onScreen(host, "Account & settings")).toBe(true);
+    expect(navButton(host, "Account").getAttribute("aria-current")).toBeTruthy();
     expect(history.state).toEqual({ screen: { view: "settings", depth: 1 } });
   });
 
   it("closes an open dialog first and stays on the screen", async () => {
     ({ root, host } = await mount());
-    await tap(navButton(host, "Settings"));
+    await tap(navButton(host, "Account"));
     // Any dialog will do: a bare role=dialog is what the chain looks for.
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");
@@ -133,7 +137,7 @@ describe("the browser's Back button", () => {
     window.removeEventListener("keydown", onKey);
     dialog.remove();
     expect(keys).toEqual(["Escape"]);
-    expect(onScreen(host, "Settings")).toBe(true);
+    expect(onScreen(host, "Account & settings")).toBe(true);
     expect(history.state).toEqual({ screen: { view: "settings", depth: 1 } });
   });
 });

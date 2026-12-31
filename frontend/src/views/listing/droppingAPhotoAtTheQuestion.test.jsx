@@ -15,6 +15,11 @@
  * server would not take it, because the alternative is a seller pressing on
  * believing a photo is out of their listing when it is still in it. And the
  * last photo cannot be dropped at all.
+ *
+ * The tap is also one a thumb scrolling the pile makes by accident, and the
+ * server has no way to put a photo back. So the request waits behind the
+ * Undo on the toast, and goes when that has run out (or when the answer is
+ * sent): Undo inside the window costs nothing, because nothing was sent.
  */
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -24,6 +29,7 @@ import { AppProvider } from "@/store";
 import { ToastProvider } from "@/components/ui/Toaster";
 import { writeLocal } from "@/lib/localPrefs";
 import { UploadPhase } from "./UploadPhase";
+import { UNDO_MS } from "./review/useRemovals";
 import { openRows } from "@/test/openRows";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -131,7 +137,21 @@ async function click(el) {
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 }
 
+// The toast is portalled to the body, not into this screen's subtree.
+const undos = () => [...document.body.querySelectorAll("button")]
+  .filter((b) => b.textContent.trim() === "Undo");
+
+/** The Undo on a removal's toast runs out, and its request goes. */
+async function waitOutUndo() {
+  await act(async () => { vi.advanceTimersByTime(UNDO_MS + 1000); });
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+}
+
 beforeEach(() => {
+  // Moving on their own, so the screen's own short waits still happen;
+  // jumped forward past an Undo where a test needs one to run out.
+  vi.useFakeTimers({ shouldAdvanceTime: true,
+                     toFake: ["setTimeout", "clearTimeout"] });
   localStorage.clear();
   localStorage.setItem("thryft-ai-consent", "yes");
   URL.createObjectURL = vi.fn(() => "blob:preview");
@@ -142,6 +162,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("dropping a photo at the guidance step", () => {
@@ -158,9 +179,38 @@ describe("dropping a photo at the guidance step", () => {
     const deletes = await reachTheQuestion();
 
     await click(bins()[1]);
+    // Not yet: the toast is offering the way back.
+    expect(deletes).toEqual([]);
+    await waitOutUndo();
 
     // `gi`, not the row's position: the server matches its own items by it,
     // and a delete keyed on anything else takes a photo off another polo.
+    expect(deletes).toEqual([{ gi: 0, photo: PHOTOS[1] }]);
+  });
+
+  it("puts the photo back on Undo, and never sends the delete", async () => {
+    const deletes = await reachTheQuestion();
+
+    await click(bins()[1]);
+    expect(shown().length).toBe(3);
+    expect(document.body.textContent).toContain("Photo removed");
+    await click(undos()[0]);
+
+    expect(shown().length).toBe(4);
+    await waitOutUndo();
+    expect(deletes).toEqual([]);
+  });
+
+  it("sends a delete still waiting on its Undo before the answer", async () => {
+    // The answer takes the job out of its pause; a delete after it would be
+    // refused, and the photo drafted after all.
+    const deletes = await reachTheQuestion();
+
+    await click(bins()[1]);
+    await click([...host.querySelectorAll("button")]
+      .find((b) => b.textContent.includes("Approve and Continue")));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
     expect(deletes).toEqual([{ gi: 0, photo: PHOTOS[1] }]);
   });
 
@@ -186,6 +236,7 @@ describe("dropping a photo at the guidance step", () => {
     });
 
     await click(bins()[0]);
+    await waitOutUndo();
 
     expect(shown().length).toBe(4);
     // The toast is portalled to the body, not into this screen's subtree.
@@ -200,6 +251,8 @@ describe("dropping a photo at the guidance step", () => {
     // The second item has exactly one photo — its button is the fourth.
     expect(bins()[3].disabled).toBe(true);
     expect(bins()[3].getAttribute("title")).toContain("at least one photo");
+    // ...and says so on the screen, where a phone (no hover) can read it.
+    expect(host.textContent).toContain("Every item needs at least one photo");
     // The first item has three, so none of its own is the last one.
     expect(bins().slice(0, 3).map((b) => b.disabled)).toEqual(
       [false, false, false]);
@@ -220,6 +273,7 @@ describe("dropping a photo at the guidance step", () => {
 
     await click(first);
     await click(second);
+    await waitOutUndo();
 
     expect(deletes).toHaveLength(1);
     // ...and both thumbs are already gone, which is what makes the queue
@@ -236,6 +290,7 @@ describe("dropping a photo at the guidance step", () => {
     const deletes = await reachTheQuestion();
 
     await click(bins()[0]);
+    await waitOutUndo();
 
     expect(deletes).toHaveLength(1);
     expect(host.textContent).toContain("Sorted into 2 items");

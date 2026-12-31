@@ -39,7 +39,7 @@ def seller(dbmod, monkeypatch):
     client = TestClient(main.app)
     assert client.post("/api/auth/signup",
                        json={"email": "page@example.com",
-                             "password": "password123"}).status_code < 400
+                             "password": "a-long-passphrase"}).status_code < 400
     uid = dbmod.get_user_by_email("page@example.com")["id"]
     for i in range(7):
         assert dbmod.upsert_listing(f"l{i}", {"title": f"t{i}"},

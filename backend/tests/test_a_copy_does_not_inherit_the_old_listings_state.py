@@ -47,7 +47,7 @@ def test_a_second_buy_tap_does_not_unpublish_the_item(dbmod, monkeypatch):
     ratelimit.reset()
     client = TestClient(main.app)
     assert client.post("/api/auth/signup", json={
-        "email": "shop@example.com", "password": "password123"}).status_code < 400
+        "email": "shop@example.com", "password": "a-long-passphrase"}).status_code < 400
     uid = dbmod.get_user_by_email("shop@example.com")["id"]
     assert dbmod.upsert_listing("scan1", {
         "title": "Lamp", "ebay_listing_id": "1234567890", "source": "",

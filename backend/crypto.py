@@ -23,17 +23,34 @@ Otherwise one derived from `SECRET_KEY`, so this protects a self-hosted or
 local deployment with no extra configuration — the same default-on posture the
 rest of the app takes.
 
-**Rotating the key makes existing tokens unreadable**, and that includes
-rotating `SECRET_KEY` when no explicit key is set. Sellers are not harmed
-beyond having to reconnect (a decrypt failure reads as "not connected", never
-as an error page), but it is a real cost: set `TOKEN_ENCRYPTION_KEY`
-explicitly if `SECRET_KEY` is ever likely to change.
+Setting `TOKEN_ENCRYPTION_KEY` later no longer costs anything. New values are
+written under it; a value written under the derived key still reads (the
+derived key stays a fallback, as long as `SECRET_KEY` is unchanged), and
+`reencrypted` gives the storage layer its copy under the explicit key, so the
+rows move across as they are used. Before this, setting the key -- which the
+launch checklist suggested -- read every stored token as "" and disconnected
+every seller at once.
+
+**Changing a key that wrote a stored value makes that value unreadable**:
+changing `TOKEN_ENCRYPTION_KEY` once it is set, or `SECRET_KEY` while any
+value is still under the derived key. Sellers are not harmed beyond having to
+reconnect (a decrypt failure reads as "not connected", never as an error
+page), but it is a real cost.
+
+## One key, one job
+
+`SECRET_KEY` is the root of every other secret here, and no job uses it
+directly any more: each takes its own key from `purpose_key`, an HKDF
+derivation labelled with the job. A value made for one job -- a session
+token, a connect ticket, an OAuth state -- therefore never verifies as
+another, whatever shape it has. The refresh-token key above was always
+derived this way, under its own label (`_INFO`).
 """
 from __future__ import annotations
 
 import base64
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
@@ -53,7 +70,10 @@ _PREFIX = "enc:v1:"
 # rows first. Pinned by tests/test_the_rename_stops_at_stored_data.py.
 _INFO = b"quickflip/marketplace-refresh-token/v1"
 
+# The cipher every value is written with, and the one that reads them: the
+# writing key first, then the derived key as a fallback (MultiFernet).
 _fernet: Fernet | None = None
+_reader: MultiFernet | None = None
 
 
 def _derived_key(secret: str) -> bytes:
@@ -62,13 +82,72 @@ def _derived_key(secret: str) -> bytes:
     return base64.urlsafe_b64encode(raw)
 
 
+def explicit_key_problem() -> str:
+    """Why TOKEN_ENCRYPTION_KEY cannot be used, or "" (unset counts as fine).
+
+    A value that is not a Fernet key is IGNORED, with this said at boot and
+    in the diagnostics: refusing to start would take the app down over a
+    typo, and using it is impossible. Ignoring it leaves the derived key in
+    charge, which is where every stored token already is."""
+    explicit = (config.TOKEN_ENCRYPTION_KEY or "").strip()
+    if not explicit:
+        return ""
+    try:
+        Fernet(explicit.encode())
+    except (ValueError, TypeError):
+        return ("TOKEN_ENCRYPTION_KEY is not a Fernet key (32 url-safe "
+                "base64-encoded bytes), so it is ignored and tokens stay "
+                "under the key derived from SECRET_KEY.")
+    return ""
+
+
+def explicit_key_in_use() -> bool:
+    """Is the refresh-token key separate from SECRET_KEY?"""
+    return bool((config.TOKEN_ENCRYPTION_KEY or "").strip()) and not explicit_key_problem()
+
+
+def _ciphers() -> tuple[Fernet, MultiFernet]:
+    global _fernet, _reader
+    if _fernet is None or _reader is None:
+        derived = Fernet(_derived_key(config.SECRET_KEY))
+        problem = explicit_key_problem()
+        if problem:
+            log.error("crypto: %s", problem)
+        if explicit_key_in_use():
+            explicit = Fernet(config.TOKEN_ENCRYPTION_KEY.strip().encode())
+            _fernet, _reader = explicit, MultiFernet([explicit, derived])
+        else:
+            _fernet, _reader = derived, MultiFernet([derived])
+    return _fernet, _reader
+
+
 def _cipher() -> Fernet:
-    global _fernet
-    if _fernet is None:
-        explicit = (config.TOKEN_ENCRYPTION_KEY or "").strip()
-        _fernet = Fernet(explicit.encode() if explicit
-                         else _derived_key(config.SECRET_KEY))
-    return _fernet
+    """The key new values are written under."""
+    return _ciphers()[0]
+
+
+# --- one key per job -----------------------------------------------------------
+
+_purpose_keys: dict[tuple[str, str], bytes] = {}
+
+
+def purpose_key(purpose: str) -> bytes:
+    """The key for one job, derived from SECRET_KEY: HKDF-SHA256 with the
+    label `thryft/<purpose>/v1`. 32 bytes; the same purpose and secret always
+    give the same key, and nothing made with one purpose's key verifies
+    under another's.
+
+    The label is an input to the derivation, like _INFO: renaming a purpose
+    invalidates whatever was signed under it (for a session, a sign-out)."""
+    secret = config.SECRET_KEY
+    key = _purpose_keys.get((secret, purpose))
+    if key is None:
+        if len(_purpose_keys) > 64:  # tests swap SECRET_KEY; keep this small
+            _purpose_keys.clear()
+        key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
+                   info=b"thryft/" + purpose.encode() + b"/v1").derive(secret.encode())
+        _purpose_keys[(secret, purpose)] = key
+    return key
 
 
 def is_encrypted(value: str) -> bool:
@@ -97,7 +176,7 @@ def decrypt(value: str) -> str:
     if not is_encrypted(value):
         return value or ""
     try:
-        return _cipher().decrypt(value[len(_PREFIX):].encode()).decode()
+        return _ciphers()[1].decrypt(value[len(_PREFIX):].encode()).decode()
     except (InvalidToken, ValueError, TypeError) as exc:
         log.warning("crypto: a stored token could not be decrypted (%s) — "
                     "treating the account as disconnected. If "
@@ -106,7 +185,30 @@ def decrypt(value: str) -> str:
         return ""
 
 
+def reencrypted(value: str) -> str:
+    """`value` written under the current key, when it reads only under the
+    fallback -- the storage layer's cue to save the returned value in its
+    place, so a row moves to TOKEN_ENCRYPTION_KEY the first time it is used
+    after that key is set. "" when there is nothing to do: the value is
+    plaintext, empty, already under the current key, or unreadable."""
+    if not is_encrypted(value):
+        return ""
+    body = value[len(_PREFIX):].encode()
+    writer, reader = _ciphers()
+    try:
+        writer.decrypt(body)
+        return ""
+    except (InvalidToken, ValueError, TypeError):
+        pass
+    try:
+        return _PREFIX + reader.rotate(body).decode()
+    except (InvalidToken, ValueError, TypeError):
+        return ""
+
+
 def reset_cache() -> None:
-    """Forget the derived cipher. For tests that change the key."""
-    global _fernet
+    """Forget the derived ciphers. For tests that change the key."""
+    global _fernet, _reader
     _fernet = None
+    _reader = None
+    _purpose_keys.clear()

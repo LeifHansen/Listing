@@ -1,7 +1,9 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { api, postJson, PUBLISH_TIMEOUT_MS } from "@/lib/api";
-import { readLocal, writeLocal } from "@/lib/localPrefs";
+import {
+  clearAccountLocal, readAccountLocal, readLocal, writeAccountLocal, writeLocal,
+} from "@/lib/localPrefs";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/store";
 
@@ -79,26 +81,47 @@ export function usePublishTargets() {
 // from its card and fail from the editor — two paths, two behaviours, one
 // very confused seller. Returns the /api/publish response (res.published,
 // res.listing_id, and res.multi + res.results on fan-outs).
-export async function publishListing(id, listing, effectiveTargets, mode = "live") {
+//
+// `account` (the signed-in seller's id) turns on the publish key: a live
+// publish goes out under this listing's key (publishKeyFor), so the same
+// request pressed again after a lost answer -- the same session, a reload,
+// the app killed and reopened -- is recognised by the server, which answers
+// it with the first answer instead of starting a second publish. The key is
+// dropped once an answer settles it, so the next press after a refusal is
+// a new request and is sent; and a press that sends anything else (an edit
+// made since) gets a new key too, so it is never answered with the old
+// request's answer.
+export async function publishListing(id, listing, effectiveTargets, mode = "live",
+                                     { account = null } = {}) {
   await postJson(`/api/save/${id}`, listing);
   const body = { session_id: id, listing, mode };
   if (effectiveTargets
       && !(effectiveTargets.length === 1 && effectiveTargets[0] === "ebay")) {
     body.marketplaces = effectiveTargets;
   }
+  const keyed = mode === "live" ? publishKeyFor(account, id, body) : "";
+  if (keyed) body.idempotency_key = keyed;
   // The save above keeps the default deadline: it is a local write, and a
   // slow one is a real problem. Only the publish itself waits on eBay.
   try {
-    return await postJson("/api/publish", body,
-                          { timeoutMs: PUBLISH_TIMEOUT_MS });
+    const res = await postJson("/api/publish", body,
+                               { timeoutMs: PUBLISH_TIMEOUT_MS });
+    // An answer the server itself could not settle keeps the key: the
+    // press after it is the same publish, still in doubt.
+    if (keyed && !outcomeUnknown(res)) forgetPublishKey(account, id);
+    return res;
   } catch (e) {
     // Refused → the seller has something to fix, and this is their error.
     // Answer lost → the server is very probably still publishing, and
     // reporting a failure here is what sends someone back to publish a
     // listing that is already live. Ask instead.
-    if (!e?.unknownOutcome || mode !== "live") throw e;
+    if (!e?.unknownOutcome || mode !== "live") {
+      if (keyed && !e?.unknownOutcome) forgetPublishKey(account, id);
+      throw e;
+    }
     const settled = await resolveLostPublish(id);
     if (!settled.published) throw e;   // api.js already says the right thing
+    if (keyed) forgetPublishKey(account, id);
     return {
       published: true,
       listing_id: settled.listing_id,
@@ -107,6 +130,125 @@ export async function publishListing(id, listing, effectiveTargets, mode = "live
         + "publish itself.",
     };
   }
+}
+
+/* ── The publish key ─────────────────────────────────────────────────────
+
+   One key per listing while a publish of it is in doubt. Kept under the
+   seller's account (lib/localPrefs: swept at sign-out, never read into
+   another seller's session) and only for a signed-in seller: a guest's
+   publish goes out with no key, as every publish did before.
+
+   Made on the first press, kept for as long as no answer has settled that
+   press -- a request that timed out, an app that was closed mid-publish --
+   and dropped the moment one does. So a retry is recognised, and a new
+   press after a refusal is not mistaken for one: the server answers a key
+   it has seen with the answer it gave, refusal included.
+
+   That answer comes back before the server looks at anything else, so a
+   key is only ever reused for the same request. It is kept with a
+   fingerprint of what it was sent with, and a press that sends anything
+   else -- the seller edited the listing after a create that landed while
+   this phone was offline -- gets a new key. Otherwise that Update would be
+   answered "published" from the old create and never reach eBay. A new key
+   is always safe: the server's attempt ledger, not the key, is what stops
+   a second create while one is in doubt. */
+const PUBLISH_KEY = (id) => `publish-key:${id}`;
+const KEY_SHAPE = /^[A-Za-z0-9._:-]{1,64}$/;
+
+// A 64-bit hash (two 32-bit lanes, cyrb53's mixing) of the request a key
+// was made for. Not a secret and not a security check: it only has to
+// tell two different requests apart.
+function fingerprint(request) {
+  let text;
+  try { text = JSON.stringify(request ?? null) ?? ""; } catch (e) { text = String(Math.random()); }
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const hex = (n) => (n >>> 0).toString(16).padStart(8, "0");
+  return hex(h2) + hex(h1);
+}
+
+// What is stored: "<key> <fingerprint>".
+function heldEntry(account, id) {
+  const [key = "", print = ""] = String(readAccountLocal(account, PUBLISH_KEY(id)) || "").split(" ");
+  return KEY_SHAPE.test(key) ? { key, print } : null;
+}
+
+const noAccount = (account) => account === null || account === undefined || account === "";
+
+function freshKey() {
+  try {
+    if (globalThis.crypto?.randomUUID) {
+      return `pk-${globalThis.crypto.randomUUID().replace(/-/g, "")}`;
+    }
+  } catch (e) { /* no crypto in this webview: the fallback below */ }
+  const hex = () => Math.floor(Math.random() * 0x100000000).toString(16).padStart(8, "0");
+  return `pk-${hex()}${hex()}${hex()}${hex()}`;
+}
+
+/** This listing's publish key for `account` and this `request` (the body
+ *  about to be sent): the kept one when it was made for the same request,
+ *  else a new one, kept in its place. "" with no signed-in seller, or when
+ *  storage refuses the write (a key that cannot be kept cannot be repeated,
+ *  so none is sent). */
+export function publishKeyFor(account, id, request = null) {
+  if (noAccount(account) || !id) return "";
+  const print = fingerprint(request);
+  const held = heldEntry(account, id);
+  if (held && held.print === print) return held.key;
+  const key = freshKey();
+  return writeAccountLocal(account, PUBLISH_KEY(id), `${key} ${print}`) ? key : "";
+}
+
+/** The key kept for this listing, if any, without making one. */
+export function heldPublishKey(account, id) {
+  if (noAccount(account) || !id) return "";
+  return heldEntry(account, id)?.key || "";
+}
+
+export function forgetPublishKey(account, id) {
+  if (noAccount(account) || !id) return;
+  clearAccountLocal(account, PUBLISH_KEY(id));
+}
+
+/* ── Check again ─────────────────────────────────────────────────────────
+
+   The question a doubtful publish leaves, asked on its own: POST
+   /api/listings/{id}/reconcile puts the open attempt to eBay and sends
+   nothing (no create, revise or end). Its `state`:
+
+     confirmed  eBay has it; the record now names the item (`listing_id`)
+     failed     eBay says it is not there; a publish may go
+     unknown    still can't tell; `retry_after` seconds before asking again
+     pending    a create is still on its way out
+     none       nothing was in doubt
+
+   The record as it is afterwards comes back too (`listing`, `status`).
+   Every state but unknown and pending settles the press the key was kept
+   for, so the key goes with it. */
+export const SETTLED_CHECKS = new Set(["confirmed", "failed", "none"]);
+
+export async function checkPublish(id, { account = null } = {}) {
+  const res = await postJson(`/api/listings/${id}/reconcile`, {});
+  if (SETTLED_CHECKS.has(res?.state)) forgetPublishKey(account, id);
+  return res;
+}
+
+/** "unknown" | "pending" while the record says an eBay create of this
+ *  listing is in doubt (the server's copy of its attempt ledger, on the
+ *  listing's eBay entry); "" otherwise. What a card or the editor reads
+ *  after a reload, on another device, or in a reinstalled app -- none of
+ *  which pressed the Publish that left it. */
+export function attemptInDoubt(listing) {
+  const state = listing?.marketplaces?.ebay?.attempt_state || "";
+  return state === "unknown" || state === "pending" ? state : "";
 }
 
 // A record whose listing is on eBay right now. Both spellings are in the
@@ -241,15 +383,15 @@ function RefusalNote({ issue }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="flex items-start gap-2.5">
-      <AlertTriangle size={16} className="text-error shrink-0 mt-0.5" aria-hidden />
-      <span className="text-[13px] text-ink flex-1 min-w-0">
+      <AlertTriangle size={16} className="text-error-ink shrink-0 mt-0.5" aria-hidden />
+      <span className="text-13 text-ink flex-1 min-w-0">
         <strong className="font-bold">{issue.title}</strong>
         {issue.fix && (
           <>
             {" "}
             <button type="button" onClick={() => setOpen((v) => !v)}
               aria-expanded={open}
-              className="font-semibold text-blue cursor-pointer hover:underline">
+              className="font-semibold text-blue-ink cursor-pointer hover:underline">
               {open ? "Hide" : "How to fix"}
             </button>
             {open && <span className="block mt-0.5 text-ink-secondary">{issue.fix}</span>}
@@ -320,7 +462,7 @@ export function MarketTargetChips({ selected, toggle, otherConnected }) {
     ...otherConnected.map((m) => ({ key: m.key, label: m.label }))];
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-[12px] font-semibold text-ink-faint mr-1">Post to</span>
+      <span className="text-12 font-semibold text-ink-faint mr-1">Post to</span>
       {options.map((m) => {
         const on = selected.includes(m.key);
         return (
@@ -328,8 +470,8 @@ export function MarketTargetChips({ selected, toggle, otherConnected }) {
             key={m.key} type="button" onClick={() => toggle(m.key)}
             aria-pressed={on}
             className={cn(
-              "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[12px] font-bold cursor-pointer transition-colors",
-              on ? "bg-blue-soft border-blue/45 text-blue"
+              "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-12 font-bold cursor-pointer transition-colors",
+              on ? "bg-blue-soft border-blue/45 text-blue-ink"
                 : "bg-transparent border-line text-ink-faint hover:border-ink-faint",
             )}
           >

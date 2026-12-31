@@ -123,10 +123,10 @@ function ReviewBody({ ids, onOpen, onChanged }) {
     <Card className="flex flex-col gap-4" aria-label="Cards in this batch" role="region">
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex-1 min-w-[13rem]">
-          <h2 className="font-bold text-[16px] text-ink">
+          <h2 className="font-bold text-17 text-ink">
             {cards.length} card{cards.length === 1 ? "" : "s"} in this batch
           </h2>
-          <p className="text-[13px] text-ink-secondary">
+          <p className="text-13 text-ink-secondary">
             {verified} matched to a PSA record · {needs} need{needs === 1 ? "s" : ""} a look
           </p>
         </div>
@@ -149,7 +149,7 @@ function ReviewBody({ ids, onOpen, onChanged }) {
         <div key={`twice-${group.join("-")}`}
           className="rounded-tile border border-warning/40 bg-warning-soft p-3 flex flex-col gap-2">
           <p className="text-sm text-ink flex items-start gap-2">
-            <Copy size={16} aria-hidden className="text-warning shrink-0 mt-0.5" />
+            <Copy size={16} aria-hidden className="text-warning-ink shrink-0 mt-0.5" />
             <span>
               <strong>The same card, drafted {group.length} times</strong> — the same
               certification or serial number. Keep one and delete the other
@@ -170,7 +170,7 @@ function ReviewBody({ ids, onOpen, onChanged }) {
         <div key={`copies-${group.join("-")}`}
           className="rounded-tile border border-line p-3 flex flex-col gap-2">
           <p className="text-sm text-ink flex items-start gap-2">
-            <Combine size={16} aria-hidden className="text-blue shrink-0 mt-0.5" />
+            <Combine size={16} aria-hidden className="text-blue-ink shrink-0 mt-0.5" />
             <span>
               <strong>{group.length} copies of “{name(group[0]).slice(0, 60)}”</strong> in the
               same condition. They can be one listing with a quantity of {group.length}.
@@ -194,10 +194,10 @@ function ReviewBody({ ids, onOpen, onChanged }) {
                 checked={ticked.has(c.session_id) && can} disabled={!can || busy}
                 onChange={() => toggle(c.session_id)} />
               <div className="flex-1 min-w-0 flex flex-col gap-1">
-                <p className="text-[14px] font-semibold text-ink truncate">{c.title || "Untitled card"}</p>
-                <p className="text-[13px] text-ink-secondary flex flex-wrap items-center gap-x-2 gap-y-1">
+                <p className="text-14 font-semibold text-ink truncate">{c.title || "Untitled card"}</p>
+                <p className="text-13 text-ink-secondary flex flex-wrap items-center gap-x-2 gap-y-1">
                   {c.verified ? (
-                    <span className="inline-flex items-center gap-1 text-success font-semibold">
+                    <span className="inline-flex items-center gap-1 text-success-ink font-semibold">
                       <BadgeCheck size={14} aria-hidden /> PSA certification record matched
                     </span>
                   ) : c.kind === "graded" ? (
@@ -210,7 +210,7 @@ function ReviewBody({ ids, onOpen, onChanged }) {
                 {problems.length > 0 && (
                   <ul className="flex flex-col gap-0.5">
                     {problems.map((p) => (
-                      <li key={p} className={cn("text-[13px] text-warning flex items-center gap-1.5")}>
+                      <li key={p} className={cn("text-13 text-warning-ink flex items-center gap-1.5")}>
                         <AlertTriangle size={13} aria-hidden /> {p}
                       </li>
                     ))}

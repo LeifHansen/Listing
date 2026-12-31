@@ -58,7 +58,7 @@ function render(w) {
 }
 
 const toggle = () => host.querySelector("[data-comps] button[aria-expanded]");
-const rows = () => [...host.querySelectorAll('[role="button"]')];
+const rows = () => [...host.querySelectorAll("[data-comp-row]")];
 
 afterEach(() => {
   if (root) act(() => root.unmount());

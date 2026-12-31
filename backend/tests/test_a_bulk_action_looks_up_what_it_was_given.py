@@ -41,7 +41,7 @@ def seller(dbmod, monkeypatch):
     client = TestClient(main.app)
     assert client.post("/api/auth/signup",
                        json={"email": "bulk@example.com",
-                             "password": "password123"}).status_code < 400
+                             "password": "a-long-passphrase"}).status_code < 400
     uid = dbmod.get_user_by_email("bulk@example.com")["id"]
     # The route refuses without a connection. Nothing here reaches eBay: every
     # listing it is pointed at is either a draft (skipped before the revise)

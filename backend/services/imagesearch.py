@@ -59,12 +59,20 @@ def reverse_image(url: str) -> list[dict]:
     [{"title", "source", "link"}]. [] when off, unreachable, or unmatched."""
     if not enabled() or not url:
         return []
+    # Held to the AI guard like every provider call (paused, withdrawn,
+    # ceiling on calls in flight) and metered as one search.
+    from . import ai_guard
     try:
-        resp = httpx.get(SERPAPI_URL, params={
-            "engine": "google_lens", "url": url, "hl": "en",
-            "api_key": config.SERPAPI_KEY}, timeout=_TIMEOUT)
+        with ai_guard.call("serpapi"):
+            resp = httpx.get(SERPAPI_URL, params={
+                "engine": "google_lens", "url": url, "hl": "en",
+                "api_key": config.SERPAPI_KEY}, timeout=_TIMEOUT)
         resp.raise_for_status()
+        ai_guard.record("serpapi", searches=1)
         data = resp.json()
+    except ai_guard.Refused as exc:
+        log.info("image search: not asked (%s)", exc.code)
+        return []
     except Exception as exc:  # noqa: BLE001 - a lead is optional
         # The type only: httpx puts the request URL in its messages, and the
         # request URL carries the key.

@@ -1,4 +1,7 @@
-import { lazy, Suspense, useCallback, useMemo, useState } from "react";
+import {
+  lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState,
+  useSyncExternalStore,
+} from "react";
 import { motion } from "framer-motion";
 import {
   PlusCircle, Store, LogIn, AlertTriangle, ArrowRightLeft, RefreshCcw,
@@ -22,7 +25,9 @@ import { ListingCardSkeleton } from "@/components/ui/Skeleton";
 import { ViewToggle } from "@/components/ui/ViewToggle";
 import { Segmented } from "@/components/ui/Segmented";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { ListingsIllustration } from "@/components/ui/illustrations";
+import { ListingsIllustration, StateIllustration } from "@/components/ui/illustrations";
+import { InfoTip } from "@/components/ui/fields";
+import { readLocal } from "@/lib/localPrefs";
 import { cn, formatMoney } from "@/lib/utils";
 import { bulkToast, endingSummary } from "@/lib/bulkActions";
 import { hasSalePrice, saleProceeds, soldUnits } from "@/lib/sales";
@@ -38,6 +43,7 @@ import { DraftCategoryEdit } from "@/views/listing/CategoryQuickPick";
 import { DraftFormatEdit } from "@/views/listing/FormatQuickPick";
 import { DraftPriceEdit } from "@/views/listing/PriceQuickEdit";
 import { canQuickEdit, QuickEditPanel } from "@/views/listing/QuickEdit";
+import { rememberedRows, useRenderWindow } from "@/lib/useRenderWindow";
 
 // Fetched when the seller first opens it, not with the app: only a seller
 // with Etsy connected can, and most of them only now and then.
@@ -67,12 +73,28 @@ const CrosspostWizard = lazy(() => import("@/views/crosspost/CrosspostWizard")
    heights, glued together with negative margins, and read as noise before a
    single card. */
 
+// The empty states' drawings, from the mobile state kit: an empty shelf for a
+// tab with nothing on it, and a search that came back empty for a question
+// that did (components/ui/illustrations, StateIllustration).
+//
+// On a short phone screen (an SE, a small Android, any phone on its side)
+// the full-size drawing and the card's padding put an empty tab's sentence
+// and its one action under the tab bar: the seller saw a cartoon and had to
+// scroll to learn what it meant. There the drawing is smaller and the padding
+// tighter. A desktop window of the same height keeps the kit's full size.
+const SHORT_ART = "max-desk:[@media(max-height:700px)]:w-20";
+const SHORT_EMPTY = "max-desk:[@media(max-height:700px)]:py-4";
+const InventoryArt = ({ className, ...props }) => (
+  <StateIllustration name="empty-inventory" className={cn(SHORT_ART, className)} {...props} />);
+const SearchArt = ({ className, ...props }) => (
+  <StateIllustration name="empty-search" className={cn(SHORT_ART, className)} {...props} />);
+
 export const TABS = [
   {
     id: "active", label: "Active", statuses: ["published", "live"],
     sub: "Everything currently live on eBay — created here or imported",
     empty: {
-      illustration: ListingsIllustration, title: "Nothing live yet",
+      illustration: InventoryArt, title: "Nothing live yet",
       action: { label: "Create Listing", icon: PlusCircle, go: "new" },
     },
   },
@@ -80,7 +102,7 @@ export const TABS = [
     id: "finds", label: "Finds", statuses: ["unlisted"],
     sub: "Shop Mode finds waiting to become listings",
     empty: {
-      illustration: ListingsIllustration, title: "No unlisted finds",
+      illustration: InventoryArt, title: "No unlisted finds",
       message: "Items you buy in Shop Mode land here.",
       action: { label: "Open Shop Mode", icon: Store, go: "shop" },
     },
@@ -99,7 +121,7 @@ export const TABS = [
     sub: "Everything you sold, plus your listings that ended — relist one or "
       + "leave it, we clear it out after a month",
     empty: {
-      illustration: ListingsIllustration, title: "Nothing finished yet",
+      illustration: InventoryArt, title: "Nothing finished yet",
       message: "Sales stay here. Ended listings clear after a month.",
     },
   },
@@ -112,7 +134,7 @@ export const TABS = [
     sub: "Your whole store — everything live, plus drafts, finds and the "
       + "archive (finished listings sit at the end)",
     empty: {
-      illustration: ListingsIllustration, title: "No listings yet",
+      illustration: InventoryArt, title: "No listings yet",
       action: { label: "Create Listing", icon: PlusCircle, go: "new" },
     },
   },
@@ -149,6 +171,11 @@ const LOWER_PRICES = {
     + "you ticked it is skipped.",
 };
 
+// What the Inactive tab's profit line adds up, for its ⓘ and its tooltip.
+const PROFIT_EXPLAINED = "What each item sold for minus what you paid, before fees & "
+  + "shipping — only items with a 'You paid' amount count. Where eBay hasn't reported "
+  + "the sale amount, the asking price stands in.";
+
 // "Send offers to watchers…": eBay's own floor (5%) and this app's ceiling
 // (50%), the same as the dashboard's group button — a buyer takes one of
 // these with a single tap, so the ceiling is lower than a price cut's.
@@ -160,19 +187,91 @@ const SEND_OFFERS = {
     + "price doesn't change. Listings nobody is watching are skipped.",
 };
 
+// The dense list is a phone's layout until the seller picks one (MG-12): on a
+// screen too narrow for two columns, the grid is one card per screen. A pick
+// is remembered (the store writes it), and from then on it is what shows,
+// list or grid, at any width. The store's own default is "grid", which is
+// right for a desktop; this decides for the phone that has never been asked.
+// A phone on its side counts too (SIDEWAYS: the phone shell, wider than it
+// is tall): there the grid has two columns, but one tile is taller than the
+// whole screen (484px at 844x390). Asked about the width alone, turning the
+// phone swapped the list for that grid and lost the seller's place.
+const NARROW = "(max-width: 639px)";
+const SIDEWAYS = "(max-width: 63.99rem) and (orientation: landscape)";
+const PHONE_QUERIES = [NARROW, SIDEWAYS];
+const phoneNow = () => (typeof window !== "undefined" && window.matchMedia
+  ? PHONE_QUERIES.some((q) => window.matchMedia(q).matches) : false);
+function onPhoneChange(notify) {
+  const queries = typeof window !== "undefined" && window.matchMedia
+    ? PHONE_QUERIES.map((q) => window.matchMedia(q)) : [];
+  queries.forEach((query) => query?.addEventListener?.("change", notify));
+  return () => queries.forEach((query) => query?.removeEventListener?.("change", notify));
+}
+
+// A pick of the layout the store already holds ("grid", its default, picked
+// on a phone that was showing the list) changes no state there, so every
+// screen reading the layout is told about a pick directly.
+let layoutPicks = 0;
+const pickListeners = new Set();
+const onPick = (notify) => {
+  pickListeners.add(notify);
+  return () => pickListeners.delete(notify);
+};
+const pickCount = () => layoutPicks;
+
+/* [layout, choose]: the layout Manage shows, and how the seller picks one. */
+export function useListingsLayout() {
+  const { listingsLayout, setListingsLayout } = useApp();
+  const phone = useSyncExternalStore(onPhoneChange, phoneNow, () => false);
+  useSyncExternalStore(onPick, pickCount, pickCount);
+  const chosen = readLocal("listings-layout") != null;
+  const choose = useCallback((mode) => {
+    setListingsLayout(mode);
+    layoutPicks += 1;
+    pickListeners.forEach((notify) => notify());
+  }, [setListingsLayout]);
+  return [!chosen && phone ? "list" : listingsLayout, choose];
+}
+
+// The tabs row scrolls sideways on a phone, and nothing said so: the saved
+// views after the tabs started off-screen with no fade or arrow. This says
+// which ends have more beyond them, so the row can fade there.
+function useScrollEdges() {
+  const [node, ref] = useState(null);
+  const [edges, setEdges] = useState({ start: false, end: false });
+  useEffect(() => {
+    if (!node) return undefined;
+    const measure = () => {
+      const start = node.scrollLeft > 1;
+      const end = node.scrollLeft + node.clientWidth < node.scrollWidth - 1;
+      setEdges((was) => (was.start === start && was.end === end ? was : { start, end }));
+    };
+    measure();
+    node.addEventListener("scroll", measure, { passive: true });
+    const sizes = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    sizes?.observe(node);
+    return () => {
+      node.removeEventListener("scroll", measure);
+      sizes?.disconnect();
+    };
+  }, [node]);
+  return [edges, ref];
+}
+
 export function ListingsView({ search = "" }) {
   const {
     listingsState, openListing, setView, startNew, user, openAuth, deleteListing,
     rotateListingPhoto, duplicateListing,
     ebay, loadListings, loadMoreListings, metricsById, skippedDraftIds,
-    listingsTab, setListingsTab, listingsLayout, setListingsLayout,
+    listingsTab, setListingsTab,
     listingFilters, clearListingFilters, listingsSort,
-    saleEvents, saleByListing, adoptSaleEvents,
+    saleEvents, saleByListing, adoptSaleEvents, loadSaleEvents,
     health,
     listingsMarket, setListingsMarket, liveSelection, setLiveSelection,
     marketplaces, connectedMarketplaces,
   } = useApp();
   const { confirm, toast } = useToast();
+  const [listingsLayout, setListingsLayout] = useListingsLayout();
 
   const list = listingsLayout === "list";
   // One class for every collection this view renders (cards and skeletons
@@ -189,6 +288,8 @@ export function ListingsView({ search = "" }) {
   const tabId = STALE_TABS[listingsTab] || listingsTab || "active";
   const tab = TABS.find((t) => t.id === tabId) || TABS[0];
   const pick = (t) => setListingsTab(t);
+  const [tabEdges, tabsRef] = useScrollEdges();
+  const tabsId = useId();
 
   // Memoized on the items, like `base` below: the app context re-renders this
   // view on every background poll, and each of these walks the whole store
@@ -302,6 +403,13 @@ export function ListingsView({ search = "" }) {
     listingsSort, metricsById,
   ), [base, listingFilters, listingsSort, metricsById, saleByListing]);
 
+  // Which list the grid is showing, for its render window: a different tab,
+  // marketplace, search, filter, order or layout is a different list, which
+  // starts again from its first cards; the same list coming back (from the
+  // editor, from another tab of the app) comes back as long as it was.
+  const windowKey = ["manage", tabId, marketId, q, JSON.stringify(listingFilters),
+    listingsSort, listingsLayout].join("|");
+
   // The category pickers' choices, counted off `base` (see above).
   const storeCats = useStoreCategories();
   const storeOptions = useMemo(
@@ -345,11 +453,28 @@ export function ListingsView({ search = "" }) {
   const [openPanel, setOpenPanel] = useState(null);
   const togglePanel = (key) => setOpenPanel((cur) => (cur === key ? null : key));
 
+  /* A write whose answer was lost on the way back (lib/api.js marks it
+     unknownOutcome: a timeout, a dropped connection) is not a failure: the
+     request left, and the server very likely carried on with it. "Couldn't
+     end and relist" would invite a second press, and the server only joins
+     a run that is still going: one pressed after the first finished runs
+     again. So the toast is api.js's own sentence (it may have gone through,
+     check before trying again), the caller reads back what the run would
+     have changed, and the ticks stay, so a run that really did not start
+     needs nothing picked again. True when that is what happened. */
+  const lostAnswer = (e) => {
+    if (!e?.unknownOutcome) return false;
+    toast(e.message, { kind: "warning" });
+    return true;
+  };
+
   /* Start a bulk job over the ticks and see it through: POST, poll, toast
      the report, clear the ticks, reload. `did(n, res)` words the changed
-     ones; `fail` is the sentence for a run that could not start or finish. */
-  const runJob = async ({ verb, url, body = {}, did, empty, fail }) => {
-    const picked = selectedLive;
+     ones; `fail` is the sentence for a run that could not start or finish.
+     `only` runs it over one card's listing instead (the card menu's End and
+     relist), and leaves the seller's ticks as they were. */
+  const runJob = async ({ verb, url, body = {}, did, empty, fail, only }) => {
+    const picked = only ? [only] : selectedLive;
     if (!picked.length || running) return;
     setOpenPanel(null);
     setRunning({ verb, done: 0, total: picked.length, title: "" });
@@ -363,10 +488,10 @@ export function ListingsView({ search = "" }) {
         }),
       });
       toast(...bulkToast(res, { did, empty }));
-      clearLive();
+      if (!only) clearLive();
       await loadListings({ quiet: true });
     } catch (e) {
-      toast(`${fail}: ${e.message}`, { kind: "error" });
+      if (!lostAnswer(e)) toast(`${fail}: ${e.message}`, { kind: "error" });
       // Some may have gone through before the failure: show what is true.
       loadListings({ quiet: true });
     } finally {
@@ -397,6 +522,31 @@ export function ListingsView({ search = "" }) {
       empty: "Nothing to relist.", fail: "Couldn't end and relist",
     });
   };
+
+  // The same, for one listing, from its card's menu on a phone: the dialog
+  // names it, and the run leaves any ticks on other cards alone. Handed to
+  // the cards through a stable wrapper (the grid and every card are memo'd,
+  // and this closes over the running job), which always calls the latest.
+  const relistOne = async (item) => {
+    if (running) return;
+    const name = item.listing?.title || item.title || "this listing";
+    if (!(await confirm({
+      title: "End and relist this listing?",
+      message: `"${name}" comes off eBay and goes back up as a new listing with `
+        + "fresh AI copy. Views, watchers and sales history start over.",
+      confirmLabel: "End & relist",
+      danger: true,
+    }))) return;
+    toast(`Relisting "${name}"…`);
+    await runJob({
+      only: item, verb: "Relisting", url: "/api/ebay/end-and-relist",
+      did: () => `Relisted "${name}" with fresh copy`,
+      empty: "Nothing to relist.", fail: "Couldn't end and relist",
+    });
+  };
+  const relistLatest = useRef(relistOne);
+  useEffect(() => { relistLatest.current = relistOne; });
+  const onRelist = useCallback((item) => relistLatest.current(item), []);
 
   // Lower prices: every ticked listing's price cut by one percentage and
   // pushed to eBay, as a job this polls. It used to be a suggestion on the
@@ -473,7 +623,8 @@ export function ListingsView({ search = "" }) {
       if ((res.report || {}).changed) clearLive();
       return true;
     } catch (e) {
-      toast(`${fail}: ${e.message}`, { kind: "error" });
+      if (lostAnswer(e)) loadSaleEvents({ force: true, quiet: true });
+      else toast(`${fail}: ${e.message}`, { kind: "error" });
       return false;
     } finally {
       setRunning(null);
@@ -523,6 +674,12 @@ export function ListingsView({ search = "" }) {
       if (res.event) clearLive();
       return !!res.event;
     } catch (e) {
+      // The dialog closes on a lost answer: the sale may exist already, and
+      // the same form pressed again would make a second one.
+      if (lostAnswer(e)) {
+        loadSaleEvents({ force: true, quiet: true });
+        return true;
+      }
       toast(`Couldn't start the sale: ${e.message}`, { kind: "error" });
       return false;
     }
@@ -577,7 +734,7 @@ export function ListingsView({ search = "" }) {
     body = (
       <Card className="p-0">
         <EmptyState
-          illustration={tab.empty.illustration}
+          illustration={ListingsIllustration}
           title="Log in to see your listings"
           action={
             <Button variant="primary" size="lg" onClick={() => openAuth()}>
@@ -593,7 +750,7 @@ export function ListingsView({ search = "" }) {
     body = (
       <Card>
         <p className="text-sm text-ink flex gap-2">
-          <AlertTriangle size={16} className="text-warning shrink-0 mt-0.5" aria-hidden />
+          <AlertTriangle size={16} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
           <span>{view.message}</span>
         </p>
         <Button variant="soft" size="sm" className="mt-3"
@@ -611,8 +768,8 @@ export function ListingsView({ search = "" }) {
     const filtered = !isEmptyFilters(listingFilters);
     body = (
       <Card className="p-0">
-        <EmptyState
-          illustration={tab.empty.illustration}
+        <EmptyState className={SHORT_EMPTY}
+          illustration={q || filtered ? SearchArt : tab.empty.illustration}
           title={q || filtered ? "No matches" : tab.empty.title}
           message={
             q && filtered
@@ -637,93 +794,20 @@ export function ListingsView({ search = "" }) {
     );
   } else {
     body = (
-      <div className={gridClass}>
-        {items.map((item, i) => (
-          <motion.div
-            key={item.id}
-            /* Two rows of the grid per card, shared across the row of cards
-               (subgrid): the card, then whatever opens under it. The cards
-               in a row still line up — the first track is as tall as the
-               tallest of them — and a Quick edit panel opening under one
-               card grows only the second track, so the cards beside it keep
-               their size instead of stretching to match it. */
-            className={list ? undefined : "row-span-2 grid grid-rows-subgrid"}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, delay: Math.min(i * 0.03, 0.3) }}
-          >
-            <ListingCard className={list ? undefined : "h-full"} layout={listingsLayout}
-              item={item} onOpen={openListing} onDelete={askDelete}
-              onEnd={isLive(item) ? askEnd : undefined}
-              ending={endingId === item.id}
-              /* Draft and live cards: a sold record offers Relist from its
-                 archive instead, and a find was never a listing to copy. */
-              onDuplicate={(isDraft(item) || isLive(item) || item.status === "ended")
-                ? duplicateListing : undefined}
-              /* Drafts only, like the category and format controls below: a
-                 live listing's photos are the copy eBay already took. */
-              onRotate={isDraft(item) ? rotateListingPhoto : undefined}
-              skipped={skippedDraftIds.has(item.id)}
-              stale={isLive(item)
-                && dayAge(listedAt(item)) >= STALE_DAYS}
-              meta={sortMeta(item, listingsSort)}
-              sale={saleByListing.get(item.id)}
-              metrics={metricsById[item.id]}
-              showEbayChip={otherMarketplaces}
-              selectable={selectable && isLive(item)}
-              selected={!!liveSelection[item.id]}
-              onSelect={toggleLive}
-              /* Everything the grid can still change: live listings, drafts
-                 and finds. A sale or an ended listing opens the editor, as
-                 it always has — eBay does not revise a finished item. */
-              onQuickEdit={canQuickEdit(item) ? toggleQuickEdit : undefined}
-              quickEditOpen={!!quickEditing[item.id]} />
-            {/* Under the card. In the grid this is the card's second track,
-                and it carries the space down to the next row even when it
-                holds nothing (pb-4, the row gap the grid does not have). */}
-            <div className={cn(
-              "flex flex-col gap-1.5 pt-1.5",
-              list ? "empty:hidden" : "pb-4 empty:pt-0",
-            )}>
-              {/* The Quick edit panel, straight under the toggle that opened
-                  it. It saves a draft; on a live listing it saves AND sends
-                  the change to eBay, so the card and the listing never
-                  disagree (see QuickEdit). */}
-              {quickEditing[item.id] && canQuickEdit(item) && (
-                <QuickEditPanel item={item} layout={listingsLayout}
-                  onClose={() => toggleQuickEdit(item.id)} />
-              )}
-              {/* Drafts carry their category on the card here too — the "All"
-                  tab mixes them in with live listings, and a draft is exactly
-                  where the category is still wrong and still free to fix. It
-                  also decides which conditions eBay accepts, so it is the one
-                  field worth fixing before Publish. */}
-              {isDraft(item) && (
-                <DraftCategoryEdit item={item} className={cn(list && "sm:w-72")} />
-              )}
-              {/* And how it sells. The same one control the drafts strip and
-                  the dashboard carry, on drafts only — a live listing's format
-                  is fixed once eBay has accepted it. */}
-              {isDraft(item) && (
-                <DraftFormatEdit item={item} className={cn(list && "sm:w-72")} />
-              )}
-              {/* And what it asks — the field its format actually uses, plus
-                  eBay's own comps behind one tap. Drafts only here: a live
-                  listing's price is changed from its Quick edit, which sends
-                  it to eBay in the same breath — a number changed by this
-                  control would be saved here and nowhere else. */}
-              {isDraft(item) && (
-                <DraftPriceEdit item={item} className={cn(list && "sm:w-72")} />
-              )}
-            </div>
-          </motion.div>
-        ))}
-      </div>
+      <ListingGrid items={items} layout={listingsLayout} className={gridClass}
+        windowKey={windowKey} openListing={openListing} askDelete={askDelete}
+        askEnd={askEnd} onRelist={ebay.connected ? onRelist : undefined}
+        endingId={endingId} duplicateListing={duplicateListing}
+        rotateListingPhoto={rotateListingPhoto} skippedDraftIds={skippedDraftIds}
+        listingsSort={listingsSort} saleByListing={saleByListing}
+        metricsById={metricsById} otherMarketplaces={otherMarketplaces}
+        selectable={selectable} liveSelection={liveSelection} toggleLive={toggleLive}
+        quickEditing={quickEditing} toggleQuickEdit={toggleQuickEdit} />
     );
   }
 
   const hasItems = user && listingsState.dbConfigured && items.length > 0;
-  const needsEbay = ebay.connected ? undefined : "Connect eBay under Settings first.";
+  const needsEbay = ebay.connected ? undefined : "Connect eBay in Account settings first.";
 
   // Where a listing lives — the second cut, for a seller on more than one
   // marketplace. "eBay only" is the crosspost's own shopping list. Rendered
@@ -757,46 +841,79 @@ export function ListingsView({ search = "" }) {
   })() : null;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3 desk:gap-4">
       {/* The pipeline: one tab per lifecycle stage, with live counts, and the
           grid/list toggle at the row's right end — a viewing preference that
           is remembered across visits. "Finds" only appears once Shop Mode has
           produced any. Each tab says what it holds on hover; the row used to
-          end in an ⓘ carrying the same sentence. */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 overflow-x-auto min-w-0 -mx-1 px-1 pb-0.5">
-          {TABS.filter((t) => t.id !== "finds" || counts.finds > 0).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => pick(t.id)}
-              aria-pressed={tabId === t.id}
-              title={t.sub}
-              className={cn(
-                "shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-[13px]",
-                "font-semibold cursor-pointer transition-colors duration-150 border",
-                tabId === t.id
-                  ? "bg-blue text-on-accent border-blue"
-                  : "bg-card text-ink-secondary border-line hover:text-ink hover:border-line-strong",
-              )}
-            >
-              {t.label}
-              <span className={cn(
-                "font-display tabular-nums text-[11px] font-bold rounded-full px-1.5 min-w-5 h-5 grid place-items-center",
-                tabId === t.id ? "bg-white/20" : "bg-bg-sunken",
-              )}>
-                {/* Same rule as the card below and the dashboard tiles: these
-                    are counted off a page that a failed read left empty, so
-                    during an outage every tab would badge a confident 0 --
-                    directly above a card explaining that the listings could
-                    not be loaded. A number nobody could measure is a dash. */}
-                {view.kind === "unavailable" ? "—" : counts[t.id]}
-              </span>
-            </button>
-          ))}
-          <SavedViewTabs />
+          end in an ⓘ carrying the same sentence.
+
+          On a phone: the toggle is in the ⋯ on the Listings / Sales row
+          (ManageView), so the tabs and the saved views have the whole width;
+          the row fades at an edge that has more beyond it; the pills are a
+          finger tall; and what a tab holds is the pill's description for a
+          screen reader everywhere, and a line under the row where it states
+          a consequence (Inactive clears itself out). */}
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-3">
+          <div ref={tabsRef} data-tabs-row=""
+            className={cn("flex items-center gap-1.5 overflow-x-auto min-w-0 -mx-1 px-1 pb-0.5",
+              tabEdges.end && !tabEdges.start
+                && "[mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)]",
+              tabEdges.start && !tabEdges.end
+                && "[mask-image:linear-gradient(to_left,black_calc(100%-2.5rem),transparent)]",
+              tabEdges.start && tabEdges.end
+                && "[mask-image:linear-gradient(to_right,transparent,black_2.5rem,black_calc(100%-2.5rem),transparent)]")}>
+            {TABS.filter((t) => t.id !== "finds" || counts.finds > 0).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => pick(t.id)}
+                aria-pressed={tabId === t.id}
+                aria-describedby={`${tabsId}-${t.id}`}
+                title={t.sub}
+                className={cn(
+                  "shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-13",
+                  "touch:h-12 touch:px-4",
+                  "font-semibold cursor-pointer transition-colors duration-150 border",
+                  tabId === t.id
+                    ? "bg-blue text-on-accent border-blue"
+                    : "bg-card text-ink-secondary border-line hover:text-ink hover:border-line-strong",
+                )}
+              >
+                {t.label}
+                {/* On the chosen pill the count's tint goes away from the
+                    text's colour: a white wash behind white digits read at
+                    3.5:1 in the light theme. Darker there, lighter in the dark
+                    theme, where the pill's words are dark. */}
+                <span className={cn(
+                  "font-display tabular-nums text-11 font-bold rounded-full px-1.5 min-w-5 h-5 grid place-items-center",
+                  tabId === t.id ? "bg-black/15 dark:bg-white/20" : "bg-bg-sunken",
+                )}>
+                  {/* Same rule as the card below and the dashboard tiles: these
+                      are counted off a page that a failed read left empty, so
+                      during an outage every tab would badge a confident 0 --
+                      directly above a card explaining that the listings could
+                      not be loaded. A number nobody could measure is a dash. */}
+                  {view.kind === "unavailable" ? "—" : counts[t.id]}
+                </span>
+              </button>
+            ))}
+            <SavedViewTabs />
+          </div>
+          {/* The tabs' descriptions: referenced by each pill, never shown or
+              read on their own. */}
+          <div hidden>
+            {TABS.map((t) => <span key={t.id} id={`${tabsId}-${t.id}`}>{t.sub}</span>)}
+          </div>
+          <ViewToggle value={listingsLayout} onChange={setListingsLayout}
+            className="max-desk:hidden" />
         </div>
-        <ViewToggle value={listingsLayout} onChange={setListingsLayout} />
+        {/* Not over an empty tab: its empty state says the same in fewer
+            words, and on a small phone the two pushed it under the tab bar. */}
+        {tab.id === "inactive" && counts.inactive > 0 && (
+          <p className="desk:hidden text-13 text-ink-secondary">{tab.sub}</p>
+        )}
       </div>
 
       {/* The cut on top of the tab, and the named views that keep one. The
@@ -850,7 +967,7 @@ export function ListingsView({ search = "" }) {
               title: etsy.connected ? undefined
                 : etsy.access_pending
                   ? etsy.access_pending_note
-                  : "Connect Etsy under Settings → Cross-posting marketplaces first." },
+                  : "Connect Etsy under Account → More → Cross-posting marketplaces first." },
             { key: "remove-sale", place: "more", icon: <BadgeX aria-hidden />,
               label: inAnySale.length
                 ? `Remove from sale (${inAnySale.length})` : "Remove from sale",
@@ -901,21 +1018,24 @@ export function ListingsView({ search = "" }) {
       )}
 
       {profit && (
-        <p className="text-[13px] text-ink-secondary flex items-center gap-1.5">
-          <strong className={profit.total >= 0 ? "text-success" : "text-warning"}
-            title="What each item sold for minus what you paid, before fees & shipping — only items with a 'You paid' amount count. Where eBay hasn't reported the sale amount, the asking price stands in.">
+        <p className="text-13 text-ink-secondary flex flex-wrap items-center gap-1.5">
+          <strong className={profit.total >= 0 ? "text-success-ink" : "text-warning-ink"}
+            title={PROFIT_EXPLAINED}>
             {profit.total >= 0 ? "+" : "−"}{formatMoney(Math.abs(profit.total), profit.currency)} profit
           </strong>
           <span>· {profit.count} item{profit.count === 1 ? "" : "s"}</span>
           {profit.approx > 0 && (
             <span>· {profit.approx} at the asking price</span>
           )}
+          {/* The sum's working, behind an ⓘ a finger can press: the tooltip
+              above was all a phone had, and a phone cannot hover. */}
+          <InfoTip label="profit" text={PROFIT_EXPLAINED} />
         </p>
       )}
 
       {view.notice && (
         <p className="text-sm rounded-tile border border-warning/30 bg-warning-soft p-3 text-ink flex flex-wrap items-center gap-2">
-          <AlertTriangle size={16} className="text-warning shrink-0 mt-0.5" aria-hidden />
+          <AlertTriangle size={16} className="text-warning-ink shrink-0 mt-0.5" aria-hidden />
           <span>{view.notice}</span>
           {/* The way through. Without it the notice is honest and useless:
               the older listings are not on the page, not in the tab counts,
@@ -934,3 +1054,160 @@ export function ListingsView({ search = "" }) {
     </div>
   );
 }
+
+// How many cards at the top of a freshly shown grid come in with the small
+// staggered rise. The rest mount still: a few hundred animations started at
+// once was part of what made opening this tab slow, and nobody sees the
+// cards below the first screen arrive anyway.
+const ENTRANCE = 12;
+
+/* The cards, a step at a time (lib/useRenderWindow): the first forty, then
+   forty more whenever the end of what is rendered comes within a screen or
+   two of the seller's thumb, and a "Show more" for anyone who gets to the end
+   another way. Everything that works on the whole list (the tab counts,
+   "Showing N of M", Select all, the bulk bar) still works on `items`, not on
+   what happens to be rendered.
+
+   Its own memo'd component so a background poll that re-renders the view
+   (a bell badge, a sync tick) skips the grid when nothing it shows changed. */
+const ListingGrid = memo(function ListingGrid({
+  items, layout, className, windowKey,
+  openListing, askDelete, askEnd, onRelist, endingId, duplicateListing, rotateListingPhoto,
+  skippedDraftIds, listingsSort, saleByListing, metricsById, otherMarketplaces,
+  selectable, liveSelection, toggleLive, quickEditing, toggleQuickEdit,
+}) {
+  const list = layout === "list";
+  const { count, hasMore, more, sentinelRef } = useRenderWindow(items.length, { key: windowKey });
+
+  // The cards that rise in are the first few the grid mounted with, and only
+  // those, for as long as it is mounted: a card whose element changed type
+  // under the same key would be unmounted and mounted again, so the choice is
+  // made once. Another tab or a search shows its cards without the rise, and
+  // so does a list the seller is coming back to (closing a listing, or
+  // returning to Manage, mounts the grid again): it is the page they left,
+  // being put back where it was.
+  const [risers] = useState(() => (rememberedRows(windowKey)
+    ? new Set() : new Set(items.slice(0, ENTRANCE).map((i) => i.id))));
+
+  // "Show more" moves the focus to the first of the cards it brought, so a
+  // keyboard or screen reader is not left on a button that has moved away.
+  const grid = useRef(null);
+  const focusFrom = useRef(null);
+  const showMore = () => {
+    focusFrom.current = count;
+    more();
+  };
+  useEffect(() => {
+    if (focusFrom.current == null || count <= focusFrom.current) return;
+    grid.current?.querySelector(`[data-row="${focusFrom.current}"] [data-listing-open]`)?.focus();
+    focusFrom.current = null;
+  }, [count]);
+  const captionId = useId();
+
+  return (
+    <>
+      <div ref={grid} className={className}>
+        {items.slice(0, count).map((item, i) => {
+          const rise = risers.has(item.id);
+          const Cell = rise ? motion.div : "div";
+          return (
+            <Cell
+              key={item.id}
+              data-row={i}
+              /* Two rows of the grid per card, shared across the row of cards
+                 (subgrid): the card, then whatever opens under it. The cards
+                 in a row still line up — the first track is as tall as the
+                 tallest of them — and a Quick edit panel opening under one
+                 card grows only the second track, so the cards beside it keep
+                 their size instead of stretching to match it. */
+              className={list ? undefined : "row-span-2 grid grid-rows-subgrid"}
+              {...(rise ? {
+                initial: { opacity: 0, y: 10 },
+                animate: { opacity: 1, y: 0 },
+                transition: { duration: 0.22, delay: Math.min(i * 0.03, 0.3) },
+              } : {})}
+            >
+              <ListingCard className={list ? undefined : "h-full"} layout={layout}
+                item={item} onOpen={openListing} onDelete={askDelete}
+                onEnd={isLive(item) ? askEnd : undefined}
+                onRelist={isLive(item) ? onRelist : undefined}
+                ending={endingId === item.id}
+                /* Draft and live cards: a sold record offers Relist from its
+                   archive instead, and a find was never a listing to copy. */
+                onDuplicate={(isDraft(item) || isLive(item) || item.status === "ended")
+                  ? duplicateListing : undefined}
+                /* Drafts only, like the category and format controls below: a
+                   live listing's photos are the copy eBay already took. */
+                onRotate={isDraft(item) ? rotateListingPhoto : undefined}
+                skipped={skippedDraftIds.has(item.id)}
+                stale={isLive(item)
+                  && dayAge(listedAt(item)) >= STALE_DAYS}
+                meta={sortMeta(item, listingsSort)}
+                sale={saleByListing.get(item.id)}
+                metrics={metricsById[item.id]}
+                showEbayChip={otherMarketplaces}
+                selectable={selectable && isLive(item)}
+                selected={!!liveSelection[item.id]}
+                onSelect={toggleLive}
+                /* Everything the grid can still change: live listings, drafts
+                   and finds. A sale or an ended listing opens the editor, as
+                   it always has — eBay does not revise a finished item. */
+                onQuickEdit={canQuickEdit(item) ? toggleQuickEdit : undefined}
+                quickEditOpen={!!quickEditing[item.id]} />
+              {/* Under the card. In the grid this is the card's second track,
+                  and it carries the space down to the next row even when it
+                  holds nothing (pb-4, the row gap the grid does not have). */}
+              <div className={cn(
+                "flex flex-col gap-1.5 pt-1.5",
+                list ? "empty:hidden" : "pb-4 empty:pt-0",
+              )}>
+                {/* The Quick edit panel, straight under the toggle that opened
+                    it. It saves a draft; on a live listing it saves AND sends
+                    the change to eBay, so the card and the listing never
+                    disagree (see QuickEdit). */}
+                {quickEditing[item.id] && canQuickEdit(item) && (
+                  <QuickEditPanel item={item} layout={layout}
+                    onClose={() => toggleQuickEdit(item.id)} />
+                )}
+                {/* Drafts carry their category on the card here too — the "All"
+                    tab mixes them in with live listings, and a draft is exactly
+                    where the category is still wrong and still free to fix. It
+                    also decides which conditions eBay accepts, so it is the one
+                    field worth fixing before Publish. */}
+                {isDraft(item) && (
+                  <DraftCategoryEdit item={item} className={cn(list && "sm:w-72")} />
+                )}
+                {/* And how it sells. The same one control the drafts strip and
+                    the dashboard carry, on drafts only — a live listing's format
+                    is fixed once eBay has accepted it. */}
+                {isDraft(item) && (
+                  <DraftFormatEdit item={item} className={cn(list && "sm:w-72")} />
+                )}
+                {/* And what it asks — the field its format actually uses, plus
+                    eBay's own comps behind one tap. Drafts only here: a live
+                    listing's price is changed from its Quick edit, which sends
+                    it to eBay in the same breath — a number changed by this
+                    control would be saved here and nowhere else. */}
+                {isDraft(item) && (
+                  <DraftPriceEdit item={item} className={cn(list && "sm:w-72")} />
+                )}
+              </div>
+            </Cell>
+          );
+        })}
+      </div>
+      {hasMore && (
+        // The sentinel the window watches, and the way on for anyone who
+        // reaches the end of the rendered cards before it fires.
+        <div ref={sentinelRef} className="flex flex-col items-center gap-1.5 pb-4">
+          <Button variant="soft" size="md" onClick={showMore} aria-describedby={captionId}>
+            Show more listings
+          </Button>
+          <p id={captionId} className="text-13 text-ink-secondary tabular-nums">
+            {count} of {items.length} shown — more arrive as you scroll
+          </p>
+        </div>
+      )}
+    </>
+  );
+});

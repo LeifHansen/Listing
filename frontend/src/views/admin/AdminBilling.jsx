@@ -64,7 +64,7 @@ export function AdminBilling() {
             aria-pressed={kind === k.id}
             onClick={() => setKind(k.id)}
             className={cn(
-              "shrink-0 inline-flex items-center h-8 px-3 rounded-full text-[12px]",
+              "shrink-0 inline-flex items-center h-8 px-3 rounded-full text-12",
               "font-semibold cursor-pointer transition-colors duration-150 border",
               kind === k.id
                 ? "bg-blue text-on-accent border-blue"
@@ -109,7 +109,7 @@ export function AdminBilling() {
               <span className="font-display font-bold text-sm tabular-nums w-14 shrink-0 text-right">
                 {signedTokens(e.tokens)}
               </span>
-              <span className="flex-1 min-w-0 text-[13px] text-ink-secondary truncate">
+              <span className="flex-1 min-w-0 text-13 text-ink-secondary truncate">
                 {e.feature || e.note || "—"}
               </span>
               <span className="hidden sm:block text-xs text-ink-faint font-mono truncate max-w-40"

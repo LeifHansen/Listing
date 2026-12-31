@@ -253,19 +253,19 @@ export function CardScanner({ open, onClose, onDone, maxPhotos = 250 }) {
           {[[false, "One card", Square], [true, "A stack of cards", Layers]].map(([value, label, Icon]) => (
             <button key={label} type="button" aria-pressed={many === value}
               onClick={() => setMany(value)}
-              className={cn("h-12 rounded-button border text-[15px] font-semibold cursor-pointer",
+              className={cn("h-12 rounded-button border text-15 font-semibold cursor-pointer",
                 "inline-flex items-center justify-center gap-2 transition-colors duration-150",
-                many === value ? "border-blue bg-blue-soft text-blue" : "border-line text-ink-secondary hover:text-ink")}>
+                many === value ? "border-blue bg-blue-soft text-blue-ink" : "border-line text-ink-secondary hover:text-ink")}>
               <Icon size={18} aria-hidden /> {label}
             </button>
           ))}
         </div>
 
         <div className="flex flex-col gap-1">
-          <h3 className="text-[18px] font-bold text-ink">
+          <h3 className="text-19 font-bold text-ink">
             {many ? `Card ${cardNo} — ${s.name}` : s.name}
           </h3>
-          <p className="text-[15px] text-ink-secondary">{s.tip}</p>
+          <p className="text-15 text-ink-secondary">{s.tip}</p>
         </div>
 
         {/* The framing guide: a card's proportions (63 × 88 mm), corner
@@ -276,7 +276,7 @@ export function CardScanner({ open, onClose, onDone, maxPhotos = 250 }) {
             {shown ? (
               <img src={shown.url} alt={`${s.name} of card ${cardNo}`} className="absolute inset-0 size-full object-contain" />
             ) : (
-              <div className="absolute inset-0 grid place-items-center p-4 text-center text-[14px] text-ink-secondary">
+              <div className="absolute inset-0 grid place-items-center p-4 text-center text-14 text-ink-secondary">
                 Whole card inside the frame
               </div>
             )}
@@ -299,13 +299,13 @@ export function CardScanner({ open, onClose, onDone, maxPhotos = 250 }) {
           </Button>
         </div>
         {full && (
-          <p className="text-[14px] text-ink-secondary">
+          <p className="text-14 text-ink-secondary">
             That&apos;s as many photos as one batch takes ({maxPhotos}). Identify these,
             then scan the rest as a second batch.
           </p>
         )}
         {!full && cardFull && (
-          <p className="text-[14px] text-ink-secondary">
+          <p className="text-14 text-ink-secondary">
             {PER_CARD} photos is the most one card takes.
           </p>
         )}
@@ -315,16 +315,16 @@ export function CardScanner({ open, onClose, onDone, maxPhotos = 250 }) {
           </Button>
         )}
         {step === "extra" && skippedBack && !has("back") && (
-          <p className="text-[14px] text-ink-secondary">
+          <p className="text-14 text-ink-secondary">
             No back photo — the card can still be identified, but a back helps tell printings
             apart and judge the condition.{" "}
-            <button type="button" className="font-semibold text-blue hover:underline cursor-pointer"
+            <button type="button" className="font-semibold text-blue-ink hover:underline cursor-pointer"
               onClick={() => setSkippedBack(false)}>Add the back</button>
           </p>
         )}
 
         {hints.length > 0 && (
-          <ul className="flex flex-col gap-1 text-[14px] text-warning" aria-label="Photo tips">
+          <ul className="flex flex-col gap-1 text-14 text-warning-ink" aria-label="Photo tips">
             {hints.map((h) => <li key={h.key}>{h.text}</li>)}
           </ul>
         )}
@@ -333,22 +333,22 @@ export function CardScanner({ open, onClose, onDone, maxPhotos = 250 }) {
             faces if the back went in first. */}
         {shots.length > 0 && (
           <div className="flex flex-col gap-2">
-            <p className="text-[14px] font-semibold text-ink">{many ? `Card ${cardNo}` : "This card"}</p>
-            <ul className="flex flex-wrap gap-2">
+            <p className="text-14 font-semibold text-ink">{many ? `Card ${cardNo}` : "This card"}</p>
+            <ul className="flex flex-wrap gap-3">
               {shots.map((x) => (
                 <li key={x.id} className="relative">
                   <img src={x.url} alt={`${STEPS[x.role]?.name || "Photo"} of card ${cardNo}`}
                     className="h-24 w-[4.3rem] object-cover rounded-[10px] border border-line" />
-                  <span className="absolute bottom-1 left-1 rounded-full bg-card/90 px-1.5 text-[11px] font-bold text-ink">
+                  <span className="absolute bottom-1 left-1 rounded-full bg-card/90 px-1.5 text-11 font-bold text-ink">
                     {x.role === "front" ? "Front" : x.role === "back" ? "Back" : "Extra"}
                   </span>
                   {x.codes?.length > 0 && (
-                    <span className="absolute top-1 left-1 rounded-full bg-green-soft px-1.5 text-[10px] font-bold text-green"
+                    <span className="absolute top-1 left-1 rounded-full bg-green-soft px-1.5 text-11 font-bold text-success-ink"
                       title="A code was read off this photo">Code</span>
                   )}
                   <button type="button" aria-label={`Remove the ${x.role === "extra" ? "extra" : x.role} photo`}
                     onClick={() => removeShot(x.id)}
-                    className="absolute -top-2 -right-2 grid place-items-center size-8 rounded-full bg-card border border-line text-ink-faint hover:text-error cursor-pointer">
+                    className="hit-48 absolute -top-2 -right-2 grid place-items-center size-8 rounded-full bg-card border border-line text-ink-faint hover:text-error-ink cursor-pointer">
                     <Trash2 size={14} aria-hidden />
                   </button>
                 </li>
@@ -364,19 +364,19 @@ export function CardScanner({ open, onClose, onDone, maxPhotos = 250 }) {
 
         {cards.length > 0 && (
           <div className="flex flex-col gap-2">
-            <p className="text-[14px] font-semibold text-ink">
+            <p className="text-14 font-semibold text-ink">
               {cards.length} card{cards.length === 1 ? "" : "s"} scanned
             </p>
-            <ul className="flex flex-wrap gap-2">
+            <ul className="flex flex-wrap gap-3">
               {cards.map((c, i) => (
                 <li key={c.id} className="relative">
                   <img src={c.shots[0]?.url} alt={`Card ${i + 1}`}
                     className="h-20 w-14 object-cover rounded-[8px] border border-line" />
-                  <span className="absolute bottom-1 left-1 rounded-full bg-card/90 px-1.5 text-[11px] font-bold text-ink">
+                  <span className="absolute bottom-1 left-1 rounded-full bg-card/90 px-1.5 text-11 font-bold text-ink">
                     {i + 1}
                   </span>
                   <button type="button" aria-label={`Remove card ${i + 1}`} onClick={() => removeCard(c.id)}
-                    className="absolute -top-2 -right-2 grid place-items-center size-8 rounded-full bg-card border border-line text-ink-faint hover:text-error cursor-pointer">
+                    className="hit-48 absolute -top-2 -right-2 grid place-items-center size-8 rounded-full bg-card border border-line text-ink-faint hover:text-error-ink cursor-pointer">
                     <Trash2 size={14} aria-hidden />
                   </button>
                 </li>

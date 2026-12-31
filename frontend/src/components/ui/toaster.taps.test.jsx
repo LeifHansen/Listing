@@ -79,3 +79,32 @@ describe("a toast and the buttons underneath it", () => {
     expect(close.className).toContain("pointer-events-auto");
   });
 });
+
+describe("a toast that offers a way back", () => {
+  const undo = () => [...document.querySelectorAll("button")].find((b) => b.textContent === "Undo");
+
+  it("carries one button, and taking it runs the action once however many taps land", async () => {
+    let undone = 0;
+    await act(async () => {
+      api.toast("Photo removed.", { action: { label: "Undo", onClick: () => { undone += 1; } } });
+    });
+    expect(undo()).toBeTruthy();
+    // The button takes the tap; the rest of the toast still lets it through.
+    expect(undo().className).toContain("pointer-events-auto");
+    expect(panel().className).not.toContain("pointer-events-auto");
+
+    // The toast is still on screen while it animates out (and jsdom has no
+    // paint loop to finish that), so a double tap really can land twice.
+    const button = undo();
+    await act(async () => { button.click(); });
+    await act(async () => { button.click(); });
+
+    expect(undone).toBe(1);
+  });
+
+  it("has no button when nothing can be undone", async () => {
+    await act(async () => { api.toast("Saved."); });
+    expect(undo()).toBeUndefined();
+  });
+});
+

@@ -60,7 +60,7 @@ def seller(dbmod):
     ratelimit.reset()
     client = TestClient(main.app)
     r = client.post("/api/auth/signup",
-                    json={"email": "views@example.com", "password": "password123"})
+                    json={"email": "views@example.com", "password": "a-long-passphrase"})
     assert r.status_code < 400, r.text
     client.uid = db.get_user_by_email("views@example.com")["id"]
     client.db = db
@@ -163,7 +163,7 @@ def test_the_views_are_the_sellers_own(seller, dbmod):
     ratelimit.reset()
     other = TestClient(main.app)
     r = other.post("/api/auth/signup",
-                   json={"email": "other@example.com", "password": "password123"})
+                   json={"email": "other@example.com", "password": "a-long-passphrase"})
     assert r.status_code < 400, r.text
     _put(seller, [VIEW])
     assert other.get("/api/listing-views").json()["views"] == []

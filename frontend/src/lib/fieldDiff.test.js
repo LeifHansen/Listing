@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AUTOSAVE_FIELDS, changedFields, same, wire } from "./fieldDiff";
+import { AUTOSAVE_FIELDS, changedFields, fieldLabel, same, wire } from "./fieldDiff";
 
 describe("fieldDiff", () => {
   it("names only what differs, in the shape the server stores", () => {
@@ -58,5 +58,14 @@ describe("fieldDiff", () => {
   it("counts everything non-blank as a change when nothing is known", () => {
     expect(changedFields({ title: "A", price: "" }, null))
       .toEqual({ title: "A" });
+  });
+
+  it("has a name the seller would recognise for every field it can send", () => {
+    // A conflict says which field another device changed; "fulfillment
+    // policy id" is not a sentence anyone should have to read.
+    for (const f of AUTOSAVE_FIELDS) {
+      expect(fieldLabel(f), f).not.toMatch(/_/);
+      expect(fieldLabel(f), f).toMatch(/^[A-Z]/);
+    }
   });
 });

@@ -34,6 +34,25 @@ def new_session_id() -> str:
     return uuid.uuid4().hex
 
 
+# Ids this app mints for records it creates itself, never for a caller: an
+# imported marketplace listing is "ebay-<item id>" (listing_sync.record_id),
+# or "ebay-<item id>-<8 of the seller's id>" when two app logins import one
+# store. Item ids are public on every eBay listing page, so an id like this
+# is not a secret, and a caller who could create one would be holding the
+# row and the photo folder the import later writes into. One place, so a
+# second marketplace's prefix is one line.
+RESERVED_ID_PREFIXES = ("ebay-",)
+
+
+def is_reserved_id(session_id) -> bool:
+    """True for an id only the import may create (see RESERVED_ID_PREFIXES).
+
+    Case-insensitive: "EBAY-1" is a different row, but on a case-folding
+    disk it is the same folder."""
+    return (isinstance(session_id, str)
+            and session_id.lower().startswith(RESERVED_ID_PREFIXES))
+
+
 # What a session id may contain. Leading character is alphanumeric so an id
 # can never start with "-" or "_" and be mistaken for a flag or a hidden file;
 # the rest also allows "-" and "_" because imported listings are minted as

@@ -170,7 +170,7 @@ describe("the auction clock on a card", () => {
   });
 
   it("goes amber in the final hour and not before", () => {
-    const amber = () => clock().className.includes("text-warning");
+    const amber = () => clock().className.includes("text-warning-ink");
     render({ item: live(), metrics: { ends_at: endsIn(HOUR + SECOND) } });
     expect(amber()).toBe(false);
     rerender({ item: live(), metrics: { ends_at: endsIn(59 * MINUTE) } });

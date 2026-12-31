@@ -2,11 +2,16 @@ import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useBackButton } from "@/lib/back";
 import { Card } from "./Card";
 import { BrandMark } from "@/components/BrandMark";
 
 // One message, or a list of them taking turns every 2.2s: the line the two
-// rotating wait states below are showing right now.
+// rotating wait states below are showing right now -- and the one line a
+// screen reader is told, once. Inside a live region the turns were read out
+// as a new sentence every two seconds for as long as the job ran (DS-18), so
+// the rotating line is for the eyes only and the first message is what is
+// said.
 function useRotatingMessage(messages, fallback) {
   const list = Array.isArray(messages) ? messages : [messages || fallback];
   const [i, setI] = useState(0);
@@ -17,14 +22,14 @@ function useRotatingMessage(messages, fallback) {
     return () => clearInterval(t);
   }, [list.length]);
 
-  return list[i % list.length];
+  return { shown: list[i % list.length], said: list[0] };
 }
 
 // AIStatusCard — the branded wait state (publishing, saving drafts, AI work).
 // Never a plain spinner: the Thryft Shop mark gently pulsing, a shimmer, and
 // rotating friendly messages make waiting feel magical.
 export function AIStatusCard({ messages, className }) {
-  const message = useRotatingMessage(messages, "Working some magic…");
+  const { shown, said } = useRotatingMessage(messages, "Working some magic…");
 
   return (
     <Card
@@ -36,16 +41,20 @@ export function AIStatusCard({ messages, className }) {
         <BrandMark className="size-11 rounded-[14px]" />
       </span>
       <div className="min-w-0 flex-1">
+        <span className="sr-only">{said}</span>
         <AnimatePresence mode="wait">
+          {/* Wraps rather than being cut off: at a large text size a cut
+              line was most of the message. */}
           <motion.p
-            key={message}
+            key={shown}
+            aria-hidden
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.25 }}
-            className="ai-shimmer-text font-semibold text-[15px] truncate"
+            className="ai-shimmer-text font-semibold text-15 break-words"
           >
-            {message}
+            {shown}
           </motion.p>
         </AnimatePresence>
         <div className="mt-2 h-1.5 rounded-full ai-shimmer w-full max-w-64" />
@@ -57,8 +66,16 @@ export function AIStatusCard({ messages, className }) {
 // Full-screen branded wait state — used for publish/save so the feedback is
 // unmissable no matter where the page is scrolled (the trigger buttons live
 // at the bottom of a long form).
+//
+// While it is up, Back does nothing. It is up because something that must
+// not be walked away from is running -- a publish -- and Back used to close
+// the editor underneath it: the overlay vanished, edits were saved over the
+// publish in flight, and its answer was reported nowhere, so the seller
+// could not tell whether the listing went live (SH-10). Above every screen's
+// own handler (the editor's is 10); the browser's Back is put back too.
 export function LoadingOverlay({ messages }) {
-  const message = useRotatingMessage(messages, "Working…");
+  const { shown, said } = useRotatingMessage(messages, "Working…");
+  useBackButton(() => true, 100);
 
   return (
     <div
@@ -70,16 +87,18 @@ export function LoadingOverlay({ messages }) {
         <span className="ai-sparkle" aria-hidden>
           <BrandMark className="size-20 rounded-[24px]" />
         </span>
+        <span className="sr-only">{said}</span>
         <AnimatePresence mode="wait">
           <motion.p
-            key={message}
+            key={shown}
+            aria-hidden
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.25 }}
             className="ai-shimmer-text font-bold text-lg"
           >
-            {message}
+            {shown}
           </motion.p>
         </AnimatePresence>
         <div className="h-1.5 rounded-full ai-shimmer w-56" aria-hidden />
@@ -134,7 +153,7 @@ export function BrandPulse({ message, detail, className }) {
 export function AIStatusInline({ message, className }) {
   return (
     <span role="status" aria-live="polite" className={cn("inline-flex items-center gap-2", className)}>
-      <Sparkles size={16} className="ai-sparkle text-blue" aria-hidden />
+      <Sparkles size={16} className="ai-sparkle text-blue-ink" aria-hidden />
       <span className="ai-shimmer-text text-sm font-semibold">{message}</span>
     </span>
   );

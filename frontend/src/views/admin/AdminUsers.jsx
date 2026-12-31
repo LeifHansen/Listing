@@ -73,7 +73,7 @@ export function AdminUsers() {
       </div>
 
       {state.kind === "ready" && total != null && (
-        <p className="text-[13px] text-ink-faint -mt-1">
+        <p className="text-13 text-ink-faint -mt-1">
           {total} account{total === 1 ? "" : "s"} on the platform
         </p>
       )}
@@ -122,7 +122,7 @@ export function AdminUsers() {
                 onClick={() => setSelected(u.id)}
                 className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-bg-sunken transition-colors duration-150 cursor-pointer"
               >
-                <span className="grid place-items-center size-9 rounded-full bg-blue-soft text-blue font-display font-bold text-xs uppercase shrink-0">
+                <span className="grid place-items-center size-9 rounded-full bg-blue-soft text-blue-ink font-display font-bold text-xs uppercase shrink-0">
                   {initials(u)}
                 </span>
                 <span className="flex-1 min-w-0">

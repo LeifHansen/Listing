@@ -3,11 +3,13 @@
  * Every bulk action test needs the same things: a signed-in seller with eBay
  * connected, some live listings, a job route that records what it was asked
  * and a status route that answers with the run's report. `routes` adds or
- * overrides paths: each is (body, state) -> response body. */
-import { act } from "react";
+ * overrides paths: each is (body, state) -> response body. `search` is what
+ * the app bar's search box holds; `app()` is the store, for a test that sets
+ * something the screen has no quick way to (a filter). */
+import { act, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { vi } from "vitest";
-import { AppProvider } from "@/store";
+import { AppProvider, useApp } from "@/store";
 import { ToastProvider } from "@/components/ui/Toaster";
 import { ListingsView } from "@/views/ListingsView";
 import { ManageView } from "@/views/ManageView";
@@ -41,7 +43,15 @@ export const live = (id, title, listing = {}) => ({
     images: [`${id}.jpg`], ebay_listing_id: `1${id}`, source: "ebay", ...listing },
 });
 
-export async function mountManage(listings, routes = {}, { base = {}, whole = false } = {}) {
+let store = null;
+function StoreSpy() {
+  const app = useApp();
+  useEffect(() => { store = app; });
+  return null;
+}
+
+export async function mountManage(listings, routes = {},
+  { base = {}, whole = false, search = "" } = {}) {
   const state = { listings, asked: {}, loads: 0 };
   const all = { ...BASE, ...base };
   vi.stubGlobal("fetch", vi.fn((url, opts = {}) => {
@@ -66,13 +76,19 @@ export async function mountManage(listings, routes = {}, { base = {}, whole = fa
   const root = createRoot(host);
   await act(async () => {
     root.render(
-      <ToastProvider><AppProvider>{whole ? <ManageView /> : <ListingsView />}</AppProvider></ToastProvider>);
+      <ToastProvider>
+        <AppProvider>
+          <StoreSpy />
+          {whole ? <ManageView search={search} /> : <ListingsView search={search} />}
+        </AppProvider>
+      </ToastProvider>);
   });
   for (let i = 0; i < 3; i += 1) {
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   }
   const q = {
     host, root, state,
+    app: () => store,
     text: () => document.body.textContent,
     ticks: () => [...host.querySelectorAll("input[type=checkbox][aria-label]")],
     button: (label) => [...document.body.querySelectorAll("button")]

@@ -25,7 +25,7 @@ import { act, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MotionGlobalConfig } from "framer-motion";
-import App from "@/App";
+import App, { ROUTES } from "@/App";
 import { AppProvider, useApp, viewForTab } from "@/store";
 import { ToastProvider } from "@/components/ui/Toaster";
 import { NewListing } from "@/views/NewListing";
@@ -89,6 +89,11 @@ function Probe() {
 }
 
 async function mount() {
+  // The screens are files of their own, fetched once the app is idle
+  // (lib/lazyRoute). In the app they are normally here before a thumb gets
+  // to a tab; here they are made to be, so what is pinned is each tab's
+  // contents and not how long a busy test machine takes to import a file.
+  await Promise.all(Object.values(ROUTES).map((r) => r.preload()));
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -189,7 +194,7 @@ describe("the nav", () => {
     const thumb = bars[bars.length - 1];
     const labels = [...thumb.querySelectorAll("button")]
       .map((b) => b.getAttribute("aria-label"));
-    expect(labels).toEqual(["Home", "Shop", "List", "Manage", "Settings"]);
+    expect(labels).toEqual(["Home", "Shop", "List", "Manage", "Account"]);
   });
 });
 

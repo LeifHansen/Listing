@@ -105,9 +105,12 @@ def test_nothing_else_was_loosened(built):
     assert "object-src 'none'" in csp
     assert "frame-ancestors 'none'" in csp
     assert "base-uri 'self'" in csp
-    # Still allowed, still needed: eBay-hosted listing photos and Google fonts.
+    # Still allowed, still needed: eBay-hosted listing photos.
     assert "img-src 'self' https: data: blob:" in csp
-    assert "https://fonts.googleapis.com" in csp
+    # No longer allowed, because no longer needed: the fonts are this
+    # origin's own files now, and the policy says so by naming nobody else.
+    assert "fonts.googleapis.com" not in csp
+    assert "fonts.gstatic.com" not in csp
 
 
 def test_the_header_a_browser_actually_receives_carries_the_hash(built):

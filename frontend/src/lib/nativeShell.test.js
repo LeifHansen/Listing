@@ -200,8 +200,20 @@ describe("selling tokens from the app", () => {
     expect(tokenPurchasesAllowed()).toBe(true);
   });
 
-  it("the iOS build links out (US storefront)", async () => {
+  it("the iOS build offers no purchase unless it was built to sell", async () => {
+    // A server that switches billing on must not change what an approved
+    // build shows: a build reviewed with nothing to buy stays that way.
     shell("ios");
+    let { tokenPurchasesAllowed } = await fresh();
+    expect(tokenPurchasesAllowed()).toBe(false);
+    vi.stubEnv("VITE_NATIVE_PURCHASES", "1");
+    ({ tokenPurchasesAllowed } = await fresh());
+    expect(tokenPurchasesAllowed()).toBe(true);
+  });
+
+  it("a build made to sell offers purchases on Android too", async () => {
+    shell("android");
+    vi.stubEnv("VITE_NATIVE_PURCHASES", "1");
     const { tokenPurchasesAllowed } = await fresh();
     expect(tokenPurchasesAllowed()).toBe(true);
   });

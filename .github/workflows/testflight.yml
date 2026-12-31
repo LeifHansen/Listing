@@ -94,6 +94,14 @@ jobs:
           xcode=$(printf "%s\n" /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
           sudo xcode-select -s "$xcode"
           xcodebuild -version
+          # App Store Connect takes uploads built with Xcode 26 (the iOS 26
+          # SDK) or later: an older Xcode on the image fails here, in words,
+          # rather than at Apple after the upload.
+          major=$(xcodebuild -version | awk '/^Xcode /{split($2, v, "."); print v[1]; exit}')
+          if [ "${major:-0}" -lt 26 ]; then
+            echo "::error::Xcode 26 or later is required (iOS 26 SDK); the newest released Xcode here is: $(xcodebuild -version | head -1)"
+            exit 1
+          fi
           mkdir -p "$LOGS"
 
       - name: Install

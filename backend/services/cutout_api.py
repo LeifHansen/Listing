@@ -325,7 +325,9 @@ def jpeg_payload(img: Image.Image) -> bytes:
     if max(rgb.size) > _MAX_SIDE:
         rgb.thumbnail((_MAX_SIDE, _MAX_SIDE), Image.LANCZOS)
     buf = BytesIO()
-    rgb.save(buf, "JPEG", quality=92)
+    # No comment (see images.NO_COMMENT): convert() carried the source's
+    # across, and this copy leaves the server.
+    rgb.save(buf, "JPEG", quality=92, comment=b"")
     return buf.getvalue()
 
 
@@ -335,7 +337,8 @@ def _decode(body: bytes, sent: Image.Image) -> Image.Image:
     Pure: no network, so the tests that matter here need no httpx.
     """
     try:
-        cut = Image.open(BytesIO(body)).convert("RGBA")
+        # Asked for as a PNG: no other decoder is let near the answer.
+        cut = Image.open(BytesIO(body), formats=["PNG", "JPEG"]).convert("RGBA")
     except Exception as exc:  # noqa: BLE001 - whatever came back isn't an image
         raise PhotoroomError("Photoroom returned an unreadable image.") from exc
     if cut.split()[3].getbbox() is None:

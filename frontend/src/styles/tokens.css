@@ -1,4 +1,7 @@
 @import "tailwindcss";
+/* The two typefaces. Declared once, in public/, because the static pages
+   link the same file -- see the note at the top of it. */
+@import "../../public/fonts/v1/fonts.css";
 
 /* ---------------------------------------------------------------------------
    Thryft Shop design tokens
@@ -7,6 +10,10 @@
    change them here, restyle the whole app (including dark mode below).
 --------------------------------------------------------------------------- */
 :root {
+  /* Native controls (tick boxes, select popups, date pickers, scrollbars,
+     autofill) draw themselves in the theme's scheme, not the browser's. */
+  color-scheme: light;
+
   /* Brand accents — from the Thryft Shop logo. Blue stays the primary action
      color, deepened from the logo's cornflower so white button text meets
      WCAG contrast; the lighter cornflower lives in -soft washes. */
@@ -27,19 +34,136 @@
   --border: #e8ddc8;
   --border-strong: #d8ccb0;
 
-  /* Navy ink */
+  /* A boundary a control is recognised by: the outline of an input, a
+     checkbox, an outlined button. WCAG 1.4.11 asks 3:1 against what it sits
+     on, which the soft --border above (1.2:1) was never meant to meet --
+     that one stays for cards and dividers, where the line is decoration.
+     3.34:1 on the canvas, 3.63 on a card, 3.02 sunken. */
+  --border-control: #8a8573;
+
+  /* Navy ink. Three steps, and every one of them is readable: 13.3:1, 6.4:1
+     and 5.0:1 on the canvas. --text-faint used to be #9a9b90, which is
+     2.54:1 -- below the 4.5:1 that hints, timestamps and placeholders need
+     as much as any other text. "Faint" is now a matter of being the quietest
+     of three, not of being hard to read. */
   --text: #17284a;
-  --text-secondary: #586178;
-  --text-faint: #9a9b90;
+  --text-secondary: #4f5871;
+  --text-faint: #69695e;
+  /* The Select's chevron, drawn in --text-secondary. A data URI cannot read
+     a variable, so the colour is copied into it here, beside the token, once
+     per theme; components/ui/tokensFollowTheThemeAndTheCorners.test.js holds the copy to
+     the token. */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%234f5871' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --text-on-accent: #ffffff;
 
-  /* Semantic — coral = bad, teal = good, gold = caution (on-brand) */
+  /* Semantic — coral = bad, teal = good, gold = caution (on-brand).
+     These are FILL colours: washes, dots, bars, borders, illustration. None
+     of them is dark enough to read as text on the cream canvas (gold is
+     2.3:1, teal 3.0:1, coral 3.7:1), so text and icons take the -ink tokens
+     below and a filled button takes a -solid one. */
   --success: #1f9e8b;
   --success-soft: #dbf1ec;
   --warning: #dd9518;
   --warning-soft: #faecc7;
   --error: #d94e38;
   --error-soft: #fbe7e2;
+
+  /* Ink: the same four hues, deepened until they read as text. Each is at
+     least 4.5:1 on the canvas, on a card, on the sunken surface AND on every
+     -soft wash (the worst case is listed):
+       blue    6.43 canvas   5.83 sunken   5.98 on a wash
+       success 5.78          5.23          5.37
+       warning 5.92          5.36          5.50
+       error   5.84          5.29          5.42
+     Use these for coloured words and for icons that carry meaning. */
+  --blue-ink: #1d5a95;
+  --success-ink: #0e6b5e;
+  --warning-ink: #855200;
+  --error-ink: #ad321c;
+
+  /* Solid: a fill that white text sits on. The logo teal and coral give
+     white 3.3:1 and 3.5:1; these give 5.2:1 and 5.1:1. Gold cannot be
+     darkened into carrying white without stopping being gold, so a gold fill
+     carries navy instead (7.4:1) -- which is how the logo does it. */
+  --success-solid: #157a6c;
+  --error-solid: #c4402b;
+  --on-yellow: #17284a;
+
+  /* ------------------------------------------------------------------
+     Type scale
+     Every font size in the app is one of these, and each is three things
+     multiplied together:
+
+       1. a size in rem, so the browser's own "default font size" setting
+          moves the whole app, as it should;
+       2. a phone step (the @media block below): the same token is larger
+          on a small or touch screen, where the screen is held further away
+          and read in worse light than a desktop monitor;
+       3. --ts, the operating system's text-size setting. Browsers leave it
+          at 1 (their zoom does that job). In the iOS and Android apps,
+          lib/textScale.js reads Dynamic Type / font scale and sets it on
+          <html>, from 0.85 up to 2 -- "Larger Text" makes the text larger
+          and nothing else, so a 390pt screen keeps its 390pt of layout.
+
+     Named by their desktop size in px: `text-13` is 13px on a desktop, 15px
+     on a phone, and 30px on a phone set to 200%. The Tailwind names
+     (text-xs, text-sm, text-base...) are mapped onto the same variables
+     further down, so both move together.
+
+     Do not write `text-13`. A size in px ignores all three.
+     ------------------------------------------------------------------ */
+  --ts: 1;
+  --fs-11: calc(0.6875rem * var(--ts));
+  --fs-12: calc(0.75rem * var(--ts));
+  --fs-13: calc(0.8125rem * var(--ts));
+  --fs-14: calc(0.875rem * var(--ts));
+  --fs-15: calc(0.9375rem * var(--ts));
+  --fs-16: calc(1rem * var(--ts));
+  --fs-17: calc(1.0625rem * var(--ts));
+  --fs-18: calc(1.125rem * var(--ts));
+  --fs-19: calc(1.1875rem * var(--ts));
+  --fs-20: calc(1.25rem * var(--ts));
+  --fs-22: calc(1.375rem * var(--ts));
+  --fs-24: calc(1.5rem * var(--ts));
+  --fs-28: calc(1.75rem * var(--ts));
+  --fs-30: calc(1.875rem * var(--ts));
+  /* Tab-bar labels sit in a fifth of the screen each. They follow the text
+     setting as far as that width allows and then stop, rather than turn
+     into "Acco..." -- the icon above each one is the other half of the label. */
+  --fs-nav: calc(0.8125rem * min(var(--ts), 1.2));
+  /* The title in the phone's app bar, for the same reason: it shares one
+     row with the bar's buttons, and the screen it names is right there. */
+  --fs-bar: calc(1.25rem * min(var(--ts), 1.4));
+
+  /* ------------------------------------------------------------------
+     The edges of the screen (see lib/viewport.js, which measures the ones
+     that have to be measured). Nothing in the app adds up its own
+     allowance for the home indicator, the tab bar or the keyboard: it
+     reads these.
+     ------------------------------------------------------------------ */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --keyboard-inset: 0px;       /* set by lib/viewport.js */
+  --tabbar-measured: 0px;      /* set by the tab bar (useTabBar) */
+  --actionbar-space: 0px;      /* set by a sticky action bar (useActionBar) */
+  --tabbar-space: var(--tabbar-measured);
+  /* Where "the bottom" is for anything pinned there: on top of the tab
+     bar, or on top of the keyboard when that is up (the tab bar is hidden
+     then, so it is one or the other, never both). */
+  --bottom-chrome: max(var(--tabbar-space), var(--keyboard-inset), var(--safe-bottom));
+  /* And where "the top" is for anything that sticks there: under the status
+     bar or notch, and under the phone's app bar when that is on screen. */
+  --topbar-measured: 0px;      /* set by the phone app bar (useTopBar) */
+  --topbar-space: var(--topbar-measured);
+  --top-chrome: calc(var(--safe-top) + var(--topbar-space));
+  /* The page's side margin. One number, so a bar that runs edge to edge
+     (`bleed`) and the column it sits in (`page-gutter`) cannot disagree --
+     and wide enough to clear a notch when the phone is on its side. */
+  --gutter: 1rem;
+  --gutter-left: max(var(--gutter), var(--safe-left));
+  --gutter-right: max(var(--gutter), var(--safe-right));
 
   /* Radii */
   --radius-card: 22px;
@@ -67,6 +191,8 @@
 }
 
 .dark {
+  color-scheme: dark;
+
   /* The logo's actual cornflower/coral/teal/gold shine on deep navy. */
   --brand-blue: #5a9bd8;
   --brand-blue-strong: #7cb4e8;
@@ -85,9 +211,13 @@
   --border: #273450;
   --border-strong: #384868;
 
+  --border-control: #6b7a99;   /* 4.03:1 on the canvas, 3.68 on a card */
+
+  /* --text-faint was #6b7688: 3.78:1 on the canvas, 3.45 on a card. */
   --text: #eef2f8;
   --text-secondary: #a2adc1;
-  --text-faint: #6b7688;
+  --text-faint: #8b96a9;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a2adc1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --text-on-accent: #0d1117;
 
   --success: #3fbfa9;
@@ -96,6 +226,18 @@
   --warning-soft: #34280f;
   --error: #f2795f;
   --error-soft: #37201b;
+
+  /* On navy the logo colours are already bright enough to read (5.2:1 or
+     better on every surface and wash), and dark text on them is 6.4:1 or
+     better, so ink and solid are the colours themselves here. Blue takes its
+     lighter step for words. */
+  --blue-ink: #7cb4e8;
+  --success-ink: #3fbfa9;
+  --warning-ink: #f3ba45;
+  --error-ink: #f2795f;
+  --success-solid: #3fbfa9;
+  --error-solid: #f2795f;
+  --on-yellow: #0d1117;
 
   --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35);
   --shadow-card-hover: 0 4px 10px rgb(0 0 0 / 0.45);
@@ -110,8 +252,48 @@
     var(--shadow-card-hover);
 }
 
+/* The phone step of the type scale (see :root). A phone, or anything whose
+   main pointer is a finger -- a tablet, a phone turned on its side -- reads
+   at these sizes instead. The small end moves furthest: nothing a seller has
+   to read is under 13px, labels and buttons are 15, inputs and body copy 16
+   (which is also what stops iOS zooming the page when a field is focused). */
+@media (width < 48rem), (pointer: coarse) {
+  :root {
+    --fs-11: calc(0.8125rem * var(--ts));   /* 13 */
+    --fs-12: calc(0.875rem * var(--ts));    /* 14 */
+    --fs-13: calc(0.9375rem * var(--ts));   /* 15 */
+    --fs-14: calc(0.9375rem * var(--ts));   /* 15 */
+    --fs-15: calc(1rem * var(--ts));        /* 16 */
+    --fs-16: calc(1.0625rem * var(--ts));   /* 17 */
+    --fs-17: calc(1.125rem * var(--ts));    /* 18 */
+    --fs-18: calc(1.1875rem * var(--ts));   /* 19 */
+    --fs-19: calc(1.25rem * var(--ts));     /* 20 */
+    --fs-20: calc(1.3125rem * var(--ts));   /* 21 */
+  }
+}
+
+/* "Increase Contrast" (iOS), "High contrast text" (Android), and the
+   desktop equivalents. The quiet steps stop being quiet: muted text becomes
+   secondary text, and every hairline becomes a line that can be seen. */
+@media (prefers-contrast: more) {
+  :root, .dark {
+    --text-faint: var(--text-secondary);
+    --border: var(--border-strong);
+    --border-strong: var(--border-control);
+    --border-control: var(--text-secondary);
+  }
+}
+
 /* Expose tokens to Tailwind utilities (bg-card, text-secondary, rounded-card…) */
 @theme inline {
+  /* `desk:` -- the one line between the two shells. From here up the app
+     has its sidebar and its wide header; below it (`max-desk:`) it has the
+     tab bar and the phone's app bar. It is 1024 and not 768 because the
+     desktop header does not FIT at 768: beside the sidebar it ran 20 to
+     170px off the side of every small tablet and every phone held
+     sideways. The phone shell, which adapts to its width, takes those. */
+  --breakpoint-desk: 64rem;
+
   /* Type pairing — Fredoka for display (headings, statistics, short
      labels), Nunito Sans for everything you read in a line (navigation,
      buttons, body copy). Fredoka only ships 600-700 here, so anything
@@ -126,9 +308,49 @@
   --font-sans: "Nunito Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-display: "Fredoka", "Nunito Sans", ui-sans-serif, system-ui, sans-serif;
 
+  /* The type scale (see :root). The numeric utilities set a size and
+     nothing else, exactly as the `text-13` they replace did; the named
+     ones keep the line-height Tailwind pairs with them. */
+  --text-11: var(--fs-11);
+  --text-12: var(--fs-12);
+  --text-13: var(--fs-13);
+  --text-14: var(--fs-14);
+  --text-15: var(--fs-15);
+  --text-16: var(--fs-16);
+  --text-17: var(--fs-17);
+  --text-19: var(--fs-19);
+  --text-22: var(--fs-22);
+  --text-28: var(--fs-28);
+  --text-30: var(--fs-30);
+  --text-nav: var(--fs-nav);
+  --text-bar: var(--fs-bar);
+  --text-xs: var(--fs-12);
+  --text-sm: var(--fs-14);
+  --text-base: var(--fs-16);
+  --text-lg: var(--fs-18);
+  --text-xl: var(--fs-20);
+  --text-2xl: var(--fs-24);
+  --text-3xl: var(--fs-30);
+
+  /* The screen's edges as spacing, so they work with every utility that
+     takes a length: bottom-chrome, pb-chrome-all, top-header, pt-safe-top…
+       chrome      on top of the tab bar or keyboard: where a sticky bar pins
+       header      under the status bar and the phone's app bar: where a
+                   bar that sticks to the TOP pins (top-header, scroll-mt-header)
+       chrome-all  that, plus the sticky action bar: what a page pads by
+       safe-*      the device's own insets (notch, home indicator) */
+  --spacing-chrome: var(--bottom-chrome);
+  --spacing-header: var(--top-chrome);
+  --spacing-chrome-all: calc(var(--bottom-chrome) + var(--actionbar-space));
+  --spacing-safe-top: var(--safe-top);
+  --spacing-safe-right: var(--safe-right);
+  --spacing-safe-bottom: var(--safe-bottom);
+  --spacing-safe-left: var(--safe-left);
+
   --color-blue: var(--brand-blue);
   --color-blue-strong: var(--brand-blue-strong);
   --color-blue-soft: var(--brand-blue-soft);
+  --color-blue-ink: var(--blue-ink);
   --color-red: var(--brand-red);
   --color-red-soft: var(--brand-red-soft);
   --color-yellow: var(--brand-yellow);
@@ -141,6 +363,7 @@
   --color-card: var(--card);
   --color-line: var(--border);
   --color-line-strong: var(--border-strong);
+  --color-line-control: var(--border-control);
 
   --color-ink: var(--text);
   --color-ink-secondary: var(--text-secondary);
@@ -149,10 +372,16 @@
 
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
+  --color-success-ink: var(--success-ink);
+  --color-success-solid: var(--success-solid);
   --color-warning: var(--warning);
   --color-warning-soft: var(--warning-soft);
+  --color-warning-ink: var(--warning-ink);
   --color-error: var(--error);
   --color-error-soft: var(--error-soft);
+  --color-error-ink: var(--error-ink);
+  --color-error-solid: var(--error-solid);
+  --color-on-yellow: var(--on-yellow);
 
   --radius-card: var(--radius-card);
   --radius-button: var(--radius-button);
@@ -167,6 +396,124 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* `touch:` -- a finger is doing the pointing, or the screen is phone-sized.
+   The same condition as the phone step of the type scale, so "larger type"
+   and "larger targets" always arrive together. Use it for sizes a finger
+   needs (touch:min-h-12), not for layout: layout follows width (sm:, md:). */
+@custom-variant touch {
+  @media (width < 48rem), (pointer: coarse) {
+    @slot;
+  }
+}
+
+/* `bigtext:` -- the OS text size is at 130% or more (lib/textScale.js sets
+   data-bigtext). For the places where larger type needs a different layout
+   and not just more room: bigtext:flex-col, bigtext:whitespace-normal. */
+@custom-variant bigtext (&:where([data-bigtext], [data-bigtext] *));
+
+/* `keyboard:` -- the on-screen keyboard is up (lib/viewport.js). */
+@custom-variant keyboard (&:where([data-keyboard="open"], [data-keyboard="open"] *));
+
+/* The tab bar gets out of the way of the keyboard, and gives its space back
+   to whatever was pinned on top of it. */
+[data-keyboard="open"] {
+  --tabbar-space: 0px;
+}
+
+/* `immersive:` -- a full-screen flow is open (the listing editor, a
+   conversation): on a phone the tab bar and the app bar step aside and the
+   flow's own header carries the way back. App.jsx sets data-nav on <html>.
+   The desktop shell keeps its sidebar either way, so `immersive:hidden` is
+   only ever put on the two phone bars. */
+@custom-variant immersive (&:where([data-nav="hidden"], [data-nav="hidden"] *));
+[data-nav="hidden"] {
+  --tabbar-space: 0px;
+  --topbar-space: 0px;
+}
+
+@media (width >= 40rem) {
+  :root { --gutter: 1.5rem; }
+}
+
+/* The page's side margin, and its opposite: a bar inside the page that
+   runs to both edges of the screen and keeps its content on the margin. */
+@utility page-gutter {
+  padding-left: var(--gutter-left);
+  padding-right: var(--gutter-right);
+}
+@utility bleed {
+  margin-left: calc(var(--gutter-left) * -1);
+  margin-right: calc(var(--gutter-right) * -1);
+  padding-left: var(--gutter-left);
+  padding-right: var(--gutter-right);
+}
+
+/* The header of a full-screen flow -- the listing editor, a sold listing --
+   in the phone shell, where the tab bar and the app bar have stepped aside
+   (`immersive:`) and this row is the only way back. It stays on screen,
+   under the status bar, edge to edge; iOS has no system Back to fall back
+   on. In the desktop shell it is an ordinary row. */
+@utility flow-header {
+  @media (width < 64rem) {
+    position: sticky;
+    top: var(--top-chrome);
+    z-index: 30;
+    margin-left: calc(var(--gutter-left) * -1);
+    margin-right: calc(var(--gutter-right) * -1);
+    padding: 0.5rem var(--gutter-right) 0.5rem var(--gutter-left);
+    background-color: color-mix(in srgb, var(--bg) 95%, transparent);
+    backdrop-filter: blur(8px);
+    box-shadow: 0 1px 0 var(--border);
+  }
+}
+
+/* Stacking, lowest to highest. Numbers, not names, in the classes -- but
+   these numbers and no others, so two layers never tie:
+     10-20  bars that stick inside a page (jump nav, bulk bars)
+     30     sticky action bars (publish bar, the editor's header)
+     40     the shell: tab bar, app bar, the status-bar scrim
+     45     menus and popovers (above the shell they open from)
+     50     dialogs and full-screen overlays
+     60     toasts
+     80     the ⓘ tip (it can open from inside a dialog) */
+
+/* A page scrolled by the browser (a focused field, an anchor, scrollIntoView)
+   stops clear of the chrome instead of underneath it. */
+html {
+  scroll-padding-top: calc(var(--top-chrome) + 0.5rem);
+  scroll-padding-bottom: calc(var(--bottom-chrome) + var(--actionbar-space) + 1rem);
+}
+
+/* Touch target.
+   A control a finger has to hit is at least 48x48, however small it is
+   drawn. `hit-48` grows the area that takes the tap -- centred on the
+   control, never smaller than the control itself -- without moving a pixel
+   of the design. For a control already drawn at 48px it does nothing.
+
+   It lives in the components layer so that a position utility on the same
+   element (absolute, fixed, sticky -- a remove button on the corner of a
+   photo) wins over the `relative` it needs by default.
+
+   Two of these closer together than their grown areas will overlap, and
+   the one later in the page takes the overlap. Leave 12px between small
+   neighbours, or draw them bigger. */
+@layer components {
+  .hit-48 {
+    position: relative;
+  }
+  @media (width < 48rem), (pointer: coarse) {
+    .hit-48::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: max(100%, 3rem);
+      height: max(100%, 3rem);
+      transform: translate(-50%, -50%);
+    }
+  }
+}
+
 /* ---------------------------------------------------------------------- */
 
 html {
@@ -179,7 +526,7 @@ html {
 
 body {
   min-height: 100dvh;
-  font-size: 15px;
+  font-size: var(--fs-15);
   line-height: 1.55;
 }
 
@@ -197,11 +544,20 @@ body {
   }
 }
 
-/* Visible, on-brand focus for keyboard users (WCAG). */
+/* Visible, on-brand focus for keyboard users (WCAG). The outline follows
+   the element's own corners: this rule is unlayered, so a radius here would
+   beat every rounded-* utility and square off each pill and field it
+   focused. */
 :focus-visible {
   outline: 2px solid var(--brand-blue);
   outline-offset: 2px;
-  border-radius: 6px;
+}
+
+/* A dialog's panel takes focus only so a screen reader starts at its title.
+   It is a frame, not a control: a ring around the whole sheet says nothing
+   the sheet does not, and the first Tab lands on a control that has one. */
+[role="dialog"][aria-modal="true"]:focus-visible {
+  outline: none;
 }
 
 ::selection {
@@ -317,6 +673,41 @@ body {
              brand-halo-colors 8.8s linear infinite;
 }
 
+/* State illustrations — the mobile kit (see components/ui/illustrations.jsx
+   and frontend/assets/thryft-shop-brand-assets/mobile/README.md). These are
+   the kit's own rules under the kit's own class names, brought in here so the
+   app does not load a second stylesheet for six declarations.
+   In the components layer, so a width utility on the same element (`w-28`
+   for a compact row) wins: utilities sit in a later layer. */
+@layer components {
+  .thryft-mobile-asset {
+    display: block;
+    width: min(100%, 9rem);
+    height: auto;
+    aspect-ratio: 1;
+    object-fit: contain;
+    flex: none;
+  }
+  .thryft-mobile-asset--onboarding { width: min(100%, 15rem); }
+  /* Finite on purpose: two breaths, then still. A drawing that moves forever
+     beside a job that has stalled says "working" when nothing is. */
+  .thryft-mobile-asset--processing {
+    animation: thryft-mobile-breathe 1.8s ease-in-out 2;
+  }
+  .thryft-mobile-asset--success {
+    animation: thryft-mobile-celebrate 420ms ease-out 1;
+  }
+}
+@keyframes thryft-mobile-breathe {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+@keyframes thryft-mobile-celebrate {
+  0% { transform: scale(0.94); }
+  60% { transform: scale(1.035); }
+  100% { transform: scale(1); }
+}
+
 /* A listing card with a buyer on it (ListingCard). Unlayered on purpose: it
    has to beat the `shadow-card` utility the card wears, and Tailwind's
    utilities layer loses to any unlayered rule. The card's hover animation
@@ -327,9 +718,13 @@ body {
   box-shadow: var(--glow-buyer);
 }
 
-/* Reduced motion: kill the ambient animations. */
+/* Reduced motion: kill the ambient animations. A spinner is not ambient --
+   it is the only sign that something is still busy -- so it keeps turning,
+   at a slow walk instead of a whirl. */
 @media (prefers-reduced-motion: reduce) {
   .ai-shimmer, .ai-shimmer-text, .ai-sparkle, .brand-progress-fill,
-  .brand-pulse, .brand-pulse-halo { animation: none; }
+  .brand-pulse, .brand-pulse-halo,
+  .thryft-mobile-asset--processing, .thryft-mobile-asset--success { animation: none; }
+  .animate-spin { animation-duration: 2.4s; }
   * { transition-duration: 0.01ms !important; }
 }

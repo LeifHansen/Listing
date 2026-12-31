@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 from backend import main, ratelimit
 
 EMAIL = "locked@example.com"
-PASSWORD = "password123"
+PASSWORD = "a-long-passphrase"
 
 
 @pytest.fixture()

@@ -45,7 +45,10 @@ function server(listings, metrics) {
   return (url) => {
     const path = String(url);
     if (path.startsWith("/api/ebay/listing-metrics")) {
-      return json({ metrics, traffic_ok: true, needs_reconnect: false });
+      // A fresh copy per answer, the way the network delivers it: the tests
+      // change `metrics` in place between reads.
+      return json({ metrics: JSON.parse(JSON.stringify(metrics)),
+                    traffic_ok: true, needs_reconnect: false });
     }
     if (path.startsWith("/api/listings")) {
       return json({ authed: true, db: { configured: true, connected: true },

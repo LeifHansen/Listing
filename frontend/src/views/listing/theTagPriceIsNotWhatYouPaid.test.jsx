@@ -123,7 +123,7 @@ describe("the price on the tag", () => {
     render(stub([], { retail_price: 130, price: "49" }));
     const ratio = [...host.querySelectorAll("strong")]
       .find((s) => s.textContent.includes("%"));
-    expect(ratio.className).toContain("text-warning");
+    expect(ratio.className).toContain("text-warning-ink");
   });
 
   it("does not flag a defensible one", () => {
@@ -131,7 +131,7 @@ describe("the price on the tag", () => {
     const ratio = [...host.querySelectorAll("strong")]
       .find((s) => s.textContent.includes("%"));
     expect(ratio.textContent).toBe("62%");
-    expect(ratio.className).not.toContain("text-warning");
+    expect(ratio.className).not.toContain("text-warning-ink");
   });
 
   it("says nothing at all when there is no tag to divide by", () => {

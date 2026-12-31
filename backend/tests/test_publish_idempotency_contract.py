@@ -76,12 +76,14 @@ def test_every_create_still_carries_the_uuid():
         assert f"<UUID>{KEY}</UUID>" in _add_body(listing)
 
 
-def test_an_auction_gets_no_sku_tracking():
-    """InventoryTrackingMethod is a fixed-price concept; AddItem keeps UUID
-    alone, which is what the existing branch already did."""
+def test_an_auction_carries_the_sku_but_not_sku_tracking():
+    """InventoryTrackingMethod is a fixed-price concept, so AddItem never
+    sends it. The SKU rides along as a plain label (Seller Hub's "Custom
+    label"): GetItem can't look an auction up by it, but the seller's active
+    list can, which is how a lost auction is found (PB-03)."""
     body = _add_body(_auction())
     assert "<InventoryTrackingMethod>" not in body
-    assert "<SKU>" not in body
+    assert f"<SKU>{KEY}</SKU>" in body
 
 
 def test_opting_out_of_idempotency_sends_neither():

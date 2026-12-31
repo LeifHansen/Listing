@@ -376,6 +376,10 @@ def _generate(tag: str, parts: list[dict], system: str = "",
     # attempt nor waits out a backoff it has no reason to wait out.
     last: Optional[Exception] = None
     attempt = 0
+    # Every attempt is held to the AI guard: refused while AI is paused (or
+    # the drafting job's seller has withdrawn), waiting its turn under the
+    # ceiling on Gemini calls in flight. A refusal is not retried here.
+    from . import ai_guard
     while attempt <= _MAX_RETRIES:
         if attempt:
             # Backing off matters most on the one status that asks for it: an
@@ -383,9 +387,10 @@ def _generate(tag: str, parts: list[dict], system: str = "",
             # have been one success.
             time.sleep(min(_RETRY_BACKOFF_SECONDS * (2 ** (attempt - 1)), 8.0))
         try:
-            resp = httpx.post(f"{API_ROOT}/models/{model}:generateContent",
-                              json=body, headers=headers,
-                              timeout=_TIMEOUT_SECONDS)
+            with ai_guard.call("gemini"):
+                resp = httpx.post(f"{API_ROOT}/models/{model}:generateContent",
+                                  json=body, headers=headers,
+                                  timeout=_TIMEOUT_SECONDS)
         except httpx.HTTPError as exc:
             last = GoogleAIError(f"could not reach Gemini: {exc}", 503)
             attempt += 1
@@ -398,6 +403,8 @@ def _generate(tag: str, parts: list[dict], system: str = "",
                     f"Gemini returned a body that is not JSON: {exc}",
                     502) from exc
             _log_usage(tag, payload)
+            # Metered whether or not billing is on: what the budget reads.
+            ai_guard.record_gemini(payload)
             _blocked(payload)
             return payload
         message = _error_text(resp) or resp.reason_phrase

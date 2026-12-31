@@ -75,9 +75,11 @@ def test_costs_and_packs_are_sane():
 
 def test_insufficient_message_names_tokens():
     # The frontend keys its buy-tokens dialog off the word "token" in a 402 —
-    # it must never be dropped from this message.
-    msg = tokens.insufficient_message({"free_remaining": 0, "purchased": 1})
-    assert "token" in msg.lower()
+    # it must never be dropped from this message, in either of its forms.
+    for can_buy in (False, True):
+        msg = tokens.insufficient_message({"free_remaining": 0, "purchased": 1},
+                                          can_buy=can_buy)
+        assert "token" in msg.lower()
 
 
 # --- Stripe signature verification ------------------------------------------
@@ -478,7 +480,11 @@ def test_the_invitation_to_buy_is_one_clause_the_android_build_can_drop():
     buy something it cannot sell."""
     import re
 
-    msg = tokens.insufficient_message({"free_remaining": 0, "purchased": 0})
+    # The inviting form is now only written for a caller who can buy (see
+    # test_the_app_is_never_sold_to.py); builds in testers' hands still
+    # strip it themselves, so it must stay one clause the pattern finds.
+    msg = tokens.insufficient_message({"free_remaining": 0, "purchased": 0},
+                                      can_buy=True)
     trimmed = re.sub(r"\s*[—-]+\s*or buy\b[^.]*\.", ".", msg, flags=re.I)
     assert trimmed != msg
     assert "buy" not in trimmed.lower() and "pack" not in trimmed.lower()

@@ -111,7 +111,7 @@ export function AdminUserDialog({ userId, onClose, onChanged }) {
 
           <div className="grid sm:grid-cols-2 gap-4">
             <div className="rounded-tile border border-line p-4">
-              <h3 className="text-[13px] font-bold text-ink mb-2">Listings</h3>
+              <h3 className="text-13 font-bold text-ink mb-2">Listings</h3>
               {statuses.length === 0 ? (
                 <p className="text-sm text-ink-secondary">None yet.</p>
               ) : (
@@ -119,7 +119,7 @@ export function AdminUserDialog({ userId, onClose, onChanged }) {
                   {statuses.map((s) => (
                     <li key={s} className="inline-flex items-center gap-1.5">
                       <StatusBadge status={s} />
-                      <span className="text-[13px] font-semibold tabular-nums text-ink-secondary">
+                      <span className="text-13 font-semibold tabular-nums text-ink-secondary">
                         {byStatus[s]}
                       </span>
                     </li>
@@ -128,7 +128,7 @@ export function AdminUserDialog({ userId, onClose, onChanged }) {
               )}
             </div>
             <div className="rounded-tile border border-line p-4">
-              <h3 className="text-[13px] font-bold text-ink mb-2">AI tokens</h3>
+              <h3 className="text-13 font-bold text-ink mb-2">AI tokens</h3>
               {user.tokens ? (
                 <p className="text-sm text-ink-secondary">
                   <span className="font-semibold text-ink tabular-nums">{user.tokens.purchased}</span> purchased
@@ -153,7 +153,7 @@ export function AdminUserDialog({ userId, onClose, onChanged }) {
           </div>
 
           {user.role === "superadmin" ? (
-            <p className="text-[13px] text-ink-secondary rounded-tile bg-bg-sunken p-3">
+            <p className="text-13 text-ink-secondary rounded-tile bg-bg-sunken p-3">
               Superadmin accounts are managed with
               {" "}<code className="font-semibold">scripts/grant_superadmin.py</code>
               {" "}— the console can’t disable or act on one.
@@ -161,7 +161,7 @@ export function AdminUserDialog({ userId, onClose, onChanged }) {
           ) : (
             <div className="flex flex-col gap-4">
               <div className="rounded-tile border border-line p-4 flex flex-col gap-3">
-                <h3 className="text-[13px] font-bold text-ink">Grant tokens</h3>
+                <h3 className="text-13 font-bold text-ink">Grant tokens</h3>
                 <div className="flex flex-wrap items-end gap-3">
                   <Field label="Tokens" className="w-28">
                     <Input

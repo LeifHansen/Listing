@@ -14,6 +14,7 @@
 // every icon and splash size; they do not redraw them.
 
 import { chromium } from "playwright";
+import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -150,10 +151,22 @@ function playIconSvg() {
   return iconSvg().replace('width="1024" height="1024"', 'width="512" height="512"');
 }
 
+// The app's own font files, inlined. The page is built from a string and has
+// no origin to fetch them from, and reading them off disk is also what keeps
+// this script working with no network -- it used to pull the pair from Google
+// Fonts, which the app itself no longer does (public/fonts/v1/fonts.css).
+function brandFace(family, file) {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const bytes = readFileSync(path.join(here, "..", "public", "fonts", "v1", file));
+  return `@font-face { font-family: "${family}"; font-weight: 700; font-display: block;
+    src: url(data:font/woff2;base64,${bytes.toString("base64")}) format("woff2"); }`;
+}
+
 function featureGraphicHtml() {
   return `<!doctype html><html><head>
-<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@700&family=Nunito+Sans:wght@700&display=block" rel="stylesheet">
 <style>
+  ${brandFace("Fredoka", "fredoka-latin-700.woff2")}
+  ${brandFace("Nunito Sans", "nunito-sans-latin-700.woff2")}
   html, body { margin: 0; width: 1024px; height: 500px; background: ${CANVAS_DARK}; overflow: hidden; }
   .wrap { display: flex; align-items: center; height: 500px; padding: 0 96px 0 72px; gap: 40px; box-sizing: border-box; }
   svg { flex: none; }

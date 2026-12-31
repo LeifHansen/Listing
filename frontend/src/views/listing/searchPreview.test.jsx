@@ -86,6 +86,13 @@ describe("SearchPreview", () => {
     expect(host.textContent).not.toContain("or Best Offer");
   });
 
+  it("says 'starting bid' once when the auction has no opener yet", async () => {
+    await mount({ title: "T", listing_format: "AUCTION", auction_start_price: "", images: [] });
+    const said = text("[data-preview-price]");
+    expect(said).toBe("Starting bid");
+    expect(said.toLowerCase()).not.toContain("starting bid starting bid");
+  });
+
   it("adds the carrier from the policy in effect and the account's offers default", async () => {
     await mount({ title: "T", price: 20, images: [] }, {
       prefs: { allow_offers: 1 },

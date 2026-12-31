@@ -29,6 +29,17 @@ const ENTRY_LABELS = {
   reversal: "Purchase refunded",
 };
 
+// The same rows in a build that sells nothing (tokenPurchasesAllowed false:
+// the store builds). A token bought on the web is still the seller's and
+// still shown, but the words for it do not talk about buying: App Review
+// and Google Play both read "bought", "purchased" or "can't be bought here"
+// in an app that sells nothing as pointing at a purchase somewhere else.
+const ENTRY_LABELS_NO_SALES = {
+  ...ENTRY_LABELS,
+  purchase: "Tokens added",
+  reversal: "Tokens removed",
+};
+
 const FEATURE_LABELS = {
   identify: "listing draft",
   refine: "AI refine",
@@ -139,6 +150,8 @@ export function TokensDialog() {
 
   const free = tokens.free_remaining ?? tokens.free_quota ?? 0;
   const purchased = tokens.purchased ?? 0;
+  const sells = tokenPurchasesAllowed();
+  const entryLabels = sells ? ENTRY_LABELS : ENTRY_LABELS_NO_SALES;
   const bestValue = tokens.packs?.length
     ? tokens.packs.reduce((a, b) => (a.usd_cents / a.tokens <= b.usd_cents / b.tokens ? a : b)).id
     : null;
@@ -153,7 +166,7 @@ export function TokensDialog() {
       <div className="space-y-5">
         {/* Balance */}
         <div className="flex items-center gap-4 rounded-card bg-bg-sunken p-4">
-          <span className="grid place-items-center size-12 rounded-full bg-blue-soft text-blue shrink-0">
+          <span className="grid place-items-center size-12 rounded-full bg-blue-soft text-blue-ink shrink-0">
             <Coins size={22} aria-hidden />
           </span>
           <div className="flex-1 min-w-0">
@@ -163,13 +176,15 @@ export function TokensDialog() {
                   {(tokens.total ?? free + purchased)}{" "}
                   <span className="text-sm font-semibold text-ink-secondary">tokens</span>
                 </div>
-                <div className="text-[13px] text-ink-secondary">
-                  {free} free (resets {tokens.resets_on || "the 1st"}) · {purchased} purchased (never expire)
+                <div className="text-13 text-ink-secondary">
+                  {free} free (resets {tokens.resets_on || "the 1st"})
+                  {sells ? ` · ${purchased} purchased (never expire)`
+                    : purchased > 0 ? ` · ${purchased} that don't expire` : ""}
                 </div>
               </>
             ) : (
               <div className="text-sm text-ink-secondary">
-                <button type="button" className="font-semibold text-blue cursor-pointer" onClick={() => { setTokensOpen(false); openAuth(); }}>
+                <button type="button" className="hit-48 font-semibold text-blue-ink underline underline-offset-2 cursor-pointer" onClick={() => { setTokensOpen(false); openAuth(); }}>
                   Log in
                 </button>{" "}
                 to see your balance — {tokens.free_quota ?? 50} free a month.
@@ -181,9 +196,9 @@ export function TokensDialog() {
         {/* What things cost */}
         <div>
           <h3 className="text-sm font-bold text-ink mb-2 flex items-center gap-1.5">
-            <Sparkles size={15} className="text-blue" aria-hidden /> What AI features cost
+            <Sparkles size={15} className="text-blue-ink" aria-hidden /> What AI features cost
           </h3>
-          <ul className="text-[13px] text-ink-secondary space-y-1">
+          <ul className="text-13 text-ink-secondary space-y-1">
             {COST_LABELS.filter(([k]) => tokens.costs?.[k] != null).map(([k, label]) => (
               <li key={k} className="flex items-center justify-between gap-3">
                 <span>{label}</span>
@@ -198,9 +213,9 @@ export function TokensDialog() {
         {/* Packs. Not on an Android build that may not sell them: see
             tokenPurchasesAllowed — and nothing there says where else to buy,
             which Google Play counts as the same link out. */}
-        {!tokenPurchasesAllowed() ? (
-          <p className="text-[13px] text-ink-secondary rounded-card border border-line p-3">
-            Tokens can't be bought in this app.
+        {!sells ? (
+          <p className="text-13 text-ink-secondary rounded-card border border-line p-3">
+            You get {tokens.free_quota ?? 50} free tokens every month.
           </p>
         ) : tokens.stripe ? (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -213,19 +228,22 @@ export function TokensDialog() {
                 )}
               >
                 {p.id === bestValue && (
-                  <span className="absolute -top-2.5 left-3 rounded-full bg-blue text-on-accent font-display text-[10px] font-bold px-2 py-0.5 inline-flex items-center gap-1">
-                    <Check size={10} aria-hidden /> Best value
+                  <span className="absolute -top-3 left-3 rounded-full bg-blue text-on-accent font-display text-12 font-bold px-2 py-0.5 inline-flex items-center gap-1">
+                    <Check size={12} aria-hidden /> Best value
                   </span>
                 )}
                 <div className="font-display text-sm font-bold text-ink">{p.label}</div>
                 <div className="font-display text-xl font-bold text-ink">{p.tokens}</div>
-                <div className="text-xs text-ink-faint mb-2">
+                <div className="text-xs text-ink-secondary mb-2">
                   tokens · {fmtUsd(Math.round(p.usd_cents / p.tokens))}/token
                 </div>
+                {/* Named for what it buys, not only its price: a screen
+                    reader heard four buttons called "$4.99", "$19.99"… */}
                 <Button
                   variant={p.id === bestValue ? "primary" : "secondary"}
-                  size="sm"
+                  size="md"
                   className="mt-auto"
+                  aria-label={`Buy ${p.tokens} tokens for ${fmtUsd(p.usd_cents)}`}
                   loading={buying === p.id}
                   disabled={buying != null}
                   onClick={() => buy(p.id)}
@@ -236,7 +254,7 @@ export function TokensDialog() {
             ))}
           </div>
         ) : (
-          <p className="text-[13px] text-ink-secondary rounded-card border border-line p-3">
+          <p className="text-13 text-ink-secondary rounded-card border border-line p-3">
             Purchases aren't set up yet.
           </p>
         )}
@@ -251,7 +269,7 @@ export function TokensDialog() {
               type="button"
               onClick={() => setHistoryOpen((o) => !o)}
               aria-expanded={historyOpen}
-              className="text-[13px] font-semibold text-ink-secondary hover:text-ink cursor-pointer inline-flex items-center gap-1.5"
+              className="text-13 font-semibold text-ink-secondary hover:text-ink cursor-pointer inline-flex items-center gap-1.5 min-h-11 touch:min-h-12"
             >
               <History size={14} aria-hidden />
               {historyOpen ? "Hide activity" : "Recent activity"}
@@ -259,29 +277,29 @@ export function TokensDialog() {
             {historyOpen && (
               <div className="mt-2.5">
                 {history == null && (
-                  <p className="text-[13px] text-ink-faint">Loading…</p>
+                  <p className="text-13 text-ink-secondary">Loading…</p>
                 )}
                 {history?.error && (
-                  <p className="text-[13px] text-ink-secondary">{history.error}</p>
+                  <p className="text-13 text-ink-secondary">{history.error}</p>
                 )}
                 {history?.entries?.length === 0 && (
-                  <p className="text-[13px] text-ink-faint">Nothing yet.</p>
+                  <p className="text-13 text-ink-secondary">Nothing yet.</p>
                 )}
                 {history?.entries?.length > 0 && (
-                  <ul className="text-[13px] divide-y divide-line max-h-56 overflow-y-auto">
+                  <ul className="text-13 divide-y divide-line max-h-56 overflow-y-auto">
                     {history.entries.map((e, i) => (
                       <li key={i} className="flex items-baseline justify-between gap-3 py-1.5">
                         <span className="min-w-0 text-ink-secondary truncate">
-                          {ENTRY_LABELS[e.kind] || e.kind}
+                          {entryLabels[e.kind] || e.kind}
                           {e.feature ? ` · ${FEATURE_LABELS[e.feature] || e.feature}` : ""}
                           {e.note ? ` · ${e.note}` : ""}
                         </span>
                         <span className="shrink-0 flex items-baseline gap-2">
                           <span className={cn("font-bold tabular-nums",
-                            e.tokens > 0 ? "text-green" : "text-ink")}>
+                            e.tokens > 0 ? "text-success-ink" : "text-ink")}>
                             {e.tokens > 0 ? `+${e.tokens}` : e.tokens}
                           </span>
-                          <span className="text-ink-faint tabular-nums text-[12px]">
+                          <span className="text-ink-secondary tabular-nums text-12">
                             {fmtDate(e.created_at)}
                           </span>
                         </span>

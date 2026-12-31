@@ -24,6 +24,8 @@ resending once acknowledged, so nothing else was ever going to.
 """
 from __future__ import annotations
 
+import datetime as dt
+
 import pytest
 
 
@@ -135,13 +137,20 @@ def test_one_object_that_will_not_delete_does_not_block_the_others(store):
     assert still == {"u1-l1"}, "a failure took the whole pass down with it"
 
 
-def test_a_second_pass_finishes_what_the_first_could_not(store):
+def test_a_second_pass_finishes_what_the_first_could_not(store, monkeypatch):
     from backend.services import deletion_queue
 
     _a_user(store)
     store.delete_user("u1")
     deletion_queue.run_pending(purge_media=_fails_once())
 
+    # A purge that failed now waits before its next try (it used to be
+    # retried on every pass, which is how a few hundred that never succeed
+    # starved everything behind them). Once the wait is over, the next pass
+    # finishes it.
+    later = (store._now() + store.erasure_retry_delay(1, 1.0)
+             + dt.timedelta(seconds=1))
+    monkeypatch.setattr(store, "_now", lambda: later)
     purged = []
     deletion_queue.run_pending(purge_media=purged.append)
     assert store.pending_media_purges() == []

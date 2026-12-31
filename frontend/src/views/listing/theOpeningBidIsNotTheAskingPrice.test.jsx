@@ -85,7 +85,7 @@ function render(w) {
 
 /** The rows that can actually be pressed, in the order the card draws them. */
 function rows() {
-  return [...host.querySelectorAll('[role="button"]')];
+  return [...host.querySelectorAll("[data-comp-row]")];
 }
 
 afterEach(() => {
@@ -112,7 +112,7 @@ describe("the market, on an auction", () => {
     expect(host.textContent).toContain("median of 30 listings");
     expect(host.textContent)
       .toContain("what the item is worth, not where to start the bidding");
-    expect(host.textContent).not.toContain("Click to price at");
+    expect(host.textContent).not.toContain("Price it at");
     // The opener is the only actionable row, so nothing here can set `price`.
     rows().forEach((row) => act(() => { row.click(); }));
     expect(sets.map(([field]) => field)).toEqual(["auction_start_price"]);
@@ -122,7 +122,7 @@ describe("the market, on an auction", () => {
     render(stub([]));
     expect(host.textContent).toContain("30 comparable items are listed at");
     expect(host.textContent).toContain("opens well under the market");
-    expect(host.textContent).toContain("Click to open the bidding at $15.99.");
+    expect(host.textContent).toContain("Open the bidding at $15.99.");
   });
 
   it("marks the row the starting bid already came from", () => {
@@ -135,7 +135,7 @@ describe("the market, on an auction", () => {
     // and bids may already be against it. The field itself is shown locked;
     // a row offering to change it would be a button that cannot work.
     render({ ...stub([]), isLive: true });
-    expect(host.textContent).not.toContain("Click to open the bidding at");
+    expect(host.textContent).not.toContain("Open the bidding at");
   });
 
   it("recommends nothing when eBay had nothing to measure", () => {

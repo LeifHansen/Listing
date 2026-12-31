@@ -14,6 +14,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AiNotesStep, googlePrice } from "./AiNotesStep";
+import { ToastProvider } from "@/components/ui/Toaster";
 import { openRows, tellTheAi, typePrice } from "@/test/openRows";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -70,8 +71,10 @@ async function mount(props) {
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
-  await act(async () => { root.render(<Harness {...props} />); });
-  return (next) => act(async () => { root.render(<Harness {...props} {...next} />); });
+  const draw = (more) => root.render(
+    <ToastProvider><Harness {...props} {...more} /></ToastProvider>);
+  await act(async () => { draw(); });
+  return (next) => act(async () => { draw(next); });
 }
 
 function buttons(label) {

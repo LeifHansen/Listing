@@ -77,7 +77,7 @@ export function AdminListings() {
               aria-pressed={status === s}
               onClick={() => setStatus(s)}
               className={cn(
-                "shrink-0 inline-flex items-center h-8 px-3 rounded-full text-[12px]",
+                "shrink-0 inline-flex items-center h-8 px-3 rounded-full text-12",
                 "font-semibold cursor-pointer transition-colors duration-150 border",
                 status === s
                   ? "bg-blue text-on-accent border-blue"
@@ -133,7 +133,7 @@ export function AdminListings() {
                 </span>
               </span>
               <StatusBadge status={l.status} className="shrink-0" />
-              <span className="text-[13px] font-semibold text-ink-secondary tabular-nums shrink-0 w-20 text-right">
+              <span className="text-13 font-semibold text-ink-secondary tabular-nums shrink-0 w-20 text-right">
                 {formatMoney(l.sold_price ?? l.price, l.currency || "USD") || "—"}
               </span>
               <span className="text-xs text-ink-faint shrink-0 tabular-nums">
@@ -179,7 +179,7 @@ function AdminListingDialog({ listingId, onClose }) {
       )}
       {rec && (
         <div className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-center gap-2 text-[13px] text-ink-secondary">
+          <div className="flex flex-wrap items-center gap-2 text-13 text-ink-secondary">
             <StatusBadge status={rec.status} />
             <span className="font-mono text-xs">{rec.id}</span>
             <span>owner: <span className="font-mono text-xs">{rec.user_id || "anonymous"}</span></span>

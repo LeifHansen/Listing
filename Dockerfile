@@ -55,4 +55,15 @@ EXPOSE 8080
 
 # --proxy-headers + trusted forwarded IPs so request.base_url is the public
 # https origin behind Fly's proxy (needed so eBay can fetch image URLs).
-CMD ["sh", "-c", "uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8080} --proxy-headers --forwarded-allow-ips='*'"]
+#
+# `exec`, so the stop signal reaches the server. /bin/sh here is dash, which
+# runs a lone -c command as a child and waits for it: SIGINT (Fly's default
+# kill signal) is held until that child exits, which it never does because it
+# never hears the signal, and SIGTERM ends the shell alone. Either way the
+# server ran on until the platform's SIGKILL and never ran its shutdown (the
+# error-log flush, the clean-stop marker a resumed batch depends on).
+# --timeout-graceful-shutdown bounds how long it then waits for requests still
+# open (a phone half-way through an upload) before that shutdown: whole
+# seconds, and it has to fit inside fly.toml's kill_timeout together with
+# SHUTDOWN_GRACE_S. See docs/RUNBOOK.md, "Stopping and deploying".
+CMD ["sh", "-c", "exec uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8080} --proxy-headers --forwarded-allow-ips='*' --timeout-graceful-shutdown ${UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN:-3}"]

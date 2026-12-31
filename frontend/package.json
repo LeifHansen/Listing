@@ -12,6 +12,7 @@
     "lint": "eslint src vitest.config.js eslint.config.js",
     "smoke": "node scripts/smoke.mjs",
     "reach": "node scripts/reach.mjs",
+    "phone": "node scripts/phone.mjs",
     "brand:assets": "node scripts/brand-icon.mjs",
     "native:ios": "node scripts/native-prepare.mjs ios",
     "native:android": "node scripts/native-prepare.mjs android"
@@ -39,6 +40,7 @@
     "@tailwindcss/vite": "^4.3.5",
     "@vitejs/plugin-react": "^6.3.0",
     "@vitest/coverage-v8": "^5.1.0",
+    "axe-core": "^4.14.1",
     "eslint": "^10.11.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.14.0",

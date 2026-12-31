@@ -9,8 +9,7 @@
       "auth.ebay.com",
       "signin.ebay.com",
       "*.ebay.com",
-      "www.etsy.com",
-      "*.etsy.com"
+      "www.etsy.com"
     ],
     "cleartext": false
   },
