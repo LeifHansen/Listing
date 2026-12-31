@@ -375,6 +375,80 @@ describe("what eBay is doing with it", () => {
 });
 
 
+describe("a video on a listing that is already live", () => {
+  /* eBay approves the FILE. Only an update puts it on the listing, so an
+     approved video on a listing nobody updated is one no buyer can see --
+     and the seller's only clue is this screen. */
+  const NEEDS_UPDATE =
+    "Not on your eBay listing yet. Press Update Live Listing to add it.";
+  const live = { source: "ebay", ebay_listing_id: "110011", images: ["a.jpg"] };
+
+  it("tells the seller to update the listing, not to publish it", async () => {
+    vi.stubGlobal("fetch", vi.fn((url, opts = {}) => {
+      if (String(url) === "/api/listings/s1/video" && opts.method === "POST") {
+        return ok({ ok: true, videos: [{ file: "video_1.mp4", note: NEEDS_UPDATE }] });
+      }
+      return ok({ videos: [{ file: "video_1.mp4", note: NEEDS_UPDATE }] });
+    }));
+    const get = await mountEditor(live);
+
+    await act(async () => { await get().form.addVideo(MP4()); });
+
+    expect(document.body.textContent)
+      .toContain("Press Update Live Listing to put it on eBay");
+    expect(host.textContent).toContain(NEEDS_UPDATE);
+  });
+
+  it("says so when the listing is reopened, even once eBay approved it", async () => {
+    // What a stored record holds: no note, no player URL. The status is
+    // terminal, so the poll never runs and only the read on open can say it.
+    let reads = 0;
+    vi.stubGlobal("fetch", vi.fn((url) => {
+      if (String(url) !== "/api/listings/s1/video") return ok({});
+      reads += 1;
+      return ok({ videos: [{ file: "video_1.mp4", status: "LIVE",
+                             note: NEEDS_UPDATE, url: "/media/s1/video/video_1.mp4" }] });
+    }));
+    await mountEditor({
+      ...live, videos: [{ file: "video_1.mp4", ebay_video_id: "9", status: "LIVE" }],
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+    expect(host.textContent).toContain(NEEDS_UPDATE);
+    expect(host.querySelector("[data-video-tile] video")).toBeTruthy();
+    expect(reads).toBe(1);
+  });
+
+  it("stops saying it once the update has gone through", async () => {
+    let updated = false;
+    vi.stubGlobal("fetch", vi.fn((url) => {
+      const path = String(url);
+      if (path === "/api/publish") {
+        updated = true;
+        return ok({ published: true, revised: true, mode: "live",
+                    message: "Your eBay listing has been updated." });
+      }
+      if (path === "/api/listings/s1/video") {
+        return ok({ videos: [{ file: "video_1.mp4", status: "LIVE",
+                               note: updated ? "On eBay." : NEEDS_UPDATE }] });
+      }
+      return ok({});
+    }));
+    const get = await mountEditor({
+      ...live, videos: [{ file: "video_1.mp4", status: "LIVE", note: NEEDS_UPDATE }],
+    });
+    expect(host.textContent).toContain(NEEDS_UPDATE);
+
+    await act(async () => { await get().form.publish("live"); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+    expect(updated).toBe(true);
+    expect(host.textContent).not.toContain(NEEDS_UPDATE);
+    expect(host.textContent).toContain("On eBay.");
+  });
+});
+
+
 describe("a video that lives on eBay", () => {
   it("says so rather than rendering a player with nothing behind it", async () => {
     /* An imported listing's video is eBay's — this app never held the bytes

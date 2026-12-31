@@ -1897,7 +1897,18 @@ every photo on the box and still leave it full). A publish re-checks that the
 video reached eBay and uploads it if it did not — for a video added before
 eBay was connected, or an upload that failed — and **never fails the publish
 over it**: a listing with no video sells, a listing that will not publish is
-the seller's afternoon.
+the seller's afternoon. The update says when the video did not go over, and
+the next one carries it.
+
+**On a listing that is already live, the video needs an Update.** Adding one
+uploads it to eBay, and eBay approves it there, attached to nothing: only a
+revise naming its id puts it on the listing. The upload route marks `videos`
+as edited (the edit never passes through a save, so nothing else would), and
+until the revise lands the card says "Not on your eBay listing yet. Press
+Update Live Listing to add it." rather than eBay's status for the file. When
+eBay refuses the video itself (a listing frozen by an open offer or a bid),
+the rest of the update goes without it, the seller is told eBay's reason, and
+the video stays queued for the next one.
 
 ## Crossposting an eBay store to Etsy
 
