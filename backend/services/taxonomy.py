@@ -860,7 +860,8 @@ _SIZE_PAIR_RES = (
     # "33W 34L", "33W x 34L"
     re.compile(r"(\d{1,2})\s*W\s*[X/]?\s*(\d{1,2})\s*L"),
     # "Waist 33 Inseam 34" / "Waist 33 Length 34"
-    re.compile(r"WAIST\s*(\d{1,2})\s*(?:INSEAM|LENGTH|L)?\s*(\d{1,2})"),
+    # The (?!\d) keeps "Waist 32" from being cut into a 3 waist and a 2 inseam.
+    re.compile(r"WAIST\s*(\d{1,2})(?!\d)\s*(?:INSEAM|LENGTH|L)?\s*(\d{1,2})"),
     # "33x34", "33 x 34", "33/34"
     re.compile(r"(\d{1,2})\s*[X/]\s*(\d{1,2})"),
 )
@@ -881,6 +882,33 @@ def size_pair(s: str) -> Optional[tuple[str, str]]:
         if m:
             return m.group(1), m.group(2)
     return None
+
+
+# The same tag with only its waist read: "W32/L", "W32 L", "W32", "32W/L". The
+# length was creased, cropped or worn off, so the L stands there with no number
+# after it. It is a label, not a letter size: nothing here reads it as "Large".
+#
+# Two digits from 20 up, because "W8" is a women's shoe size and not a waist.
+# A bare "24W" is left alone too: that is a women's plus size in its own right.
+_WAIST_ONLY_RES = (
+    re.compile(r"W\s*([2-6]\d)\s*[X/,-]?\s*L?[\s/?_-]*"),
+    re.compile(r"([2-6]\d)\s*W\s*[X/,-]?\s*L[\s/?_-]*"),
+    re.compile(r"WAIST\s*([2-6]\d)\s*[X/,-]?\s*(?:INSEAM|LENGTH|L)?[\s/?_-]*"),
+)
+
+# The labels with neither number: "W", "W/L". Nothing in it is a size.
+_EMPTY_SIZE_PAIR_RE = re.compile(r"W\s*[X/,-]?\s*L?[\s/?_-]*")
+
+
+def size_waist(s: str) -> str:
+    """The waist when `s` is a waist-by-inseam size whose inseam is missing
+    ("W32/L" -> "32"), else "". Whole-value match only, like size_pair."""
+    v = _SIZE_UNIT_RE.sub("", (s or "").strip().upper())
+    for pattern in _WAIST_ONLY_RES:
+        m = pattern.fullmatch(v)
+        if m:
+            return m.group(1)
+    return ""
 
 
 def _norm_value(s: str) -> str:
@@ -1054,13 +1082,20 @@ def size_for_aspect(value: str, aspect: Optional[dict]) -> tuple[str, str]:
     waist on its own — "W33 L34" becomes ("33", "34"). The combined spelling
     is used only where the category's own list actually carries it (some
     categories do list "33x34"), which is checked against `aspect` and never
-    assumed. Anything that isn't a pair comes back unchanged.
+    assumed. A pair with its inseam missing ("W32/L") is the waist, and one
+    with neither number ("W/L") is no size at all, unless the category lists
+    the value exactly as written. Anything else comes back unchanged.
     """
+    values = [v for v in ((aspect or {}).get("values") or []) if v]
     pair = size_pair(value)
     if not pair:
-        return (value or "").strip(), ""
+        raw = (value or "").strip()
+        waist = size_waist(raw)
+        if not waist and not _EMPTY_SIZE_PAIR_RE.fullmatch(raw.upper()):
+            return raw, ""
+        listed = match_selection_value(raw, values, allow_partial=False)
+        return listed or waist, ""
     waist, inseam = pair
-    values = [v for v in ((aspect or {}).get("values") or []) if v]
     if values:
         # The waist alone is what eBay wants and what it lists; only fall back
         # to the combined form where THIS category spells it that way.
@@ -1160,7 +1195,8 @@ def fix_size_specifics(listing, aspects: Optional[list[dict]] = None) -> list[st
     size, inseam = size_for_aspect(raw, size_aspect)
     if size != raw:
         row.value = size
-        done.append(f"Size {raw!r} -> {size!r} (eBay's Size is the waist)")
+        done.append(f"Size {raw!r} -> {size!r} (eBay's Size is the waist)"
+                    if size else f"Size {raw!r} cleared (no number was read)")
     if inseam:
         target = _aspect_named(aspects, *INSEAM_ASPECTS)
         if target is not None:
@@ -1424,6 +1460,13 @@ def fix_size_without_ebays_list(listing) -> list[str]:
         elif not (inseam_row.value or "").strip():
             inseam_row.value = inseam
             done.append(f"Inseam {inseam!r} (from the same tag)")
+    elif size_row is not None:
+        # Same tag, inseam unread: "W32/L" is still a 32 waist.
+        waist = size_waist(size_row.value)
+        if waist and waist != size_row.value.strip():
+            done.append(f"Size {size_row.value!r} -> {waist!r} (the waist; no "
+                        "inseam was read)")
+            size_row.value = waist
     # A measurement carrying its unit is the same measurement without it, and
     # eBay's value never carries one.
     if inseam_row is not None and (inseam_row.value or "").strip():
