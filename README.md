@@ -2000,6 +2000,24 @@ OAuth token — no extra credentials:
 - **app → eBay.** Edits go back through `ReviseFixedPriceItem` (or
   `ReviseItem` for auctions), and ending one uses `EndItem` — for every
   listing, whether the app created it or imported it.
+- **Photos, app → eBay.** `<PictureDetails>` replaces the listing's whole photo
+  set, so a revise carries it only when the photos were edited here: a price
+  change must not discard a photo added on eBay. The photo routes write the
+  record (reorder, delete) or the file itself (crop, rotate, restore, cutout)
+  without passing through a save, so each marks `images` as edited in
+  `dirty_fields`, and the mark comes off when eBay takes the photos. eBay does
+  not fetch a picture URL it already has, and an edit in place keeps its file
+  name, so the URLs a revise sends carry a `v` that changes with the bytes
+  (`ebay.versioned_image_urls`). When eBay refuses the photos themselves, the
+  rest of the update goes without them, the seller is told eBay's reason, and
+  the photos stay queued
+  (`test_a_photo_changed_on_a_live_listing_reaches_ebay.py`).
+- **When an edit is settled.** `dirty_fields` lists what eBay has not been told
+  yet. A publish or relist sends the whole listing, so it clears the list;
+  otherwise the first price change would send the draft's title again, over one
+  since fixed in Seller Hub. When eBay answers that the item is already listed,
+  the app adopts that listing: nothing was sent, so the edits stay queued and
+  the seller is told (`test_publishing_a_draft_settles_its_edits.py`).
 
 Publishing goes through the Trading API for a reason: a listing created with
 the Sell **Inventory** API becomes "inventory-based", and eBay then refuses to
