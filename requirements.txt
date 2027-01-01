@@ -1,25 +1,25 @@
-fastapi==0.162.0
-uvicorn[standard]==0.54.0
-python-multipart==0.0.33
+fastapi==0.170.1
+uvicorn[standard]==0.58.0
+python-multipart==0.0.37
 Pillow==13.0.0
-pillow-heif==1.8.1
+pillow-heif==1.9.0
 # ffmpeg, as a wheel: turns a seller's .mov into the MP4 eBay takes (see
 # backend/services/video_convert.py). The wheel rather than apt's package so the
 # tests run the same build production does. Untrusted video goes through it, so
 # keep it current.
 imageio-ffmpeg==0.8.2
-anthropic==2.6.0
-pydantic==2.14.3
-python-dotenv==1.2.4
-httpx==0.28.1
-SQLAlchemy==2.1.8
+anthropic==2.25.0
+pydantic==2.14.4
+python-dotenv==1.2.5
+httpx==0.29.0
+SQLAlchemy==2.1.10
 # Schema migrations. Not on the boot path yet -- the app still calls
 # create_all plus the guarded ALTERs -- but shipped in the image so the
 # cutover is `alembic stamp head` then `alembic upgrade head` on the box
 # rather than a redeploy. See alembic/env.py.
 alembic==1.20.1
-psycopg[binary]==3.3.8
-bcrypt==5.0.0
+psycopg[binary]==3.3.11
+bcrypt==5.1.0
 PyJWT==2.15.1
 
 # Encrypts the marketplace refresh tokens at rest (backend/crypto.py, imported
@@ -27,5 +27,5 @@ PyJWT==2.15.1
 # because pip resolves it today only as an OPTIONAL extra of PyJWT/oauthlib,
 # which nothing here requests, so a clean install had every right not to have
 # it.
-cryptography>=50.0.2
-boto3==1.43.126
+cryptography>=51.0.1
+boto3==1.45.9
